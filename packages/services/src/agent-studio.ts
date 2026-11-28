@@ -189,11 +189,21 @@ export async function previewAgentDefinition(ctx: Ctx, raw: unknown) {
   return c;
 }
 
-export async function saveAgentDefinition(ctx: Ctx, raw: AgentConfig, id?: string) {
+export async function saveAgentDefinition(ctx: Ctx, raw: AgentConfig, id?: string, composed = false) {
   const c = agentConfigSchema.parse(raw);
   return ctx.db.transaction(async (tx) => {
     const scoped = { ...ctx, db: tx };
     await lockOrg(scoped);
+    if (
+      id &&
+      !composed &&
+      rows(
+        await tx.execute(
+          sql`select id from composed_workflows where executor_id=${id} and org_id=${ctx.orgId} and owner_id=${ctx.userId}`,
+        ),
+      ).length
+    )
+      throw conflict('Edit this execution profile through its independent workflow.');
     await verifyConfig(scoped, c, true);
     await resolveAgentContext(scoped, c);
     if (c.schedule.sourceAgentId) {

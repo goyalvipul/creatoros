@@ -177,22 +177,39 @@ export async function previewComposedWorkflow(ctx: Ctx, input: ComposedWorkflow)
   return previewAgentDefinition(ctx, compiled);
 }
 
-export async function saveComposedWorkflow(ctx: Ctx, input: ComposedWorkflow, id?: string) {
+export async function saveComposedWorkflow(
+  ctx: Ctx,
+  input: ComposedWorkflow,
+  id?: string,
+  adoptExecutorId?: string,
+) {
   const w = composedWorkflowInput.parse(input);
   return ctx.db.transaction(async (tx) => {
     const scoped = { ...ctx, db: tx };
     await lock(scoped);
     const compiled = await previewComposedWorkflow(scoped, w);
     const old = id ? await composedExecutor(scoped, id) : undefined;
-    if (old) {
+    if (id && adoptExecutorId) throw badRequest('Cannot edit and adopt a legacy profile together.');
+    const executorId = old?.executor_id ?? adoptExecutorId;
+    if (adoptExecutorId) {
+      const [legacy] = rows<{ id: string }>(
+        await tx.execute(sql`
+          select a.id from agent_definitions a
+          where a.id=${adoptExecutorId} and a.org_id=${ctx.orgId} and a.owner_id=${ctx.userId}
+            and not exists(select 1 from composed_workflows w where w.executor_id=a.id)
+        `),
+      );
+      if (!legacy) throw notFound('Legacy agent profile');
+    }
+    if (executorId) {
       const running = rows(
         await tx.execute(sql`
-          select id from agent_runs where agent_id=${old.executor_id} and state in ('ACTIVE','PAUSED')
+          select id from agent_runs where agent_id=${executorId} and state in ('ACTIVE','PAUSED')
         `),
       );
       if (running.length) throw conflict('Finish or stop the active workflow before editing.');
     }
-    const executor = await saveAgentDefinition(scoped, compiled, old?.executor_id, true);
+    const executor = await saveAgentDefinition(scoped, compiled, executorId, true);
     let saved: WorkflowRow | undefined;
     if (old) {
       [saved] = rows<WorkflowRow>(

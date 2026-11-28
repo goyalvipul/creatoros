@@ -1,0 +1,42 @@
+name: P1 temporary formatter and engineering checks
+on:
+  push:
+    branches: ['quality-preview/agent-studio-p1']
+    paths: ['.github/workflows/p1-format-preview.yml']
+permissions:
+  contents: read
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Format P1 source only
+        run: |
+          pnpm exec prettier --write AGENTS.md apps/api/src/routes/agent-studio.ts apps/api/src/routes/ai-gateway-agent-events.ts apps/api/src/routes/ai-gateway-binary.ts apps/api/src/routes/ai-gateway.ts apps/web/src/components/agent-knowledge.tsx apps/web/src/components/agent-studio-card.tsx apps/web/src/components/agent-tasks-card.tsx apps/web/src/components/agent-workflow-builder.tsx docs/AGENT_HANDOFF.md docs/AGENT_MEMORY.md docs/AGENT_STUDIO_IMPLEMENTATION.md docs/AGENT_STUDIO_P1.md docs/AGENT_TASK_CONTRACT.md docs/connectors/kemokem-production/SKILL.md packages/services/src/agent-p0.ts packages/services/src/agent-p1.ts packages/services/src/agent-studio-contract.test.ts packages/services/src/agent-studio-contract.ts packages/services/src/agent-studio.ts packages/services/src/agent-task-contract.test.ts packages/services/src/agent-task-contract.ts packages/services/src/index.ts packages/services/src/mcp-agent-tasks.ts tests/integration/test/agent-studio.test.ts
+          node --input-type=module <<'NODE'
+          import { readFileSync } from 'node:fs';
+          import { execFileSync } from 'node:child_process';
+          const allowed=new Set(["AGENTS.md","apps/api/src/routes/agent-studio.ts","apps/api/src/routes/ai-gateway-agent-events.ts","apps/api/src/routes/ai-gateway-binary.ts","apps/api/src/routes/ai-gateway.ts","apps/web/src/components/agent-knowledge.tsx","apps/web/src/components/agent-studio-card.tsx","apps/web/src/components/agent-tasks-card.tsx","apps/web/src/components/agent-workflow-builder.tsx","docs/AGENT_HANDOFF.md","docs/AGENT_MEMORY.md","docs/AGENT_STUDIO_IMPLEMENTATION.md","docs/AGENT_STUDIO_P1.md","docs/AGENT_TASK_CONTRACT.md","docs/connectors/kemokem-production/SKILL.md","packages/services/src/agent-p0.ts","packages/services/src/agent-p1.ts","packages/services/src/agent-studio-contract.test.ts","packages/services/src/agent-studio-contract.ts","packages/services/src/agent-studio.ts","packages/services/src/agent-task-contract.test.ts","packages/services/src/agent-task-contract.ts","packages/services/src/index.ts","packages/services/src/mcp-agent-tasks.ts","tests/integration/test/agent-studio.test.ts"]);
+          const changed=execFileSync('git',['diff','--name-only','-z'],{encoding:'utf8'}).split('\0').filter(x=>allowed.has(x));
+          for(const path of changed){
+            const chunks=readFileSync(path,'utf8').match(/[\s\S]{1,1200}/gu)??[];
+            for(let index=0;index<chunks.length;index++) console.log('P1FMT '+JSON.stringify({path,index,total:chunks.length,content:chunks[index]}));
+          }
+          console.log('P1FMT_DONE '+JSON.stringify(changed));
+          NODE
+      - run: pnpm format:check
+      - run: pnpm lint
+      - run: pnpm test:quality
+      - run: pnpm typecheck
+      - run: pnpm test:unit
+      - name: Focused PostgreSQL integration
+        run: pnpm --filter @creatoros/tests-integration exec vitest run test/agent-studio.test.ts test/mcp-agent-tasks.test.ts

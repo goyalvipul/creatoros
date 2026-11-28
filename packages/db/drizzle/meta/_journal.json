@@ -470,6 +470,13 @@
       "when": 1797200000012,
       "tag": "0066_agent_asset_categories",
       "breakpoints": true
+    },
+    {
+      "idx": 67,
+      "version": "7",
+      "when": 1797200000013,
+      "tag": "0067_reusable_agent_workflows",
+      "breakpoints": true
     }
   ]
 }

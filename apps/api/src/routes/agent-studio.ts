@@ -6,6 +6,10 @@ import {
   enableAgentDefinition,
   startAgentRun,
   controlAgentRun,
+  retryAgentStage,
+  approveAgentAsset,
+  approvedAgentAssets,
+  resourceHeadroom,
   conflict,
   notFound,
   audit,
@@ -77,6 +81,19 @@ export function registerAgentStudio(app: FastifyInstance, deps: AppDeps) {
             .execute(sql`select id,expires_at as "expiresAt" from mcp_agent_subscriptions where org_id=${ctx.orgId} and owner_id=${ctx.userId}
     and revoked_at is null and expires_at>now() and callback_enc is not null order by expires_at desc`),
         ),
+        budgetHeadroom: await resourceHeadroom(ctx),
+        reservations: rows(await ctx.db.execute(sql`
+          select b.run_id as "runId",b.planned,b.tasks_left as "tasksLeft",b.images_left as "imagesLeft",
+            b.renders_left as "rendersLeft",b.credits_left as "creditsLeft",b.local_day::text as "localDay"
+          from agent_run_budgets b join agent_runs r on r.id=b.run_id
+          where b.org_id=${ctx.orgId} and r.owner_id=${ctx.userId} order by b.local_day desc limit 100
+        `)),
+        capabilityEvidence: rows(await ctx.db.execute(sql`
+          select s.id as "subscriptionId",e.capability,e.status,e.observed_at as "observedAt",
+            e.observed_at>=now()-interval '7 days' and s.expires_at>now() and s.revoked_at is null as fresh
+          from agent_capability_evidence e join mcp_agent_subscriptions s on s.id=e.subscription_id
+          where s.org_id=${ctx.orgId} and s.owner_id=${ctx.userId} order by e.observed_at desc limit 100
+        `)),
         provider: {
           vidiq: 'HOST_REPORTED_OPT_IN_ONLY',
           ltx: 'OWNER_AUDIO_AND_LIVE_ACCEPTANCE_REQUIRED',
@@ -210,6 +227,27 @@ export function registerAgentStudio(app: FastifyInstance, deps: AppDeps) {
       params,
     },
     async ({ ctx, params }) => startAgentRun(ctx, params.id),
+  );
+  route(
+    { method: 'GET', url: base + '/assets/:id', tag: 'AI Gateway', summary: 'Approved creator asset catalogue', role: 'OWNER', params },
+    async ({ ctx, params }) => approvedAgentAssets(ctx, params.id),
+  );
+  route(
+    { method: 'POST', url: base + '/assets/:id', tag: 'AI Gateway', summary: 'Approve or revoke a creator image for reuse', role: 'OWNER', params,
+      body: z.object({ fileId: z.uuid(), description: z.string().trim().min(1).max(1000), approved: z.boolean() }).strict() },
+    async ({ ctx, params, body }) => ctx.db.transaction(async (tx) => {
+      await tx.execute(sql`select id from organizations where id=${ctx.orgId} for update`);
+      if (body.approved) await approveAgentAsset({ ...ctx, db: tx }, params.id, body.fileId, body.description);
+      else await tx.execute(sql`delete from agent_approved_assets where org_id=${ctx.orgId} and brand_id=${params.id} and file_id=${body.fileId}`);
+      await audit({ ...ctx, db: tx }, 'agent.asset.approval', { type: 'file', id: body.fileId }, undefined,
+        { brandId: params.id, approved: body.approved });
+      return { fileId: body.fileId, approved: body.approved };
+    }),
+  );
+  route(
+    { method: 'POST', url: base + '/runs/:id/recover', tag: 'AI Gateway', summary: 'Recover original upload or retry one terminal stage', role: 'OWNER', params,
+      body: z.object({ taskId: z.uuid() }).strict() },
+    async ({ ctx, params, body }) => retryAgentStage(ctx, params.id, body.taskId),
   );
   route(
     {

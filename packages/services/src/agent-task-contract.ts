@@ -92,6 +92,7 @@ const imageReview = base.extend({
   projectId: uuid,
   fileId: uuid,
   referenceFileIds: refs,
+  role: z.enum(['SCENE', 'WARDROBE', 'LOCATION', 'EQUIPMENT']),
   requirements: z.string().trim().min(1).max(6000),
 }).strict().refine((v) => !v.referenceFileIds.includes(v.fileId), 'Candidate must differ from references');
 export const agentTaskInput = z.discriminatedUnion('taskType', [
@@ -297,7 +298,7 @@ export function validateAgentResult(input: AgentTaskInput, result: unknown): Age
       throw new Error('agent_image_review_mismatch');
     if (parsed.checks.some((c) => c.status === 'FAIL') && !parsed.correction)
       throw new Error('agent_image_correction_missing');
-    if (input.referenceFileIds.length && parsed.checks.some((c) => c.criterion === 'identity' && c.status === 'NOT_APPLICABLE'))
+    if (input.referenceFileIds.length && ['SCENE', 'WARDROBE'].includes(input.role) && parsed.checks.some((c) => c.criterion === 'identity' && c.status === 'NOT_APPLICABLE'))
       throw new Error('agent_identity_review_required');
   }
   if (

@@ -362,7 +362,7 @@ async function updateRun(
   if (patch.state === 'BLOCKED' || patch.state === 'COMPLETED') {
     await notify(ctx.db, {
       orgId: ctx.orgId, userId: r.owner_id,
-      type: patch.state === 'BLOCKED' ? 'workflow.failed' : 'workflow.completed',
+      type: patch.state === 'BLOCKED' ? 'agent.run.blocked' : 'agent.run.ready',
       dedupeKey: 'agent:' + r.id + ':' + patch.state + ':' + r.stage,
       title: patch.state === 'BLOCKED' ? 'Agent production blocked' : 'Agent production completed',
       body: detail.slice(0, 1000),
@@ -451,7 +451,7 @@ async function sceneAssets(ctx: Ctx, r: Run, prepare: boolean): Promise<Prepared
       }
       if (prepare && !(await queueStage(ctx, r, reviewKey, {
         brandId: r.brand_id, projectId: r.project_id!, taskType: 'IMAGE_REVIEW',
-        fileId, referenceFileIds: refs, requirements: asset.requirement,
+        fileId, referenceFileIds: refs, role: asset.role, requirements: asset.requirement,
         instructions: taskInstructions(c, { role: asset.role, requirement: asset.requirement }),
       }))) return null;
       const review = await resultFor(ctx, r, reviewKey);
@@ -461,8 +461,9 @@ async function sceneAssets(ctx: Ctx, r: Run, prepare: boolean): Promise<Prepared
         throw conflict('Reviewed image changed. Do not render.');
       const failed = review.checks.some((ch) => ch.status === 'FAIL');
       const uncertain = review.checks.some((ch) => ch.status === 'UNCERTAIN');
-      const mandatory = asset.role === 'SCENE' || asset.role === 'WARDROBE'
-        ? ['identity','anatomy','artifacts'] : ['artifacts'];
+      const mandatory = asset.role === 'SCENE' ? ['identity','anatomy','artifacts','setting']
+        : asset.role === 'WARDROBE' ? ['identity','anatomy','wardrobe','artifacts']
+          : asset.role === 'LOCATION' ? ['setting','artifacts'] : ['equipment','artifacts'];
       if (!failed && !uncertain && mandatory.every((criterion) =>
         review.checks.some((ch) => ch.criterion === criterion && ch.status === 'PASS'))) {
         approved = fileId;
@@ -970,7 +971,7 @@ export async function runDueAgentStudio(db: Db, env: ServiceEnv) {
         sql`update agent_definitions set last_error=${message.slice(0, 1000)} where id=${a.id} and last_error is distinct from ${message.slice(0, 1000)} returning id`,
       ));
       if (changed.length) await notify(db, {
-        orgId: a.org_id, userId: a.owner_id, type: 'workflow.failed',
+        orgId: a.org_id, userId: a.owner_id, type: 'agent.run.admission',
         dedupeKey: 'agent-admission:' + a.id + ':' + (await localClock(ownerCtx(db,env,a))).day + ':' + message.slice(0,100),
         title: 'Agent schedule could not start', body: message.slice(0,1000),
         severity: 'WARNING', deepLink: '/agents', sourceType: 'agent', sourceId: a.id,
@@ -1071,7 +1072,7 @@ export async function controlAgentRun(ctx: Ctx, id: string, action: 'pause' | 'r
         r.state === 'BLOCKED' &&
         rows(
           await tx.execute(
-            sql`select id from agent_tasks where agent_run_id=${r.id} and state<>'COMPLETED' and not (state='QUEUED' and attempts=0)`,
+            sql`select t.id from agent_tasks t where t.agent_run_id=${r.id} and t.state<>'COMPLETED' and not (t.state='QUEUED' and t.attempts=0) and not exists(select 1 from agent_task_retries x where x.old_task_id=t.id)`,
           ),
         ).length
       )
@@ -1096,5 +1097,107 @@ export async function controlAgentRun(ctx: Ctx, id: string, action: 'pause' | 'r
     );
     await audit(scoped, 'agent.run.' + action, { type: 'agent_run', id });
     return { id, state };
+  });
+}
+
+/** Explicit owner recovery of one terminal stage. Never resubmit an uncertain scanner write or paid research. */
+export async function retryAgentStage(ctx: Ctx, runId: string, taskId: string) {
+  return ctx.db.transaction(async (tx) => {
+    const scoped = { ...ctx, db: tx };
+    await lockOrg(scoped);
+    const [r] = rows<Run>(await tx.execute(sql`
+      select * from agent_runs where id=${runId} and org_id=${ctx.orgId} and owner_id=${ctx.userId} for update
+    `));
+    if (!r) throw notFound('Agent run');
+    if (r.state !== 'BLOCKED' || r.slot !== (await localClock(scoped)).day)
+      throw conflict('Only a blocked current-day run can recover a task.');
+    const c = agentConfigSchema.parse(r.snapshot.config);
+    if (!(await isolated(scoped, c.subscriptionId))) throw conflict('Reconnect exclusive production first.');
+    const [task] = rows<{
+      id: string; state: string; input: unknown; stage_key: string; upload_request_id: string | null;
+      credential_hash: string; upload_root_id: string | null; project_id: string | null; brand_id: string;
+    }>(await tx.execute(sql`
+      select t.id,t.state,t.input,t.stage_key,t.upload_request_id,t.credential_hash,t.upload_root_id,t.project_id,t.brand_id
+      from agent_tasks t where t.id=${taskId} and t.agent_run_id=${runId} and t.org_id=${ctx.orgId}
+        and t.owner_id=${ctx.userId} and t.project_id is not distinct from ${r.project_id}::uuid
+        and not exists(select 1 from agent_task_retries x where x.old_task_id=t.id) for update of t
+    `));
+    if (!task || !['FAILED','TIMED_OUT','BLOCKED','CANCELLED'].includes(task.state))
+      throw conflict('Choose the current terminal failed task.');
+    if (rows(await tx.execute(sql`
+      select t.id from agent_tasks t where t.agent_run_id=${runId} and t.id<>${taskId} and t.state<>'COMPLETED'
+      and not exists(select 1 from agent_task_retries x where x.old_task_id=t.id)
+    `)).length) throw conflict('Resolve the other unresolved task before retrying.');
+    const input = agentTaskInput.parse(task.input);
+    if (input.taskType === 'RESEARCH') throw conflict('Paid research cannot be replayed; reconcile provider usage first.');
+    let recovered = false;
+    if (task.upload_request_id) {
+      const [session] = rows<{ status: string; state: string | null }>(await tx.execute(sql`
+        select status::text,result->>'uploadState' as state from ai_gateway_requests
+        where id=${task.upload_request_id} and org_id=${ctx.orgId} for update
+      `));
+      if (session?.state === 'COMPLETE') {
+        const [proof] = rows<{ fileId: string }>(await tx.execute(sql`
+          select f.id as "fileId" from ai_gateway_requests q
+          join file_instances f on f.id::text=q.result->'output'->>'fileId' and f.org_id=q.org_id
+          where q.id=${task.upload_request_id} and q.org_id=${ctx.orgId} and q.mode='hosted'
+            and q.credential_hash=${task.credential_hash} and q.policy_authorized
+            and q.status='COMPLETED' and q.operation='media.prepareImageUpload'
+            and q.result->>'uploadState'='COMPLETE'
+            and q.input->>'brandId'=${task.brand_id} and q.input->>'projectId'=${task.project_id}
+            and q.input->>'rootId'=${task.upload_root_id}
+            and q.result->'output'->>'brandId'=${task.brand_id} and q.result->'output'->>'projectId'=${task.project_id}
+            and q.result->'output'->>'sha256'=q.input->>'sha256'
+            and f.archived_at is null and f.availability='AVAILABLE' and f.file_type='IMAGE'
+            and f.size>0 and f.size::text=q.input->>'size'
+        `));
+        if (!proof) throw conflict('Upload completed without valid indexed proof. Inspect the original file; do not retry.');
+        const result = agentTaskResult.parse({
+          taskType: 'IMAGE_GENERATION', uploadRequestId: task.upload_request_id, fileId: proof.fileId,
+          evidence: 'Recovered original verified upload; not a new generation or semantic approval.',
+        });
+        await tx.execute(sql`
+          update agent_tasks set state='COMPLETED',result=${JSON.stringify(result)}::jsonb,
+            completed_at=now(),terminal_at=now(),lease_until=null,error_code=null where id=${task.id}
+        `);
+        recovered = true;
+      } else if (session) {
+        if (session.status === 'RUNNING' || ['RECEIVING','UNCERTAIN'].includes(session.state ?? '') ||
+            (session.status === 'COMPLETED' && !['OPEN','FAILED','CANCELLED'].includes(session.state ?? '')))
+          throw conflict('Original upload is in progress or uncertain. Inspect its scanner and library record before any retry.');
+        if (session.state === 'OPEN') {
+          await tx.execute(sql`
+            update ai_gateway_requests set result=result||'{"uploadState":"CANCELLED"}'::jsonb
+            where id=${task.upload_request_id} and org_id=${ctx.orgId} and result->>'uploadState'='OPEN'
+          `);
+        }
+      }
+    }
+    const [count] = rows<{ n: number }>(await tx.execute(sql`
+      select count(*)::int as n from agent_task_retries x join agent_tasks t on t.id=x.old_task_id
+      where t.agent_run_id=${runId}
+    `));
+    if (!recovered && (count?.n ?? 0) >= c.retrySlots)
+      throw conflict('No reserved owner retry slots remain.');
+    if (r.production_run_id) await controlProductionRun(scoped, r.production_run_id, 'resume');
+    await tx.execute(sql`update agent_runs set state='ACTIVE',updated_at=now(),detail=${recovered ? 'Recovered verified original upload.' : 'Owner approved targeted retry.'} where id=${runId}`);
+    let newTaskId = task.id;
+    if (!recovered) {
+      newTaskId = randomUUID();
+      await createAgentTask(scoped, c.subscriptionId, newTaskId, input, {
+        runId, stageKey: task.stage_key + ':retry:' + newTaskId, dailyTasks: c.dailyTasks,
+        dailyImages: c.dailyImages, vidiqCredits: c.vidiqCredits,
+      });
+      await tx.execute(sql`
+        insert into agent_task_retries(old_task_id,new_task_id,approved_by)
+        values(${task.id},${newTaskId},${ctx.userId})
+      `);
+    }
+    await tx.execute(sql`
+      insert into agent_run_events(run_id,state,stage,detail)
+      values(${runId},'ACTIVE',${r.stage},${recovered ? 'Recovered original upload: ' + task.id : 'Targeted retry: ' + task.id + ' → ' + newTaskId})
+    `);
+    await audit(scoped, 'agent.task.recover', { type: 'agent_run', id: runId }, undefined, { taskId, newTaskId, recovered });
+    return { runId, requestId: newTaskId, recovered };
   });
 }

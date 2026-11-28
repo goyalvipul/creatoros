@@ -5,6 +5,8 @@ import {
   scheduleDue,
   taskInstructions,
   workflowStages,
+  parallelCreativeNeighbor,
+  type WorkflowStage,
   type AgentConfig,
 } from './agent-studio-contract';
 import {
@@ -59,6 +61,7 @@ type Snapshot = {
   referenceFileIds: string[];
   referenceFingerprints?: Record<string, string>;
   videoIndex?: number;
+  skippedStages?: string[];
   trigger?: { runId: string; state: string; detail: string | null };
 };
 type Run = {
@@ -671,6 +674,43 @@ async function renderAssets(ctx: Ctx, r: Run): Promise<PreparedAssets> {
     throw conflict('Missing verified render inputs.');
   return { primary: image.fileId, all: [image.fileId], sceneFiles: plan.segments.map(() => [image.fileId]) };
 }
+async function optionalAnalyticsResult(ctx: Ctx, r: Run) {
+  if (r.snapshot.skippedStages?.includes(stageKey(r, 'ANALYTICS_REVIEW'))) return null;
+  return resultFor(ctx, r, 'ANALYTICS_REVIEW');
+}
+
+async function queueParallelCreativeNeighbor(ctx: Ctx, r: Run, c: AgentConfig) {
+  const key = parallelCreativeNeighbor(c, r.stage);
+  if (!key || (await getTask(ctx, r, key))) return;
+  const research = c.research === 'VIDIQ' ? await resultFor(ctx, r, 'RESEARCH') : null;
+  const dependencies: Partial<Record<WorkflowStage, unknown>> = {};
+  for (const dep of c.graph?.find((n) => n.stage === key)?.dependsOn ?? []) {
+    if (dep === 'ANALYTICS_REVIEW') dependencies[dep] = await optionalAnalyticsResult(ctx, r);
+    else if (['RESEARCH', 'CONTENT_STRATEGY', 'SCRIPT_GENERATION', 'PRODUCTION_PLANNING', 'ASSET_PLANNING'].includes(dep))
+      dependencies[dep] = dep === 'ANALYTICS_REVIEW' ? await optionalAnalyticsResult(ctx, r) : await resultFor(ctx, r, dep);
+  }
+  const instructions = (prior: unknown) =>
+    taskInstructions(c, { trigger: r.snapshot.trigger, dependencies, prior }, key);
+  const common = { brandId: r.brand_id, projectId: r.project_id };
+  if (key === 'CONTENT_STRATEGY') {
+    await queueStage(ctx, r, key, {
+      ...common,
+      taskType: key,
+      instructions: instructions({ research, insights: null }),
+    });
+  } else if (key === 'ANALYTICS_REVIEW') {
+    const observations = await verifiedAnalytics(ctx, r.brand_id, c.analyticsDays);
+    if (!observations.length) return;
+    await queueStage(ctx, r, key, {
+      ...common,
+      taskType: key,
+      days: c.analyticsDays,
+      observations,
+      instructions: instructions(research),
+    });
+  }
+}
+
 async function advance(ctx: Ctx, r: Run) {
   const c = agentConfigSchema.parse(r.snapshot.config),
     refs = r.snapshot.referenceFileIds;
@@ -680,6 +720,7 @@ async function advance(ctx: Ctx, r: Run) {
     await updateRun(ctx, r, 'Workflow complete.', { state: 'COMPLETED' });
     return;
   }
+  await queueParallelCreativeNeighbor(ctx, r, c);
   const research = c.research === 'VIDIQ' && key !== 'RESEARCH' ? await resultFor(ctx, r, 'RESEARCH') : null;
   const dependencies: Record<string, unknown> = {};
   for (const dep of c.graph?.find((n) => n.stage === key)?.dependsOn ?? []) {
@@ -730,6 +771,19 @@ async function advance(ctx: Ctx, r: Run) {
   if (key === 'ANALYTICS_REVIEW') {
     const existing = await getTask(ctx, r, key);
     const input = existing ? null : await verifiedAnalytics(ctx, r.brand_id, c.analyticsDays);
+    if (!existing && !input?.length && c.skipOptionalAnalytics) {
+      const snapshot = {
+        ...r.snapshot,
+        skippedStages: [...(r.snapshot.skippedStages ?? []), stageKey(r, key)],
+      };
+      await ctx.db.execute(
+        sql`update agent_runs set snapshot=${JSON.stringify(snapshot)}::jsonb where id=${r.id} and state='ACTIVE'`,
+      );
+      await updateRun(ctx, r, 'Optional analytics skipped: no verified publication data.', {
+        stage: r.stage + 1,
+      });
+      return;
+    }
     if (!existing && !input?.length)
       throw conflict(
         'No verified publication metrics in the selected window. Sync the creator accounts first.',
@@ -758,8 +812,10 @@ async function advance(ctx: Ctx, r: Run) {
   }
   if (key === 'CONTENT_STRATEGY') {
     const insights =
-      stages.indexOf('ANALYTICS_REVIEW') >= 0 && stages.indexOf('ANALYTICS_REVIEW') < r.stage
-        ? await resultFor(ctx, r, 'ANALYTICS_REVIEW')
+      stages.indexOf('ANALYTICS_REVIEW') >= 0 &&
+      stages.indexOf('ANALYTICS_REVIEW') < r.stage &&
+      (!c.parallelCreative || c.graph?.find((n) => n.stage === key)?.dependsOn.includes('ANALYTICS_REVIEW'))
+        ? await optionalAnalyticsResult(ctx, r)
         : null;
     if (
       await queueStage(ctx, r, key, {
@@ -797,7 +853,7 @@ async function advance(ctx: Ctx, r: Run) {
               : null,
           insights:
             stages.indexOf('ANALYTICS_REVIEW') >= 0 && stages.indexOf('ANALYTICS_REVIEW') < r.stage
-              ? await resultFor(ctx, r, 'ANALYTICS_REVIEW')
+              ? await optionalAnalyticsResult(ctx, r)
               : null,
         }),
       })

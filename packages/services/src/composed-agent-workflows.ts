@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { sql } from '@creatoros/db';
 import { z } from 'zod';
 import { agentConfigSchema, defaultWorkflowStages, type AgentConfig } from './agent-studio-contract';
@@ -206,5 +207,62 @@ export async function saveComposedWorkflow(ctx: Ctx, input: ComposedWorkflow, id
       revision: saved!.revision,
     });
     return saved!;
+  });
+}
+
+const bundleRole = z
+  .object({ key: z.string().trim().min(1).max(80), agent: reusableAgentInput })
+  .strict();
+const bundleBinding = z.union([
+  z.object({ stage: reusableStage, agentKey: z.string().trim().min(1).max(80) }).strict(),
+  z.object({ stage: reusableStage, agentId: z.uuid(), revision: z.number().int().positive() }).strict(),
+]);
+export const workflowBundleInput = z
+  .object({
+    schemaVersion: z.literal(1),
+    kind: z.literal('workflow-bundle'),
+    agents: z.array(bundleRole).max(12),
+    workflow: z
+      .object({ config: agentConfigSchema, bindings: z.array(bundleBinding).min(1).max(12) })
+      .strict(),
+  })
+  .strict();
+type Bundle = z.infer<typeof workflowBundleInput>;
+
+function resolveBundle(input: Bundle, local: Map<string, RoleVersion>): ComposedWorkflow {
+  if (local.size !== input.agents.length) throw badRequest('Duplicate reusable agent key in bundle.');
+  return composedWorkflowInput.parse({
+    schemaVersion: 1,
+    kind: 'workflow',
+    config: input.workflow.config,
+    bindings: input.workflow.bindings.map((binding) => {
+      if (!('agentKey' in binding)) return binding;
+      const role = local.get(binding.agentKey);
+      if (!role) throw badRequest('Unknown reusable agent key: ' + binding.agentKey);
+      return { stage: binding.stage, agentId: role.id, revision: role.revision };
+    }),
+  });
+}
+
+export async function previewWorkflowBundle(ctx: Ctx, raw: Bundle) {
+  const input = workflowBundleInput.parse(raw);
+  const local = new Map(
+    input.agents.map((entry) => [entry.key, { ...entry.agent, id: randomUUID(), revision: 1 }]),
+  );
+  const w = resolveBundle(input, local);
+  const compiled = compileComposedWorkflow(w, [...(await listReusableAgents(ctx)), ...local.values()]);
+  await previewAgentDefinition(ctx, compiled);
+  return { name: input.workflow.config.name, roles: input.agents.length, stages: w.bindings.length };
+}
+
+export async function saveWorkflowBundle(ctx: Ctx, raw: Bundle) {
+  const input = workflowBundleInput.parse(raw);
+  return ctx.db.transaction(async (tx) => {
+    const scoped = { ...ctx, db: tx };
+    await lock(scoped);
+    await previewWorkflowBundle(scoped, input);
+    const local = new Map<string, RoleVersion>();
+    for (const entry of input.agents) local.set(entry.key, await saveReusableAgent(scoped, entry.agent));
+    return saveComposedWorkflow(scoped, resolveBundle(input, local));
   });
 }

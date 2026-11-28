@@ -1,5 +1,5 @@
 'use client';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import Link from 'next/link';
 import {
   Bot,
@@ -16,13 +16,15 @@ import {
   ChevronRight,
   Copy,
   Plug,
+  Upload,
+  Download,
 } from 'lucide-react';
 import { AgentTasksCard } from '@/components/agent-tasks-card';
 import { ImageThumb, VideoThumb } from '@/components/video-thumb';
 import { AgentAnalytics } from '@/components/agent-analytics';
 import { AgentAudioPicker } from '@/components/agent-audio-picker';
 import { Badge, Button } from '@/components/ui';
-import { post, useApi } from '@/lib/api';
+import { ApiError, post, useApi } from '@/lib/api';
 import { AgentAssetCatalogue } from '@/components/agent-asset-catalogue';
 import {
   AgentKnowledge,
@@ -154,6 +156,16 @@ const blank: Config = {
   imageCorrections: 1,
   retrySlots: 0,
 };
+function downloadAgentJson(value: unknown) {
+  const blob = new Blob([JSON.stringify(value, null, 2) + '\n'], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = 'kemokem-agent.json';
+  link.click();
+  URL.revokeObjectURL(url);
+}
+
 const field = 'mt-1 block min-h-10 w-full rounded-lg border border-border bg-panel px-3 py-2 text-sm';
 const tabs = [
   ['Overview', LayoutDashboard],
@@ -238,6 +250,7 @@ function Empty({
 export function AgentStudioCard() {
   const { data, error, mutate } = useApi<Board>(path, { refreshInterval: 5000 });
   const [config, setConfig] = useState<Config>(blank);
+  const importInput = useRef<HTMLInputElement>(null);
   const [editId, setEditId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState('');
@@ -305,6 +318,33 @@ export function AgentStudioCard() {
   const save = async () => {
     if (await perform('/agents' + (editId ? '/' + editId : ''), config)) setOpen(false);
   };
+  async function importConfig(file: File) {
+    setBusy(true);
+    setFailure('');
+    setNotice('');
+    try {
+      if (file.size > 256 * 1024) throw new Error('Agent JSON must be 256 KB or smaller.');
+      const raw: unknown = JSON.parse(await file.text());
+      const imported = await post<Config>(path + '/agents/import-preview', raw);
+      setConfig(imported);
+      setEditId(null);
+      setStep(5);
+      setOpen(true);
+      setTab('Agents');
+      setNotice('JSON validated. Review and save your new disabled agent, or edit any step.');
+    } catch (e) {
+      const message = e instanceof Error ? e.message : 'Cannot import agent JSON.';
+      const details =
+        e instanceof ApiError && Array.isArray(e.details)
+          ? e.details.map((d: { path?: string; message?: string }) =>
+              [d.path, d.message].filter(Boolean).join(': '),
+            )
+          : [];
+      setFailure([message, ...details].join('\n'));
+    } finally {
+      setBusy(false);
+    }
+  }
   const flip = async () => {
     const enabled = !data?.exclusive;
     if (
@@ -468,6 +508,13 @@ export function AgentStudioCard() {
                 </Button>
                 <Button
                   size="sm"
+                  onClick={() => downloadAgentJson({ schemaVersion: 1, config: a.config })}
+                >
+                  <Download className="size-3.5" />
+                  Export JSON
+                </Button>
+                <Button
+                  size="sm"
                   disabled={busy || (!a.enabled && (!data.exclusive || !live(a)))}
                   onClick={() => void perform('/agents/' + a.id + '/enable', { enabled: !a.enabled })}
                 >
@@ -548,16 +595,59 @@ export function AgentStudioCard() {
           <h1 className="text-2xl font-semibold tracking-tight">Agent Studio</h1>
           <p className="mt-1 text-sm text-muted">Manage your creative agents, workflows and production.</p>
         </div>
-        <Button
-          variant="primary"
-          disabled={busy}
-          onClick={() => {
-            if (!open || window.confirm('Discard unsaved changes?')) reset();
-          }}
-        >
-          <Plus className="size-4" />
-          Create agent
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            ref={importInput}
+            type="file"
+            accept=".json,application/json"
+            aria-label="Agent JSON file"
+            hidden
+            disabled={busy}
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              e.target.value = '';
+              if (file) void importConfig(file);
+            }}
+          />
+          <Button
+            disabled={busy}
+            onClick={() =>
+              downloadAgentJson({
+                schemaVersion: 1,
+                creatorName: 'YOUR_CREATOR_NAME',
+                config: {
+                  ...blank,
+                  brandId: undefined,
+                  name: 'New script agent',
+                  instructions: 'Describe the objective and production requirements.',
+                },
+              })
+            }
+          >
+            <Download className="size-4" />
+            JSON template
+          </Button>
+          <Button
+            disabled={busy}
+            onClick={() => {
+              if (!open || window.confirm('Replace the unsaved configuration with imported JSON?'))
+                importInput.current?.click();
+            }}
+          >
+            <Upload className="size-4" />
+            Import JSON
+          </Button>
+          <Button
+            variant="primary"
+            disabled={busy}
+            onClick={() => {
+              if (!open || window.confirm('Discard unsaved changes?')) reset();
+            }}
+          >
+            <Plus className="size-4" />
+            Create agent
+          </Button>
+        </div>
       </header>
       <nav
         aria-label="Agent Studio sections"
@@ -585,7 +675,7 @@ export function AgentStudioCard() {
         </p>
       )}
       {failure && (
-        <p role="alert" className="rounded-lg border border-bad/30 p-3 text-sm text-bad">
+        <p role="alert" className="whitespace-pre-wrap rounded-lg border border-bad/30 p-3 text-sm text-bad">
           {failure}
         </p>
       )}
@@ -1255,6 +1345,15 @@ export function AgentStudioCard() {
                   approved lessons
                 </p>
                 <p className="text-sm whitespace-pre-wrap">{config.instructions}</p>
+                <p className="text-sm text-muted">
+                  Stages: {(config.graph?.map((node) => node.stage) ?? required).map(pretty).join(' · ')}
+                </p>
+                {config.research === 'VIDIQ' && (
+                  <p className="text-sm text-muted">
+                    vidIQ research is enabled. Provider charges are host-reported and not hard-capped by
+                    Kemokem. Saving does not execute any paid operation.
+                  </p>
+                )}
               </div>
               {!data.subscriptions.some((s) => s.id === config.subscriptionId) && (
                 <p role="status" className="text-sm text-bad">

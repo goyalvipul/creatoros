@@ -432,7 +432,7 @@ export function AgentStudioCard() {
                       onChange={(e) => patch('analyticsDays', Number(e.target.value))}
                     />
                   </label>
-                )}</div><div className="grid gap-4 sm:grid-cols-2">                  <>
+                )}</div><div className="grid gap-4 sm:grid-cols-2">{config.workflow === 'LTX_SHORT' && config.ltx && (<>
                     <AgentAudioPicker brandId={config.brandId} value={config.ltx.audioFileId} onChange={id=>patch('ltx',{...config.ltx!,audioFileId:id})}/>
                     <label className="text-sm">
                       Audio start (seconds)
@@ -827,7 +827,7 @@ export function AgentStudioCard() {
                     </select>
                   </label>
                 )}
-                {config.workflow === 'LTX_SHORT' && config.ltx && (</div>              <div className="rounded border border-border p-2 text-xs">
+                </div>              <div className="rounded border border-border p-2 text-xs">
                 <p>
                   Planned maximum: {neededTasks} tasks · {neededImages} images ·{' '}
                   {video ? count * (1 + (config.maxRegenerations ?? 0)) : 0} renders · {neededCredits} vidIQ

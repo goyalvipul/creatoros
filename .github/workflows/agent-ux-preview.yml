@@ -1,4 +1,4 @@
-name: Agent Studio UX validation preview
+name: Agent Studio UX validation preview (wizard corrected)
 on:
   push:
     branches: ['quality-preview/agent-studio-ux']

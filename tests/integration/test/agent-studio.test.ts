@@ -206,11 +206,11 @@ it('reserves the entire run, preserves failed task history and recovers only the
   expect((await post('/exclusive',{enabled:true})).status).toBe(200);
   const env = api.config.env.processEnv;
   const oldLimit = env.AI_GATEWAY_AGENT_DAILY_TASK_LIMIT;
-  const [{ n }] = (await fresh.handle.db.execute(sql`select count(*)::int as n from agent_tasks`)).rows as {n:number}[];
+  const [usage] = (await fresh.handle.db.execute(sql`select count(*)::int as n from agent_tasks`)).rows as {n:number}[];
   try {
-    env.AI_GATEWAY_AGENT_DAILY_TASK_LIMIT = String(n!+2);
+    env.AI_GATEWAY_AGENT_DAILY_TASK_LIMIT = String(usage!.n + 2);
     expect((await post('/agents/'+agent+'/run')).status).toBe(409);
-    env.AI_GATEWAY_AGENT_DAILY_TASK_LIMIT = String(n!+3);
+    env.AI_GATEWAY_AGENT_DAILY_TASK_LIMIT = String(usage!.n + 3);
     const started = await post('/agents/'+agent+'/run');
     expect(started.status).toBe(200);
     const run = started.body.data.id;

@@ -107,6 +107,14 @@ export function AgentStudioCard() {
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState('');
   const [open, setOpen] = useState(false);
+  const video = ['H3_SHORT', 'LTX_SHORT'].includes(config.workflow);
+  const count = video ? config.videosPerRun ?? 1 : 1;
+  const imageAttempts = config.assetQuality ? (config.maxSceneAssets ?? 1) * (1 + (config.imageCorrections ?? 1)) : 1;
+  const baseTasks = video ? (config.assetQuality ? 5 + 2 * imageAttempts : 5) + (config.maxRegenerations ?? 0) : config.workflow === 'SCRIPT' ? 2 : 1;
+  const neededTasks = count * (baseTasks + (config.research === 'VIDIQ' ? 1 : 0)) + (config.retrySlots ?? 0);
+  const baseImages = video ? imageAttempts + 1 : config.workflow === 'IMAGE' ? 1 : 0;
+  const neededImages = count * baseImages + (baseImages ? config.retrySlots ?? 0 : 0);
+  const neededCredits = config.research === 'VIDIQ' ? count * (config.vidiqWatch ? 15 : 5) : 0;
   function patch<K extends keyof Config>(key: K, value: Config[K]) {
     setConfig((old) => ({ ...old, [key]: value }));
   }
@@ -208,7 +216,12 @@ export function AgentStudioCard() {
           {open && (
             <div className="space-y-3 rounded border border-border p-3">
               <h4 className="font-semibold">{editId ? 'Edit agent revision' : 'New agent'}</h4>
-              <p className="text-xs text-muted">The backend reserves the worst-case capacity of every video, all image reviews, corrections, research and approved retry slots before admitting a run. Lower limits block admission rather than stopping midway.</p>
+              <p className="text-xs text-muted">The backend reserves worst-case capacity before admitting the run, including corrections and retries.</p>
+              <div className="rounded border border-border p-2 text-xs">
+                <p>Planned maximum: {neededTasks} tasks · {neededImages} images · {video ? count * (1 + (config.maxRegenerations ?? 0)) : 0} renders · {neededCredits} vidIQ credits.</p>
+                <Button onClick={() => setConfig((c) => ({ ...c, dailyTasks: Math.max(c.dailyTasks, neededTasks), dailyImages: Math.max(c.dailyImages, neededImages), vidiqCredits: Math.max(c.vidiqCredits, neededCredits) }))}>Set agent limits to cover plan</Button>
+                <p className="text-muted">This changes the agent limit, not the global cap or your provider subscription.</p>
+              </div>
               <div className="grid gap-2 sm:grid-cols-2">
                 <label className="text-sm">
                   Name

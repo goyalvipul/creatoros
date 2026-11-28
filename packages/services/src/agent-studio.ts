@@ -44,7 +44,7 @@ type Definition = {
   revision: number;
   config: AgentConfig;
 };
-type Snapshot = { config: AgentConfig; referenceFileIds: string[]; videoIndex?: number };
+type Snapshot = { config: AgentConfig; referenceFileIds: string[]; referenceFingerprints?: Record<string,string>; videoIndex?: number };
 type Run = {
   id: string;
   agent_id: string;
@@ -271,8 +271,20 @@ export async function startAgentRun(ctx: Ctx, id: string, scheduled = false) {
       ),
     );
     const refs = profile?.reference_file_ids ?? [];
+    if (isVideo(c) || c.workflow === 'IMAGE') {
+      const root = ctx.env.processEnv.AI_GATEWAY_CHATGPT_UPLOAD_ROOT_ID;
+      if (!root || !/^[0-9a-f-]{36}$/i.test(root) || !rows(await tx.execute(sql`select r.id from storage_roots r join devices d on d.id=r.device_id and d.org_id=r.org_id where r.id=${root} and r.org_id=${ctx.orgId} and r.state='ACTIVE' and r.retired_at is null and d.state='ONLINE'`)).length)
+        throw conflict('Dedicated image upload scanner is unavailable. No run admitted.');
+      const [connection] = rows<{ hosted_scopes: string[] }>(await tx.execute(sql`select hosted_scopes from ai_gateway_connections where org_id=${ctx.orgId}`));
+      const required = ['media.upload.image', ...(refs.length || isVideo(c) ? ['references.read'] : []), ...(isVideo(c) ? ['frames.read'] : [])];
+      if (required.some((scope) => !connection?.hosted_scopes.includes(scope))) throw conflict('Missing required hosted image or frame scopes.');
+    }
+    if (isVideo(c) && !rows(await tx.execute(sql`select a.id from social_accounts a join channels c on c.id=a.channel_id and c.org_id=a.org_id where a.org_id=${ctx.orgId} and c.brand_id=${c.brandId} and a.active and a.deleted_at is null and c.deleted_at is null limit 1`)).length)
+      throw conflict('Configure a creator publishing account before starting video production.');
     if (isVideo(c) && (refs.length < 1 || refs.length > 3))
       throw badRequest('H3 needs one to three approved canonical reference images.');
+    const referenceFingerprints: Record<string,string> = {};
+    if (c.assetQuality) for (const ref of refs) referenceFingerprints[ref] = await imageFingerprint(tx, ctx.orgId, ref);
     let projectId = c.projectId,
       productionRunId: string | null = null,
       planId: string | null = null;
@@ -297,7 +309,7 @@ export async function startAgentRun(ctx: Ctx, id: string, scheduled = false) {
       projectId = project.id;
       await runEvent(tx, ctx.orgId, pr.id, 'RESEARCHING', 'Native agent owns this production run.');
     }
-    const snapshot: Snapshot = { config: c, referenceFileIds: refs, videoIndex: 1 };
+    const snapshot: Snapshot = { config: c, referenceFileIds: refs, referenceFingerprints, videoIndex: 1 };
     const [run] = rows<Run>(
       await tx.execute(sql`insert into agent_runs(agent_id,org_id,owner_id,brand_id,slot,revision,snapshot,project_id,production_run_id,plan_id)
    values(${id},${ctx.orgId},${ctx.userId},${c.brandId},${slot},${a.revision},${JSON.stringify(snapshot)}::jsonb,${projectId},${productionRunId},${planId}) returning *`),
@@ -411,6 +423,8 @@ async function sceneAssets(ctx: Ctx, r: Run, prepare: boolean): Promise<Prepared
     throw conflict('Missing scene asset plan.');
   const sceneFiles = plan.segments.map(() => [] as string[]);
   const refs = r.snapshot.referenceFileIds;
+  for (const ref of refs) if (r.snapshot.referenceFingerprints?.[ref] !== await imageFingerprint(ctx.db, ctx.orgId, ref))
+    throw conflict('Canonical creator reference changed after run admission. Stop and review the creator profile.');
   const all: string[] = [];
   let primary: string | undefined;
   const ordered = assetPlan.assets.map((asset, index) => ({ asset, index })).sort((a, b) =>
@@ -592,6 +606,9 @@ async function advance(ctx: Ctx, r: Run) {
       select id from gpu_workers where id=${c.workerId} and org_id=${r.org_id} and enabled and last_ok is distinct from false
     `)).length) {
       await updateRun(ctx, r, 'Assigned GPU worker is offline; waiting for its health check.');
+      await notify(ctx.db, { orgId: ctx.orgId, userId: r.owner_id, type: 'agent.run.admission',
+        dedupeKey: 'agent-worker-offline:' + r.id, title: 'Agent waiting for GPU',
+        body: 'The assigned GPU worker is offline; no new render has been submitted.', severity: 'WARNING', deepLink: '/agents' });
       return;
     }
     if (c.workflow === 'LTX_SHORT') {

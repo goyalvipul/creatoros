@@ -72,8 +72,21 @@ type Board = {
   workers: { id: string; name: string }[];
   subscriptions: { id: string; expiresAt: string }[];
   budgetHeadroom: { tasks: number; images: number; renders: number; credits: number };
-  reservations: { runId: string; tasksLeft: number; imagesLeft: number; rendersLeft: number; creditsLeft: number; localDay: string }[];
-  capabilityEvidence: { subscriptionId: string; capability: string; status: string; fresh: boolean; observedAt: string }[];
+  reservations: {
+    runId: string;
+    tasksLeft: number;
+    imagesLeft: number;
+    rendersLeft: number;
+    creditsLeft: number;
+    localDay: string;
+  }[];
+  capabilityEvidence: {
+    subscriptionId: string;
+    capability: string;
+    status: string;
+    fresh: boolean;
+    observedAt: string;
+  }[];
 };
 const blank: Config = {
   name: '',
@@ -108,12 +121,18 @@ export function AgentStudioCard() {
   const [failure, setFailure] = useState('');
   const [open, setOpen] = useState(false);
   const video = ['H3_SHORT', 'LTX_SHORT'].includes(config.workflow);
-  const count = video ? config.videosPerRun ?? 1 : 1;
-  const imageAttempts = config.assetQuality ? (config.maxSceneAssets ?? 1) * (1 + (config.imageCorrections ?? 1)) : 1;
-  const baseTasks = video ? (config.assetQuality ? 5 + 2 * imageAttempts : 5) + (config.maxRegenerations ?? 0) : config.workflow === 'SCRIPT' ? 2 : 1;
+  const count = video ? (config.videosPerRun ?? 1) : 1;
+  const imageAttempts = config.assetQuality
+    ? (config.maxSceneAssets ?? 1) * (1 + (config.imageCorrections ?? 1))
+    : 1;
+  const baseTasks = video
+    ? (config.assetQuality ? 5 + 2 * imageAttempts : 5) + (config.maxRegenerations ?? 0)
+    : config.workflow === 'SCRIPT'
+      ? 2
+      : 1;
   const neededTasks = count * (baseTasks + (config.research === 'VIDIQ' ? 1 : 0)) + (config.retrySlots ?? 0);
   const baseImages = video ? imageAttempts + 1 : config.workflow === 'IMAGE' ? 1 : 0;
-  const neededImages = count * baseImages + (baseImages ? config.retrySlots ?? 0 : 0);
+  const neededImages = count * baseImages + (baseImages ? (config.retrySlots ?? 0) : 0);
   const neededCredits = config.research === 'VIDIQ' ? count * (config.vidiqWatch ? 15 : 5) : 0;
   function patch<K extends keyof Config>(key: K, value: Config[K]) {
     setConfig((old) => ({ ...old, [key]: value }));
@@ -203,12 +222,23 @@ export function AgentStudioCard() {
             </Button>
           </div>
           <details className="rounded border border-border p-3 text-sm">
-            <summary className="cursor-pointer font-medium">Daily resource headroom and provider evidence</summary>
-            <p className="mt-2 text-xs">Unreserved capacity: {Math.max(0, data.budgetHeadroom.tasks)} tasks · {Math.max(0, data.budgetHeadroom.images)} images · {Math.max(0, data.budgetHeadroom.renders)} renders · {Math.max(0, data.budgetHeadroom.credits)} vidIQ credits.</p>
-            {data.capabilityEvidence.length === 0 && <p className="mt-2 text-muted">No completed capability evidence yet. Run a controlled pilot before enabling a schedule.</p>}
+            <summary className="cursor-pointer font-medium">
+              Daily resource headroom and provider evidence
+            </summary>
+            <p className="mt-2 text-xs">
+              Unreserved capacity: {Math.max(0, data.budgetHeadroom.tasks)} tasks ·{' '}
+              {Math.max(0, data.budgetHeadroom.images)} images · {Math.max(0, data.budgetHeadroom.renders)}{' '}
+              renders · {Math.max(0, data.budgetHeadroom.credits)} vidIQ credits.
+            </p>
+            {data.capabilityEvidence.length === 0 && (
+              <p className="mt-2 text-muted">
+                No completed capability evidence yet. Run a controlled pilot before enabling a schedule.
+              </p>
+            )}
             {data.capabilityEvidence.map((e) => (
               <p key={e.subscriptionId + e.capability} className="mt-1 text-xs">
-                {e.subscriptionId.slice(0, 10)} · {e.capability} · {e.fresh ? e.status : 'STALE'} · {new Date(e.observedAt).toLocaleString()}
+                {e.subscriptionId.slice(0, 10)} · {e.capability} · {e.fresh ? e.status : 'STALE'} ·{' '}
+                {new Date(e.observedAt).toLocaleString()}
               </p>
             ))}
           </details>
@@ -216,11 +246,31 @@ export function AgentStudioCard() {
           {open && (
             <div className="space-y-3 rounded border border-border p-3">
               <h4 className="font-semibold">{editId ? 'Edit agent revision' : 'New agent'}</h4>
-              <p className="text-xs text-muted">The backend reserves worst-case capacity before admitting the run, including corrections and retries.</p>
+              <p className="text-xs text-muted">
+                The backend reserves worst-case capacity before admitting the run, including corrections and
+                retries.
+              </p>
               <div className="rounded border border-border p-2 text-xs">
-                <p>Planned maximum: {neededTasks} tasks · {neededImages} images · {video ? count * (1 + (config.maxRegenerations ?? 0)) : 0} renders · {neededCredits} vidIQ credits.</p>
-                <Button onClick={() => setConfig((c) => ({ ...c, dailyTasks: Math.max(c.dailyTasks, neededTasks), dailyImages: Math.max(c.dailyImages, neededImages), vidiqCredits: Math.max(c.vidiqCredits, neededCredits) }))}>Set agent limits to cover plan</Button>
-                <p className="text-muted">This changes the agent limit, not the global cap or your provider subscription.</p>
+                <p>
+                  Planned maximum: {neededTasks} tasks · {neededImages} images ·{' '}
+                  {video ? count * (1 + (config.maxRegenerations ?? 0)) : 0} renders · {neededCredits} vidIQ
+                  credits.
+                </p>
+                <Button
+                  onClick={() =>
+                    setConfig((c) => ({
+                      ...c,
+                      dailyTasks: Math.max(c.dailyTasks, neededTasks),
+                      dailyImages: Math.max(c.dailyImages, neededImages),
+                      vidiqCredits: Math.max(c.vidiqCredits, neededCredits),
+                    }))
+                  }
+                >
+                  Set agent limits to cover plan
+                </Button>
+                <p className="text-muted">
+                  This changes the agent limit, not the global cap or your provider subscription.
+                </p>
               </div>
               <div className="grid gap-2 sm:grid-cols-2">
                 <label className="text-sm">
@@ -390,27 +440,60 @@ export function AgentStudioCard() {
                     />
                   </label>
                 )}
-                {['H3_SHORT', 'LTX_SHORT'].includes(config.workflow) && <>
-                  <label className="flex gap-2 text-sm sm:col-span-2">
-                    <input type="checkbox" checked={config.assetQuality ?? false} onChange={(e) => patch('assetQuality', e.target.checked)} />
-                    Review scene, wardrobe, location and equipment references before rendering (MCP v3 required)
-                  </label>
-                  {config.assetQuality && <>
-                    <label className="text-sm">Maximum scene assets per video
-                      <select className={field} value={config.maxSceneAssets ?? 1} onChange={(e) => patch('maxSceneAssets', Number(e.target.value))}>
-                        {(config.workflow === 'LTX_SHORT' ? [1] : [1,2,3]).map((n) => <option key={n} value={n}>{n}</option>)}
-                      </select>
+                {['H3_SHORT', 'LTX_SHORT'].includes(config.workflow) && (
+                  <>
+                    <label className="flex gap-2 text-sm sm:col-span-2">
+                      <input
+                        type="checkbox"
+                        checked={config.assetQuality ?? false}
+                        onChange={(e) => patch('assetQuality', e.target.checked)}
+                      />
+                      Review scene, wardrobe, location and equipment references before rendering (MCP v3
+                      required)
                     </label>
-                    <label className="text-sm">Image correction attempts per asset
-                      <select className={field} value={config.imageCorrections ?? 1} onChange={(e) => patch('imageCorrections', Number(e.target.value))}>
-                        <option value={0}>None</option><option value={1}>One confirmed defect correction</option>
-                      </select>
-                    </label>
-                  </>}
-                </>}
-                <label className="text-sm">Reserved owner retry slots per run
-                  <select className={field} value={config.retrySlots ?? 0} onChange={(e) => patch('retrySlots', Number(e.target.value))}>
-                    {[0,1,2,3].map((n) => <option key={n} value={n}>{n}</option>)}
+                    {config.assetQuality && (
+                      <>
+                        <label className="text-sm">
+                          Maximum scene assets per video
+                          <select
+                            className={field}
+                            value={config.maxSceneAssets ?? 1}
+                            onChange={(e) => patch('maxSceneAssets', Number(e.target.value))}
+                          >
+                            {(config.workflow === 'LTX_SHORT' ? [1] : [1, 2, 3]).map((n) => (
+                              <option key={n} value={n}>
+                                {n}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                        <label className="text-sm">
+                          Image correction attempts per asset
+                          <select
+                            className={field}
+                            value={config.imageCorrections ?? 1}
+                            onChange={(e) => patch('imageCorrections', Number(e.target.value))}
+                          >
+                            <option value={0}>None</option>
+                            <option value={1}>One confirmed defect correction</option>
+                          </select>
+                        </label>
+                      </>
+                    )}
+                  </>
+                )}
+                <label className="text-sm">
+                  Reserved owner retry slots per run
+                  <select
+                    className={field}
+                    value={config.retrySlots ?? 0}
+                    onChange={(e) => patch('retrySlots', Number(e.target.value))}
+                  >
+                    {[0, 1, 2, 3].map((n) => (
+                      <option key={n} value={n}>
+                        {n}
+                      </option>
+                    ))}
                   </select>
                 </label>
                 <label className="text-sm">
@@ -724,9 +807,14 @@ export function AgentStudioCard() {
                         {r.slot} · revision {r.revision} · {r.state} · stage {r.stage + 1}
                       </summary>
                       <p>{r.detail ?? 'Queued'}</p>
-                      {data.reservations.filter((b) => b.runId === r.id).map((b) => (
-                        <p key={b.runId} className="mt-1 text-muted">Held for {b.localDay}: {b.tasksLeft} tasks · {b.imagesLeft} images · {b.rendersLeft} renders · {b.creditsLeft} credits</p>
-                      ))}
+                      {data.reservations
+                        .filter((b) => b.runId === r.id)
+                        .map((b) => (
+                          <p key={b.runId} className="mt-1 text-muted">
+                            Held for {b.localDay}: {b.tasksLeft} tasks · {b.imagesLeft} images ·{' '}
+                            {b.rendersLeft} renders · {b.creditsLeft} credits
+                          </p>
+                        ))}
                       <details className="my-2">
                         <summary>Execution history</summary>
                         {data.events
@@ -748,12 +836,22 @@ export function AgentStudioCard() {
                               {t.stageKey} · {t.state}
                             </summary>
                             <p>{t.progress ?? t.errorCode ?? ''}</p>
-                            {r.state === 'BLOCKED' && ['FAILED','TIMED_OUT','CANCELLED','BLOCKED'].includes(t.state) && (
-                              <Button disabled={busy} onClick={() => {
-                                if (window.confirm('Reconcile the original upload or spend a reserved retry slot on this exact task? Uncertain writes and paid research will not be replayed.'))
-                                  void perform('/runs/' + r.id + '/recover', { taskId: t.id });
-                              }}>Recover this task</Button>
-                            )}
+                            {r.state === 'BLOCKED' &&
+                              ['FAILED', 'TIMED_OUT', 'CANCELLED', 'BLOCKED'].includes(t.state) && (
+                                <Button
+                                  disabled={busy}
+                                  onClick={() => {
+                                    if (
+                                      window.confirm(
+                                        'Reconcile the original upload or spend a reserved retry slot on this exact task? Uncertain writes and paid research will not be replayed.',
+                                      )
+                                    )
+                                      void perform('/runs/' + r.id + '/recover', { taskId: t.id });
+                                  }}
+                                >
+                                  Recover this task
+                                </Button>
+                              )}
                             {t.result != null && (
                               <pre className="break-all whitespace-pre-wrap">
                                 {JSON.stringify(t.result, null, 2)}

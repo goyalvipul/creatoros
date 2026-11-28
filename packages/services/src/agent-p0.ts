@@ -24,7 +24,8 @@ function limits(ctx: Ctx): AgentResources {
 const zero: AgentResources = { tasks: 0, images: 0, renders: 0, credits: 0 };
 /** Caller holds the organization lock. Admitted attempts are never refunded. */
 export async function resourceHeadroom(ctx: Ctx): Promise<AgentResources> {
-  const [used] = rows<AgentResources>(await ctx.db.execute(sql`
+  const [used] = rows<AgentResources>(
+    await ctx.db.execute(sql`
     select
       (select count(*) from agent_tasks where org_id=${ctx.orgId} and created_at>=${start})::int as tasks,
       ((select count(*) from agent_tasks where org_id=${ctx.orgId} and task_type='IMAGE_GENERATION' and created_at>=${start})
@@ -37,12 +38,15 @@ export async function resourceHeadroom(ctx: Ctx): Promise<AgentResources> {
          and settings->>'productionPlanId' is null and created_at>=${start}))::int as renders,
       coalesce((select sum((input->>'reservedCredits')::int) from agent_tasks where org_id=${ctx.orgId}
         and task_type='RESEARCH' and created_at>=${start}),0)::int as credits
-  `));
-  const [held] = rows<AgentResources>(await ctx.db.execute(sql`
+  `),
+  );
+  const [held] = rows<AgentResources>(
+    await ctx.db.execute(sql`
     select coalesce(sum(tasks_left),0)::int as tasks,coalesce(sum(images_left),0)::int as images,
       coalesce(sum(renders_left),0)::int as renders,coalesce(sum(credits_left),0)::int as credits
     from agent_run_budgets where org_id=${ctx.orgId} and local_day=${day}
-  `));
+  `),
+  );
   const cap = limits(ctx);
   return {
     tasks: cap.tasks - (used?.tasks ?? 0) - (held?.tasks ?? 0),
@@ -54,8 +58,11 @@ export async function resourceHeadroom(ctx: Ctx): Promise<AgentResources> {
 function checkResources(need: AgentResources, free: AgentResources) {
   for (const key of Object.keys(need) as (keyof AgentResources)[]) {
     if (need[key] > 0 && need[key] > free[key])
-      throw conflict('Insufficient daily ' + key + ': need ' + need[key] + ', available ' + Math.max(0, free[key]) + '.',
-        undefined, 'AGENT_RESOURCE_LIMIT');
+      throw conflict(
+        'Insufficient daily ' + key + ': need ' + need[key] + ', available ' + Math.max(0, free[key]) + '.',
+        undefined,
+        'AGENT_RESOURCE_LIMIT',
+      );
   }
 }
 export async function reserveAgentRun(ctx: Ctx, runId: string, config: AgentConfig) {
@@ -67,15 +74,22 @@ export async function reserveAgentRun(ctx: Ctx, runId: string, config: AgentConf
   `);
 }
 /** Converts this run's held capacity into one actual admission in the same transaction. */
-export async function spendAgentReservation(ctx: Ctx, runId: string | undefined, cost: Partial<AgentResources>) {
+export async function spendAgentReservation(
+  ctx: Ctx,
+  runId: string | undefined,
+  cost: Partial<AgentResources>,
+) {
   const need = { ...zero, ...cost };
   if (runId) {
-    const [held] = rows<AgentResources & { today: boolean }>(await ctx.db.execute(sql`
+    const [held] = rows<AgentResources & { today: boolean }>(
+      await ctx.db.execute(sql`
       select tasks_left as tasks,images_left as images,renders_left as renders,credits_left as credits,
         local_day=${day} as today from agent_run_budgets where run_id=${runId} and org_id=${ctx.orgId} for update
-    `));
+    `),
+    );
     if (held) {
-      if (!held.today) throw conflict('The daily resource reservation has expired. Stop this run before starting another.');
+      if (!held.today)
+        throw conflict('The daily resource reservation has expired. Stop this run before starting another.');
       checkResources(need, held);
       await ctx.db.execute(sql`
         update agent_run_budgets set tasks_left=tasks_left-${need.tasks},images_left=images_left-${need.images},
@@ -88,7 +102,9 @@ export async function spendAgentReservation(ctx: Ctx, runId: string | undefined,
   checkResources(need, await resourceHeadroom(ctx));
 }
 export async function releaseAgentReservation(db: Executor, runId: string) {
-  await db.execute(sql`update agent_run_budgets set tasks_left=0,images_left=0,renders_left=0,credits_left=0 where run_id=${runId}`);
+  await db.execute(
+    sql`update agent_run_budgets set tasks_left=0,images_left=0,renders_left=0,credits_left=0 where run_id=${runId}`,
+  );
 }
 const fingerprint = sql`md5(concat_ws('|',f.size::text,coalesce(f.mtime::text,''),coalesce(f.full_hash,''),coalesce(f.media_object_id::text,'')))`;
 const creatorLink = (brandId: string) => sql`exists (
@@ -97,12 +113,14 @@ const creatorLink = (brandId: string) => sql`exists (
   where l.file_instance_id=f.id and l.org_id=f.org_id and a.brand_id=${brandId} and not a.is_archived
 )`;
 export async function approveAgentAsset(ctx: Ctx, brandId: string, fileId: string, description: string) {
-  const [file] = rows<{ fingerprint: string }>(await ctx.db.execute(sql`
+  const [file] = rows<{ fingerprint: string }>(
+    await ctx.db.execute(sql`
     select ${fingerprint} as fingerprint from file_instances f
     where f.id=${fileId} and f.org_id=${ctx.orgId} and f.file_type='IMAGE'
       and f.availability='AVAILABLE' and f.archived_at is null and f.size>0 and ${creatorLink(brandId)}
       and exists(select 1 from brands b where b.id=${brandId} and b.org_id=f.org_id and b.active and b.deleted_at is null)
-  `));
+  `),
+  );
   if (!file) throw notFound('Available creator-owned image');
   await ctx.db.execute(sql`
     insert into agent_approved_assets(org_id,brand_id,file_id,description,fingerprint,approved_by)
@@ -113,27 +131,38 @@ export async function approveAgentAsset(ctx: Ctx, brandId: string, fileId: strin
 }
 export type ApprovedAsset = { fileId: string; description: string };
 export async function approvedAgentAssets(ctx: Ctx, brandId: string): Promise<ApprovedAsset[]> {
-  return rows<ApprovedAsset>(await ctx.db.execute(sql`
+  return rows<ApprovedAsset>(
+    await ctx.db.execute(sql`
     select a.file_id as "fileId",a.description from agent_approved_assets a
     join file_instances f on f.id=a.file_id and f.org_id=a.org_id
     where a.org_id=${ctx.orgId} and a.brand_id=${brandId} and f.file_type='IMAGE'
       and f.availability='AVAILABLE' and f.archived_at is null and f.size>0
       and a.fingerprint=${fingerprint} and ${creatorLink(brandId)}
     order by a.approved_at desc,a.file_id limit 40
-  `));
+  `),
+  );
 }
 export async function isApprovedAgentAsset(ctx: Ctx, brandId: string, fileId: string) {
   return (await approvedAgentAssets(ctx, brandId)).some((a) => a.fileId === fileId);
 }
 export async function isRunImage(ctx: Ctx, runId: string, projectId: string, fileId: string) {
-  return rows(await ctx.db.execute(sql`
+  return (
+    rows(
+      await ctx.db.execute(sql`
     select t.id from agent_tasks t join file_instances f on f.id=${fileId} and f.org_id=t.org_id
     where t.agent_run_id=${runId} and t.org_id=${ctx.orgId} and t.project_id=${projectId}
       and t.task_type='IMAGE_GENERATION' and t.state='COMPLETED' and t.result->>'fileId'=f.id::text
       and f.availability='AVAILABLE' and f.archived_at is null and f.file_type='IMAGE'
-  `)).length > 0;
+  `),
+    ).length > 0
+  );
 }
-export async function capabilityEvidence(db: Executor, taskId: string, capability: string, status: 'VERIFIED' | 'UNAVAILABLE') {
+export async function capabilityEvidence(
+  db: Executor,
+  taskId: string,
+  capability: string,
+  status: 'VERIFIED' | 'UNAVAILABLE',
+) {
   await db.execute(sql`
     insert into agent_capability_evidence(subscription_id,capability,task_id,status)
     select subscription_id,${capability},id,${status} from agent_tasks where id=${taskId}
@@ -142,37 +171,46 @@ export async function capabilityEvidence(db: Executor, taskId: string, capabilit
 }
 export function requiredAgentCapabilities(c: AgentConfig): string[] {
   const video = c.workflow === 'H3_SHORT' || c.workflow === 'LTX_SHORT';
-  const required: string[] = c.workflow === 'STRATEGY' ? ['CONTENT_STRATEGY']
-    : c.workflow === 'SCRIPT' ? ['CONTENT_STRATEGY', 'SCRIPT_GENERATION']
-    : c.workflow === 'IMAGE' ? ['IMAGE_GENERATION']
-    : ['PRODUCTION_PLANNING','IMAGE_GENERATION','REFERENCE_IMAGES','VIDEO_REVIEW','SEO_GENERATION'];
-  if (video && c.assetQuality) required.push('ASSET_PLANNING','IMAGE_REVIEW');
+  const required: string[] =
+    c.workflow === 'STRATEGY'
+      ? ['CONTENT_STRATEGY']
+      : c.workflow === 'SCRIPT'
+        ? ['CONTENT_STRATEGY', 'SCRIPT_GENERATION']
+        : c.workflow === 'IMAGE'
+          ? ['IMAGE_GENERATION']
+          : ['PRODUCTION_PLANNING', 'IMAGE_GENERATION', 'REFERENCE_IMAGES', 'VIDEO_REVIEW', 'SEO_GENERATION'];
+  if (video && c.assetQuality) required.push('ASSET_PLANNING', 'IMAGE_REVIEW');
   if (c.research === 'VIDIQ') required.push('RESEARCH');
   return required;
 }
 export async function missingAgentCapabilities(ctx: Ctx, c: AgentConfig) {
-  const verified = rows<{ capability: string }>(await ctx.db.execute(sql`
+  const verified = rows<{ capability: string }>(
+    await ctx.db.execute(sql`
     select e.capability from agent_capability_evidence e join mcp_agent_subscriptions s on s.id=e.subscription_id
     where s.id=${c.subscriptionId} and s.org_id=${ctx.orgId} and s.owner_id=${ctx.userId}
       and s.revoked_at is null and s.expires_at>now() and e.status='VERIFIED'
       and e.observed_at>=now()-interval '7 days'
-  `));
+  `),
+  );
   return requiredAgentCapabilities(c).filter((c) => !verified.some((v) => v.capability === c));
 }
 
 export async function imageFingerprint(db: Executor, orgId: string, fileId: string) {
-  const [file] = rows<{ fingerprint: string }>(await db.execute(sql`
+  const [file] = rows<{ fingerprint: string }>(
+    await db.execute(sql`
     select ${fingerprint} as fingerprint from file_instances f
     where f.id=${fileId} and f.org_id=${orgId} and f.file_type='IMAGE'
       and f.availability='AVAILABLE' and f.archived_at is null and f.size>0
-  `));
+  `),
+  );
   if (!file) throw notFound('Available image');
   return file.fingerprint;
 }
 
 export async function agentAssetLibrary(ctx: Ctx, brandId: string, search: string) {
   // Parameterized case-insensitive substring search; no arbitrary paths or raw SQL.
-  return rows<{ fileId: string; fileName: string; size: number }>(await ctx.db.execute(sql`
+  return rows<{ fileId: string; fileName: string; size: number }>(
+    await ctx.db.execute(sql`
     select f.id as "fileId",f.file_name as "fileName",f.size::float8 as size
     from file_instances f where f.org_id=${ctx.orgId} and f.file_type='IMAGE'
       and f.availability='AVAILABLE' and f.archived_at is null and f.size>0 and ${creatorLink(brandId)}
@@ -183,5 +221,6 @@ export async function agentAssetLibrary(ctx: Ctx, brandId: string, search: strin
           and position(lower(${search}) in lower(a.title||' '||coalesce(a.description,'')))>0
       ))
     order by f.updated_at desc,f.id limit 100
-  `));
+  `),
+  );
 }

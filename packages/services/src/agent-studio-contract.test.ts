@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { agentConfigSchema, scheduleDue, workflowStages, taskInstructions, plannedResources } from './agent-studio-contract';
+import {
+  agentConfigSchema,
+  scheduleDue,
+  workflowStages,
+  taskInstructions,
+  plannedResources,
+} from './agent-studio-contract';
 const id = 'c17b22af-4153-4a42-abf6-f8a5934cf933';
 const base = {
   name: 'Test',
@@ -93,9 +99,17 @@ it('supports configurable multi-video targets and validates reserved capacity', 
 
 it('reserves worst-case capacity for every video, scene asset, image correction and retry', () => {
   const config = {
-    ...base, workflow: 'H3_SHORT', workerId: id, videosPerRun: 2,
-    assetQuality: true, maxSceneAssets: 2, imageCorrections: 1, retrySlots: 1,
-    maxRegenerations: 1, dailyTasks: 31, dailyImages: 11,
+    ...base,
+    workflow: 'H3_SHORT',
+    workerId: id,
+    videosPerRun: 2,
+    assetQuality: true,
+    maxSceneAssets: 2,
+    imageCorrections: 1,
+    retrySlots: 1,
+    maxRegenerations: 1,
+    dailyTasks: 31,
+    dailyImages: 11,
   };
   const c = agentConfigSchema.parse(config);
   expect(plannedResources(c)).toEqual({ tasks: 29, images: 11, renders: 4, credits: 0 });
@@ -105,8 +119,19 @@ it('reserves worst-case capacity for every video, scene asset, image correction 
   expect(workflowStages(c).indexOf('ASSET_PLANNING')).toBeLessThan(workflowStages(c).indexOf('RENDER'));
 });
 it('reserves all research charges across a multi-video run', () => {
-  const c = { ...base, workflow: 'H3_SHORT', workerId: id, videosPerRun: 2, dailyTasks: 12, dailyImages: 4,
-    research: 'VIDIQ', researchQuery: 'Home fitness', acceptHostCreditRisk: true, vidiqWatch: true, vidiqCredits: 30 };
+  const c = {
+    ...base,
+    workflow: 'H3_SHORT',
+    workerId: id,
+    videosPerRun: 2,
+    dailyTasks: 12,
+    dailyImages: 4,
+    research: 'VIDIQ',
+    researchQuery: 'Home fitness',
+    acceptHostCreditRisk: true,
+    vidiqWatch: true,
+    vidiqCredits: 30,
+  };
   expect(plannedResources(agentConfigSchema.parse(c)).credits).toBe(30);
   expect(agentConfigSchema.safeParse({ ...c, vidiqCredits: 15 }).success).toBe(false);
 });

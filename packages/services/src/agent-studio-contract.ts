@@ -100,7 +100,14 @@ export const agentConfigSchema = z
     if (c.dailyTasks < need.tasks || c.dailyImages < need.images || c.vidiqCredits < need.credits)
       ctx.addIssue({
         code: 'custom',
-        message: 'Reserve the entire run: ' + need.tasks + ' tasks, ' + need.images + ' images, ' + need.credits + ' vidIQ credits.',
+        message:
+          'Reserve the entire run: ' +
+          need.tasks +
+          ' tasks, ' +
+          need.images +
+          ' images, ' +
+          need.credits +
+          ' vidIQ credits.',
       });
   });
 export type AgentConfig = z.infer<typeof agentConfigSchema>;
@@ -115,7 +122,9 @@ export function plannedResources(c: AgentConfig): AgentResources {
     ? c.assetQuality
       ? 5 + 2 * assets + c.maxRegenerations
       : 5 + c.maxRegenerations
-    : c.workflow === 'SCRIPT' ? 2 : 1;
+    : c.workflow === 'SCRIPT'
+      ? 2
+      : 1;
   const images = video ? assets + 1 : c.workflow === 'IMAGE' ? 1 : 0;
   return {
     tasks: n * (creative + (c.research === 'VIDIQ' ? 1 : 0)) + c.retrySlots,

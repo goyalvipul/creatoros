@@ -8,7 +8,14 @@ const path = '/integrations/ai-gateway/agent-tasks';
 type TaskType = 'CONTENT_STRATEGY' | 'SCRIPT_GENERATION' | 'IMAGE_GENERATION';
 type Task = {
   id: string;
-  taskType: TaskType | 'RESEARCH' | 'PRODUCTION_PLANNING' | 'VIDEO_REVIEW' | 'SEO_GENERATION' | 'ASSET_PLANNING' | 'IMAGE_REVIEW';
+  taskType:
+    | TaskType
+    | 'RESEARCH'
+    | 'PRODUCTION_PLANNING'
+    | 'VIDEO_REVIEW'
+    | 'SEO_GENERATION'
+    | 'ASSET_PLANNING'
+    | 'IMAGE_REVIEW';
   state: string;
   brandId: string;
   projectId: string | null;

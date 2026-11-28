@@ -3,7 +3,14 @@ import { sql, type Executor } from '@creatoros/db';
 import { badRequest, conflict, forbidden, notFound, type Ctx } from './types';
 import { decrypt } from './crypto';
 import { sendMcpWebhook } from './mcp-event-webhook';
-import { approvedAgentAssets, capabilityEvidence, imageFingerprint, isApprovedAgentAsset, isRunImage, spendAgentReservation } from './agent-p0';
+import {
+  approvedAgentAssets,
+  capabilityEvidence,
+  imageFingerprint,
+  isApprovedAgentAsset,
+  isRunImage,
+  spendAgentReservation,
+} from './agent-p0';
 import {
   AGENT_SUBSCRIBE,
   AGENT_EXECUTE,
@@ -153,14 +160,22 @@ export async function createAgentTask(
     if (input.taskType === 'ASSET_PLANNING') {
       if (!binding) throw badRequest('Scene asset planning requires an assigned agent run.');
       const candidates = await approvedAgentAssets(scoped, input.brandId);
-      if (input.candidates.some((c) => !candidates.some((a) => a.fileId === c.fileId && a.description === c.description)))
+      if (
+        input.candidates.some(
+          (c) => !candidates.some((a) => a.fileId === c.fileId && a.description === c.description),
+        )
+      )
         throw badRequest('Asset candidates must come from the current creator-approved catalogue.');
     }
     if (input.taskType === 'IMAGE_REVIEW') {
       if (!binding) throw badRequest('Image review requires an assigned agent run.');
-      if (!(await isRunImage(scoped, binding.runId, input.projectId, input.fileId)) &&
-          !(await isApprovedAgentAsset(scoped, input.brandId, input.fileId)))
-        throw badRequest('Review only an approved creator asset or completed image from this run and project.');
+      if (
+        !(await isRunImage(scoped, binding.runId, input.projectId, input.fileId)) &&
+        !(await isApprovedAgentAsset(scoped, input.brandId, input.fileId))
+      )
+        throw badRequest(
+          'Review only an approved creator asset or completed image from this run and project.',
+        );
     }
     if (input.taskType === 'VIDEO_REVIEW' || input.taskType === 'SEO_GENERATION') {
       if (
@@ -218,7 +233,11 @@ export async function createAgentTask(
     `),
     );
     let uploadRootId: string | null = null;
-    if (input.taskType === 'IMAGE_GENERATION' || input.taskType === 'VIDEO_REVIEW' || input.taskType === 'IMAGE_REVIEW') {
+    if (
+      input.taskType === 'IMAGE_GENERATION' ||
+      input.taskType === 'VIDEO_REVIEW' ||
+      input.taskType === 'IMAGE_REVIEW'
+    ) {
       const canonical = profile?.reference_file_ids ?? [];
       if ((profile?.character_name || profile?.character_notes) && !canonical.length)
         throw badRequest('Add approved canonical character reference images first.');
@@ -233,9 +252,12 @@ export async function createAgentTask(
           ).length
         )
           throw badRequest('Reference image is unavailable.');
-        if (binding && !canonical.includes(id) &&
-            !(input.projectId && await isRunImage(scoped, binding.runId, input.projectId, id)) &&
-            !(await isApprovedAgentAsset(scoped, input.brandId, id)))
+        if (
+          binding &&
+          !canonical.includes(id) &&
+          !(input.projectId && (await isRunImage(scoped, binding.runId, input.projectId, id))) &&
+          !(await isApprovedAgentAsset(scoped, input.brandId, id))
+        )
           throw badRequest('Run reference is outside this creator and project.');
       }
       if (input.taskType === 'IMAGE_GENERATION') {
@@ -398,15 +420,20 @@ export async function finishAgentTask(
       throw conflict('Reported vidIQ charges are outside the assigned execution window.');
     if (task.input.taskType === 'IMAGE_REVIEW' && result.taskType === 'IMAGE_REVIEW') {
       const expected = [task.input.fileId, ...task.input.referenceFileIds];
-      if (expected.some((id) => !task.retrieved_image_ids.includes(id)) ||
-          task.reviewed_image_fingerprint !== await imageFingerprint(db, auth.ctx.orgId, task.input.fileId))
+      if (
+        expected.some((id) => !task.retrieved_image_ids.includes(id)) ||
+        task.reviewed_image_fingerprint !== (await imageFingerprint(db, auth.ctx.orgId, task.input.fileId))
+      )
         throw conflict('Retrieve every assigned image; reviewed candidate must remain unchanged.');
     }
     if (result.taskType === 'VIDEO_REVIEW' && !task.frames_retrieved)
       throw conflict('Retrieve assigned render frames before reporting review.');
     if (result.taskType === 'IMAGE_GENERATION') {
-      if (task.input.taskType === 'IMAGE_GENERATION' && task.run_state &&
-          task.input.referenceFileIds.some((id) => !task.retrieved_image_ids.includes(id)))
+      if (
+        task.input.taskType === 'IMAGE_GENERATION' &&
+        task.run_state &&
+        task.input.referenceFileIds.some((id) => !task.retrieved_image_ids.includes(id))
+      )
         throw conflict('Retrieve the assigned reference images before completing generation.');
       if (result.uploadRequestId !== task.upload_request_id)
         throw badRequest('Use the task-bound upload session.');
@@ -450,7 +477,8 @@ export async function failAgentTask(
     assertAgentClaim(task, token);
     await db.execute(sql`update agent_tasks set state='FAILED',error_code=${code},progress=${detail},
       terminal_at=now(),lease_until=null where id=${requestId}`);
-    if (code === 'CAPABILITY_UNAVAILABLE') await capabilityEvidence(db, requestId, task.task_type, 'UNAVAILABLE');
+    if (code === 'CAPABILITY_UNAVAILABLE')
+      await capabilityEvidence(db, requestId, task.task_type, 'UNAVAILABLE');
     return { requestId, state: 'FAILED' };
   });
 }

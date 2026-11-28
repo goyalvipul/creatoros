@@ -81,23 +81,33 @@ const seo = base
   .strict();
 const reviewCriterion = z.enum(['identity', 'wardrobe', 'equipment', 'setting', 'anatomy', 'artifacts']);
 const assetRole = z.enum(['SCENE', 'WARDROBE', 'LOCATION', 'EQUIPMENT']);
-const assetPlanning = base.extend({
-  taskType: z.literal('ASSET_PLANNING'),
-  projectId: uuid,
-  segmentCount: z.number().int().min(1).max(8),
-  maxAssets: z.number().int().min(1).max(3),
-  sceneRequirements: z.array(z.string().trim().min(1).max(6000)).min(1).max(8),
-  candidates: z.array(z.object({ fileId: uuid, description: z.string().max(1000) }).strict()).max(40),
-}).strict().refine((v) => v.sceneRequirements.length === v.segmentCount, 'Scene count mismatch');
-const imageReview = base.extend({
-  taskType: z.literal('IMAGE_REVIEW'),
-  projectId: uuid,
-  fileId: uuid,
-  referenceFileIds: refs,
-  role: assetRole,
-  requirements: z.string().trim().min(1).max(6000),
-  requiredChecks: z.array(reviewCriterion).min(1).max(6).refine((v) => new Set(v).size === v.length),
-}).strict().refine((v) => !v.referenceFileIds.includes(v.fileId), 'Candidate must differ from references');
+const assetPlanning = base
+  .extend({
+    taskType: z.literal('ASSET_PLANNING'),
+    projectId: uuid,
+    segmentCount: z.number().int().min(1).max(8),
+    maxAssets: z.number().int().min(1).max(3),
+    sceneRequirements: z.array(z.string().trim().min(1).max(6000)).min(1).max(8),
+    candidates: z.array(z.object({ fileId: uuid, description: z.string().max(1000) }).strict()).max(40),
+  })
+  .strict()
+  .refine((v) => v.sceneRequirements.length === v.segmentCount, 'Scene count mismatch');
+const imageReview = base
+  .extend({
+    taskType: z.literal('IMAGE_REVIEW'),
+    projectId: uuid,
+    fileId: uuid,
+    referenceFileIds: refs,
+    role: assetRole,
+    requirements: z.string().trim().min(1).max(6000),
+    requiredChecks: z
+      .array(reviewCriterion)
+      .min(1)
+      .max(6)
+      .refine((v) => new Set(v).size === v.length),
+  })
+  .strict()
+  .refine((v) => !v.referenceFileIds.includes(v.fileId), 'Candidate must differ from references');
 export const agentTaskInput = z.discriminatedUnion('taskType', [
   strategy,
   script,
@@ -232,26 +242,47 @@ const seoResult = z
     thumbnailPrompt: z.string().trim().min(1).max(4000),
   })
   .strict();
-const assetPlanResult = z.object({
-  taskType: z.literal('ASSET_PLANNING'),
-  assets: z.array(z.object({
-    role: assetRole,
-    requirement: z.string().trim().min(1).max(4000),
-    requiredChecks: z.array(reviewCriterion).min(1).max(6).refine((v) => new Set(v).size === v.length),
-    segmentIndexes: z.array(z.number().int().min(0).max(7)).min(1).max(8),
-    reuseFileId: uuid.nullable(),
-  }).strict()).min(1).max(3),
-}).strict();
-const imageReviewResult = z.object({
-  taskType: z.literal('IMAGE_REVIEW'),
-  fileId: uuid,
-  checks: z.array(z.object({
-    criterion: reviewCriterion,
-    status: z.enum(['PASS', 'FAIL', 'UNCERTAIN', 'NOT_APPLICABLE']),
-    evidence: z.string().trim().min(1).max(2000),
-  }).strict()).length(6),
-  correction: z.string().trim().max(2000),
-}).strict();
+const assetPlanResult = z
+  .object({
+    taskType: z.literal('ASSET_PLANNING'),
+    assets: z
+      .array(
+        z
+          .object({
+            role: assetRole,
+            requirement: z.string().trim().min(1).max(4000),
+            requiredChecks: z
+              .array(reviewCriterion)
+              .min(1)
+              .max(6)
+              .refine((v) => new Set(v).size === v.length),
+            segmentIndexes: z.array(z.number().int().min(0).max(7)).min(1).max(8),
+            reuseFileId: uuid.nullable(),
+          })
+          .strict(),
+      )
+      .min(1)
+      .max(3),
+  })
+  .strict();
+const imageReviewResult = z
+  .object({
+    taskType: z.literal('IMAGE_REVIEW'),
+    fileId: uuid,
+    checks: z
+      .array(
+        z
+          .object({
+            criterion: reviewCriterion,
+            status: z.enum(['PASS', 'FAIL', 'UNCERTAIN', 'NOT_APPLICABLE']),
+            evidence: z.string().trim().min(1).max(2000),
+          })
+          .strict(),
+      )
+      .length(6),
+    correction: z.string().trim().max(2000),
+  })
+  .strict();
 export const agentTaskResult = z.discriminatedUnion('taskType', [
   strategyResult,
   scriptResult,
@@ -266,16 +297,25 @@ export const agentTaskResult = z.discriminatedUnion('taskType', [
 export type AgentTaskResult = z.infer<typeof agentTaskResult>;
 export function mandatoryAssetChecks(role: z.infer<typeof assetRole>): z.infer<typeof reviewCriterion>[] {
   switch (role) {
-    case 'SCENE': return ['identity', 'anatomy', 'setting', 'artifacts'];
-    case 'WARDROBE': return ['identity', 'anatomy', 'wardrobe', 'artifacts'];
-    case 'LOCATION': return ['setting', 'artifacts'];
-    case 'EQUIPMENT': return ['equipment', 'artifacts'];
+    case 'SCENE':
+      return ['identity', 'anatomy', 'setting', 'artifacts'];
+    case 'WARDROBE':
+      return ['identity', 'anatomy', 'wardrobe', 'artifacts'];
+    case 'LOCATION':
+      return ['setting', 'artifacts'];
+    case 'EQUIPMENT':
+      return ['equipment', 'artifacts'];
   }
 }
-export function imageReviewAccepted(input: { role: z.infer<typeof assetRole>; requiredChecks: z.infer<typeof reviewCriterion>[] }, review: z.infer<typeof imageReviewResult>) {
+export function imageReviewAccepted(
+  input: { role: z.infer<typeof assetRole>; requiredChecks: z.infer<typeof reviewCriterion>[] },
+  review: z.infer<typeof imageReviewResult>,
+) {
   const required = [...mandatoryAssetChecks(input.role), ...input.requiredChecks];
-  return !review.checks.some((c) => c.status === 'FAIL' || c.status === 'UNCERTAIN') &&
-    required.every((criterion) => review.checks.some((c) => c.criterion === criterion && c.status === 'PASS'));
+  return (
+    !review.checks.some((c) => c.status === 'FAIL' || c.status === 'UNCERTAIN') &&
+    required.every((criterion) => review.checks.some((c) => c.criterion === criterion && c.status === 'PASS'))
+  );
 }
 export const agentTaskClaim = z
   .object({ requestId: uuid, claimToken: z.string().regex(/^[a-f0-9]{64}$/) })
@@ -301,13 +341,28 @@ export function validateAgentResult(input: AgentTaskInput, result: unknown): Age
   const parsed = agentTaskResult.parse(result);
   if (parsed.taskType !== input.taskType) throw new Error('agent_result_type_mismatch');
   if (input.taskType === 'ASSET_PLANNING' && parsed.taskType === 'ASSET_PLANNING') {
-    const indexes = parsed.assets.filter((a) => a.role === 'SCENE').flatMap((a) => a.segmentIndexes).sort((a, b) => a - b);
-    if (parsed.assets.length > input.maxAssets ||
-        JSON.stringify(indexes) !== JSON.stringify(Array.from({ length: input.segmentCount }, (_, i) => i)))
+    const indexes = parsed.assets
+      .filter((a) => a.role === 'SCENE')
+      .flatMap((a) => a.segmentIndexes)
+      .sort((a, b) => a - b);
+    if (
+      parsed.assets.length > input.maxAssets ||
+      JSON.stringify(indexes) !== JSON.stringify(Array.from({ length: input.segmentCount }, (_, i) => i))
+    )
       throw new Error('agent_asset_scene_mismatch');
-    if (parsed.assets.some((a) => mandatoryAssetChecks(a.role).some((criterion) => !a.requiredChecks.includes(criterion))))
+    if (
+      parsed.assets.some((a) =>
+        mandatoryAssetChecks(a.role).some((criterion) => !a.requiredChecks.includes(criterion)),
+      )
+    )
       throw new Error('agent_required_asset_checks_missing');
-    if (parsed.assets.some((a) => new Set(a.segmentIndexes).size !== a.segmentIndexes.length || a.segmentIndexes.some((i) => i >= input.segmentCount)))
+    if (
+      parsed.assets.some(
+        (a) =>
+          new Set(a.segmentIndexes).size !== a.segmentIndexes.length ||
+          a.segmentIndexes.some((i) => i >= input.segmentCount),
+      )
+    )
       throw new Error('agent_asset_scene_mismatch');
     if (parsed.assets.some((a) => a.reuseFileId && !input.candidates.some((c) => c.fileId === a.reuseFileId)))
       throw new Error('agent_unapproved_reuse');
@@ -317,7 +372,11 @@ export function validateAgentResult(input: AgentTaskInput, result: unknown): Age
       throw new Error('agent_image_review_mismatch');
     if (parsed.checks.some((c) => c.status === 'FAIL') && !parsed.correction)
       throw new Error('agent_image_correction_missing');
-    if (input.referenceFileIds.length && ['SCENE', 'WARDROBE'].includes(input.role) && parsed.checks.some((c) => c.criterion === 'identity' && c.status === 'NOT_APPLICABLE'))
+    if (
+      input.referenceFileIds.length &&
+      ['SCENE', 'WARDROBE'].includes(input.role) &&
+      parsed.checks.some((c) => c.criterion === 'identity' && c.status === 'NOT_APPLICABLE')
+    )
       throw new Error('agent_identity_review_required');
   }
   if (

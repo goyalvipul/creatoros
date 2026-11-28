@@ -17,7 +17,7 @@ export function agentResourceLimit(value: string | undefined, fallback: number):
     throw badRequest('Invalid configured agent resource limit.');
   return n;
 }
-function limits(ctx: Ctx): AgentResources {
+export function agentResourceLimits(ctx: Ctx): AgentResources {
   const env = ctx.env.processEnv;
   return {
     tasks: agentResourceLimit(env.AI_GATEWAY_AGENT_DAILY_TASK_LIMIT, 12),
@@ -52,7 +52,7 @@ export async function resourceHeadroom(ctx: Ctx): Promise<AgentResources> {
     from agent_run_budgets where org_id=${ctx.orgId} and local_day=${day}
   `),
   );
-  const cap = limits(ctx);
+  const cap = agentResourceLimits(ctx);
   return {
     tasks: cap.tasks - (used?.tasks ?? 0) - (held?.tasks ?? 0),
     images: cap.images - (used?.images ?? 0) - (held?.images ?? 0),

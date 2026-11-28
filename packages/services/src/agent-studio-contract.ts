@@ -43,7 +43,8 @@ export const agentConfigSchema = z
   .object({
     name: z.string().trim().min(1).max(100),
     brandId: uuid,
-    subscriptionId: z.string().regex(/^[a-f0-9]{64}$/),
+    // Empty is an unconnected disabled draft; execution admission still requires an active subscription.
+    subscriptionId: z.union([z.literal(''), z.string().regex(/^[a-f0-9]{64}$/)]),
     workflow: agentWorkflow,
     schedule: scheduleSchema,
     graph: z.array(graphNode).min(1).max(12).optional(),

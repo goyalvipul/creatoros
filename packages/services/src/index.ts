@@ -84,3 +84,5 @@ export * from './mcp-agent-tasks';
 
 export * from './agent-studio-contract';
 export * from './agent-studio';
+
+export * from './agent-p0';

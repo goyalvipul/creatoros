@@ -10,6 +10,7 @@ CREATE TABLE agent_approved_assets (
   brand_id uuid NOT NULL REFERENCES brands(id) ON DELETE CASCADE,
   file_id uuid NOT NULL REFERENCES file_instances(id) ON DELETE CASCADE,
   description text NOT NULL,
+  fingerprint text NOT NULL,
   approved_by uuid REFERENCES users(id) ON DELETE SET NULL,
   approved_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (org_id,brand_id,file_id)

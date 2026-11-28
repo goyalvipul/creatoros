@@ -113,7 +113,7 @@ export function plannedResources(c: AgentConfig): AgentResources {
   const assets = c.assetQuality ? c.maxSceneAssets * (1 + c.imageCorrections) : 1;
   const creative = video
     ? c.assetQuality
-      ? 4 + 2 * assets + c.maxRegenerations
+      ? 5 + 2 * assets + c.maxRegenerations
       : 5 + c.maxRegenerations
     : c.workflow === 'SCRIPT' ? 2 : 1;
   const images = video ? assets + 1 : c.workflow === 'IMAGE' ? 1 : 0;

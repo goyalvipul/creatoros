@@ -15,13 +15,14 @@ export const agentConfigSchema=z.object({
   workerId:uuid.nullable(),
   aspect:z.enum(['9:16','16:9','1:1']),
   durationSec:z.number().int().min(3).max(30),
+  videosPerRun:z.number().int().positive().optional().default(1),
   research:z.enum(['NONE','VIDIQ']),
   ltx:z.object({audioFileId:uuid,audioStartSec:z.number().min(0).max(3600),loraName:z.string().trim().min(1).max(180).refine(v=>!/[\\/]/.test(v)),loraStrength:z.number().min(0).max(2)}).strict().optional(),
   maxRegenerations:z.number().int().min(0).max(2).optional().default(0),
-  dailyTasks:z.number().int().positive().safe(),
-  dailyImages:z.number().int().nonnegative().safe(),
+  dailyTasks:z.number().int().positive(),
+  dailyImages:z.number().int().nonnegative(),
   // This is a hard Kemokem reservation cap, not a provider-side credit cap.
-  vidiqCredits:z.number().int().nonnegative().safe(),
+  vidiqCredits:z.number().int().nonnegative(),
   researchQuery:z.string().trim().max(500).optional(),
   vidiqWatch:z.boolean().optional().default(false),
   acceptHostCreditRisk:z.boolean().optional().default(false),
@@ -34,9 +35,11 @@ export const agentConfigSchema=z.object({
   if(c.research==='VIDIQ'&&(!c.acceptHostCreditRisk||!c.researchQuery||c.vidiqCredits<(c.vidiqWatch?15:5)))ctx.addIssue({code:'custom',message:'vidIQ needs explicit host-budget-risk acceptance, a query and enough reserved credits.'});
   if(c.research==='NONE'&&c.vidiqCredits!==0)ctx.addIssue({code:'custom',message:'Set vidIQ credits to zero when research is disabled.'});
   if((c.workflow==='IMAGE'||c.workflow==='H3_SHORT'||c.workflow==='LTX_SHORT')&&c.dailyImages<1)ctx.addIssue({code:'custom',message:'Reserve at least one image.'});
-  const baseTasks=c.workflow==='SCRIPT'?2:c.workflow==='H3_SHORT'||c.workflow==='LTX_SHORT'?5+c.maxRegenerations:1;
-  if(c.dailyTasks<baseTasks+(c.research==='VIDIQ'?1:0))ctx.addIssue({code:'custom',message:'Reserve enough daily tasks for all workflow stages.'});
-  if((c.workflow==='H3_SHORT'||c.workflow==='LTX_SHORT')&&c.dailyImages<2)ctx.addIssue({code:'custom',message:'Video requires two image slots.'});
+  const video=c.workflow==='H3_SHORT'||c.workflow==='LTX_SHORT';
+  if(!video&&c.videosPerRun!==1)ctx.addIssue({code:'custom',message:'Video count applies only to video workflows.'});
+  const baseTasks=c.workflow==='SCRIPT'?2:video?(5+c.maxRegenerations)*c.videosPerRun:1;
+  if(c.dailyTasks<baseTasks+(c.research==='VIDIQ'?c.videosPerRun:0))ctx.addIssue({code:'custom',message:'Reserve enough daily tasks for all workflow stages.'});
+  if((c.workflow==='H3_SHORT'||c.workflow==='LTX_SHORT')&&c.dailyImages<2*c.videosPerRun)ctx.addIssue({code:'custom',message:'Reserve two image slots per video.'});
 });
 export type AgentConfig=z.infer<typeof agentConfigSchema>;
 export function scheduleDue(config:AgentConfig,localTime:string) {

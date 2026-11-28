@@ -15,7 +15,7 @@ import { AppError, badRequest, conflict, notFound, type Ctx, type ServiceEnv } f
 
 const rows=<T>(v:unknown)=>(v as {rows:T[]}).rows;
 type Definition={id:string;org_id:string;owner_id:string;brand_id:string;name:string;enabled:boolean;revision:number;config:AgentConfig};
-type Snapshot={config:AgentConfig;referenceFileIds:string[]};
+type Snapshot={config:AgentConfig;referenceFileIds:string[];videoIndex?:number};
 type Run={id:string;agent_id:string;org_id:string;owner_id:string;brand_id:string;slot:string;revision:number;snapshot:Snapshot;state:string;stage:number;project_id:string|null;production_run_id:string|null;plan_id:string|null;job_id:string|null;file_id:string|null};
 type TaskRow={id:string;state:string;result:unknown;error_code:string|null};
 const active=['QUEUED','DISPATCHED','DELIVERED','CLAIMED','RUNNING'];
@@ -133,14 +133,14 @@ export async function startAgentRun(ctx:Ctx,id:string,scheduled=false){
   let projectId=c.projectId,productionRunId:string|null=null,planId:string|null=null;
   if(isVideo(c)){
    const [pr]=rows<{id:string}>(await tx.execute(sql`insert into production_runs(org_id,brand_id,local_day,target)
-     values(${ctx.orgId},${c.brandId},${clock.day}::date,1) on conflict do nothing returning id`));
+     values(${ctx.orgId},${c.brandId},${clock.day}::date,${c.videosPerRun}) on conflict do nothing returning id`));
    if(!pr)throw conflict('Another production run already owns this creator and Vancouver day. Disable the overlapping producer.');
    productionRunId=pr.id;planId=c.workflow==='H3_SHORT'?randomUUID():null;
    const project=await createDraftProject(tx,scoped,{title:c.name+' · '+clock.day,brandId:c.brandId,type:'OTHER',contentFormat:'OTHER',brief:c.instructions});
    projectId=project.id;
    await runEvent(tx,ctx.orgId,pr.id,'RESEARCHING','Native agent owns this production run.');
   }
-  const snapshot:Snapshot={config:c,referenceFileIds:refs};
+  const snapshot:Snapshot={config:c,referenceFileIds:refs,videoIndex:1};
   const [run]=rows<Run>(await tx.execute(sql`insert into agent_runs(agent_id,org_id,owner_id,brand_id,slot,revision,snapshot,project_id,production_run_id,plan_id)
    values(${id},${ctx.orgId},${ctx.userId},${c.brandId},${slot},${a.revision},${JSON.stringify(snapshot)}::jsonb,${projectId},${productionRunId},${planId}) returning *`));
   await tx.execute(sql`insert into agent_run_events(run_id,state,stage,detail) values(${run!.id},'ACTIVE',0,'Run admitted.')`);
@@ -148,8 +148,9 @@ export async function startAgentRun(ctx:Ctx,id:string,scheduled=false){
   return run!;
  });
 }
+function stageKey(r:Run,key:string){const index=r.snapshot.videoIndex??1;return index===1?key:'video:'+index+':'+key;}
 async function getTask(ctx:Ctx,r:Run,key:string){
- return rows<TaskRow>(await ctx.db.execute(sql`select id,state,result,error_code from agent_tasks where agent_run_id=${r.id} and stage_key=${key}`))[0];
+ return rows<TaskRow>(await ctx.db.execute(sql`select id,state,result,error_code from agent_tasks where agent_run_id=${r.id} and stage_key=${stageKey(r,key)}`))[0];
 }
 async function resultFor(ctx:Ctx,r:Run,key:string){
  const t=await getTask(ctx,r,key);
@@ -177,7 +178,7 @@ async function queueStage(ctx:Ctx,r:Run,key:string,input:AgentTaskInput){
   await updateRun(ctx,r,key+' · '+(existing.error_code??existing.state),{state:'BLOCKED'});return false;
  }
  try{await createAgentTask(ctx,c.subscriptionId,randomUUID(),agentTaskInput.parse(input),
-   {runId:r.id,stageKey:key,dailyTasks:c.dailyTasks,dailyImages:c.dailyImages,vidiqCredits:c.vidiqCredits});}
+   {runId:r.id,stageKey:stageKey(r,key),dailyTasks:c.dailyTasks,dailyImages:c.dailyImages,vidiqCredits:c.vidiqCredits});}
  catch(e){if(e instanceof AppError&&e.code==='AGENT_ACTIVE_CAPACITY'){await updateRun(ctx,r,'Waiting for an active agent task slot.');return false;}throw e;}
  await updateRun(ctx,r,key+' queued');
  return false;
@@ -337,7 +338,15 @@ async function advance(ctx:Ctx,r:Run){
   }
   const result=await finalizeChatGPTProduction(ctx,target);
   if(!result.ready)throw conflict('Authoritative readiness gate: '+result.missing.join(', '));
-  await updateRun(ctx,r,'Project READY for human review. Nothing was published.',{stage:r.stage+1,state:'COMPLETED'});return;
+  const index=r.snapshot.videoIndex??1;
+  if(index<c.videosPerRun){
+   const project=await createDraftProject(ctx.db,ctx,{title:c.name+' · '+r.slot+' · '+(index+1),brandId:r.brand_id,type:'OTHER',contentFormat:'OTHER',brief:c.instructions});
+   const snapshot={...r.snapshot,videoIndex:index+1};
+   await ctx.db.execute(sql`update agent_runs set snapshot=${JSON.stringify(snapshot)}::jsonb,project_id=${project.id},plan_id=${c.workflow==='H3_SHORT'?randomUUID():null},job_id=null,file_id=null,stage=0,detail=${'Video '+index+' READY; starting video '+(index+1)+' of '+c.videosPerRun},updated_at=now() where id=${r.id} and state='ACTIVE'`);
+   await ctx.db.execute(sql`insert into agent_run_events(run_id,state,stage,detail) values(${r.id},'ACTIVE',0,${'Video '+index+' READY; project '+r.project_id})`);
+   return;
+  }
+  await updateRun(ctx,r,'All requested projects READY for human review. Nothing was published.',{stage:r.stage+1,state:'COMPLETED'});return;
  }
 }
 export async function runDueAgentStudio(db:Db,env:ServiceEnv){

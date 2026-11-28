@@ -33,3 +33,10 @@ it('requires explicit LTX audio and LoRA settings',()=>{
  expect(agentConfigSchema.safeParse(c).success).toBe(false);
  expect(agentConfigSchema.safeParse({...c,ltx:{audioFileId:id,audioStartSec:0,loraName:'identity.safetensors',loraStrength:0.75}}).success).toBe(true);
 });
+
+it('supports configurable multi-video targets and validates reserved capacity',()=>{
+ const config={...base,workflow:'H3_SHORT',workerId:id,videosPerRun:4,dailyTasks:20,dailyImages:8};
+ expect(agentConfigSchema.safeParse(config).success).toBe(true);
+ expect(agentConfigSchema.safeParse({...config,dailyTasks:19}).success).toBe(false);
+ expect(agentConfigSchema.safeParse({...config,dailyImages:7}).success).toBe(false);
+});

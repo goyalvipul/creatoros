@@ -1,3 +1,4 @@
+import { trimTrailingChars } from './string-safety';
 import { baseName, canonicalPath, dirName, extName, isInsideRoot, pathSeparator, type PathOs } from './paths';
 
 export class FileOpError extends Error {
@@ -108,7 +109,7 @@ export function planFolderDelete(input: {
   os: PathOs;
   roots: FileOpRoot[];
 }): PlannedFileOp {
-  const fromPath = separators(input.displayPath.trim(), input.os).replace(/[\\/]+$/, '');
+  const fromPath = trimTrailingChars(separators(input.displayPath.trim(), input.os), '/\\');
   if (!fromPath) throw new FileOpError('This folder has no path.');
   const key = canonicalPath(fromPath, input.os);
   const source = longestRoot(input.roots, key, input.os);
@@ -132,7 +133,7 @@ export function planPublishUpload(input: { fileName: string; rootDisplayPath: st
   checkName(fileName);
   const ext = extName(fileName);
   if (!PUBLISH_UPLOAD_EXT.has(ext)) throw new FileOpError('Upload an mp4, mov, mkv, webm, or m4v.');
-  const root = separators(input.rootDisplayPath.trim(), input.os).replace(/[\\/]+$/, '');
+  const root = trimTrailingChars(separators(input.rootDisplayPath.trim(), input.os), '/\\');
   if (!root) throw new FileOpError('Choose a folder on this machine.');
   const displayPath = root + pathSeparator(input.os) + fileName;
   const key = canonicalPath(displayPath, input.os);

@@ -350,6 +350,9 @@ describe('long video scenes', () => {
     expect(longVideoOutputFolder('Price Tag')).toBe('Price_Tag_longvideo');
     expect(longVideoOutputFolder('  ')).toBe('video_longvideo');
     expect(longVideoOutputFolder('Already_longvideo')).toBe('Already_longvideo');
+    expect(longVideoOutputFolder('__Price___Tag__')).toBe('Price_Tag_longvideo');
+    expect(longVideoOutputFolder('_'.repeat(100_000))).toBe('video_longvideo');
+    expect(longVideoOutputFolder('Price' + '_'.repeat(100_000) + 'Tag')).toBe('Price_Tag_longvideo');
   });
 
   it('asks MiniMax for at least 4 seconds and never more than 15', () => {

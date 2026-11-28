@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 
 export function base64url(buf: Buffer): string {
-  return buf.toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  return buf.toString('base64url');
 }
 
 export function generatePkce(): { verifier: string; challenge: string; method: 'S256' } {

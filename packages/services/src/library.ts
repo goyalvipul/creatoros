@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { and, derivedPreviews, eq, fileInstances, sql, type Db, type SQL } from '@creatoros/db';
-import { mapToSmbPath, type PathOs } from '@creatoros/domain';
+import { mapToSmbPath, trimTrailingChars, type PathOs } from '@creatoros/domain';
 import { audit } from './audit';
 import type { AuthedAgent } from './devices';
 import { badRequest, forbidden, notFound, type Ctx, type ServiceEnv } from './types';
@@ -97,12 +97,12 @@ export function copyPathsFor(
     : null;
   let mount: string | null = null;
   if (root.mountPath) {
-    const base = root.displayPath.replace(/[\\/]+$/, '');
+    const base = trimTrailingChars(root.displayPath, '/\\');
     const rest = file.displayPath
       .slice(base.length)
       .replace(/^[\\/]+/, '')
       .replace(/\\/g, '/');
-    mount = `${root.mountPath.replace(/\/+$/, '')}/${rest}`;
+    mount = `${trimTrailingChars(root.mountPath, '/')}/${rest}`;
   }
   return { local: file.displayPath, smb, mount };
 }

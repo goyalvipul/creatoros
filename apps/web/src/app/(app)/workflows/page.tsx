@@ -78,7 +78,10 @@ export default function WorkflowsPage() {
             <li key={w.id}>
               <Card>
                 <div className="flex items-start justify-between gap-2">
-                  <Link href={`/workflows/${w.id}`} className="font-medium hover:underline">
+                  <Link
+                    href={`/workflows/${encodeURIComponent(w.id)}`}
+                    className="font-medium hover:underline"
+                  >
                     {w.name}
                   </Link>
                   <Badge tone="warn">On this phone</Badge>

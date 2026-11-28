@@ -1,3 +1,5 @@
+import { trimTrailingChars } from './string-safety';
+
 /**
  * Path rules shared by the API and tests. The scanner agent never lets the server trust its own
  * canonical form: the server always re-derives `canonicalKey` from the display path + OS.
@@ -114,8 +116,8 @@ export function mapToSmbPath(
   const rootKey = canonicalPath(mapping.localRoot, os);
   const fileKey = canonicalPath(filePath, os);
   if (!isInsideRoot(rootKey, fileKey, os)) return null;
-  const rest = filePath.slice(mapping.localRoot.replace(/[\\/]+$/, '').length).replace(/^[\\/]+/, '');
-  const smb = mapping.smbRoot.replace(/[\\/]+$/, '');
+  const rest = filePath.slice(trimTrailingChars(mapping.localRoot, '/\\').length).replace(/^[\\/]+/, '');
+  const smb = trimTrailingChars(mapping.smbRoot, '/\\');
   return rest
     ? `${smb}${os === 'windows' ? '\\' : '/'}${rest.replace(/[\\/]/g, os === 'windows' ? '\\' : '/')}`
     : smb;

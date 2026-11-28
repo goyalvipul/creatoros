@@ -29,3 +29,4 @@ export * from './long-video';
 export * from './live-studio';
 export * from './h3';
 export * from './ai';
+export * from './string-safety';

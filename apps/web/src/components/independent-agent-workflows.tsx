@@ -357,17 +357,28 @@ export function IndependentWorkflows({
             <div className="space-y-2">
               <p className="text-xs text-muted">Set exact budgets, research opt-in, creator audio/LoRA, project, skills, learning and schedule details here. Apply before saving.</p>
               <textarea className={field} rows={12} aria-label="Advanced workflow configuration" value={advancedJson} onChange={(e) => setAdvancedJson(e.target.value)} />
-              <Button onClick={() => {
-                try {
-                  const config = JSON.parse(advancedJson) as Config;
-                  if (!config || typeof config !== 'object' || !stages || !Array.isArray(config.skills) || !config.schedule || typeof config.instructions !== 'string' || !['STRATEGY', 'SCRIPT', 'IMAGE', 'H3_SHORT', 'LTX_SHORT', 'ANALYTICS'].includes(config.workflow)) throw new Error('Invalid configuration shape.');
-                  setDraft({ ...draft, config });
-                  setAdvanced(false);
-                  setError('');
-                } catch (err) {
-                  setError(err instanceof Error ? err.message : 'Invalid JSON.');
-                }
-              }}>Apply advanced configuration</Button>
+              <Button
+                busy={busy}
+                onClick={async () => {
+                  setBusy(true);
+                  try {
+                    const raw: unknown = JSON.parse(advancedJson);
+                    const config = await post<Config>(base + '/agents/import-preview', {
+                      schemaVersion: 1,
+                      config: raw,
+                    });
+                    setDraft({ ...draft, config });
+                    setAdvanced(false);
+                    setError('');
+                  } catch (err) {
+                    setError(err instanceof Error ? err.message : 'Invalid JSON.');
+                  } finally {
+                    setBusy(false);
+                  }
+                }}
+              >
+                Apply advanced configuration
+              </Button>
             </div>
           )}
           <div className="flex flex-wrap gap-2">

@@ -204,6 +204,7 @@ export function IndependentWorkflows({
   const [notice, setNotice] = useState('');
   const [advanced, setAdvanced] = useState(false);
   const [advancedJson, setAdvancedJson] = useState('');
+  const [bundle, setBundle] = useState<{ raw: unknown; name: string; roles: number; stages: number } | null>(null);
   const required = draft ? defaultStages(draft.config.workflow, draft.config.research, draft.config.assetQuality ?? false) : [];
   const graph = draft?.config.graph ?? required.map((stage, i) => ({ stage, dependsOn: i ? [required[i - 1]!] : [] }));
   function updateConfig(patch: Partial<Config>) {
@@ -285,6 +286,66 @@ export function IndependentWorkflows({
           }}
         />
       </label>
+      <label className="block text-sm">
+        Import workflow bundle (workflow and new reusable agents)
+        <input
+          type="file"
+          className={field}
+          accept=".json,application/json"
+          disabled={busy}
+          onChange={async (e) => {
+            const file = e.target.files?.[0];
+            e.target.value = '';
+            if (!file) return;
+            setBusy(true);
+            setError('');
+            setBundle(null);
+            try {
+              const raw = await readJson(file);
+              const result = await post<{ name: string; roles: number; stages: number }>(
+                base + '/workflow-bundles/import-preview',
+                raw,
+              );
+              setBundle({ raw, ...result });
+            } catch (err) {
+              setError(err instanceof Error ? err.message : 'Invalid bundle JSON.');
+            } finally {
+              setBusy(false);
+            }
+          }}
+        />
+      </label>
+      {bundle && (
+        <div className="rounded-lg border border-border p-3 space-y-2">
+          <p className="font-medium">{bundle.name}</p>
+          <p className="text-sm text-muted">
+            Create {bundle.roles} new reusable roles and a disabled workflow with {bundle.stages} stages.
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              busy={busy}
+              variant="primary"
+              onClick={async () => {
+                setBusy(true);
+                setError('');
+                try {
+                  await post(base + '/workflow-bundles', bundle.raw);
+                  await onSaved();
+                  setBundle(null);
+                  setNotice('Bundle imported.');
+                } catch (err) {
+                  setError(err instanceof Error ? err.message : 'Cannot import bundle.');
+                } finally {
+                  setBusy(false);
+                }
+              }}
+            >
+              Create from bundle
+            </Button>
+            <Button onClick={() => setBundle(null)}>Cancel bundle</Button>
+          </div>
+        </div>
+      )}
       {error && <p role="alert" className="text-sm text-bad">{error}</p>}
       {notice && <p role="status" className="text-sm text-muted">{notice}</p>}
       {draft && (
@@ -404,6 +465,39 @@ export function IndependentWorkflows({
               <Button size="sm" disabled={w.enabled || busy} onClick={() => load(w, false)}>Edit workflow</Button>
               <Button size="sm" onClick={() => load(w, true)}>Clone workflow</Button>
               <Button size="sm" onClick={() => download(w.definition, 'kemokem-workflow.json')}>Export workflow JSON</Button>
+              <Button
+                size="sm"
+                onClick={() => {
+                  const selected = w.definition.bindings.map((binding) => {
+                    const role = roles.find((r) => r.id === binding.agentId && r.revision === binding.revision);
+                    return { binding, role };
+                  });
+                  if (selected.some((x) => !x.role)) {
+                    setError('A pinned role revision is unavailable.');
+                    return;
+                  }
+                  download(
+                    {
+                      schemaVersion: 1,
+                      kind: 'workflow-bundle',
+                      agents: selected.map(({ binding, role }) => ({
+                        key: binding.stage,
+                        agent: { name: role!.name, stage: role!.stage, instructions: role!.instructions },
+                      })),
+                      workflow: {
+                        config: w.definition.config,
+                        bindings: selected.map(({ binding }) => ({
+                          stage: binding.stage,
+                          agentKey: binding.stage,
+                        })),
+                      },
+                    },
+                    'kemokem-workflow-bundle.json',
+                  );
+                }}
+              >
+                Export bundle
+              </Button>
               <Button size="sm" onClick={() => onHistory(w.executorId)}>Run history</Button>
               <Button size="sm" disabled={busy || (!w.enabled && !exclusive)} onClick={() => void action('/workflows/' + w.id + '/enable', { enabled: !w.enabled })}>{w.enabled ? 'Disable schedule' : 'Enable schedule'}</Button>
               <Button size="sm" variant="primary" disabled={busy || !exclusive || !subscriptions.some((s) => s.id === w.definition.config.subscriptionId)} onClick={() => void action('/workflows/' + w.id + '/run', {})}>Run workflow</Button>

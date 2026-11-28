@@ -1,3 +1,5 @@
+> Agent JSON import/export: versioned configuration files validate through the owner-only import preview and open at Review. Save creates a new disabled agent using the existing service; no extra migration or execution authorization. See [Agent Studio UX](AGENT_STUDIO_UX.md). Never import credentials or silently guess referenced workspace objects.
+
 > Agent Studio UX (P1.5): see [approved UX](AGENT_STUDIO_UX.md) for nine horizontal sections, six-step agent wizard, visual references, categories (0066), audio picker, execution centre and verified analytics. Never expose placeholder agents or fabricate READY counts. Disconnected drafts cannot execute. Preserve backend safety and the candidate quality gate.
 
 > P1 application candidate: see [Agent Studio P1](AGENT_STUDIO_P1.md) for migration 0065, bounded workflow graph, shared skill versions, approved creator learning, weekly and run-event schedules, verified publication analytics and separate local read-only access. MCP v4 and live validation remain pending. Full parallel hosted writes and multiple daily slots are not implemented. Keep the quality gate and P0 safeguards intact.

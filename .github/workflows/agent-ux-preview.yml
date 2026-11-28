@@ -1,7 +1,7 @@
-name: Agent Studio UX validation preview (wizard corrected)
+name: Agent Studio UX exact formatting transfer
 on:
   push:
-    branches: ['quality-preview/agent-studio-ux']
+    branches: ['quality-preview/agent-studio-ux-format']
     paths: ['.github/workflows/agent-ux-preview.yml']
 permissions:
   contents: read
@@ -35,22 +35,3 @@ jobs:
           console.log('UXFMT_DONE '+JSON.stringify(changed));
           NODE
       - run: pnpm format:check
-      - run: pnpm lint
-      - run: pnpm test:quality
-      - run: pnpm typecheck
-      - run: pnpm test:unit
-      - name: Focused PostgreSQL integration
-        run: pnpm --filter @creatoros/tests-integration exec vitest run test/agent-studio.test.ts test/mcp-agent-tasks.test.ts
-      - run: pnpm build
-      - run: pnpm --filter @creatoros/tests-e2e exec playwright install --with-deps chromium
-      - name: Agent Studio browser acceptance
-        run: pnpm --filter @creatoros/tests-e2e exec playwright test --project desktop specs/01-setup-auth.spec.ts specs/05-agent-studio.spec.ts
-      - name: Upload browser report
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: agent-studio-ux-browser-report
-          path: |
-            tests/e2e/playwright-report
-            tests/e2e/test-results
-          retention-days: 7

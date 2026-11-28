@@ -11,6 +11,8 @@ import {
   approvedAgentAssets,
   agentAssetLibrary,
   resourceHeadroom,
+  agentResourceLimits,
+  verifiedAnalytics,
   listAgentSkills,
   saveAgentSkill,
   skillInput,
@@ -73,7 +75,7 @@ export function registerAgentStudio(app: FastifyInstance, deps: AppDeps) {
         ),
         brands: rows(
           await ctx.db.execute(
-            sql`select id,name from brands where org_id=${ctx.orgId} and active and deleted_at is null order by name`,
+            sql`select b.id,b.name,(select f.id from ai_profiles p join file_instances f on f.id=p.reference_file_ids[1] and f.org_id=p.org_id where p.org_id=b.org_id and p.brand_id=b.id and f.file_type='IMAGE' and f.archived_at is null and f.availability='AVAILABLE' limit 1) as "referenceFileId" from brands b where b.org_id=${ctx.orgId} and b.active and b.deleted_at is null order by b.name`,
           ),
         ),
         projects: rows(
@@ -92,6 +94,8 @@ export function registerAgentStudio(app: FastifyInstance, deps: AppDeps) {
     and revoked_at is null and expires_at>now() and callback_enc is not null order by expires_at desc`),
         ),
         budgetHeadroom: await resourceHeadroom(ctx),
+        capacity: agentResourceLimits(ctx),
+        readyProjects: rows(await ctx.db.execute(sql`select distinct p.id,p.title,p.brand_id as "brandId" from agent_runs r join creative_projects p on p.id=r.project_id and p.org_id=r.org_id where r.org_id=${ctx.orgId} and r.owner_id=${ctx.userId} and p.deleted_at is null and p.stage='READY' order by p.title`)),
         reservations: rows(
           await ctx.db.execute(sql`
           select b.run_id as "runId",b.planned,b.tasks_left as "tasksLeft",b.images_left as "imagesLeft",
@@ -331,6 +335,22 @@ export function registerAgentStudio(app: FastifyInstance, deps: AppDeps) {
       params,
     },
     async ({ ctx, params }) => startAgentRun(ctx, params.id),
+  );
+  route(
+    {method:'GET',url:base+'/analytics/:id',tag:'AI Gateway',summary:'Verified creator publication observations',role:'OWNER',params,query:z.object({days:z.coerce.number().int().min(7).max(90).default(30)})},
+    async ({ctx,params,query})=>verifiedAnalytics(ctx,params.id,query.days),
+  );
+  route(
+    {method:'GET',url:base+'/audio/:id',tag:'AI Gateway',summary:'Available creator-owned measured audio',role:'OWNER',params,query:z.object({search:z.string().max(200).optional().default('')})},
+    async ({ctx,params,query})=>rows(await ctx.db.execute(sql`
+      select distinct f.id as "fileId",f.file_name as "fileName",nullif(f.tech->>'durationMs','')::float8 as "durationMs"
+      from file_instances f join asset_file_links l on l.file_instance_id=f.id and l.org_id=f.org_id
+      join asset_versions v on v.id=l.asset_version_id and v.org_id=l.org_id join logical_assets a on a.id=v.asset_id and a.org_id=v.org_id
+      where f.org_id=${ctx.orgId} and a.brand_id=${params.id} and not a.is_archived and f.archived_at is null
+      and f.file_type='AUDIO' and f.availability='AVAILABLE' and f.size>0
+      and nullif(f.tech->>'durationMs','')::float8>0 and position(lower(${query.search}) in lower(f.file_name))>0
+      order by f.file_name,f.id limit 100
+    `)),
   );
   route(
     {

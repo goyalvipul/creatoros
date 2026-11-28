@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { Button } from '@/components/ui';
+import { ImageThumb } from '@/components/video-thumb';
 import { post, useApi } from '@/lib/api';
 
 const base = '/integrations/ai-gateway/agent-studio/assets/';
@@ -12,6 +13,7 @@ type Catalogue = {
 };
 export function AgentAssetCatalogue({ brands }: { brands: { id: string; name: string }[] }) {
   const [brand, setBrand] = useState('');
+  const [approvedOnly,setApprovedOnly]=useState(false);
   const [search, setSearch] = useState('');
   const [fileId, setFileId] = useState('');
   const [description, setDescription] = useState('');
@@ -38,8 +40,8 @@ export function AgentAssetCatalogue({ brands }: { brands: { id: string; name: st
     }
   }
   return (
-    <details className="rounded border border-border p-3 text-sm">
-      <summary className="cursor-pointer font-medium">Approved reference asset library</summary>
+    <section className="rounded-xl border border-border bg-panel p-4 sm:p-5 text-sm space-y-3">
+      <h2 className="text-lg font-semibold">Reference asset library</h2>
       <p className="my-2 text-xs text-muted">
         Search images already linked to a creator. Approve reusable wardrobe, equipment, locations or scene
         references with an exact description. Agents can reuse only approved current versions and must review
@@ -76,17 +78,18 @@ export function AgentAssetCatalogue({ brands }: { brands: { id: string; name: st
               onChange={(e) => setSearch(e.target.value)}
             />
           </label>
-          <label className="mt-2 block">
-            Image
-            <select className={field} value={fileId} onChange={(e) => setFileId(e.target.value)}>
-              <option value="">Choose an available image</option>
-              {(data?.library ?? []).map((f) => (
-                <option key={f.fileId} value={f.fileId}>
-                  {f.fileName} · {f.fileId.slice(0, 8)}
-                </option>
-              ))}
-            </select>
-          </label>
+          <div className="flex flex-wrap gap-2"><Button size="sm" variant={!approvedOnly?'primary':'secondary'} onClick={()=>setApprovedOnly(false)}>All images</Button><Button size="sm" variant={approvedOnly?'primary':'secondary'} onClick={()=>setApprovedOnly(true)}>Approved only</Button></div>
+          {!data&&!error&&<p role="status" className="text-muted">Loading images…</p>}
+          {data&&data.library.length===0&&<p className="text-muted">No matching creator images. Check library sync and creator links.</p>}
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+            {(data?.library??[]).filter(f=>!approvedOnly||data?.approved.some(a=>a.fileId===f.fileId)).map(f=>{
+              const approval=data?.approved.find(a=>a.fileId===f.fileId);
+              return <button key={f.fileId} type="button" aria-pressed={fileId===f.fileId} onClick={()=>{setFileId(f.fileId);setDescription(approval?.description??'');}} className={'min-w-0 overflow-hidden rounded-xl border text-left '+(fileId===f.fileId?'border-accent ring-1 ring-accent':'border-border')}>
+                <div className="aspect-square overflow-hidden bg-panel2"><ImageThumb key={f.fileId} fileId={f.fileId} className="h-full object-cover"/></div><div className="p-2"><p className="truncate font-medium" title={f.fileName}>{f.fileName}</p><p className="text-xs text-muted">{approval?'Approved for reuse':'Not approved'}</p></div>
+              </button>;
+            })}
+          </div>
+          {fileId&&<p className="font-medium">Selected: {data?.library.find(f=>f.fileId===fileId)?.fileName??'Image'}</p>}
           <label className="mt-2 block">
             Approved description
             <textarea
@@ -108,7 +111,7 @@ export function AgentAssetCatalogue({ brands }: { brands: { id: string; name: st
           {(data?.approved ?? []).map((a) => (
             <div key={a.fileId} className="my-2 rounded border border-border p-2">
               <p>{a.description}</p>
-              <p className="break-all text-xs text-muted">{a.fileId}</p>
+              <div className="my-2 w-24 overflow-hidden rounded-lg"><ImageThumb fileId={a.fileId}/></div>
               <Button
                 disabled={busy}
                 onClick={() => {
@@ -127,6 +130,6 @@ export function AgentAssetCatalogue({ brands }: { brands: { id: string; name: st
           {failure || error?.message}
         </p>
       )}
-    </details>
+    </section>
   );
 }

@@ -9,6 +9,9 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 jobs:
   check:
     name: Lint, types, unit, integration, E2E
@@ -103,6 +106,10 @@ jobs:
         run: docker compose build
 
   security:
+    permissions:
+      contents: read
+      pull-requests: read
+      security-events: write
     name: Dependency audit and secret scan
     runs-on: ubuntu-latest
     timeout-minutes: 15

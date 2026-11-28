@@ -20,7 +20,7 @@ export function longVideoOutputFolder(title: string) {
     .trim()
     .replace(/[^\w.-]+/g, '_')
     .replace(/_+/g, '_')
-    .replace(/^_+|_+$/g, '')
+    .replace(/^_|_$/g, '')
     .slice(0, 48);
   const base = clean || 'video';
   return base.endsWith('_longvideo') ? base : `${base}_longvideo`;

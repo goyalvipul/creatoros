@@ -1,3 +1,4 @@
+import { trimTrailingChars } from './string-safety';
 import { canonicalPath, dirName, extName, isInsideRoot, pathSeparator, type PathOs } from './paths';
 import type { FileOpRoot } from './file-ops';
 
@@ -137,7 +138,7 @@ export function clipFileName(raw: string): string {
   // eslint-disable-next-line no-control-regex -- Reject or strip control characters from external input.
   const cleaned = raw.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '').trim();
   const dot = cleaned.lastIndexOf('.');
-  const stem = (dot > 0 ? cleaned.slice(0, dot) : cleaned).replace(/\.+$/g, '').trim();
+  const stem = trimTrailingChars(dot > 0 ? cleaned.slice(0, dot) : cleaned, '.').trim();
   if (!stem) throw new TrimError('Enter a file name.');
   return `${stem.slice(0, 80)}.mp4`;
 }

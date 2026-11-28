@@ -12,7 +12,7 @@ import {
 } from './types';
 import { http } from './http';
 import { generatePkce, randomState } from './pkce';
-import { oauthScopes, type Provider } from '@creatoros/domain';
+import { oauthScopes, trimTrailingChars, type Provider } from '@creatoros/domain';
 
 const iso = (ctx: ConnectorContext) => new Date(ctx.now()).toISOString();
 
@@ -38,7 +38,7 @@ export class PostizConnector implements Connector<NormalizedPost, PostizPost> {
   private base(ctx: ConnectorContext): string {
     const b = ctx.config.baseUrl as string | undefined;
     if (!b) throw new ConnectorError('NOT_CONFIGURED', 'Postiz base URL not configured (POSTIZ_BASE_URL).');
-    return b.replace(/\/+$/, '');
+    return trimTrailingChars(b, '/');
   }
   private headers(ctx: ConnectorContext) {
     const key = ctx.credentials.apiKey;

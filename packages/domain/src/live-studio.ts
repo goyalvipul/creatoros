@@ -1,3 +1,5 @@
+import { trimTrailingChars } from './string-safety';
+
 /** Live Studio timing, path checks, and YouTube fields the Data API does not write. */
 
 export const LIVE_MAX_MINUTES = 11 * 60;
@@ -107,7 +109,7 @@ export function machineReady(
 export function isUnderRoot(root: string, candidate: string): boolean {
   const parts = candidate.split(/[/\\]/);
   if (parts.some((p) => p === '..')) return false;
-  const norm = (p: string) => p.replace(/\\/g, '/').replace(/\/+$/, '');
+  const norm = (p: string) => trimTrailingChars(p.replace(/\\/g, '/'), '/');
   const r = norm(root);
   const c = norm(candidate);
   if (!r || !c) return false;
@@ -118,7 +120,7 @@ export function resolveUnderRoot(root: string, relative: string): string | null 
   if (!relative || relative.includes('\0')) return null;
   const parts = relative.split(/[/\\]/).filter(Boolean);
   if (!parts.length || parts.some((p) => p === '..' || p === '.')) return null;
-  const joined = root.replace(/[/\\]+$/, '') + '/' + parts.join('/');
+  const joined = trimTrailingChars(root, '/\\') + '/' + parts.join('/');
   return isUnderRoot(root, joined) ? joined : null;
 }
 

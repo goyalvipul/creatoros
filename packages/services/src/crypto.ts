@@ -1,3 +1,4 @@
+import { trimTrailingChars } from '@creatoros/domain';
 import {
   createCipheriv,
   createDecipheriv,
@@ -14,7 +15,7 @@ export function deriveKey(secret: string): Buffer {
   if (/^[0-9a-fA-F]{64}$/.test(s)) return Buffer.from(s, 'hex');
   try {
     const b = Buffer.from(s, 'base64');
-    if (b.length === 32 && b.toString('base64').replace(/=+$/, '') === s.replace(/=+$/, '')) return b;
+    if (b.length === 32 && trimTrailingChars(b.toString('base64'), '=') === trimTrailingChars(s, '=')) return b;
   } catch {}
   return scryptSync(s, 'creatoros.credential.key.v1', 32);
 }

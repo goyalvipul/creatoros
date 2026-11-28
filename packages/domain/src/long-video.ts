@@ -234,7 +234,12 @@ export function imageFileKey(name: string) {
 
 /** File names that differ only by a browser copy suffix, such as "clip (1).mp4". */
 function looseMotionKey(name: string) {
-  return imageFileKey(name).replace(/\s*\(\d+\)(?=\.[a-z0-9]+$)/, '');
+  const key = imageFileKey(name);
+  const dot = key.lastIndexOf('.');
+  if (dot < 0 || !/^[a-z0-9]+$/.test(key.slice(dot + 1)) || key.charAt(dot - 1) !== ')') return key;
+  const open = key.lastIndexOf('(', dot - 1);
+  if (open < 0 || !/^\d+$/.test(key.slice(open + 1, dot - 1))) return key;
+  return key.slice(0, open).trimEnd() + key.slice(dot);
 }
 
 /** The dance video for a clip. An exact name wins, then a name without a copy suffix, then the only uploaded video. */

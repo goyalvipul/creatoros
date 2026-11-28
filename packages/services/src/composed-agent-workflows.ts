@@ -237,9 +237,7 @@ export async function saveComposedWorkflow(
   });
 }
 
-const bundleRole = z
-  .object({ key: z.string().trim().min(1).max(80), agent: reusableAgentInput })
-  .strict();
+const bundleRole = z.object({ key: z.string().trim().min(1).max(80), agent: reusableAgentInput }).strict();
 const bundleBinding = z.union([
   z.object({ stage: reusableStage, agentKey: z.string().trim().min(1).max(80) }).strict(),
   z.object({ stage: reusableStage, agentId: z.uuid(), revision: z.number().int().positive() }).strict(),

@@ -8,7 +8,10 @@ test('reuse a role in an independently saved workflow', async ({ page }, testInf
   await page.getByRole('button', { name: 'New brand' }).click();
   await page.getByLabel('Brand name').fill('Workflow creator ' + suffix);
   await page.getByRole('dialog').getByRole('button', { name: 'Create' }).click();
-  await page.getByRole('heading', { name: 'Workflow creator ' + suffix }).first().waitFor();
+  await page
+    .getByRole('heading', { name: 'Workflow creator ' + suffix })
+    .first()
+    .waitFor();
   await page.goto('/agents');
   const nav = page.getByRole('navigation', { name: 'Agent Studio sections' });
   await nav.getByRole('button', { name: 'Agents', exact: true }).click();

@@ -26,10 +26,12 @@ beforeAll(async () => {
   const [org] = (await fresh.handle.db.execute(sql`select id from organizations limit 1`)).rows as {
     id: string;
   }[];
-  creators = (await fresh.handle.db
-    .insert(brands)
-    .values(['First creator', 'Second creator'].map((name) => ({ orgId: org!.id, name })))
-    .returning({ id: brands.id })).map((b) => b.id);
+  creators = (
+    await fresh.handle.db
+      .insert(brands)
+      .values(['First creator', 'Second creator'].map((name) => ({ orgId: org!.id, name })))
+      .returning({ id: brands.id })
+  ).map((b) => b.id);
 });
 afterAll(async () => {
   await api?.close();
@@ -90,11 +92,16 @@ it('reuses one role across creators, pins revisions and preserves legacy executi
   expect((await post('/workflows/' + a.body.data.id + '/run')).status).toBe(409);
   const legacy = await post('/agents', config(creators[0]!, 'Legacy'));
   expect(legacy.status).toBe(200);
-  const adopted = await post('/workflows/adopt/' + legacy.body.data.id, definition(creators[0]!, 'Converted'));
+  const adopted = await post(
+    '/workflows/adopt/' + legacy.body.data.id,
+    definition(creators[0]!, 'Converted'),
+  );
   expect(adopted.status).toBe(200);
   expect(adopted.body.data.executor_id).toBe(legacy.body.data.id);
   expect(adopted.body.data.revision).toBe(2);
-  expect((await post('/workflows/adopt/' + legacy.body.data.id, definition(creators[0]!, 'Duplicate'))).status).toBe(404);
+  expect(
+    (await post('/workflows/adopt/' + legacy.body.data.id, definition(creators[0]!, 'Duplicate'))).status,
+  ).toBe(404);
 });
 
 it('previews a bundle without writes, saves atomically and rejects unknown or invalid bindings', async () => {

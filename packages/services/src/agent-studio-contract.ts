@@ -163,7 +163,10 @@ export const agentConfigSchema = z
       ctx.addIssue({ code: 'custom', message: 'Duplicate skill or learning selection.' });
     if (c.parallelCreative && !c.graph)
       ctx.addIssue({ code: 'custom', message: 'Parallel creative tasks require explicit dependencies.' });
-    if (c.skipOptionalAnalytics && (c.workflow === 'ANALYTICS' || !c.graph?.some((n) => n.stage === 'ANALYTICS_REVIEW')))
+    if (
+      c.skipOptionalAnalytics &&
+      (c.workflow === 'ANALYTICS' || !c.graph?.some((n) => n.stage === 'ANALYTICS_REVIEW'))
+    )
       ctx.addIssue({ code: 'custom', message: 'Only an optional analytics stage may be skipped.' });
     if (c.graph) {
       try {

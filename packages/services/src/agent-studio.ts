@@ -643,7 +643,10 @@ async function sceneAssets(ctx: Ctx, r: Run, prepare: boolean): Promise<Prepared
           instructions: [
             taskInstructions(c, { role: asset.role, requirement: asset.requirement }),
             c.imageReviewInstructions,
-          ].filter(Boolean).join('\n\n').slice(0, 20000),
+          ]
+            .filter(Boolean)
+            .join('\n\n')
+            .slice(0, 20000),
         }))
       )
         return null;
@@ -697,7 +700,11 @@ async function queueParallelCreativeNeighbor(ctx: Ctx, r: Run, c: AgentConfig) {
   const dependencies: Partial<Record<WorkflowStage, unknown>> = {};
   for (const dep of c.graph?.find((n) => n.stage === key)?.dependsOn ?? []) {
     if (dep === 'ANALYTICS_REVIEW') dependencies[dep] = await optionalAnalyticsResult(ctx, r);
-    else if (['RESEARCH', 'CONTENT_STRATEGY', 'SCRIPT_GENERATION', 'PRODUCTION_PLANNING', 'ASSET_PLANNING'].includes(dep))
+    else if (
+      ['RESEARCH', 'CONTENT_STRATEGY', 'SCRIPT_GENERATION', 'PRODUCTION_PLANNING', 'ASSET_PLANNING'].includes(
+        dep,
+      )
+    )
       dependencies[dep] = await resultFor(ctx, r, dep);
   }
   const instructions = (prior: unknown) =>
@@ -1053,7 +1060,8 @@ async function advance(ctx: Ctx, r: Run) {
           audioFileId: c.h3Audio?.audioFileId ?? null,
           audioTrim: !!c.h3Audio,
           audioStartSec: c.h3Audio
-            ? c.h3Audio.audioStartSec + plan.segments.slice(0, index).reduce((n, segment) => n + segment.durationSec, 0)
+            ? c.h3Audio.audioStartSec +
+              plan.segments.slice(0, index).reduce((n, segment) => n + segment.durationSec, 0)
             : null,
           audioUseSec: c.h3Audio ? s.durationSec : null,
           audioUploadName: null,

@@ -42,7 +42,9 @@ export type ComposedWorkflow = {
 type Legacy = { id: string; name: string; config: Config };
 type Option = { id: string; name: string };
 function download(value: unknown, filename: string) {
-  const url = URL.createObjectURL(new Blob([JSON.stringify(value, null, 2) + '\n'], { type: 'application/json' }));
+  const url = URL.createObjectURL(
+    new Blob([JSON.stringify(value, null, 2) + '\n'], { type: 'application/json' }),
+  );
   const a = document.createElement('a');
   a.href = url;
   a.download = filename;
@@ -116,12 +118,20 @@ export function ReusableAgentLibrary({
           }}
         />
       </label>
-      {error && <p role="alert" className="text-sm text-bad">{error}</p>}
+      {error && (
+        <p role="alert" className="text-sm text-bad">
+          {error}
+        </p>
+      )}
       {open && (
         <div className="space-y-2 rounded-lg border border-border p-3">
           <label className="block text-sm">
             Reusable agent name
-            <input className={field} value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
+            <input
+              className={field}
+              value={draft.name}
+              onChange={(e) => setDraft({ ...draft, name: e.target.value })}
+            />
           </label>
           <label className="block text-sm">
             Capability
@@ -131,46 +141,82 @@ export function ReusableAgentLibrary({
               value={draft.stage}
               onChange={(e) => setDraft({ ...draft, stage: e.target.value as RoleStage, instructions: '' })}
             >
-              {stages.map((stage) => <option key={stage} value={stage}>{label(stage)}</option>)}
+              {stages.map((stage) => (
+                <option key={stage} value={stage}>
+                  {label(stage)}
+                </option>
+              ))}
             </select>
           </label>
           {!['RENDER', 'FINALIZE', 'AUDIO_PREPARATION'].includes(draft.stage) && (
             <label className="block text-sm">
               Default role instructions
-              <textarea className={field} rows={4} maxLength={2000} value={draft.instructions}
-                onChange={(e) => setDraft({ ...draft, instructions: e.target.value })} />
+              <textarea
+                className={field}
+                rows={4}
+                maxLength={2000}
+                value={draft.instructions}
+                onChange={(e) => setDraft({ ...draft, instructions: e.target.value })}
+              />
             </label>
           )}
           <div className="flex flex-wrap gap-2">
-            <Button variant="primary" busy={busy} disabled={!draft.name.trim()}
-              onClick={() => void save({ schemaVersion: 1, kind: 'reusable-agent', agent: draft }, id)}>
+            <Button
+              variant="primary"
+              busy={busy}
+              disabled={!draft.name.trim()}
+              onClick={() => void save({ schemaVersion: 1, kind: 'reusable-agent', agent: draft }, id)}
+            >
               Save reusable agent
             </Button>
             <Button onClick={() => setOpen(false)}>Cancel</Button>
           </div>
         </div>
       )}
-      {!roles.length && <p className="text-sm text-muted">No reusable agents yet. Create a role for each required stage.</p>}
+      {!roles.length && (
+        <p className="text-sm text-muted">No reusable agents yet. Create a role for each required stage.</p>
+      )}
       <div className="grid gap-2 lg:grid-cols-2">
-        {roles.filter((r, i) => roles.findIndex((x) => x.id === r.id) === i).map((r) => (
-          <article key={r.id} className="rounded-lg border border-border p-3 space-y-2 min-w-0">
-            <h3 className="font-medium break-words">{r.name}</h3>
-            <p className="text-xs text-muted">{label(r.stage)} · Revision {r.revision}</p>
-            <p className="text-sm whitespace-pre-wrap break-words">{r.instructions || 'Native operation'}</p>
-            <div className="flex flex-wrap gap-2">
-              <Button size="sm" onClick={() => {
-                setDraft({ name: r.name, stage: r.stage, instructions: r.instructions });
-                setId(r.id);
-                setOpen(true);
-              }}>New revision</Button>
-              <Button size="sm" onClick={() => download({
-                schemaVersion: 1,
-                kind: 'reusable-agent',
-                agent: { name: r.name, stage: r.stage, instructions: r.instructions },
-              }, 'kemokem-reusable-agent.json')}>Export role JSON</Button>
-            </div>
-          </article>
-        ))}
+        {roles
+          .filter((r, i) => roles.findIndex((x) => x.id === r.id) === i)
+          .map((r) => (
+            <article key={r.id} className="rounded-lg border border-border p-3 space-y-2 min-w-0">
+              <h3 className="font-medium break-words">{r.name}</h3>
+              <p className="text-xs text-muted">
+                {label(r.stage)} · Revision {r.revision}
+              </p>
+              <p className="text-sm whitespace-pre-wrap break-words">
+                {r.instructions || 'Native operation'}
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  size="sm"
+                  onClick={() => {
+                    setDraft({ name: r.name, stage: r.stage, instructions: r.instructions });
+                    setId(r.id);
+                    setOpen(true);
+                  }}
+                >
+                  New revision
+                </Button>
+                <Button
+                  size="sm"
+                  onClick={() =>
+                    download(
+                      {
+                        schemaVersion: 1,
+                        kind: 'reusable-agent',
+                        agent: { name: r.name, stage: r.stage, instructions: r.instructions },
+                      },
+                      'kemokem-reusable-agent.json',
+                    )
+                  }
+                >
+                  Export role JSON
+                </Button>
+              </div>
+            </article>
+          ))}
       </div>
     </section>
   );
@@ -208,12 +254,25 @@ export function IndependentWorkflows({
   const [notice, setNotice] = useState('');
   const [advanced, setAdvanced] = useState(false);
   const [advancedJson, setAdvancedJson] = useState('');
-  const [bundle, setBundle] = useState<{ raw: unknown; name: string; roles: number; stages: number } | null>(null);
-  const required = draft ? defaultStages(draft.config.workflow, draft.config.research, draft.config.assetQuality ?? false, !!draft.config.h3Audio) : [];
-  const graph = draft?.config.graph ?? required.map((stage, i) => ({ stage, dependsOn: i ? [required[i - 1]!] : [] }));
-  const bindingStages: RoleStage[] = [...graph.map((n) => n.stage), ...(draft?.config.assetQuality ? ['IMAGE_REVIEW' as const] : [])];
+  const [bundle, setBundle] = useState<{ raw: unknown; name: string; roles: number; stages: number } | null>(
+    null,
+  );
+  const required = draft
+    ? defaultStages(
+        draft.config.workflow,
+        draft.config.research,
+        draft.config.assetQuality ?? false,
+        !!draft.config.h3Audio,
+      )
+    : [];
+  const graph =
+    draft?.config.graph ?? required.map((stage, i) => ({ stage, dependsOn: i ? [required[i - 1]!] : [] }));
+  const bindingStages: RoleStage[] = [
+    ...graph.map((n) => n.stage),
+    ...(draft?.config.assetQuality ? ['IMAGE_REVIEW' as const] : []),
+  ];
   function updateConfig(patch: Partial<Config>) {
-    setDraft((old) => old ? { ...old, config: { ...old.config, ...patch } } : old);
+    setDraft((old) => (old ? { ...old, config: { ...old.config, ...patch } } : old));
     setNotice('');
   }
   async function action(path: string, body: unknown, close = false) {
@@ -239,7 +298,7 @@ export function IndependentWorkflows({
     const selected = legacy.find((a) => a.id === source);
     const config = structuredClone(selected?.config ?? blank);
     config.name = selected ? selected.name + (adopt ? '' : ' workflow') : '';
-    setAdoptId(adopt ? selected?.id ?? null : null);
+    setAdoptId(adopt ? (selected?.id ?? null) : null);
     setDraft({ schemaVersion: 1, kind: 'workflow', config, bindings: [] });
     setId(null);
     setAdvanced(false);
@@ -258,22 +317,34 @@ export function IndependentWorkflows({
     <section className="rounded-xl border border-border bg-panel p-4 space-y-4">
       <div>
         <h2 className="text-lg font-semibold">Independent workflows</h2>
-        <p className="text-xs text-muted">Compose reusable roles with creator-specific configuration and one durable execution.</p>
+        <p className="text-xs text-muted">
+          Compose reusable roles with creator-specific configuration and one durable execution.
+        </p>
       </div>
       <div className="flex flex-wrap items-end gap-2">
         <label className="block text-sm grow min-w-0">
           Start from
           <select className={field} value={source} onChange={(e) => setSource(e.target.value)}>
             <option value="">Blank configuration</option>
-            {legacy.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+            {legacy.map((a) => (
+              <option key={a.id} value={a.id}>
+                {a.name}
+              </option>
+            ))}
           </select>
         </label>
         <Button onClick={() => newDraft()}>New workflow</Button>
-        <Button disabled={!source} onClick={() => newDraft(true)}>Convert legacy agent</Button>
+        <Button disabled={!source} onClick={() => newDraft(true)}>
+          Convert legacy agent
+        </Button>
       </div>
       <label className="block text-sm">
         Import independent workflow JSON
-        <input type="file" className={field} accept=".json,application/json" disabled={busy}
+        <input
+          type="file"
+          className={field}
+          accept=".json,application/json"
+          disabled={busy}
           onChange={async (e) => {
             const file = e.target.files?.[0];
             e.target.value = '';
@@ -356,89 +427,240 @@ export function IndependentWorkflows({
           </div>
         </div>
       )}
-      {error && <p role="alert" className="text-sm text-bad">{error}</p>}
-      {notice && <p role="status" className="text-sm text-muted">{notice}</p>}
+      {error && (
+        <p role="alert" className="text-sm text-bad">
+          {error}
+        </p>
+      )}
+      {notice && (
+        <p role="status" className="text-sm text-muted">
+          {notice}
+        </p>
+      )}
       {draft && (
         <div className="rounded-lg border border-border p-3 space-y-3">
-          <h3 className="font-medium">{id ? 'Edit workflow revision' : adoptId ? 'Convert existing agent to workflow' : 'Create workflow'}</h3>
+          <h3 className="font-medium">
+            {id
+              ? 'Edit workflow revision'
+              : adoptId
+                ? 'Convert existing agent to workflow'
+                : 'Create workflow'}
+          </h3>
           <label className="block text-sm">
             Workflow name
-            <input className={field} value={draft.config.name} onChange={(e) => updateConfig({ name: e.target.value })} />
+            <input
+              className={field}
+              value={draft.config.name}
+              onChange={(e) => updateConfig({ name: e.target.value })}
+            />
           </label>
           <div className="grid gap-2 sm:grid-cols-2">
-            <label className="block text-sm">Creator
-              <select className={field} value={draft.config.brandId} disabled={!!id || !!adoptId}
-                onChange={(e) => updateConfig({ brandId: e.target.value, projectId: null, learningIds: [], ltx: undefined, h3Audio: undefined })}>
+            <label className="block text-sm">
+              Creator
+              <select
+                className={field}
+                value={draft.config.brandId}
+                disabled={!!id || !!adoptId}
+                onChange={(e) =>
+                  updateConfig({
+                    brandId: e.target.value,
+                    projectId: null,
+                    learningIds: [],
+                    ltx: undefined,
+                    h3Audio: undefined,
+                  })
+                }
+              >
                 <option value="">Choose creator</option>
-                {brands.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+                {brands.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.name}
+                  </option>
+                ))}
               </select>
             </label>
-            <label className="block text-sm">Production type
-              <select className={field} value={draft.config.workflow}
-                onChange={(e) => updateConfig({ workflow: e.target.value as Config['workflow'], graph: undefined, assetQuality: false, imageReviewInstructions: undefined, h3Audio: undefined, maxRegenerations: 0, projectId: null, ltx: undefined })}>
-                {['STRATEGY', 'SCRIPT', 'IMAGE', 'H3_SHORT', 'LTX_SHORT', 'ANALYTICS'].map((w) => <option key={w} value={w}>{label(w)}</option>)}
+            <label className="block text-sm">
+              Production type
+              <select
+                className={field}
+                value={draft.config.workflow}
+                onChange={(e) =>
+                  updateConfig({
+                    workflow: e.target.value as Config['workflow'],
+                    graph: undefined,
+                    assetQuality: false,
+                    imageReviewInstructions: undefined,
+                    h3Audio: undefined,
+                    maxRegenerations: 0,
+                    projectId: null,
+                    ltx: undefined,
+                  })
+                }
+              >
+                {['STRATEGY', 'SCRIPT', 'IMAGE', 'H3_SHORT', 'LTX_SHORT', 'ANALYTICS'].map((w) => (
+                  <option key={w} value={w}>
+                    {label(w)}
+                  </option>
+                ))}
               </select>
             </label>
-            <label className="block text-sm">Worker
-              <select className={field} value={draft.config.workerId ?? ''} onChange={(e) => updateConfig({ workerId: e.target.value || null })}>
+            <label className="block text-sm">
+              Worker
+              <select
+                className={field}
+                value={draft.config.workerId ?? ''}
+                onChange={(e) => updateConfig({ workerId: e.target.value || null })}
+              >
                 <option value="">No worker</option>
-                {workers.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
+                {workers.map((w) => (
+                  <option key={w.id} value={w.id}>
+                    {w.name}
+                  </option>
+                ))}
               </select>
             </label>
-            <label className="block text-sm">Subscription
-              <select className={field} value={draft.config.subscriptionId} onChange={(e) => updateConfig({ subscriptionId: e.target.value })}>
+            <label className="block text-sm">
+              Subscription
+              <select
+                className={field}
+                value={draft.config.subscriptionId}
+                onChange={(e) => updateConfig({ subscriptionId: e.target.value })}
+              >
                 <option value="">Disconnected draft</option>
-                {subscriptions.map((s) => <option key={s.id} value={s.id}>{s.id.slice(0, 12)}</option>)}
+                {subscriptions.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.id.slice(0, 12)}
+                  </option>
+                ))}
               </select>
             </label>
-            <label className="block text-sm">Schedule
-              <select className={field} value={draft.config.schedule.kind} onChange={(e) => updateConfig({ schedule: { ...draft.config.schedule, kind: e.target.value as Config['schedule']['kind'] } })}>
-                {['MANUAL', 'DAILY', 'WEEKLY', 'ON_RUN_COMPLETED', 'ON_RUN_BLOCKED'].map((s) => <option key={s} value={s}>{label(s)}</option>)}
+            <label className="block text-sm">
+              Schedule
+              <select
+                className={field}
+                value={draft.config.schedule.kind}
+                onChange={(e) =>
+                  updateConfig({
+                    schedule: {
+                      ...draft.config.schedule,
+                      kind: e.target.value as Config['schedule']['kind'],
+                    },
+                  })
+                }
+              >
+                {['MANUAL', 'DAILY', 'WEEKLY', 'ON_RUN_COMPLETED', 'ON_RUN_BLOCKED'].map((s) => (
+                  <option key={s} value={s}>
+                    {label(s)}
+                  </option>
+                ))}
               </select>
             </label>
-            <label className="block text-sm">Time (Vancouver)
-              <input type="time" className={field} value={draft.config.schedule.time} onChange={(e) => updateConfig({ schedule: { ...draft.config.schedule, time: e.target.value } })} />
+            <label className="block text-sm">
+              Time (Vancouver)
+              <input
+                type="time"
+                className={field}
+                value={draft.config.schedule.time}
+                onChange={(e) =>
+                  updateConfig({ schedule: { ...draft.config.schedule, time: e.target.value } })
+                }
+              />
             </label>
           </div>
-          <label className="block text-sm">Workflow instructions
-            <textarea className={field} rows={4} value={draft.config.instructions} onChange={(e) => updateConfig({ instructions: e.target.value })} />
+          <label className="block text-sm">
+            Workflow instructions
+            <textarea
+              className={field}
+              rows={4}
+              value={draft.config.instructions}
+              onChange={(e) => updateConfig({ instructions: e.target.value })}
+            />
           </label>
-          <AgentWorkflowBuilder required={required} graph={draft.config.graph} onChange={(value) => updateConfig({ graph: value })} />
+          <AgentWorkflowBuilder
+            required={required}
+            graph={draft.config.graph}
+            onChange={(value) => updateConfig({ graph: value })}
+          />
           <label className="flex items-center gap-2 text-sm">
-            <input type="checkbox" checked={!!draft.config.parallelCreative}
-              onChange={(e) => updateConfig({ parallelCreative: e.target.checked, graph })} />
+            <input
+              type="checkbox"
+              checked={!!draft.config.parallelCreative}
+              onChange={(e) => updateConfig({ parallelCreative: e.target.checked, graph })}
+            />
             Allow independent strategy and analytics tasks to run in parallel
           </label>
           <label className="flex items-center gap-2 text-sm">
-            <input type="checkbox" checked={!!draft.config.skipOptionalAnalytics}
-              disabled={draft.config.workflow === 'ANALYTICS' || !graph.some((n) => n.stage === 'ANALYTICS_REVIEW')}
-              onChange={(e) => updateConfig({ skipOptionalAnalytics: e.target.checked, graph })} />
+            <input
+              type="checkbox"
+              checked={!!draft.config.skipOptionalAnalytics}
+              disabled={
+                draft.config.workflow === 'ANALYTICS' || !graph.some((n) => n.stage === 'ANALYTICS_REVIEW')
+              }
+              onChange={(e) => updateConfig({ skipOptionalAnalytics: e.target.checked, graph })}
+            />
             Skip optional analytics if verified publication data is unavailable
           </label>
           <h4 className="font-medium text-sm">Bind reusable agents to stages</h4>
           {bindingStages.map((stage) => (
             <label key={stage} className="block text-sm">
               {label(stage)}
-              <select className={field}
-                value={draft.bindings.find((b) => b.stage === stage) ? draft.bindings.filter((b) => b.stage === stage).map((b) => b.agentId + ':' + b.revision)[0] : ''}
+              <select
+                className={field}
+                value={
+                  draft.bindings.find((b) => b.stage === stage)
+                    ? draft.bindings
+                        .filter((b) => b.stage === stage)
+                        .map((b) => b.agentId + ':' + b.revision)[0]
+                    : ''
+                }
                 onChange={(e) => {
                   const role = roles.find((r) => r.id + ':' + r.revision === e.target.value);
-                  setDraft((old) => old ? { ...old, bindings: [...old.bindings.filter((b) => b.stage !== stage), ...(role ? [{ stage: stage, agentId: role.id, revision: role.revision }] : [])] } : old);
+                  setDraft((old) =>
+                    old
+                      ? {
+                          ...old,
+                          bindings: [
+                            ...old.bindings.filter((b) => b.stage !== stage),
+                            ...(role ? [{ stage: stage, agentId: role.id, revision: role.revision }] : []),
+                          ],
+                        }
+                      : old,
+                  );
                   setNotice('');
-                }}>
+                }}
+              >
                 <option value="">Choose reusable agent revision</option>
-                {roles.filter((r) => r.stage === stage).map((r) => <option key={r.id + ':' + r.revision} value={r.id + ':' + r.revision}>{r.name} · v{r.revision}</option>)}
+                {roles
+                  .filter((r) => r.stage === stage)
+                  .map((r) => (
+                    <option key={r.id + ':' + r.revision} value={r.id + ':' + r.revision}>
+                      {r.name} · v{r.revision}
+                    </option>
+                  ))}
               </select>
             </label>
           ))}
-          <Button onClick={() => {
-            setAdvancedJson(JSON.stringify(draft.config, null, 2));
-            setAdvanced(!advanced);
-          }}>{advanced ? 'Hide' : 'Edit'} advanced configuration JSON</Button>
+          <Button
+            onClick={() => {
+              setAdvancedJson(JSON.stringify(draft.config, null, 2));
+              setAdvanced(!advanced);
+            }}
+          >
+            {advanced ? 'Hide' : 'Edit'} advanced configuration JSON
+          </Button>
           {advanced && (
             <div className="space-y-2">
-              <p className="text-xs text-muted">Set exact budgets, research opt-in, creator audio/LoRA, project, skills, learning and schedule details here. Apply before saving.</p>
-              <textarea className={field} rows={12} aria-label="Advanced workflow configuration" value={advancedJson} onChange={(e) => setAdvancedJson(e.target.value)} />
+              <p className="text-xs text-muted">
+                Set exact budgets, research opt-in, creator audio/LoRA, project, skills, learning and schedule
+                details here. Apply before saving.
+              </p>
+              <textarea
+                className={field}
+                rows={12}
+                aria-label="Advanced workflow configuration"
+                value={advancedJson}
+                onChange={(e) => setAdvancedJson(e.target.value)}
+              />
               <Button
                 busy={busy}
                 onClick={async () => {
@@ -464,10 +686,22 @@ export function IndependentWorkflows({
             </div>
           )}
           <div className="flex flex-wrap gap-2">
-            <Button variant="primary" busy={busy} onClick={() => void action('/workflows' + (id ? '/' + id : adoptId ? '/adopt/' + adoptId : ''), {
-              ...draft,
-              bindings: draft.bindings.filter((b) => bindingStages.includes(b.stage)),
-            }, true)}>Save workflow</Button>
+            <Button
+              variant="primary"
+              busy={busy}
+              onClick={() =>
+                void action(
+                  '/workflows' + (id ? '/' + id : adoptId ? '/adopt/' + adoptId : ''),
+                  {
+                    ...draft,
+                    bindings: draft.bindings.filter((b) => bindingStages.includes(b.stage)),
+                  },
+                  true,
+                )
+              }
+            >
+              Save workflow
+            </Button>
             <Button onClick={() => setDraft(null)}>Cancel</Button>
           </div>
         </div>
@@ -479,18 +713,37 @@ export function IndependentWorkflows({
               <h3 className="font-medium break-words">{w.name}</h3>
               <Badge tone={w.enabled ? 'ok' : 'warn'}>{w.enabled ? 'Enabled' : 'Disabled'}</Badge>
             </div>
-            <p className="text-xs text-muted">{brands.find((b) => b.id === w.definition.config.brandId)?.name} · v{w.revision} · {label(w.definition.config.schedule.kind)}</p>
-            <p className="text-sm break-words">{w.definition.bindings.map((b) => roles.find((r) => r.id === b.agentId && r.revision === b.revision)?.name ?? label(b.stage)).join(' → ')}</p>
+            <p className="text-xs text-muted">
+              {brands.find((b) => b.id === w.definition.config.brandId)?.name} · v{w.revision} ·{' '}
+              {label(w.definition.config.schedule.kind)}
+            </p>
+            <p className="text-sm break-words">
+              {w.definition.bindings
+                .map(
+                  (b) =>
+                    roles.find((r) => r.id === b.agentId && r.revision === b.revision)?.name ??
+                    label(b.stage),
+                )
+                .join(' → ')}
+            </p>
             {w.lastError && <p className="text-sm text-bad">{w.lastError}</p>}
             <div className="flex flex-wrap gap-2">
-              <Button size="sm" disabled={w.enabled || busy} onClick={() => load(w, false)}>Edit workflow</Button>
-              <Button size="sm" onClick={() => load(w, true)}>Clone workflow</Button>
-              <Button size="sm" onClick={() => download(w.definition, 'kemokem-workflow.json')}>Export workflow JSON</Button>
+              <Button size="sm" disabled={w.enabled || busy} onClick={() => load(w, false)}>
+                Edit workflow
+              </Button>
+              <Button size="sm" onClick={() => load(w, true)}>
+                Clone workflow
+              </Button>
+              <Button size="sm" onClick={() => download(w.definition, 'kemokem-workflow.json')}>
+                Export workflow JSON
+              </Button>
               <Button
                 size="sm"
                 onClick={() => {
                   const selected = w.definition.bindings.map((binding) => {
-                    const role = roles.find((r) => r.id === binding.agentId && r.revision === binding.revision);
+                    const role = roles.find(
+                      (r) => r.id === binding.agentId && r.revision === binding.revision,
+                    );
                     return { binding, role };
                   });
                   if (selected.some((x) => !x.role)) {
@@ -519,9 +772,28 @@ export function IndependentWorkflows({
               >
                 Export bundle
               </Button>
-              <Button size="sm" onClick={() => onHistory(w.executorId)}>Run history</Button>
-              <Button size="sm" disabled={busy || (!w.enabled && !exclusive)} onClick={() => void action('/workflows/' + w.id + '/enable', { enabled: !w.enabled })}>{w.enabled ? 'Disable schedule' : 'Enable schedule'}</Button>
-              <Button size="sm" variant="primary" disabled={busy || !exclusive || !subscriptions.some((s) => s.id === w.definition.config.subscriptionId)} onClick={() => void action('/workflows/' + w.id + '/run', {})}>Run workflow</Button>
+              <Button size="sm" onClick={() => onHistory(w.executorId)}>
+                Run history
+              </Button>
+              <Button
+                size="sm"
+                disabled={busy || (!w.enabled && !exclusive)}
+                onClick={() => void action('/workflows/' + w.id + '/enable', { enabled: !w.enabled })}
+              >
+                {w.enabled ? 'Disable schedule' : 'Enable schedule'}
+              </Button>
+              <Button
+                size="sm"
+                variant="primary"
+                disabled={
+                  busy ||
+                  !exclusive ||
+                  !subscriptions.some((s) => s.id === w.definition.config.subscriptionId)
+                }
+                onClick={() => void action('/workflows/' + w.id + '/run', {})}
+              >
+                Run workflow
+              </Button>
             </div>
           </article>
         ))}

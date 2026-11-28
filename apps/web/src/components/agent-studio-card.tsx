@@ -290,7 +290,12 @@ export function AgentStudioCard() {
     : config.workflow === 'SCRIPT'
       ? 2
       : 1;
-  const required = defaultStages(config.workflow, config.research, config.assetQuality ?? false, !!config.h3Audio);
+  const required = defaultStages(
+    config.workflow,
+    config.research,
+    config.assetQuality ?? false,
+    !!config.h3Audio,
+  );
   const extra = config.graph?.filter((n) => !required.includes(n.stage)).length ?? 0;
   const neededTasks =
     count * (baseTasks + extra + (config.research === 'VIDIQ' ? 1 : 0)) + (config.retrySlots ?? 0);
@@ -429,7 +434,12 @@ export function AgentStudioCard() {
           );
           const stages =
             a.config.graph?.map((n) => n.stage) ??
-            defaultStages(a.config.workflow, a.config.research, a.config.assetQuality ?? false, !!a.config.h3Audio);
+            defaultStages(
+              a.config.workflow,
+              a.config.research,
+              a.config.assetQuality ?? false,
+              !!a.config.h3Audio,
+            );
           return (
             <article
               key={a.id}

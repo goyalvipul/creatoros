@@ -102,8 +102,12 @@ describe('Instagram Login connection', () => {
     expect(insta.connections[0].account).toMatchObject({
       accountId: '111',
       username: 'mehak',
-      capabilities: { importMedia: true, publish: true, comments: false, messages: false },
-      missingPermissions: ['instagram_business_manage_comments', 'instagram_business_manage_messages'],
+      capabilities: { importMedia: true, publish: true, comments: false, messages: false, insights: false },
+      missingPermissions: [
+        'instagram_business_manage_comments',
+        'instagram_business_manage_messages',
+        'instagram_business_manage_insights',
+      ],
     });
     expect(insta.connections[0].account.token.status).toBe('OK');
   });

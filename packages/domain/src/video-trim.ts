@@ -149,10 +149,9 @@ export function trimFileName(
   taken: Iterable<string>,
 ): string {
   const dot = sourceName.lastIndexOf('.');
-  // eslint-disable-next-line no-control-regex -- Reject or strip control characters from external input.
-  const raw = (dot > 0 ? sourceName.slice(0, dot) : sourceName)
-    .replace(/[\\/:*?"<>|\u0000-\u001f]/g, '')
-    .trim();
+  // eslint-disable-next-line no-control-regex -- Strip control characters from external filenames.
+  const forbiddenCharacters = /[\\/:*?"<>|\u0000-\u001f]/g;
+  const raw = (dot > 0 ? sourceName.slice(0, dot) : sourceName).replace(forbiddenCharacters, '').trim();
   const stem = (raw || 'clip').slice(0, 80);
   const stamp = `${String(startMs).padStart(7, '0')}-${String(endMs).padStart(7, '0')}`;
   const base = `${stem}-trim-${stamp}`;

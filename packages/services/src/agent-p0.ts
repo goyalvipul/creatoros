@@ -169,3 +169,19 @@ export async function imageFingerprint(db: Executor, orgId: string, fileId: stri
   if (!file) throw notFound('Available image');
   return file.fingerprint;
 }
+
+export async function agentAssetLibrary(ctx: Ctx, brandId: string, search: string) {
+  // Parameterized case-insensitive substring search; no arbitrary paths or raw SQL.
+  return rows<{ fileId: string; fileName: string; size: number }>(await ctx.db.execute(sql`
+    select f.id as "fileId",f.file_name as "fileName",f.size::float8 as size
+    from file_instances f where f.org_id=${ctx.orgId} and f.file_type='IMAGE'
+      and f.availability='AVAILABLE' and f.archived_at is null and f.size>0 and ${creatorLink(brandId)}
+      and (position(lower(${search}) in lower(f.file_name))>0 or exists (
+        select 1 from asset_file_links l join asset_versions v on v.id=l.asset_version_id and v.org_id=l.org_id
+        join logical_assets a on a.id=v.asset_id and a.org_id=v.org_id
+        where l.file_instance_id=f.id and l.org_id=f.org_id and a.brand_id=${brandId} and not a.is_archived
+          and position(lower(${search}) in lower(a.title||' '||coalesce(a.description,'')))>0
+      ))
+    order by f.updated_at desc,f.id limit 100
+  `));
+}

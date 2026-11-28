@@ -9,6 +9,7 @@ import {
   retryAgentStage,
   approveAgentAsset,
   approvedAgentAssets,
+  agentAssetLibrary,
   resourceHeadroom,
   conflict,
   notFound,
@@ -229,8 +230,8 @@ export function registerAgentStudio(app: FastifyInstance, deps: AppDeps) {
     async ({ ctx, params }) => startAgentRun(ctx, params.id),
   );
   route(
-    { method: 'GET', url: base + '/assets/:id', tag: 'AI Gateway', summary: 'Approved creator asset catalogue', role: 'OWNER', params },
-    async ({ ctx, params }) => approvedAgentAssets(ctx, params.id),
+    { method: 'GET', url: base + '/assets/:id', tag: 'AI Gateway', summary: 'Search creator images and approved asset catalogue', role: 'OWNER', params, query: z.object({ search: z.string().max(200).optional().default('') }) },
+    async ({ ctx, params, query }) => ({ approved: await approvedAgentAssets(ctx, params.id), library: await agentAssetLibrary(ctx, params.id, query.search) }),
   );
   route(
     { method: 'POST', url: base + '/assets/:id', tag: 'AI Gateway', summary: 'Approve or revoke a creator image for reuse', role: 'OWNER', params,

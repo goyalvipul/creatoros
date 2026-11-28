@@ -21,6 +21,8 @@ import {
   failAgentTask,
   withAgentTask,
   assertAgentClaim,
+  imageFingerprint,
+  capabilityEvidence,
   type AgentAuth,
   badRequest,
   conflict,
@@ -144,16 +146,23 @@ export function registerAgentEvents(
   const options = { bodyLimit: 256 * 1024, config: { rateLimit: { max: 60, timeWindow: '1 minute' } } };
   app.post(prefix + 'capabilities', options, async (req) => {
     const a = await auth(req, 'capabilities');
-    z.object({ principal }).strict().parse(req.body);
+    const p = z.object({ principal }).strict().parse(req.body);
+    const evidence = rows<{ capability: string; status: string; observedAt: string }>(await a.ctx.db.execute(sql`
+      select e.capability,e.status,e.observed_at as "observedAt" from agent_capability_evidence e
+      join mcp_agent_subscriptions s on s.id=e.subscription_id where s.org_id=${a.ctx.orgId}
+      and s.owner_id=${a.ctx.userId} and s.credential_hash=${a.hash} and s.principal=${p.principal}
+      and s.revoked_at is null and s.expires_at>now() and e.observed_at>=now()-interval '7 days'
+      order by e.capability`));
     return envelope(req, {
       schemaVersion: AGENT_SCHEMA_VERSION,
-      supportedSchemaVersions: [1, 2],
+      supportedSchemaVersions: [1, 2, 3],
       taskTypes: agentTaskTypes,
       imageTransferConfigured:
         a.scopes.includes('media.upload.image') &&
         a.scopes.includes('references.read') &&
         (await isDedicatedUploadRoot(a.ctx, a.ctx.env.processEnv?.AI_GATEWAY_CHATGPT_UPLOAD_ROOT_ID)),
-      hostCapabilitiesVerified: false,
+      hostCapabilitiesVerified: [...agentTaskTypes, 'REFERENCE_IMAGES'].every((cap) => evidence.some((e) => e.capability === cap && e.status === 'VERIFIED')),
+      capabilityEvidence: evidence,
       publishingAllowed: false,
     });
   });
@@ -201,16 +210,29 @@ export function registerAgentEvents(
     const a = await auth(req, 'reference');
     const p = bound.extend({ fileId: z.uuid() }).strict().parse(req.body);
     if (!a.scopes.includes('references.read')) throw forbidden('Reference permission required.');
-    await withAgentTask(a, p.principal, p.requestId, async (_db, t) => {
+    const initial = await withAgentTask(a, p.principal, p.requestId, async (db, t) => {
       assertAgentClaim(t, p.claimToken);
-      if (
-        (t.input.taskType !== 'IMAGE_GENERATION' && t.input.taskType !== 'VIDEO_REVIEW') ||
-        !t.input.referenceFileIds.includes(p.fileId)
-      )
-        throw forbidden('Reference is not assigned to this task.');
+      const input = t.input;
+      const allowed = input.taskType === 'IMAGE_GENERATION' || input.taskType === 'VIDEO_REVIEW'
+        ? input.referenceFileIds : input.taskType === 'IMAGE_REVIEW'
+          ? [...input.referenceFileIds, input.fileId] : [];
+      if (!allowed.includes(p.fileId)) throw forbidden('Reference is not assigned to this task.');
+      return imageFingerprint(db, a.ctx.orgId, p.fileId);
     });
     const op = operations['references.image']!;
-    return envelope(req, await op.run(a.ctx, { id: p.fileId }, 'read-only'));
+    const result = await op.run(a.ctx, { id: p.fileId }, 'read-only');
+    await withAgentTask(a, p.principal, p.requestId, async (db, t) => {
+      assertAgentClaim(t, p.claimToken);
+      if (initial !== await imageFingerprint(db, a.ctx.orgId, p.fileId))
+        throw conflict('Reference changed while being read.');
+      const candidate = t.input.taskType === 'IMAGE_REVIEW' && t.input.fileId === p.fileId;
+      await db.execute(sql`
+        update agent_tasks set retrieved_image_ids=${JSON.stringify([...new Set([...t.retrieved_image_ids, p.fileId])])}::jsonb,
+          reviewed_image_fingerprint=case when ${candidate} then ${initial} else reviewed_image_fingerprint end
+        where id=${t.id}`);
+      await capabilityEvidence(db, t.id, 'REFERENCE_IMAGES', 'VERIFIED');
+    });
+    return envelope(req, result);
   });
   app.post(prefix + 'frames', options, async (req) => {
     const a = await auth(req, 'frames');

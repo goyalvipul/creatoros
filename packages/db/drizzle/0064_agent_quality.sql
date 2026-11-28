@@ -5,6 +5,8 @@ ALTER TABLE agent_tasks ADD CONSTRAINT agent_tasks_task_type_check CHECK(task_ty
 --> statement-breakpoint
 ALTER TABLE agent_tasks ADD COLUMN retrieved_image_ids jsonb NOT NULL DEFAULT '[]'::jsonb;
 --> statement-breakpoint
+ALTER TABLE agent_tasks ADD COLUMN reviewed_image_fingerprint text;
+--> statement-breakpoint
 CREATE TABLE agent_approved_assets (
   org_id uuid NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
   brand_id uuid NOT NULL REFERENCES brands(id) ON DELETE CASCADE,

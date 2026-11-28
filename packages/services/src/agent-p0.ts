@@ -159,3 +159,13 @@ export async function missingAgentCapabilities(ctx: Ctx, c: AgentConfig) {
   `));
   return requiredAgentCapabilities(c).filter((c) => !verified.some((v) => v.capability === c));
 }
+
+export async function imageFingerprint(db: Executor, orgId: string, fileId: string) {
+  const [file] = rows<{ fingerprint: string }>(await db.execute(sql`
+    select ${fingerprint} as fingerprint from file_instances f
+    where f.id=${fileId} and f.org_id=${orgId} and f.file_type='IMAGE'
+      and f.availability='AVAILABLE' and f.archived_at is null and f.size>0
+  `));
+  if (!file) throw notFound('Available image');
+  return file.fingerprint;
+}

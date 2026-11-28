@@ -1,5 +1,7 @@
 'use client';
 
+import { safeFileSource, safeWorkerSource } from '@/lib/safe-media-url';
+
 import Link from 'next/link';
 import {
   useEffect,
@@ -3818,12 +3820,8 @@ function h3ImageSrc(
   },
   workerId: string | null,
 ) {
-  if (image.preview?.startsWith('blob:')) return image.preview;
-  if (image.fileId) return `/api/v1/files/${image.fileId}/preview`;
-  const worker = image.uploadWorkerId || workerId;
-  if (image.uploadName && worker)
-    return `/api/v1/comfy/workers/${worker}/input?name=${encodeURIComponent(image.uploadName)}`;
-  return '';
+  if (image.fileId) return safeFileSource(image.fileId, 'preview');
+  return safeWorkerSource(image.uploadWorkerId || workerId, image.uploadName);
 }
 
 function blankH3Clip(prompt: string, continuity: H3Join): H3Clip {
@@ -3957,10 +3955,8 @@ function H3AudioTrim({
   onChange: (patch: Partial<H3Clip>) => void;
 }) {
   const src = clip.audioFileId
-    ? `/api/v1/files/${clip.audioFileId}/stream`
-    : clip.audioUploadName && (clip.audioUploadWorkerId || workerId)
-      ? `/api/v1/comfy/workers/${clip.audioUploadWorkerId || workerId}/input?name=${encodeURIComponent(clip.audioUploadName)}`
-      : null;
+    ? safeFileSource(clip.audioFileId, 'stream')
+    : safeWorkerSource(clip.audioUploadWorkerId || workerId, clip.audioUploadName);
   const audioRef = useRef<HTMLAudioElement>(null);
   const [playing, setPlaying] = useState(false);
   const total = clip.audioSeconds;
@@ -4469,7 +4465,7 @@ function H3Tab({ onHistory = () => {}, active = true }: { onHistory?: () => void
               uploadWorkerId: form.workerId,
               name: file.name,
               shared: false,
-              preview: URL.createObjectURL(file),
+              preview: safeWorkerSource(form.workerId, json.data.name),
             },
           ],
         });
@@ -4657,10 +4653,10 @@ function H3Tab({ onHistory = () => {}, active = true }: { onHistory?: () => void
                             const img = e.currentTarget;
                             if (img.dataset.full) return;
                             img.dataset.full = '1';
-                            if (image.fileId) img.src = `/api/v1/files/${image.fileId}/stream`;
-                            else if (image.uploadName && (image.uploadWorkerId || form.workerId)) {
-                              img.src = `/api/v1/comfy/workers/${image.uploadWorkerId || form.workerId}/input?name=${encodeURIComponent(image.uploadName)}`;
-                            }
+                            const fallback = image.fileId
+                              ? safeFileSource(image.fileId, 'stream')
+                              : safeWorkerSource(image.uploadWorkerId || form.workerId, image.uploadName);
+                            if (fallback) img.src = fallback;
                           }}
                         />
                         <span className="absolute left-1 top-1 rounded bg-black/75 px-1 text-[10px] text-white">
@@ -5271,7 +5267,7 @@ function H3Tab({ onHistory = () => {}, active = true }: { onHistory?: () => void
                                     uploadWorkerId: null,
                                     name: file.fileName,
                                     shared: false,
-                                    preview: `/api/v1/files/${file.id}/stream`,
+                                    preview: safeFileSource(file.id, 'stream'),
                                   },
                                 ],
                         });
@@ -5281,12 +5277,13 @@ function H3Tab({ onHistory = () => {}, active = true }: { onHistory?: () => void
                         alt=""
                         className="aspect-square w-full object-cover"
                         title={file.fileName}
-                        src={`/api/v1/files/${file.id}/preview`}
+                        src={safeFileSource(file.id, 'preview')}
                         onError={(e) => {
                           const img = e.currentTarget;
                           if (img.dataset.full) return;
                           img.dataset.full = '1';
-                          img.src = `/api/v1/files/${file.id}/stream`;
+                          const fallback = safeFileSource(file.id, 'stream');
+                          if (fallback) img.src = fallback;
                         }}
                       />
                     </button>

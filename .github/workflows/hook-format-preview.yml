@@ -1,0 +1,35 @@
+name: Temporary hook formatting preview
+on:
+  push:
+    branches: ['quality-preview/agent-studio-hooks']
+    paths: ['.github/workflows/hook-format-preview.yml']
+permissions:
+  contents: read
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Format the three new hook scripts
+        run: |
+          pnpm exec prettier --write infra/scripts/install-git-hooks.mjs infra/scripts/quality-staged.mjs infra/scripts/quality-staged.test.mjs
+          node --input-type=module <<'NODE'
+          import { readFileSync } from 'node:fs';
+          for (const path of ["infra/scripts/install-git-hooks.mjs","infra/scripts/quality-staged.mjs","infra/scripts/quality-staged.test.mjs"]) {
+            const chunks = readFileSync(path,'utf8').match(/[\s\S]{1,1200}/gu) ?? [];
+            for(let index=0;index<chunks.length;index++) console.log('HOOKFMT '+JSON.stringify({path,index,total:chunks.length,content:chunks[index]}));
+          }
+          console.log('HOOKFMT_DONE');
+          NODE
+      - run: pnpm format:check
+      - run: pnpm lint
+      - run: pnpm test:quality

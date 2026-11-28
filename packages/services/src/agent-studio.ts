@@ -158,10 +158,19 @@ async function verifyConfig(ctx: Ctx, c: AgentConfig, allowUnconnected = false) 
     throw notFound('GPU worker');
   if (isVideo(c) && c.projectId) throw badRequest('Video workflows create a fresh draft project per run.');
   if (c.workflow === 'LTX_SHORT') await verifyLtxAudio(ctx, c);
+  if (c.h3Audio) await verifyCreatorAudio(ctx, c, c.h3Audio);
 }
 async function verifyLtxAudio(ctx: Ctx, c: AgentConfig) {
   const a = c.ltx;
   if (!a) throw badRequest('Select LTX audio and LoRA.');
+  await verifyCreatorAudio(ctx, c, a);
+  return a;
+}
+async function verifyCreatorAudio(
+  ctx: Ctx,
+  c: AgentConfig,
+  a: { audioFileId: string; audioStartSec: number },
+) {
   const [audio] = rows<{ duration: number | null }>(
     await ctx.db.execute(sql`
   select nullif(f.tech->>'durationMs','')::float8 as duration from file_instances f
@@ -169,11 +178,10 @@ async function verifyLtxAudio(ctx: Ctx, c: AgentConfig) {
   join asset_versions v on v.id=l.asset_version_id and v.org_id=l.org_id
   join logical_assets b on b.id=v.asset_id and b.org_id=v.org_id
   where f.id=${a.audioFileId} and f.org_id=${ctx.orgId} and b.brand_id=${c.brandId} and not b.is_archived
-  and f.archived_at is null and f.availability='AVAILABLE' and f.file_type='AUDIO' limit 1`),
+  and f.archived_at is null and f.availability='AVAILABLE' and f.file_type='AUDIO' and f.size>0 limit 1`),
   );
   if (!audio?.duration || audio.duration / 1000 < a.audioStartSec + c.durationSec)
     throw badRequest('Choose verified creator audio with sufficient measured duration.');
-  return a;
 }
 /** Validate an imported draft without creating a definition, revision, reservation or run. */
 export async function previewAgentDefinition(ctx: Ctx, raw: unknown) {
@@ -632,7 +640,10 @@ async function sceneAssets(ctx: Ctx, r: Run, prepare: boolean): Promise<Prepared
           role: asset.role,
           requirements: asset.requirement,
           requiredChecks: asset.requiredChecks,
-          instructions: taskInstructions(c, { role: asset.role, requirement: asset.requirement }),
+          instructions: [
+            taskInstructions(c, { role: asset.role, requirement: asset.requirement }),
+            c.imageReviewInstructions,
+          ].filter(Boolean).join('\n\n').slice(0, 20000),
         }))
       )
         return null;
@@ -904,6 +915,14 @@ async function advance(ctx: Ctx, r: Run) {
       await next();
     return;
   }
+  if (key === 'AUDIO_PREPARATION') {
+    if (!c.h3Audio) throw conflict('Missing owner-approved audio selection.');
+    await verifyCreatorAudio(ctx, c, c.h3Audio);
+    await updateRun(ctx, r, 'Authorized creator audio verified; segment trim is applied by H3.', {
+      stage: r.stage + 1,
+    });
+    return;
+  }
   if (key === 'RENDER') {
     const plan = await resultFor(ctx, r, 'PRODUCTION_PLANNING');
     if (plan.taskType !== 'PRODUCTION_PLANNING') throw conflict('Missing verified render inputs.');
@@ -1007,6 +1026,7 @@ async function advance(ctx: Ctx, r: Run) {
       ),
     );
     if (!existing) {
+      if (c.h3Audio) await verifyCreatorAudio(ctx, c, c.h3Audio);
       // Preserve project creation/audit and existing production plan idempotency. No billable fallback.
       await ctx.db.execute(
         sql`update creative_projects set title=${plan.title},brief=${plan.brief},updated_at=now() where id=${r.project_id} and org_id=${r.org_id} and stage='DRAFT'`,
@@ -1029,7 +1049,12 @@ async function advance(ctx: Ctx, r: Run) {
           ...s,
           taskMode: 'ref',
           refImageSize: 'max',
-          audioFileId: null,
+          audioFileId: c.h3Audio?.audioFileId ?? null,
+          audioTrim: !!c.h3Audio,
+          audioStartSec: c.h3Audio
+            ? c.h3Audio.audioStartSec + plan.segments.slice(0, index).reduce((n, segment) => n + segment.durationSec, 0)
+            : null,
+          audioUseSec: c.h3Audio ? s.durationSec : null,
           audioUploadName: null,
           audioUploadWorkerId: null,
           images: [...new Set([...refs, ...images.sceneFiles[index]!])].map((fileId) => ({
@@ -1051,7 +1076,7 @@ async function advance(ctx: Ctx, r: Run) {
           brief: plan.brief,
           assets: [],
           qualityReferenceFileIds: refs,
-          requireAudio: false,
+          requireAudio: !!c.h3Audio,
           requireLipSync: false,
           requirePhysicalAccuracy: true,
           maxRegenerations: c.maxRegenerations,
@@ -1122,7 +1147,7 @@ async function advance(ctx: Ctx, r: Run) {
         audioHeard: false,
         lipSyncObserved: false,
       },
-      requireAudio: c.workflow === 'LTX_SHORT',
+      requireAudio: c.workflow === 'LTX_SHORT' || !!c.h3Audio,
       requireLipSync: false,
       requirePhysicalAccuracy: true,
     });

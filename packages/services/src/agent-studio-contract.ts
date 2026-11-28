@@ -7,6 +7,7 @@ const stageType = z.enum([
   'CONTENT_STRATEGY',
   'SCRIPT_GENERATION',
   'IMAGE_GENERATION',
+  'AUDIO_PREPARATION',
   'PRODUCTION_PLANNING',
   'ASSET_PLANNING',
   'RENDER',
@@ -20,7 +21,7 @@ export type WorkflowStage = z.infer<typeof stageType>;
 const graphNode = z
   .object({
     stage: stageType,
-    dependsOn: z.array(stageType).max(11),
+    dependsOn: z.array(stageType).max(12),
     instructions: z.string().trim().max(2000).optional(),
   })
   .strict();
@@ -47,7 +48,7 @@ export const agentConfigSchema = z
     subscriptionId: z.union([z.literal(''), z.string().regex(/^[a-f0-9]{64}$/)]),
     workflow: agentWorkflow,
     schedule: scheduleSchema,
-    graph: z.array(graphNode).min(1).max(12).optional(),
+    graph: z.array(graphNode).min(1).max(13).optional(),
     parallelCreative: z.boolean().optional().default(false),
     skipOptionalAnalytics: z.boolean().optional().default(false),
     sharedSkills: z
@@ -68,6 +69,15 @@ export const agentConfigSchema = z
     durationSec: z.number().int().min(3).max(30),
     videosPerRun: z.number().int().positive().optional().default(1),
     research: z.enum(['NONE', 'VIDIQ']),
+    imageReviewInstructions: z.string().trim().max(2000).optional(),
+    h3Audio: z
+      .object({
+        audioFileId: uuid,
+        audioStartSec: z.number().min(0).max(3600),
+        rightsConfirmed: z.literal(true),
+      })
+      .strict()
+      .optional(),
     ltx: z
       .object({
         audioFileId: uuid,
@@ -102,6 +112,10 @@ export const agentConfigSchema = z
       ctx.addIssue({ code: 'custom', message: 'Image workflow requires a project.' });
     if ((c.workflow === 'H3_SHORT' || c.workflow === 'LTX_SHORT') && !c.workerId)
       ctx.addIssue({ code: 'custom', message: 'Video workflows require an assigned worker.' });
+    if (c.h3Audio && c.workflow !== 'H3_SHORT')
+      ctx.addIssue({ code: 'custom', message: 'H3 audio applies only to H3 workflows.' });
+    if (c.imageReviewInstructions && !c.assetQuality)
+      ctx.addIssue({ code: 'custom', message: 'Image review instructions require scene asset quality.' });
     if (c.workflow === 'LTX_SHORT' && !c.ltx)
       ctx.addIssue({
         code: 'custom',
@@ -225,6 +239,7 @@ export function defaultWorkflowStages(config: AgentConfig): WorkflowStage[] {
                 'FINALIZE',
               ];
   if (config.assetQuality) stages.splice(stages.indexOf('IMAGE_GENERATION'), 0, 'ASSET_PLANNING');
+  if (config.h3Audio) stages.splice(stages.indexOf('RENDER'), 0, 'AUDIO_PREPARATION');
   return config.research === 'VIDIQ' ? ['RESEARCH', ...stages] : stages;
 }
 /** Compile an owner-defined DAG into a deterministic serial order. Dependencies and protected stages cannot be removed. */
@@ -240,7 +255,7 @@ export function validateWorkflowGraph(c: AgentConfig): WorkflowStage[] {
   if (nodes.some((n) => !required.includes(n.stage) && !extras.includes(n.stage)))
     throw new Error('Stage is incompatible with this production workflow.');
   for (const n of nodes) {
-    if (['RENDER', 'FINALIZE'].includes(n.stage) && n.instructions)
+    if (['RENDER', 'FINALIZE', 'AUDIO_PREPARATION'].includes(n.stage) && n.instructions)
       throw new Error('Native render and finalization are not AI prompt stages.');
     if (
       new Set(n.dependsOn).size !== n.dependsOn.length ||

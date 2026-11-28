@@ -402,7 +402,7 @@ export function AgentStudioCard() {
         )}
       </div>
     );
-  const workflowExecutors = new Set(data.composedWorkflows.map((w) => w.executorId));
+  const workflowExecutors = new Set((data.composedWorkflows ?? []).map((w) => w.executorId));
   const legacyAgents = data.agents.filter((a) => !workflowExecutors.has(a.id));
   const visibleAgents = legacyAgents.filter((a) =>
     (a.name + ' ' + (data.brands.find((b) => b.id === a.config.brandId)?.name ?? ''))
@@ -1425,7 +1425,23 @@ export function AgentStudioCard() {
                   All agents
                 </Button>
               </div>
-              {cards(data.agents)}
+              {cards(legacyAgents)}
+              {(data.composedWorkflows ?? []).length > 0 && (
+                <div className="rounded-xl border border-border bg-panel p-4 space-y-2">
+                  <h3 className="font-semibold">Independent workflows</h3>
+                  {data.composedWorkflows.map((w) => (
+                    <button
+                      type="button"
+                      key={w.id}
+                      className="flex w-full items-center justify-between gap-2 rounded border border-border p-2 text-left"
+                      onClick={() => navigate('Workflows')}
+                    >
+                      <span className="min-w-0 break-words">{w.name}</span>
+                      <Badge tone={w.enabled ? 'ok' : 'warn'}>{w.enabled ? 'Enabled' : 'Disabled'}</Badge>
+                    </button>
+                  ))}
+                </div>
+              )}
               {capacity}
               <div className="rounded-xl border border-border bg-panel p-4 sm:p-5 flex flex-wrap items-center gap-3">
                 <Plug className="size-5 text-muted" />
@@ -1491,7 +1507,7 @@ export function AgentStudioCard() {
           )}
           {tab === 'Agents' && (
             <>
-              <ReusableAgentLibrary roles={data.reusableAgents} onSaved={mutate} />
+              <ReusableAgentLibrary roles={data.reusableAgents ?? []} onSaved={mutate} />
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <h2 className="text-lg font-semibold">Legacy agent-owned workflows</h2>
                 <input
@@ -1507,8 +1523,8 @@ export function AgentStudioCard() {
           )}
           {tab === 'Workflows' && (
             <IndependentWorkflows
-              roles={data.reusableAgents}
-              workflows={data.composedWorkflows}
+              roles={data.reusableAgents ?? []}
+              workflows={data.composedWorkflows ?? []}
               legacy={legacyAgents}
               blank={blank}
               brands={data.brands}

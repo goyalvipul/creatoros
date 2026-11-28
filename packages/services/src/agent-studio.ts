@@ -172,6 +172,23 @@ async function verifyLtxAudio(ctx: Ctx, c: AgentConfig) {
     throw badRequest('Choose verified creator audio with sufficient measured duration.');
   return a;
 }
+/** Validate an imported draft without creating a definition, revision, reservation or run. */
+export async function previewAgentDefinition(ctx: Ctx, raw: unknown) {
+  const c = agentConfigSchema.parse(raw);
+  await verifyConfig(ctx, c, true);
+  await resolveAgentContext(ctx, c);
+  if (
+    c.schedule.sourceAgentId &&
+    !rows(
+      await ctx.db.execute(
+        sql`select id from agent_definitions where id=${c.schedule.sourceAgentId} and org_id=${ctx.orgId} and owner_id=${ctx.userId} and brand_id=${c.brandId}`,
+      ),
+    ).length
+  )
+    throw notFound('Source agent for this creator');
+  return c;
+}
+
 export async function saveAgentDefinition(ctx: Ctx, raw: AgentConfig, id?: string) {
   const c = agentConfigSchema.parse(raw);
   return ctx.db.transaction(async (tx) => {

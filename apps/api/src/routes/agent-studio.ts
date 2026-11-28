@@ -379,6 +379,18 @@ export function registerAgentStudio(app: FastifyInstance, deps: AppDeps) {
   route(
     {
       method: 'POST',
+      url: base + '/workflows/adopt/:id',
+      tag: 'AI Gateway',
+      summary: 'Adopt disabled legacy agent as independent workflow',
+      role: 'OWNER',
+      params,
+      body: composedWorkflowInput,
+    },
+    async ({ ctx, params, body }) => saveComposedWorkflow(ctx, body, undefined, params.id),
+  );
+  route(
+    {
+      method: 'POST',
       url: base + '/workflows/:id',
       tag: 'AI Gateway',
       summary: 'Save independent workflow revision',

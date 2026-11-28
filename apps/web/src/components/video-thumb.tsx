@@ -159,6 +159,8 @@ export function ImageThumb({
   return (
     <img
       alt=""
+      loading="lazy"
+      decoding="async"
       src={`/api/v1/files/${fileId}/stream`}
       className={clsx('bg-panel2 object-cover', className)}
       style={{ width: '100%', aspectRatio: ratio ? String(ratio) : '1', maxHeight: '18rem' }}

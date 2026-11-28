@@ -75,7 +75,7 @@ export function registerAgentStudio(app: FastifyInstance, deps: AppDeps) {
         ),
         brands: rows(
           await ctx.db.execute(
-            sql`select b.id,b.name,(select f.id from ai_profiles p join file_instances f on f.id=p.reference_file_ids[1] and f.org_id=p.org_id where p.org_id=b.org_id and p.brand_id=b.id and f.file_type='IMAGE' and f.archived_at is null and f.availability='AVAILABLE' limit 1) as "referenceFileId" from brands b where b.org_id=${ctx.orgId} and b.active and b.deleted_at is null order by b.name`,
+            sql`select b.id,b.name,(select f.id from ai_profiles p join file_instances f on f.id::text=p.reference_file_ids->>0 and f.org_id=p.org_id where p.org_id=b.org_id and p.brand_id=b.id and f.file_type='IMAGE' and f.archived_at is null and f.availability='AVAILABLE' limit 1) as "referenceFileId",coalesce((select jsonb_agg(f.id::text order by refs.ordinality) from ai_profiles p cross join lateral jsonb_array_elements_text(p.reference_file_ids) with ordinality refs(id,ordinality) join file_instances f on f.id::text=refs.id and f.org_id=p.org_id where p.org_id=b.org_id and p.brand_id=b.id and f.file_type='IMAGE' and f.archived_at is null and f.availability='AVAILABLE'),'[]'::jsonb) as "referenceFileIds" from brands b where b.org_id=${ctx.orgId} and b.active and b.deleted_at is null order by b.name`,
           ),
         ),
         projects: rows(
@@ -365,6 +365,7 @@ export function registerAgentStudio(app: FastifyInstance, deps: AppDeps) {
     async ({ ctx, params, query }) => ({
       approved: await approvedAgentAssets(ctx, params.id),
       library: await agentAssetLibrary(ctx, params.id, query.search),
+      categories: rows(await ctx.db.execute(sql`select file_id as "fileId",category from agent_approved_assets where org_id=${ctx.orgId} and brand_id=${params.id}`)),
     }),
   );
   route(
@@ -376,15 +377,16 @@ export function registerAgentStudio(app: FastifyInstance, deps: AppDeps) {
       role: 'OWNER',
       params,
       body: z
-        .object({ fileId: z.uuid(), description: z.string().trim().min(1).max(1000), approved: z.boolean() })
+        .object({ fileId: z.uuid(), description: z.string().trim().min(1).max(1000), approved: z.boolean(), category:z.enum(['UNCATEGORIZED','SCENE','WARDROBE','LOCATION','EQUIPMENT','CHARACTER']).optional() })
         .strict(),
     },
     async ({ ctx, params, body }) =>
       ctx.db.transaction(async (tx) => {
         await tx.execute(sql`select id from organizations where id=${ctx.orgId} for update`);
-        if (body.approved)
+        if (body.approved) {
           await approveAgentAsset({ ...ctx, db: tx }, params.id, body.fileId, body.description);
-        else
+          if(body.category)await tx.execute(sql`update agent_approved_assets set category=${body.category} where org_id=${ctx.orgId} and brand_id=${params.id} and file_id=${body.fileId}`);
+        } else
           await tx.execute(
             sql`delete from agent_approved_assets where org_id=${ctx.orgId} and brand_id=${params.id} and file_id=${body.fileId}`,
           );

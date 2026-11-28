@@ -117,7 +117,7 @@ async function isolated(ctx: Ctx, subscriptionId: string) {
   );
   return !!s?.ok;
 }
-async function verifyConfig(ctx: Ctx, c: AgentConfig) {
+async function verifyConfig(ctx: Ctx, c: AgentConfig, allowUnconnected = false) {
   if (
     !rows(
       await ctx.db.execute(
@@ -127,7 +127,7 @@ async function verifyConfig(ctx: Ctx, c: AgentConfig) {
   )
     throw notFound('Creator');
   if (
-    !rows(
+    !(allowUnconnected && !c.subscriptionId) && !rows(
       await ctx.db.execute(
         sql`select id from mcp_agent_subscriptions where id=${c.subscriptionId} and org_id=${ctx.orgId} and owner_id=${ctx.userId}`,
       ),
@@ -176,7 +176,7 @@ export async function saveAgentDefinition(ctx: Ctx, raw: AgentConfig, id?: strin
   return ctx.db.transaction(async (tx) => {
     const scoped = { ...ctx, db: tx };
     await lockOrg(scoped);
-    await verifyConfig(scoped, c);
+    await verifyConfig(scoped, c, true);
     await resolveAgentContext(scoped, c);
     if (c.schedule.sourceAgentId) {
       if (c.schedule.sourceAgentId === id) throw badRequest('An agent cannot trigger itself.');

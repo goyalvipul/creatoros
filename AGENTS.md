@@ -4,6 +4,10 @@ New to this repo? Read [docs/AGENT_MEMORY.md](docs/AGENT_MEMORY.md) first. It is
 
 Creator OS(Kemokem) is a pnpm monorepo (TypeScript ESM, strict) plus a Go scanner agent. Read [docs/PRODUCT_SPEC.md](docs/PRODUCT_SPEC.md) for intent, [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for structure, [docs/DECISIONS.md](docs/DECISIONS.md) before changing a rule, and [docs/IMPLEMENTATION_PROGRESS.md](docs/IMPLEMENTATION_PROGRESS.md) for the ledger. When you change behavior, commands, or what is deployed, update [docs/AGENT_MEMORY.md](docs/AGENT_MEMORY.md) and [docs/AGENT_HANDOFF.md](docs/AGENT_HANDOFF.md) in the same change.
 
+## Agent Studio development
+
+For native agent work, start at [the current Agent Studio handoff](docs/AGENT_HANDOFF.md#current-agent-studio-handoff--2026-11-28). It contains the source map, P0 implementation, pending P1/P2 scope, deployment and release evidence, and quota policy. The [implementation document](docs/AGENT_STUDIO_IMPLEMENTATION.md) and [typed task contract](docs/AGENT_TASK_CONTRACT.md) are authoritative detailed references. Preserve migrations 0062–0064, the existing private Site, native task events and human publication approval. Keep PR #27 in draft until actual release gates pass. Use GitHub for application work and reserve Codex for consolidated hosted MCP and inaccessible local operations.
+
 ## Non-negotiable rules
 
 1. Indexing never modifies, moves, or deletes original media. Rename, move, and delete happen only after the owner confirms that one file. Deleting a scanned folder also requires that confirmation, and it cannot delete the whole indexed root. The agent runs that one change on the same PC, inside a folder it already indexes.

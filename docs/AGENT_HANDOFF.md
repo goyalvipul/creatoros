@@ -16,6 +16,66 @@ Last updated: 2026-11-07, on the Ubuntu host `guardobox`.
 
 The preview worktree and port 8444 are gone. This folder on `main` is the live site, `https://os.goyalfamily.ca`. Branch `old_os_ux` is the rollback.
 
+## Current Agent Studio handoff — 2026-11-28
+
+**Status: draft PR #27, branch `feat/agent-studio-chatgpt`. Application implementation is not live production acceptance.** The owner wants a niche-agnostic autonomous production engine, with Kemokem controlling scheduling, durable state, media, rendering and readiness, and ChatGPT executing scoped creative tasks via the existing private MCP Site. The initial creators are Ananya (fitness H3 Shorts) and Mehak (music LTX Shorts). New channels should eventually be configurable without writing new application code.
+
+### Read only the relevant source of truth
+
+- [Agent Studio implementation and release gates](AGENT_STUDIO_IMPLEMENTATION.md): workflows, budgets, isolation, P0 and rollback.
+- [Agent task contract](AGENT_TASK_CONTRACT.md): versions 1–3, signed events, claims, native image transfer, typed results and hosted connector requirements.
+- [Production skill](connectors/kemokem-production/SKILL.md): task execution and existing interactive creative workflow.
+- [Durable creative production](DURABLE_CREATIVE_PRODUCTION.md), [MCP creative execution](MCP_CREATIVE_EXECUTION.md) and [H3 continuation](H3_PRODUCTION_CONTINUATION.md): existing render, review and publishing paths. Reuse these rather than replacing them.
+
+### Application functionality implemented in the branch
+
+- Owner-only `/agents` dashboard: disabled agent creation, creator/subscription selection, immutable configuration revisions, inline skills and owner-approved memory, manual and daily Vancouver schedules, configurable videos per run, history, pause/resume/stop and resource settings.
+- Supported workflows: STRATEGY, SCRIPT, IMAGE, H3_SHORT and LTX_SHORT, optionally preceded by vidIQ research. Short duration is 3–30 seconds; LTX requires approved audio and LoRA. H3 can reserve up to two corrective renders. The backend owns render submission, exact indexed output, review, SEO, thumbnail, publishing draft/cover and authoritative READY transition. READY always requires human review before publication.
+- Native webhook event `kemokem.task.requested` carries request ID, task type and schema version, not private creative context. Stable task IDs, signed principal, claim leases, bounded delivery attempts, typed completion, exact media proofs and late-result rejection are enforced. Preserve the independently verified historical diagnostic event `kemokem.diagnostic.requested`. Do not use polling or legacy ChatGPT schedules as a substitute for native event execution.
+- P0 scene planning uses the creator-approved searchable image catalogue. Each short can request up to three scene/wardrobe/location/equipment assets (one starting image for LTX). Every scene has its own mapped SCENE reference; supplementary assets can overlap. Canonical reference fingerprints, creator ownership and current asset fingerprints are checked. New images are not automatically approved for future reuse.
+- P0 independent IMAGE_REVIEW retrieves the actual candidate and canonical references, records six distinct checks (identity, wardrobe, equipment, setting, anatomy, artifacts), requires declared checks to pass and blocks uncertainty or failure. Optional one confirmed correction per asset; no render before the review gate. H3 receives per-segment references. VIDEO_REVIEW is frame-based and must not claim to have observed continuous motion, spoken audio or lip-sync.
+- P0 whole-run reservations account for all videos, tasks, image attempts, corrective renders, optional research and owner retry slots before admission. Atomic debits, unused capacity released on completion/stop, no refund of admitted attempts. Current-day reservation expires at the Vancouver day boundary. Defaults: 12 admitted tasks/day, 2 active tasks, 24 image uploads/day, 2 render reservations/day, 20 vidIQ credits/day; configurable where supported. These are local controls, not provider-side or hardware-wide guarantees.
+- P0 stage recovery reconciles verified completed uploads or retries an eligible terminal task using reserved capacity without erasing history. Uncertain scanner writes, paid research, failed GPU renders and unknown side effects are not blindly replayed. Offline workers wait rather than duplicate jobs. Persistent capability evidence is per subscription and expires after seven days; scheduled runs require fresh required evidence and a completed manual run of the same revision/subscription. Existing notification delivery settings govern deduplicated blocked, completed and schedule-admission notices.
+
+### Source map
+
+| Area | Files |
+| --- | --- |
+| Agent configuration, stage registry and budgets | `packages/services/src/agent-studio-contract.ts` |
+| Scheduler, durable run orchestration, stage recovery | `packages/services/src/agent-studio.ts` |
+| P0 resource reservations, asset catalogue, capability evidence | `packages/services/src/agent-p0.ts` |
+| Typed v1/v2/v3 tasks | `packages/services/src/agent-task-contract.ts` |
+| Task claims, delivery, authorization and completion | `packages/services/src/mcp-agent-tasks.ts` |
+| Owner dashboard API | `apps/api/src/routes/agent-studio.ts` |
+| Signed MCP task routes and native uploads | `apps/api/src/routes/ai-gateway-agent-events.ts`, `ai-gateway-binary.ts`, `ai-gateway.ts` (same directory) |
+| Owner UI | `apps/web/src/components/agent-studio-card.tsx`, `agent-asset-catalogue.tsx`, `agent-tasks-card.tsx` (same directory) |
+| H3/LTX and READY finalization | `packages/services/src/production-plan.ts`, `production-external.ts`, `production-quality.ts` (same directory) |
+| Notifications | `packages/domain/src/notification-events.ts`, `packages/services/src/notifications.ts` |
+| Migrations | `packages/db/drizzle/0062_agent_tasks.sql`, `0063_agent_studio.sql`, `0064_agent_quality.sql` (same directory) |
+| Regression coverage | `packages/services/src/agent-studio-contract.test.ts`, `agent-task-contract.test.ts` (same directory); `tests/integration/test/agent-studio.test.ts`, `mcp-agent-tasks.test.ts` (same directory) |
+
+### Safety and release status
+
+- Keep exclusive hosted mode distinct from ordinary interactive access. Current design is mutually exclusive; special signed routes remain available when generic catalogue is empty. It does not isolate all host plugins. Never relax claims, scope checks, tenant isolation or approval rules to make a test pass.
+- Optional vidIQ research is owner-opted-in: one 5-credit outlier call and optionally one 10-credit Short analysis per reservation. Host-reported receipts are not independent provider enforcement. Never invent receipts, spend outside authorization, add an automatic paid fallback or automatically publish. Keep canonical creator identity intact.
+- Last owner-supplied deployment report: Guardobox at `56010c5`, migration 0063 applied (0062 intact), private Site v20 live, v22 staged for v1/v2, installed skill 1.1.6 with 1.1.7 candidate. These are historical reported values, not a new live inspection. P0 migration 0064 and v3 contract changes are in the draft branch; no live application, Site or skill deployment was performed during P0 or commit-quality work. Do not assume the deployed version matches the branch.
+- Latest verified quality checkpoint: commit `9a6e4b8` passed repository-wide Prettier, ESLint (zero errors; existing warnings visible) and 3/3 hook tests in [Code quality run 46173251309](https://github.com/goyalvipul/creatoros/actions/runs/46173251309). Earlier P0 CI reached browser E2E after integration; recheck exact current CI before reporting acceptance.
+- Keep PR draft and native schedules disabled until full release validation, matching application/Site/skill, actual production subscription and end-to-end H3/LTX projects through READY are demonstrated. Historical diagnostic completion alone does not establish production execution. Use the release gates and rollback procedure in the implementation document.
+
+### Remaining approved scope
+
+P0 core application implementation is committed; live semantic image review, uncertain-write recovery and failed-render handling remain limited or unverified. Finish code defects, CI and controlled acceptance rather than calling it production-grade.
+
+P1: configurable workflow builder (not five hardcoded types), centralized reusable versioned skills, persistent learning with owner-approved memory updates, weekly/selected-day/conditional triggers, real channel analytics and optimization feedback, granular parallel interactive/agent authorization, stronger capability and budget controls where feasible.
+
+P2: native long-video orchestration using existing long-video editor, song timelines and scene-specific references, narration/TTS capability where authorized, faceless workflows, B-roll, captions, audio and automated assembly. Confirm actual provider and production capabilities before claiming support. No new infrastructure, mandatory Gemini, local LLM, Hermes or n8n without an explicit evidence-based decision.
+
+### Development and quota policy
+
+Do application development, migrations, UI, tests, CI diagnosis, documentation and MCP contract source through the existing GitHub branch when possible. Reserve Codex for hosted MCP implementation, native attachment bindings, private Site publication/installed skill and local/server operations inaccessible here. Consolidate hosted changes into one handoff after application scope is ready; do not repeatedly spend Codex quota on application changes or premature release loops. Keep existing services and migration history intact. No new PR or private Site for this project unless the owner requests it.
+
+Install local hooks once with `pnpm hooks:install`. Use `pnpm quality:staged:fix` before a local commit, `pnpm quality:staged` for staged validation, and `pnpm check` for format/lint/type/unit. Remote GitHub API commits bypass hooks: validate on a `quality-preview/` candidate branch using the read-only Code quality workflow before fast-forwarding the existing PR with the expected original head. Do not skip checks or suppress lint rules. Keep full CI and live acceptance separate from formatting success.
+
 ## 1. What this product is
 
 Creator OS is a private, self-hosted app for one owner. The owner runs a virtual singer, **Mehak**, and will add more brands later. The daily question is: what have I created, on which machine, where has each version been posted, which message or payment needs a reply, and what should I do next.

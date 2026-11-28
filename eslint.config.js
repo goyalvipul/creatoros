@@ -8,6 +8,8 @@ export default tseslint.config(
       '**/node_modules/**',
       '**/dist/**',
       '**/.next/**',
+      '**/playwright-report/**',
+      '**/test-results/**',
       '**/coverage/**',
       '**/drizzle/**',
       'apps/scanner-agent/**',

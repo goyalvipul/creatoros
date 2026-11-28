@@ -78,21 +78,21 @@ it('reuses one role across creators, pins revisions and preserves legacy executi
   expect(a.status).toBe(200);
   const b = await post('/workflows', definition(creators[1]!, 'Second workflow'));
   expect(b.status).toBe(200);
-  expect(a.body.data.executorId).not.toBe(b.body.data.executorId);
+  expect(a.body.data.executor_id).not.toBe(b.body.data.executor_id);
   expect((await post('/reusable-agents/' + agentId, role('New role revision'))).body.data.revision).toBe(2);
   const current = await board();
-  for (const id of [a.body.data.executorId, b.body.data.executorId]) {
+  for (const id of [a.body.data.executor_id, b.body.data.executor_id]) {
     const executor = current.agents.find((x: { id: string }) => x.id === id);
     expect(executor.enabled).toBe(false);
     expect(executor.config.graph[0].instructions).toBe('First role revision');
   }
-  expect((await post('/agents/' + a.body.data.executorId, config(creators[0]!, 'Bypass'))).status).toBe(409);
+  expect((await post('/agents/' + a.body.data.executor_id, config(creators[0]!, 'Bypass'))).status).toBe(409);
   expect((await post('/workflows/' + a.body.data.id + '/run')).status).toBe(409);
   const legacy = await post('/agents', config(creators[0]!, 'Legacy'));
   expect(legacy.status).toBe(200);
   const adopted = await post('/workflows/adopt/' + legacy.body.data.id, definition(creators[0]!, 'Converted'));
   expect(adopted.status).toBe(200);
-  expect(adopted.body.data.executorId).toBe(legacy.body.data.id);
+  expect(adopted.body.data.executor_id).toBe(legacy.body.data.id);
   expect(adopted.body.data.revision).toBe(2);
   expect((await post('/workflows/adopt/' + legacy.body.data.id, definition(creators[0]!, 'Duplicate'))).status).toBe(404);
 });

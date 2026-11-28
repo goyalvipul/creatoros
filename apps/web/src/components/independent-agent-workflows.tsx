@@ -1,0 +1,406 @@
+'use client';
+
+import { useState } from 'react';
+import { Button, Badge } from '@/components/ui';
+import { post } from '@/lib/api';
+import { AgentWorkflowBuilder, defaultStages, type WorkflowStage } from '@/components/agent-workflow-builder';
+import type { Config } from '@/components/agent-studio-card';
+
+const base = '/integrations/ai-gateway/agent-studio';
+const field = 'block w-full min-w-0 rounded-lg border border-border bg-panel p-2 text-sm';
+const stages: WorkflowStage[] = [
+  'RESEARCH',
+  'CONTENT_STRATEGY',
+  'SCRIPT_GENERATION',
+  'PRODUCTION_PLANNING',
+  'ASSET_PLANNING',
+  'IMAGE_GENERATION',
+  'RENDER',
+  'VIDEO_REVIEW',
+  'SEO_GENERATION',
+  'THUMBNAIL',
+  'FINALIZE',
+  'ANALYTICS_REVIEW',
+];
+const label = (s: string) => s.replaceAll('_', ' ').toLowerCase();
+type RoleInput = { name: string; stage: WorkflowStage; instructions: string };
+export type ReusableRole = RoleInput & { id: string; revision: number };
+type Binding = { stage: WorkflowStage; agentId: string; revision: number };
+type Definition = { schemaVersion: 1; kind: 'workflow'; config: Config; bindings: Binding[] };
+export type ComposedWorkflow = {
+  id: string;
+  executorId: string;
+  name: string;
+  revision: number;
+  enabled: boolean;
+  lastError?: string | null;
+  definition: Definition;
+};
+type Legacy = { id: string; name: string; config: Config };
+type Option = { id: string; name: string };
+function download(value: unknown, filename: string) {
+  const url = URL.createObjectURL(new Blob([JSON.stringify(value, null, 2) + '\n'], { type: 'application/json' }));
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+async function readJson(file: File): Promise<unknown> {
+  if (file.size > 256 * 1024) throw new Error('JSON must be 256 KB or smaller.');
+  return JSON.parse(await file.text()) as unknown;
+}
+
+export function ReusableAgentLibrary({
+  roles,
+  onSaved,
+}: {
+  roles: ReusableRole[];
+  onSaved: () => Promise<unknown>;
+}) {
+  const [draft, setDraft] = useState<RoleInput>({ name: '', stage: 'CONTENT_STRATEGY', instructions: '' });
+  const [id, setId] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [open, setOpen] = useState(false);
+  async function save(envelope: unknown, editing: string | null) {
+    setBusy(true);
+    setError('');
+    try {
+      await post(base + '/reusable-agents' + (editing ? '/' + editing : ''), envelope);
+      await onSaved();
+      setOpen(false);
+      setId(null);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Cannot save reusable agent.');
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <section className="rounded-xl border border-border bg-panel p-4 space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h2 className="font-semibold">Reusable agent library</h2>
+          <p className="text-xs text-muted">Creator-independent roles. Workflows pin exact revisions.</p>
+        </div>
+        <Button
+          onClick={() => {
+            setDraft({ name: '', stage: 'CONTENT_STRATEGY', instructions: '' });
+            setId(null);
+            setOpen(true);
+          }}
+        >
+          New reusable agent
+        </Button>
+      </div>
+      <label className="block text-sm">
+        Import reusable agent JSON (creates a new role)
+        <input
+          className={field}
+          type="file"
+          accept=".json,application/json"
+          disabled={busy}
+          onChange={async (e) => {
+            const file = e.target.files?.[0];
+            e.target.value = '';
+            if (!file) return;
+            try {
+              await save(await readJson(file), null);
+            } catch (err) {
+              setError(err instanceof Error ? err.message : 'Invalid JSON.');
+            }
+          }}
+        />
+      </label>
+      {error && <p role="alert" className="text-sm text-bad">{error}</p>}
+      {open && (
+        <div className="space-y-2 rounded-lg border border-border p-3">
+          <label className="block text-sm">
+            Reusable agent name
+            <input className={field} value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
+          </label>
+          <label className="block text-sm">
+            Capability
+            <select
+              className={field}
+              disabled={!!id}
+              value={draft.stage}
+              onChange={(e) => setDraft({ ...draft, stage: e.target.value as WorkflowStage, instructions: '' })}
+            >
+              {stages.map((stage) => <option key={stage} value={stage}>{label(stage)}</option>)}
+            </select>
+          </label>
+          {!['RENDER', 'FINALIZE'].includes(draft.stage) && (
+            <label className="block text-sm">
+              Default role instructions
+              <textarea className={field} rows={4} maxLength={2000} value={draft.instructions}
+                onChange={(e) => setDraft({ ...draft, instructions: e.target.value })} />
+            </label>
+          )}
+          <div className="flex flex-wrap gap-2">
+            <Button variant="primary" busy={busy} disabled={!draft.name.trim()}
+              onClick={() => void save({ schemaVersion: 1, kind: 'reusable-agent', agent: draft }, id)}>
+              Save reusable agent
+            </Button>
+            <Button onClick={() => setOpen(false)}>Cancel</Button>
+          </div>
+        </div>
+      )}
+      {!roles.length && <p className="text-sm text-muted">No reusable agents yet. Create a role for each required stage.</p>}
+      <div className="grid gap-2 lg:grid-cols-2">
+        {roles.filter((r, i) => roles.findIndex((x) => x.id === r.id) === i).map((r) => (
+          <article key={r.id} className="rounded-lg border border-border p-3 space-y-2 min-w-0">
+            <h3 className="font-medium break-words">{r.name}</h3>
+            <p className="text-xs text-muted">{label(r.stage)} · Revision {r.revision}</p>
+            <p className="text-sm whitespace-pre-wrap break-words">{r.instructions || 'Native operation'}</p>
+            <div className="flex flex-wrap gap-2">
+              <Button size="sm" onClick={() => {
+                setDraft({ name: r.name, stage: r.stage, instructions: r.instructions });
+                setId(r.id);
+                setOpen(true);
+              }}>New revision</Button>
+              <Button size="sm" onClick={() => download({
+                schemaVersion: 1,
+                kind: 'reusable-agent',
+                agent: { name: r.name, stage: r.stage, instructions: r.instructions },
+              }, 'kemokem-reusable-agent.json')}>Export role JSON</Button>
+            </div>
+          </article>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+export function IndependentWorkflows({
+  roles,
+  workflows,
+  legacy,
+  blank,
+  brands,
+  workers,
+  subscriptions,
+  exclusive,
+  onSaved,
+  onHistory,
+}: {
+  roles: ReusableRole[];
+  workflows: ComposedWorkflow[];
+  legacy: Legacy[];
+  blank: Config;
+  brands: Option[];
+  workers: Option[];
+  subscriptions: { id: string }[];
+  exclusive: boolean;
+  onSaved: () => Promise<unknown>;
+  onHistory: (executorId: string) => void;
+}) {
+  const [draft, setDraft] = useState<Definition | null>(null);
+  const [id, setId] = useState<string | null>(null);
+  const [source, setSource] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [advanced, setAdvanced] = useState(false);
+  const [advancedJson, setAdvancedJson] = useState('');
+  const required = draft ? defaultStages(draft.config.workflow, draft.config.research, draft.config.assetQuality ?? false) : [];
+  const graph = draft?.config.graph ?? required.map((stage, i) => ({ stage, dependsOn: i ? [required[i - 1]!] : [] }));
+  function updateConfig(patch: Partial<Config>) {
+    setDraft((old) => old ? { ...old, config: { ...old.config, ...patch } } : old);
+    setNotice('');
+  }
+  async function action(path: string, body: unknown, close = false) {
+    setBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      await post(base + path, body);
+      await onSaved();
+      if (close) {
+        setDraft(null);
+        setId(null);
+      }
+      setNotice('Changes saved.');
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Workflow request failed.');
+    } finally {
+      setBusy(false);
+    }
+  }
+  function newDraft() {
+    const selected = legacy.find((a) => a.id === source);
+    const config = structuredClone(selected?.config ?? blank);
+    config.name = selected ? selected.name + ' workflow' : '';
+    setDraft({ schemaVersion: 1, kind: 'workflow', config, bindings: [] });
+    setId(null);
+    setAdvanced(false);
+    setNotice('');
+  }
+  function load(w: ComposedWorkflow, clone: boolean) {
+    const definition = structuredClone(w.definition);
+    if (clone) definition.config.name += ' copy';
+    setDraft(definition);
+    setId(clone ? null : w.id);
+    setAdvanced(false);
+    setNotice('');
+  }
+  return (
+    <section className="rounded-xl border border-border bg-panel p-4 space-y-4">
+      <div>
+        <h2 className="text-lg font-semibold">Independent workflows</h2>
+        <p className="text-xs text-muted">Compose reusable roles with creator-specific configuration and one durable execution.</p>
+      </div>
+      <div className="flex flex-wrap items-end gap-2">
+        <label className="block text-sm grow min-w-0">
+          Start from
+          <select className={field} value={source} onChange={(e) => setSource(e.target.value)}>
+            <option value="">Blank configuration</option>
+            {legacy.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+          </select>
+        </label>
+        <Button onClick={newDraft}>New workflow</Button>
+      </div>
+      <label className="block text-sm">
+        Import independent workflow JSON
+        <input type="file" className={field} accept=".json,application/json" disabled={busy}
+          onChange={async (e) => {
+            const file = e.target.files?.[0];
+            e.target.value = '';
+            if (!file) return;
+            setBusy(true);
+            setError('');
+            try {
+              const raw = await readJson(file);
+              await post(base + '/workflows/import-preview', raw);
+              setDraft(raw as Definition);
+              setId(null);
+              setAdvanced(false);
+              setNotice('Workflow validated. Save to create a disabled workflow.');
+            } catch (err) {
+              setError(err instanceof Error ? err.message : 'Invalid workflow JSON.');
+            } finally {
+              setBusy(false);
+            }
+          }}
+        />
+      </label>
+      {error && <p role="alert" className="text-sm text-bad">{error}</p>}
+      {notice && <p role="status" className="text-sm text-muted">{notice}</p>}
+      {draft && (
+        <div className="rounded-lg border border-border p-3 space-y-3">
+          <h3 className="font-medium">{id ? 'Edit workflow revision' : 'Create workflow'}</h3>
+          <label className="block text-sm">
+            Workflow name
+            <input className={field} value={draft.config.name} onChange={(e) => updateConfig({ name: e.target.value })} />
+          </label>
+          <div className="grid gap-2 sm:grid-cols-2">
+            <label className="block text-sm">Creator
+              <select className={field} value={draft.config.brandId} disabled={!!id}
+                onChange={(e) => updateConfig({ brandId: e.target.value, projectId: null, learningIds: [], ltx: undefined })}>
+                <option value="">Choose creator</option>
+                {brands.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+              </select>
+            </label>
+            <label className="block text-sm">Production type
+              <select className={field} value={draft.config.workflow}
+                onChange={(e) => updateConfig({ workflow: e.target.value as Config['workflow'], graph: undefined, assetQuality: false, maxRegenerations: 0, projectId: null, ltx: undefined })}>
+                {['STRATEGY', 'SCRIPT', 'IMAGE', 'H3_SHORT', 'LTX_SHORT', 'ANALYTICS'].map((w) => <option key={w} value={w}>{label(w)}</option>)}
+              </select>
+            </label>
+            <label className="block text-sm">Worker
+              <select className={field} value={draft.config.workerId ?? ''} onChange={(e) => updateConfig({ workerId: e.target.value || null })}>
+                <option value="">No worker</option>
+                {workers.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
+              </select>
+            </label>
+            <label className="block text-sm">Subscription
+              <select className={field} value={draft.config.subscriptionId} onChange={(e) => updateConfig({ subscriptionId: e.target.value })}>
+                <option value="">Disconnected draft</option>
+                {subscriptions.map((s) => <option key={s.id} value={s.id}>{s.id.slice(0, 12)}</option>)}
+              </select>
+            </label>
+            <label className="block text-sm">Schedule
+              <select className={field} value={draft.config.schedule.kind} onChange={(e) => updateConfig({ schedule: { ...draft.config.schedule, kind: e.target.value as Config['schedule']['kind'] } })}>
+                {['MANUAL', 'DAILY', 'WEEKLY', 'ON_RUN_COMPLETED', 'ON_RUN_BLOCKED'].map((s) => <option key={s} value={s}>{label(s)}</option>)}
+              </select>
+            </label>
+            <label className="block text-sm">Time (Vancouver)
+              <input type="time" className={field} value={draft.config.schedule.time} onChange={(e) => updateConfig({ schedule: { ...draft.config.schedule, time: e.target.value } })} />
+            </label>
+          </div>
+          <label className="block text-sm">Workflow instructions
+            <textarea className={field} rows={4} value={draft.config.instructions} onChange={(e) => updateConfig({ instructions: e.target.value })} />
+          </label>
+          <AgentWorkflowBuilder required={required} graph={draft.config.graph} onChange={(value) => updateConfig({ graph: value })} />
+          <h4 className="font-medium text-sm">Bind reusable agents to stages</h4>
+          {graph.map((node) => (
+            <label key={node.stage} className="block text-sm">
+              {label(node.stage)}
+              <select className={field}
+                value={draft.bindings.find((b) => b.stage === node.stage) ? draft.bindings.filter((b) => b.stage === node.stage).map((b) => b.agentId + ':' + b.revision)[0] : ''}
+                onChange={(e) => {
+                  const role = roles.find((r) => r.id + ':' + r.revision === e.target.value);
+                  setDraft((old) => old ? { ...old, bindings: [...old.bindings.filter((b) => b.stage !== node.stage), ...(role ? [{ stage: node.stage, agentId: role.id, revision: role.revision }] : [])] } : old);
+                  setNotice('');
+                }}>
+                <option value="">Choose reusable agent revision</option>
+                {roles.filter((r) => r.stage === node.stage).map((r) => <option key={r.id + ':' + r.revision} value={r.id + ':' + r.revision}>{r.name} · v{r.revision}</option>)}
+              </select>
+            </label>
+          ))}
+          <Button onClick={() => {
+            setAdvancedJson(JSON.stringify(draft.config, null, 2));
+            setAdvanced(!advanced);
+          }}>{advanced ? 'Hide' : 'Edit'} advanced configuration JSON</Button>
+          {advanced && (
+            <div className="space-y-2">
+              <p className="text-xs text-muted">Set exact budgets, research opt-in, creator audio/LoRA, project, skills, learning and schedule details here. Apply before saving.</p>
+              <textarea className={field} rows={12} aria-label="Advanced workflow configuration" value={advancedJson} onChange={(e) => setAdvancedJson(e.target.value)} />
+              <Button onClick={() => {
+                try {
+                  const config = JSON.parse(advancedJson) as Config;
+                  if (!config || typeof config !== 'object' || !stages || !Array.isArray(config.skills) || !config.schedule || typeof config.instructions !== 'string' || !['STRATEGY', 'SCRIPT', 'IMAGE', 'H3_SHORT', 'LTX_SHORT', 'ANALYTICS'].includes(config.workflow)) throw new Error('Invalid configuration shape.');
+                  setDraft({ ...draft, config });
+                  setAdvanced(false);
+                  setError('');
+                } catch (err) {
+                  setError(err instanceof Error ? err.message : 'Invalid JSON.');
+                }
+              }}>Apply advanced configuration</Button>
+            </div>
+          )}
+          <div className="flex flex-wrap gap-2">
+            <Button variant="primary" busy={busy} onClick={() => void action('/workflows' + (id ? '/' + id : ''), {
+              ...draft,
+              bindings: draft.bindings.filter((b) => graph.some((n) => n.stage === b.stage)),
+            }, true)}>Save workflow</Button>
+            <Button onClick={() => setDraft(null)}>Cancel</Button>
+          </div>
+        </div>
+      )}
+      <div className="grid gap-2 lg:grid-cols-2">
+        {workflows.map((w) => (
+          <article key={w.id} className="rounded-lg border border-border p-3 space-y-2 min-w-0">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="font-medium break-words">{w.name}</h3>
+              <Badge tone={w.enabled ? 'ok' : 'warn'}>{w.enabled ? 'Enabled' : 'Disabled'}</Badge>
+            </div>
+            <p className="text-xs text-muted">{brands.find((b) => b.id === w.definition.config.brandId)?.name} · v{w.revision} · {label(w.definition.config.schedule.kind)}</p>
+            <p className="text-sm break-words">{w.definition.bindings.map((b) => roles.find((r) => r.id === b.agentId && r.revision === b.revision)?.name ?? label(b.stage)).join(' → ')}</p>
+            {w.lastError && <p className="text-sm text-bad">{w.lastError}</p>}
+            <div className="flex flex-wrap gap-2">
+              <Button size="sm" disabled={w.enabled || busy} onClick={() => load(w, false)}>Edit workflow</Button>
+              <Button size="sm" onClick={() => load(w, true)}>Clone workflow</Button>
+              <Button size="sm" onClick={() => download(w.definition, 'kemokem-workflow.json')}>Export workflow JSON</Button>
+              <Button size="sm" onClick={() => onHistory(w.executorId)}>Run history</Button>
+              <Button size="sm" disabled={busy || (!w.enabled && !exclusive)} onClick={() => void action('/workflows/' + w.id + '/enable', { enabled: !w.enabled })}>{w.enabled ? 'Disable schedule' : 'Enable schedule'}</Button>
+              <Button size="sm" variant="primary" disabled={busy || !exclusive || !subscriptions.some((s) => s.id === w.definition.config.subscriptionId)} onClick={() => void action('/workflows/' + w.id + '/run', {})}>Run workflow</Button>
+            </div>
+          </article>
+        ))}
+      </div>
+      {!workflows.length && <p className="text-sm text-muted">No independent workflows saved yet.</p>}
+    </section>
+  );
+}

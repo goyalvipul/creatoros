@@ -1,0 +1,31 @@
+name: Reusable workflow candidate formatting
+
+on:
+  push:
+    branches:
+      - quality-preview/reusable-agent-workflows
+
+permissions:
+  contents: read
+
+jobs:
+  format:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Format candidate files and emit read-only patch
+        run: |
+          pnpm exec prettier --write apps/api/src/routes/agent-studio.ts apps/web/src/components/agent-studio-card.tsx apps/web/src/components/agent-workflow-builder.tsx apps/web/src/components/independent-agent-workflows.tsx packages/services/src/agent-p0.ts packages/services/src/agent-studio-contract.ts packages/services/src/agent-studio.ts packages/services/src/composed-agent-workflows.ts packages/services/src/composed-agent-workflows.test.ts tests/e2e/specs/07-reusable-agent-workflows.spec.ts tests/integration/test/reusable-agent-workflows.test.ts packages/db/drizzle/meta/_journal.json docs/AGENT_HANDOFF.md docs/AGENT_MEMORY.md docs/AGENT_STUDIO_UX.md docs/REUSABLE_AGENT_WORKFLOWS.md
+          git diff --no-ext-diff --unified=3
+      - run: pnpm lint
+      - run: pnpm typecheck
+      - run: pnpm test:unit

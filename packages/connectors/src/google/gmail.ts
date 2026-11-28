@@ -1,3 +1,4 @@
+import { decodeTextEntities, emailHtmlToText } from '@creatoros/domain';
 import { createHash } from 'node:crypto';
 import {
   ConnectorError,
@@ -48,9 +49,16 @@ export interface GmailRawMessage {
 /** Split `"Name" <addr@x.com>` into the real address and display name; never trust the display name as identity. */
 export function parseAddress(raw: string | undefined | null): { email: string | null; name: string | null } {
   if (!raw) return { email: null, name: null };
-  const m = /^\s*(?:"?([^"<]*?)"?\s*)?<([^>]+)>\s*$/.exec(raw);
-  if (m) return { email: m[2].trim().toLowerCase(), name: (m[1] ?? '').trim() || null };
   const bare = raw.trim();
+  const open = bare.indexOf('<');
+  const close = bare.indexOf('>', open + 1);
+  if (open >= 0 && close === bare.length - 1 && close > open + 1) {
+    let name = bare.slice(0, open).trim();
+    if (name.startsWith('"')) name = name.slice(1);
+    if (name.endsWith('"')) name = name.slice(0, -1);
+    if (!name.includes('"') && !name.includes('<'))
+      return { email: bare.slice(open + 1, close).trim().toLowerCase(), name: name.trim() || null };
+  }
   return /@/.test(bare) ? { email: bare.toLowerCase(), name: null } : { email: null, name: bare || null };
 }
 
@@ -58,16 +66,9 @@ function header(msg: GmailRawMessage, name: string): string | undefined {
   return msg.payload?.headers?.find((h) => h.name.toLowerCase() === name.toLowerCase())?.value;
 }
 
-const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
-/** Gmail snippets and HTML parts carry entities such as &#39; and &amp;; store readable text. */
+/** Gmail snippets carry HTML entities; return plain text. */
 export function decodeEntities(s: string): string {
-  return s.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (m, e: string) => {
-    if (e[0] === '#') {
-      const code = e[1]!.toLowerCase() === 'x' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
-      return Number.isFinite(code) && code > 0 && code < 0x110000 ? String.fromCodePoint(code) : m;
-    }
-    return ENTITIES[e.toLowerCase()] ?? m;
-  });
+  return decodeTextEntities(s).replaceAll('\u00a0', ' ');
 }
 
 function decodeB64Url(data: string): string {
@@ -82,16 +83,7 @@ function extractText(part: GmailPart | undefined): string | null {
     if (t) return t;
   }
   if (part.mimeType === 'text/html' && part.body?.data) {
-    return decodeEntities(
-      decodeB64Url(part.body.data)
-        .replace(/<style[\s\S]*?<\/style>/gi, '')
-        .replace(/<\/p>/gi, '\n\n')
-        .replace(/<(?:br|\/div|\/li|\/tr|\/h[1-6])[^>]*>/gi, '\n')
-        .replace(/<[^>]+>/g, ' ')
-        .replace(/[ \t\f\v]+/g, ' ')
-        .replace(/ ?\n ?/g, '\n')
-        .replace(/\n{3,}/g, '\n\n'),
-    ).trim();
+    return emailHtmlToText(decodeB64Url(part.body.data));
   }
   return null;
 }

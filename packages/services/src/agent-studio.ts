@@ -127,7 +127,8 @@ async function verifyConfig(ctx: Ctx, c: AgentConfig, allowUnconnected = false) 
   )
     throw notFound('Creator');
   if (
-    !(allowUnconnected && !c.subscriptionId) && !rows(
+    !(allowUnconnected && !c.subscriptionId) &&
+    !rows(
       await ctx.db.execute(
         sql`select id from mcp_agent_subscriptions where id=${c.subscriptionId} and org_id=${ctx.orgId} and owner_id=${ctx.userId}`,
       ),

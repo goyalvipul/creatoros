@@ -547,19 +547,36 @@ it('uses verified creator publication snapshots, persists proposals and never au
   expect((await post('/exclusive', { enabled: false })).status).toBe(200);
 });
 
-it('saves an unconnected draft without granting admission or enabling execution',async()=>{
- const base=admin+'/agent-studio';
- const post=(path:string,body:object={})=>api.call('POST',base+path,{cookie,body});
- const created=await post('/agents',{name:'Unconnected UX draft',brandId,subscriptionId:'',workflow:'SCRIPT',schedule:{kind:'MANUAL',time:'00:00'},instructions:'Draft only',skills:[],memory:[],projectId:null,workerId:null,aspect:'9:16',durationSec:12,research:'NONE',dailyTasks:2,dailyImages:0,vidiqCredits:0});
- expect(created.status).toBe(200);
- expect(created.body.data.enabled).toBe(false);
- const id=created.body.data.id;
- expect((await post('/agents/'+id+'/run')).status).toBe(409);
- expect((await post('/agents/'+id+'/enable',{enabled:true})).status).toBeGreaterThanOrEqual(400);
- const board=(await api.call('GET',base,{cookie})).body.data;
- expect(board.capacity.tasks).toBeGreaterThanOrEqual(0);
- expect(board.readyProjects).toEqual(expect.any(Array));
- expect(board.brands.find((b:{id:string})=>b.id===brandId).referenceFileIds).toEqual([]);
- expect((await api.call('GET',base+'/audio/'+brandId,{cookie})).status).toBe(200);
- expect((await api.call('GET',base+'/analytics/'+brandId+'?days=30',{cookie})).status).toBe(200);
+it('saves an unconnected draft without granting admission or enabling execution', async () => {
+  const base = admin + '/agent-studio';
+  const post = (path: string, body: object = {}) => api.call('POST', base + path, { cookie, body });
+  const created = await post('/agents', {
+    name: 'Unconnected UX draft',
+    brandId,
+    subscriptionId: '',
+    workflow: 'SCRIPT',
+    schedule: { kind: 'MANUAL', time: '00:00' },
+    instructions: 'Draft only',
+    skills: [],
+    memory: [],
+    projectId: null,
+    workerId: null,
+    aspect: '9:16',
+    durationSec: 12,
+    research: 'NONE',
+    dailyTasks: 2,
+    dailyImages: 0,
+    vidiqCredits: 0,
+  });
+  expect(created.status).toBe(200);
+  expect(created.body.data.enabled).toBe(false);
+  const id = created.body.data.id;
+  expect((await post('/agents/' + id + '/run')).status).toBe(409);
+  expect((await post('/agents/' + id + '/enable', { enabled: true })).status).toBeGreaterThanOrEqual(400);
+  const board = (await api.call('GET', base, { cookie })).body.data;
+  expect(board.capacity.tasks).toBeGreaterThanOrEqual(0);
+  expect(board.readyProjects).toEqual(expect.any(Array));
+  expect(board.brands.find((b: { id: string }) => b.id === brandId).referenceFileIds).toEqual([]);
+  expect((await api.call('GET', base + '/audio/' + brandId, { cookie })).status).toBe(200);
+  expect((await api.call('GET', base + '/analytics/' + brandId + '?days=30', { cookie })).status).toBe(200);
 });

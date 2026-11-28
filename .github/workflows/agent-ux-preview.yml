@@ -1,4 +1,4 @@
-name: Agent Studio UX validation preview (wizard corrected)
+name: Agent Studio UX final browser validation
 on:
   push:
     branches: ['quality-preview/agent-studio-ux']
@@ -19,21 +19,6 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - name: Format changed UX source
-        run: |
-          pnpm exec prettier --write 'AGENTS.md' 'apps/api/src/routes/agent-studio.ts' 'apps/web/src/app/(app)/agents/page.tsx' 'apps/web/src/components/agent-analytics.tsx' 'apps/web/src/components/agent-asset-catalogue.tsx' 'apps/web/src/components/agent-audio-picker.tsx' 'apps/web/src/components/agent-knowledge.tsx' 'apps/web/src/components/agent-studio-card.tsx' 'apps/web/src/components/agent-tasks-card.tsx' 'apps/web/src/components/agent-workflow-builder.tsx' 'apps/web/src/components/video-thumb.tsx' 'docs/AGENT_HANDOFF.md' 'docs/AGENT_MEMORY.md' 'docs/AGENT_STUDIO_UX.md' 'packages/services/src/agent-p0.ts' 'packages/services/src/agent-studio-contract.test.ts' 'packages/services/src/agent-studio-contract.ts' 'packages/services/src/agent-studio.ts' 'tests/e2e/specs/05-agent-studio.spec.ts' 'tests/integration/test/agent-studio.test.ts'
-          pnpm exec prettier --write 'AGENTS.md' 'apps/api/src/routes/agent-studio.ts' 'apps/web/src/app/(app)/agents/page.tsx' 'apps/web/src/components/agent-analytics.tsx' 'apps/web/src/components/agent-asset-catalogue.tsx' 'apps/web/src/components/agent-audio-picker.tsx' 'apps/web/src/components/agent-knowledge.tsx' 'apps/web/src/components/agent-studio-card.tsx' 'apps/web/src/components/agent-tasks-card.tsx' 'apps/web/src/components/agent-workflow-builder.tsx' 'apps/web/src/components/video-thumb.tsx' 'docs/AGENT_HANDOFF.md' 'docs/AGENT_MEMORY.md' 'docs/AGENT_STUDIO_UX.md' 'packages/services/src/agent-p0.ts' 'packages/services/src/agent-studio-contract.test.ts' 'packages/services/src/agent-studio-contract.ts' 'packages/services/src/agent-studio.ts' 'tests/e2e/specs/05-agent-studio.spec.ts' 'tests/integration/test/agent-studio.test.ts'
-          node --input-type=module <<'NODE'
-          import { readFileSync } from 'node:fs';
-          import { execFileSync } from 'node:child_process';
-          const allowed = new Set(["AGENTS.md","apps/api/src/routes/agent-studio.ts","apps/web/src/app/(app)/agents/page.tsx","apps/web/src/components/agent-analytics.tsx","apps/web/src/components/agent-asset-catalogue.tsx","apps/web/src/components/agent-audio-picker.tsx","apps/web/src/components/agent-knowledge.tsx","apps/web/src/components/agent-studio-card.tsx","apps/web/src/components/agent-tasks-card.tsx","apps/web/src/components/agent-workflow-builder.tsx","apps/web/src/components/video-thumb.tsx","docs/AGENT_HANDOFF.md","docs/AGENT_MEMORY.md","docs/AGENT_STUDIO_UX.md","packages/services/src/agent-p0.ts","packages/services/src/agent-studio-contract.test.ts","packages/services/src/agent-studio-contract.ts","packages/services/src/agent-studio.ts","tests/e2e/specs/05-agent-studio.spec.ts","tests/integration/test/agent-studio.test.ts"]);
-          const changed=execFileSync('git',['diff','--name-only','-z'],{encoding:'utf8'}).split('\0').filter(x=>allowed.has(x));
-          for(const path of changed){
-            const chunks=readFileSync(path,'utf8').match(/[\s\S]{1,1200}/gu)??[];
-            for(let index=0;index<chunks.length;index++) console.log('UXFMT '+JSON.stringify({path,index,total:chunks.length,content:chunks[index]}));
-          }
-          console.log('UXFMT_DONE '+JSON.stringify(changed));
-          NODE
       - run: pnpm format:check
       - run: pnpm lint
       - run: pnpm test:quality
@@ -44,7 +29,7 @@ jobs:
       - run: pnpm build
       - run: pnpm --filter @creatoros/tests-e2e exec playwright install --with-deps chromium
       - name: Agent Studio browser acceptance
-        run: pnpm --filter @creatoros/tests-e2e exec playwright test --project desktop specs/01-setup-auth.spec.ts specs/05-agent-studio.spec.ts
+        run: pnpm --filter @creatoros/tests-e2e exec playwright test --project=desktop specs/01-setup-auth.spec.ts specs/05-agent-studio.spec.ts
       - name: Upload browser report
         if: failure()
         uses: actions/upload-artifact@v4

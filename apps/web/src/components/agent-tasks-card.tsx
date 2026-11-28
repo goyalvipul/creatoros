@@ -48,7 +48,10 @@ export function AgentTasksCard() {
   const [prompt, setPrompt] = useState('');
   const [aspect, setAspect] = useState('9:16');
   const [extras, setExtras] = useState('');
-  const {data:catalogue}=useApi<{approved:{fileId:string;description:string}[]}>(brand?'/integrations/ai-gateway/agent-studio/assets/'+brand:null,{keepPreviousData:false});
+  const { data: catalogue } = useApi<{ approved: { fileId: string; description: string }[] }>(
+    brand ? '/integrations/ai-gateway/agent-studio/assets/' + brand : null,
+    { keepPreviousData: false },
+  );
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState('');
   const subs = (data?.subscriptions ?? []).filter(
@@ -211,10 +214,27 @@ export function AgentTasksCard() {
                 </label>
                 <label className="space-y-1 text-sm">
                   Additional approved reference images
-                  <select multiple className="block w-full rounded-lg border border-border bg-panel p-2" value={extras.split(',').filter(Boolean)} onChange={e=>setExtras(Array.from(e.currentTarget.selectedOptions).map(o=>o.value).join(','))}>
-                    {(catalogue?.approved??[]).map(a=><option key={a.fileId} value={a.fileId}>{a.description}</option>)}
+                  <select
+                    multiple
+                    className="block w-full rounded-lg border border-border bg-panel p-2"
+                    value={extras.split(',').filter(Boolean)}
+                    onChange={(e) =>
+                      setExtras(
+                        Array.from(e.currentTarget.selectedOptions)
+                          .map((o) => o.value)
+                          .join(','),
+                      )
+                    }
+                  >
+                    {(catalogue?.approved ?? []).map((a) => (
+                      <option key={a.fileId} value={a.fileId}>
+                        {a.description}
+                      </option>
+                    ))}
                   </select>
-                  <span className="text-xs text-muted">Select approved images. Canonical references are included automatically.</span>
+                  <span className="text-xs text-muted">
+                    Select approved images. Canonical references are included automatically.
+                  </span>
                 </label>
                 <p className="text-xs text-muted sm:col-span-2">
                   {creator?.referenceFileIds.length ?? 0} canonical reference(s) will be sent first, in their

@@ -506,10 +506,7 @@ export function AgentStudioCard() {
                   <Copy className="size-3.5" />
                   Clone
                 </Button>
-                <Button
-                  size="sm"
-                  onClick={() => downloadAgentJson({ schemaVersion: 1, config: a.config })}
-                >
+                <Button size="sm" onClick={() => downloadAgentJson({ schemaVersion: 1, config: a.config })}>
                   <Download className="size-3.5" />
                   Export JSON
                 </Button>

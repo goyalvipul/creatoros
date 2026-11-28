@@ -4,8 +4,9 @@ import { qualityReportSchema } from './production-quality';
 export const AGENT_EVENT = 'kemokem.task.requested';
 export const AGENT_SUBSCRIBE = 'agents.subscribe';
 export const AGENT_EXECUTE = 'agents.execute';
-export const AGENT_SCHEMA_VERSION = 3 as const;
-export function agentTaskSchemaVersion(type: string): 1 | 2 | 3 {
+export const AGENT_SCHEMA_VERSION = 4 as const;
+export function agentTaskSchemaVersion(type: string): 1 | 2 | 3 | 4 {
+  if (type === 'ANALYTICS_REVIEW') return 4;
   if (['ASSET_PLANNING', 'IMAGE_REVIEW'].includes(type)) return 3;
   return ['CONTENT_STRATEGY', 'SCRIPT_GENERATION', 'IMAGE_GENERATION'].includes(type) ? 1 : 2;
 }
@@ -22,6 +23,7 @@ export const agentTaskTypes = [
   'SEO_GENERATION',
   'ASSET_PLANNING',
   'IMAGE_REVIEW',
+  'ANALYTICS_REVIEW',
 ] as const;
 const uuid = z.uuid();
 const instructions = z.string().trim().min(1).max(20000);
@@ -108,6 +110,30 @@ const imageReview = base
   })
   .strict()
   .refine((v) => !v.referenceFileIds.includes(v.fileId), 'Candidate must differ from references');
+export const analyticsObservation = z
+  .object({
+    snapshotId: uuid,
+    publicationId: uuid,
+    platform: z.string().max(40),
+    title: z.string().max(300),
+    publishedAt: z.iso.datetime({ offset: true }),
+    observedAt: z.iso.datetime({ offset: true }),
+    views: z.number().int().nonnegative().nullable(),
+    likes: z.number().int().nonnegative().nullable(),
+    comments: z.number().int().nonnegative().nullable(),
+    shares: z.number().int().nonnegative().nullable(),
+    impressions: z.number().int().nonnegative().nullable(),
+    watchTimeSeconds: z.number().int().nonnegative().nullable(),
+    avgViewPct: z.number().nonnegative().nullable(),
+  })
+  .strict();
+const analytics = base
+  .extend({
+    taskType: z.literal('ANALYTICS_REVIEW'),
+    days: z.number().int().min(7).max(90),
+    observations: z.array(analyticsObservation).min(1).max(30),
+  })
+  .strict();
 export const agentTaskInput = z.discriminatedUnion('taskType', [
   strategy,
   script,
@@ -118,6 +144,7 @@ export const agentTaskInput = z.discriminatedUnion('taskType', [
   seo,
   assetPlanning,
   imageReview,
+  analytics,
 ]);
 export type AgentTaskInput = z.infer<typeof agentTaskInput>;
 
@@ -283,6 +310,30 @@ const imageReviewResult = z
     correction: z.string().trim().max(2000),
   })
   .strict();
+const analyticsResult = z
+  .object({
+    taskType: z.literal('ANALYTICS_REVIEW'),
+    summary: z.string().trim().min(1).max(4000),
+    proposals: z
+      .array(
+        z
+          .object({
+            key: z.string().trim().min(1).max(100),
+            value: z.string().trim().min(1).max(2000),
+            evidence: z.string().trim().min(1).max(2000),
+            snapshotIds: z
+              .array(uuid)
+              .min(1)
+              .max(30)
+              .refine((v) => new Set(v).size === v.length),
+          })
+          .strict(),
+      )
+      .max(5)
+      .refine((v) => new Set(v.map((p) => p.key)).size === v.length),
+    limitations: z.array(z.string().max(1000)).max(10),
+  })
+  .strict();
 export const agentTaskResult = z.discriminatedUnion('taskType', [
   strategyResult,
   scriptResult,
@@ -293,6 +344,7 @@ export const agentTaskResult = z.discriminatedUnion('taskType', [
   seoResult,
   assetPlanResult,
   imageReviewResult,
+  analyticsResult,
 ]);
 export type AgentTaskResult = z.infer<typeof agentTaskResult>;
 export function mandatoryAssetChecks(role: z.infer<typeof assetRole>): z.infer<typeof reviewCriterion>[] {
@@ -340,6 +392,14 @@ export const agentTaskFail = agentTaskClaim
 export function validateAgentResult(input: AgentTaskInput, result: unknown): AgentTaskResult {
   const parsed = agentTaskResult.parse(result);
   if (parsed.taskType !== input.taskType) throw new Error('agent_result_type_mismatch');
+  if (
+    input.taskType === 'ANALYTICS_REVIEW' &&
+    parsed.taskType === 'ANALYTICS_REVIEW' &&
+    parsed.proposals.some((p) =>
+      p.snapshotIds.some((id) => !input.observations.some((o) => o.snapshotId === id)),
+    )
+  )
+    throw new Error('agent_analytics_evidence_mismatch');
   if (input.taskType === 'ASSET_PLANNING' && parsed.taskType === 'ASSET_PLANNING') {
     const indexes = parsed.assets
       .filter((a) => a.role === 'SCENE')

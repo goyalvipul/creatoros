@@ -1,6 +1,11 @@
 import { sql, type Executor } from '@creatoros/db';
 import { badRequest, conflict, notFound, type Ctx } from './types';
-import { plannedResources, type AgentConfig, type AgentResources } from './agent-studio-contract';
+import {
+  plannedResources,
+  workflowStages,
+  type AgentConfig,
+  type AgentResources,
+} from './agent-studio-contract';
 
 const rows = <T>(v: unknown) => (v as { rows: T[] }).rows;
 const day = sql`(now() at time zone 'America/Vancouver')::date`;
@@ -170,18 +175,11 @@ export async function capabilityEvidence(
   `);
 }
 export function requiredAgentCapabilities(c: AgentConfig): string[] {
-  const video = c.workflow === 'H3_SHORT' || c.workflow === 'LTX_SHORT';
-  const required: string[] =
-    c.workflow === 'STRATEGY'
-      ? ['CONTENT_STRATEGY']
-      : c.workflow === 'SCRIPT'
-        ? ['CONTENT_STRATEGY', 'SCRIPT_GENERATION']
-        : c.workflow === 'IMAGE'
-          ? ['IMAGE_GENERATION']
-          : ['PRODUCTION_PLANNING', 'IMAGE_GENERATION', 'REFERENCE_IMAGES', 'VIDEO_REVIEW', 'SEO_GENERATION'];
-  if (video && c.assetQuality) required.push('ASSET_PLANNING', 'IMAGE_REVIEW');
-  if (c.research === 'VIDIQ') required.push('RESEARCH');
-  return required;
+  const stages = workflowStages(c);
+  const required: string[] = stages.filter((s) => !['RENDER', 'THUMBNAIL', 'FINALIZE'].includes(s));
+  if (stages.includes('RENDER')) required.push('REFERENCE_IMAGES');
+  if (c.assetQuality) required.push('IMAGE_REVIEW');
+  return [...new Set(required)];
 }
 export async function missingAgentCapabilities(ctx: Ctx, c: AgentConfig) {
   const verified = rows<{ capability: string }>(

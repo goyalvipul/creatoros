@@ -3,6 +3,7 @@ import { sql, type Executor } from '@creatoros/db';
 import { badRequest, conflict, forbidden, notFound, type Ctx } from './types';
 import { decrypt } from './crypto';
 import { sendMcpWebhook } from './mcp-event-webhook';
+import { verifiedAnalytics } from './agent-p1';
 import {
   approvedAgentAssets,
   capabilityEvidence,
@@ -157,6 +158,12 @@ export async function createAgentTask(
         throw conflict('vidIQ daily reservation budget exhausted. No provider request admitted.');
     }
     const scoped = { ...ctx, db: tx };
+    if (input.taskType === 'ANALYTICS_REVIEW') {
+      if (!binding) throw badRequest('Analytics review requires an assigned native run.');
+      const actual = await verifiedAnalytics(scoped, input.brandId, input.days);
+      if (JSON.stringify(actual) !== JSON.stringify(input.observations))
+        throw badRequest('Analytics observations must match current verified creator snapshots.');
+    }
     if (input.taskType === 'ASSET_PLANNING') {
       if (!binding) throw badRequest('Scene asset planning requires an assigned agent run.');
       const candidates = await approvedAgentAssets(scoped, input.brandId);

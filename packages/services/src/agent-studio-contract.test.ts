@@ -135,3 +135,59 @@ it('reserves all research charges across a multi-video run', () => {
   expect(plannedResources(agentConfigSchema.parse(c)).credits).toBe(30);
   expect(agentConfigSchema.safeParse({ ...c, vidiqCredits: 15 }).success).toBe(false);
 });
+
+it('supports selected weekdays and explicit same-creator event conditions', () => {
+  const c = agentConfigSchema.parse({
+    ...base,
+    schedule: { kind: 'WEEKLY', time: '01:00', weekdays: [1, 4] },
+  });
+  expect(scheduleDue(c, '01:00', 1)).toBe(true);
+  expect(scheduleDue(c, '23:00', 2)).toBe(false);
+  expect(scheduleDue(c, '00:59', 4)).toBe(false);
+  expect(
+    agentConfigSchema.safeParse({ ...base, schedule: { kind: 'WEEKLY', time: '01:00', weekdays: [] } })
+      .success,
+  ).toBe(false);
+  const event = agentConfigSchema.parse({
+    ...base,
+    schedule: { kind: 'ON_RUN_COMPLETED', time: '01:00', sourceAgentId: id },
+  });
+  expect(scheduleDue(event, '23:00', 1, false)).toBe(false);
+  expect(scheduleDue(event, '00:01', 1, true)).toBe(true);
+});
+it('compiles dependency order, counts additional stages, rejects cycles and missing quality gates', () => {
+  const graph = [
+    { stage: 'SCRIPT_GENERATION', dependsOn: ['CONTENT_STRATEGY'], instructions: 'Use a short hook' },
+    { stage: 'CONTENT_STRATEGY', dependsOn: ['ANALYTICS_REVIEW'] },
+    { stage: 'ANALYTICS_REVIEW', dependsOn: [] },
+  ];
+  const c = agentConfigSchema.parse({ ...base, graph, dailyTasks: 3 });
+  expect(workflowStages(c)).toEqual(['ANALYTICS_REVIEW', 'CONTENT_STRATEGY', 'SCRIPT_GENERATION']);
+  expect(plannedResources(c).tasks).toBe(3);
+  expect(taskInstructions(c, null, 'SCRIPT_GENERATION')).toContain('Use a short hook');
+  expect(agentConfigSchema.safeParse({ ...base, graph, dailyTasks: 2 }).success).toBe(false);
+  expect(
+    agentConfigSchema.safeParse({
+      ...base,
+      graph: [...graph.slice(0, 2), { stage: 'ANALYTICS_REVIEW', dependsOn: ['SCRIPT_GENERATION'] }],
+    }).success,
+  ).toBe(false);
+  const video = {
+    ...base,
+    workflow: 'H3_SHORT',
+    workerId: id,
+    assetQuality: true,
+    dailyTasks: 30,
+    dailyImages: 6,
+  };
+  const parsed = agentConfigSchema.parse(video);
+  const required = workflowStages(parsed).map((stage, i, all) => ({
+    stage,
+    dependsOn: i ? [all[i - 1]!] : [],
+  }));
+  expect(agentConfigSchema.safeParse({ ...video, graph: required }).success).toBe(true);
+  expect(
+    agentConfigSchema.safeParse({ ...video, graph: required.filter((n) => n.stage !== 'VIDEO_REVIEW') })
+      .success,
+  ).toBe(false);
+});

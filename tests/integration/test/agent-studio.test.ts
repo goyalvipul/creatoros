@@ -1,5 +1,12 @@
 import { createHmac, randomUUID } from 'node:crypto';
-import { brands, sql } from '@creatoros/db';
+import {
+  brands,
+  channels,
+  socialAccounts,
+  publicationRecords,
+  publicationMetricsSnapshots,
+  sql,
+} from '@creatoros/db';
 import {
   AGENT_EXECUTE,
   AGENT_SUBSCRIBE,
@@ -302,4 +309,240 @@ it('reserves the entire run, preserves failed task history and recovers only the
     if (oldLimit === undefined) delete env.AI_GATEWAY_AGENT_DAILY_TASK_LIMIT;
     else env.AI_GATEWAY_AGENT_DAILY_TASK_LIMIT = oldLimit;
   }
+});
+
+it('pins shared skill versions, requires approval of creator lessons and rejects parallel writes', async () => {
+  await settings([AGENT_SUBSCRIBE, AGENT_EXECUTE, 'projects.read']);
+  callbacks.verify.mockResolvedValue(undefined);
+  callbacks.send.mockResolvedValue({ status: 202, body: '' });
+  subscriptionId = (await subscribe()).body.data.id;
+  const base = admin + '/agent-studio';
+  const post = (path: string, body: object = {}) => api.call('POST', base + path, { cookie, body });
+  const get = async () => (await api.call('GET', base, { cookie })).body.data;
+  const first = await post('/skills', { name: 'Reusable hook', instructions: 'First version' });
+  expect(first.status).toBe(200);
+  const skillId = first.body.data.skillId;
+  expect(
+    (await post('/skills/' + skillId, { name: 'Reusable hook', instructions: 'Second version' })).body.data
+      .version,
+  ).toBe(2);
+  const board = await get();
+  const oldRun = board.runs.find((r: { state: string }) => r.state === 'COMPLETED').id;
+  const lesson = await post('/feedback', {
+    runId: oldRun,
+    key: 'Movement',
+    value: 'Avoid robotic motion',
+    evidence: 'Owner observed robotic movement',
+  });
+  expect(lesson.status).toBe(200);
+  const lessonId = lesson.body.data.id;
+  const config = {
+    name: 'Shared context',
+    brandId,
+    subscriptionId,
+    workflow: 'STRATEGY',
+    schedule: { kind: 'MANUAL', time: '00:00' },
+    instructions: 'Create original strategy',
+    skills: [],
+    memory: [],
+    projectId: null,
+    workerId: null,
+    aspect: '9:16',
+    durationSec: 12,
+    research: 'NONE',
+    dailyTasks: 1,
+    dailyImages: 0,
+    vidiqCredits: 0,
+    sharedSkills: [{ skillId, version: 1 }],
+    learningIds: [lessonId],
+  };
+  expect((await post('/agents', config)).status).toBe(409);
+  expect((await post('/learning/' + lessonId + '/review', { decision: 'APPROVED' })).status).toBe(200);
+  const agent = (await post('/agents', config)).body.data.id;
+  expect(agent).toBeTruthy();
+  const local = await api.call('POST', admin + '/credential', {
+    cookie,
+    body: { mode: 'local', action: 'rotate' },
+  });
+  expect(local.status).toBe(200);
+  const localHeaders = { authorization: 'Bearer ' + local.body.data.token };
+  await api.call('POST', admin + '/settings', {
+    cookie,
+    body: {
+      enabled: true,
+      mode: 'hosted',
+      hostedScopes: [AGENT_SUBSCRIBE, AGENT_EXECUTE, 'projects.read'],
+      localScopes: ['projects.read', 'projects.write'],
+    },
+  });
+  expect((await post('/exclusive', { enabled: true })).status).toBe(200);
+  expect((await api.call('GET', '/api/v1/ai-gateway/tools', { headers: localHeaders })).status).toBe(401);
+  expect((await post('/parallel-reads', { enabled: true })).status).toBe(200);
+  const catalog = await api.call('GET', '/api/v1/ai-gateway/tools', { headers: localHeaders });
+  expect(catalog.status).toBe(200);
+  expect(catalog.body.data.some((o: { name: string }) => o.name === 'projects.list')).toBe(true);
+  expect(catalog.body.data.some((o: { name: string }) => o.name === 'projects.create')).toBe(false);
+  expect(
+    (
+      await api.call('POST', '/api/v1/ai-gateway/invoke', {
+        headers: localHeaders,
+        body: { operation: 'projects.create', requestId: randomUUID(), input: { title: 'Forbidden' } },
+      })
+    ).status,
+  ).toBe(403);
+  expect(
+    (await api.call('GET', '/api/v1/ai-gateway/tools', { headers: { authorization: 'Bearer ' + token } }))
+      .body.data,
+  ).toEqual([]);
+  const run = await post('/agents/' + agent + '/run');
+  expect(run.status).toBe(200);
+  const runId = run.body.data.id;
+  expect(run.body.data.snapshot.config.skills).toEqual([
+    { name: 'Reusable hook', instructions: 'First version' },
+  ]);
+  expect(run.body.data.snapshot.config.memory).toEqual([{ key: 'Movement', value: 'Avoid robotic motion' }]);
+  expect((await post('/learning/' + lessonId + '/review', { decision: 'REVOKED' })).status).toBe(200);
+  const tick = () => runDueAgentStudio(fresh.handle.db, api.config.env);
+  await tick();
+  const task = (await get()).tasks.find((t: { runId: string }) => t.runId === runId).id;
+  await dispatch();
+  expect((await sendSite('claim', bound(task))).body.data.claimed).toBe(true);
+  const info = await sendSite('get', bound(task));
+  expect(info.body.data.input.instructions).toContain('First version');
+  expect(info.body.data.input.instructions).toContain('Avoid robotic motion');
+  expect(info.body.data.input.instructions).not.toContain('Second version');
+  expect(
+    (
+      await sendSite(
+        'complete',
+        bound(task, {
+          result: {
+            taskType: 'CONTENT_STRATEGY',
+            concepts: [{ title: 'Original', rationale: 'Reason', brief: 'Brief' }],
+            limitations: [],
+          },
+        }),
+      )
+    ).status,
+  ).toBe(200);
+  await tick();
+  await tick();
+  expect((await post('/agents', config)).status).toBe(409);
+  expect((await post('/parallel-reads', { enabled: false })).status).toBe(200);
+  expect((await api.call('GET', '/api/v1/ai-gateway/tools', { headers: localHeaders })).status).toBe(401);
+  expect((await post('/exclusive', { enabled: false })).status).toBe(200);
+});
+
+it('uses verified creator publication snapshots, persists proposals and never auto-approves them', async () => {
+  await settings([AGENT_SUBSCRIBE, AGENT_EXECUTE]);
+  callbacks.verify.mockResolvedValue(undefined);
+  callbacks.send.mockResolvedValue({ status: 202, body: '' });
+  subscriptionId = (await subscribe()).body.data.id;
+  const base = admin + '/agent-studio';
+  const post = (path: string, body: object = {}) => api.call('POST', base + path, { cookie, body });
+  const get = async () => (await api.call('GET', base, { cookie })).body.data;
+  const db = fresh.handle.db;
+  const [org] = (await db.execute(sql`select org_id from brands where id=${brandId}`)).rows as {
+    org_id: string;
+  }[];
+  const [channel] = await db
+    .insert(channels)
+    .values({ orgId: org!.org_id, brandId, name: 'Analytics fixture' })
+    .returning();
+  const [account] = await db
+    .insert(socialAccounts)
+    .values({ orgId: org!.org_id, channelId: channel!.id, platform: 'youtube', handle: 'analytics-fixture' })
+    .returning();
+  const past = new Date(Date.now() - 86400000);
+  const [publication] = await db
+    .insert(publicationRecords)
+    .values({
+      orgId: org!.org_id,
+      socialAccountId: account!.id,
+      provider: 'youtube',
+      title: 'Real fixture post',
+      externalPostId: 'fixture-verified',
+      state: 'PUBLISHED_VERIFIED',
+      stateProvenance: 'VERIFIED_PLATFORM',
+      publishedAt: past,
+    })
+    .returning();
+  const [verified] = await db
+    .insert(publicationMetricsSnapshots)
+    .values({
+      orgId: org!.org_id,
+      publicationId: publication!.id,
+      provenance: 'VERIFIED_PLATFORM',
+      views: 100,
+      likes: 5,
+      snapshotAt: new Date(Date.now() - 3000),
+    })
+    .returning();
+  await db.insert(publicationMetricsSnapshots).values({
+    orgId: org!.org_id,
+    publicationId: publication!.id,
+    provenance: 'USER_ENTERED',
+    views: 999999,
+    snapshotAt: new Date(Date.now() - 1000),
+  });
+  const config = {
+    name: 'Analytics test',
+    brandId,
+    subscriptionId,
+    workflow: 'ANALYTICS',
+    schedule: { kind: 'MANUAL', time: '00:00' },
+    instructions: 'Review observed evidence only',
+    skills: [],
+    memory: [],
+    projectId: null,
+    workerId: null,
+    aspect: '9:16',
+    durationSec: 12,
+    research: 'NONE',
+    dailyTasks: 1,
+    dailyImages: 0,
+    vidiqCredits: 0,
+  };
+  const agent = (await post('/agents', config)).body.data.id;
+  expect((await post('/exclusive', { enabled: true })).status).toBe(200);
+  const run = (await post('/agents/' + agent + '/run')).body.data.id;
+  const tick = () => runDueAgentStudio(db, api.config.env);
+  await tick();
+  const task = (await get()).tasks.find((t: { runId: string }) => t.runId === run).id;
+  await dispatch();
+  expect((await sendSite('claim', bound(task))).body.data.claimed).toBe(true);
+  const input = (await sendSite('get', bound(task))).body.data.input;
+  expect(input.observations).toHaveLength(1);
+  expect(input.observations[0]).toMatchObject({ snapshotId: verified!.id, views: 100 });
+  expect(
+    (
+      await sendSite(
+        'complete',
+        bound(task, {
+          result: {
+            taskType: 'ANALYTICS_REVIEW',
+            summary: 'One observation',
+            proposals: [
+              {
+                key: 'Test hook',
+                value: 'Try similar opening',
+                evidence: '100 views',
+                snapshotIds: [verified!.id],
+              },
+            ],
+            limitations: ['No comparison'],
+          },
+        }),
+      )
+    ).status,
+  ).toBe(200);
+  await tick();
+  await tick();
+  await tick();
+  expect((await get()).runs.find((r: { id: string }) => r.id === run).state).toBe('COMPLETED');
+  const lessons = (await api.call('GET', base + '/learning/' + brandId, { cookie })).body.data;
+  const proposal = lessons.find((l: { key: string }) => l.key === 'Test hook');
+  expect(proposal.state).toBe('PENDING');
+  expect(proposal.evidence).toContain(verified!.id);
+  expect((await post('/exclusive', { enabled: false })).status).toBe(200);
 });

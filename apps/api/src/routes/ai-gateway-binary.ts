@@ -24,7 +24,14 @@ import { isDedicatedUploadRoot } from './ai-gateway-production-policy';
 
 const rows = <T>(r: unknown) => (r as { rows: T[] }).rows;
 type Kind = 'IMAGE' | 'AUDIO';
-type Auth = { ctx: Ctx; mode: 'local' | 'hosted'; hash: string; scopes: string[]; exclusive?: boolean };
+type Auth = {
+  ctx: Ctx;
+  mode: 'local' | 'hosted';
+  hash: string;
+  scopes: string[];
+  exclusive?: boolean;
+  readOnly?: boolean;
+};
 export const binaryUploadSchema = z
   .object({
     rootId: z.uuid(),
@@ -99,6 +106,7 @@ export async function prepareBinaryUpload(ctx: Ctx, input: Input, requestId: str
   });
 }
 async function loadSession(auth: Auth, id: string) {
+  if (auth.readOnly) throw forbidden('Parallel local access cannot access binary uploads.');
   const [session] = rows<Session>(
     await auth.ctx.db.execute(
       sql`select id,operation,scope,input,result,policy_authorized from ai_gateway_requests where id=${id} and org_id=${auth.ctx.orgId} and mode=${auth.mode} and credential_hash=${auth.hash} and status='COMPLETED' and operation in ('media.prepareImageUpload','media.prepareAudioUpload')`,
@@ -110,6 +118,7 @@ async function loadSession(auth: Auth, id: string) {
 }
 // A native upload reserved by an agent must still belong to an active claim.
 async function checkTaskUpload(auth: Auth, id: string, claimHeader: unknown) {
+  if (auth.readOnly) throw forbidden('Parallel local access cannot modify binary uploads.');
   const claimHash =
     typeof claimHeader === 'string' && /^[a-f0-9]{64}$/.test(claimHeader)
       ? createHash('sha256').update(claimHeader).digest('hex')

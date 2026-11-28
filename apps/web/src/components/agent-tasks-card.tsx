@@ -15,7 +15,8 @@ type Task = {
     | 'VIDEO_REVIEW'
     | 'SEO_GENERATION'
     | 'ASSET_PLANNING'
-    | 'IMAGE_REVIEW';
+    | 'IMAGE_REVIEW'
+    | 'ANALYTICS_REVIEW';
   state: string;
   brandId: string;
   projectId: string | null;

@@ -202,6 +202,7 @@ export function IndependentWorkflows({
   const [draft, setDraft] = useState<Definition | null>(null);
   const [id, setId] = useState<string | null>(null);
   const [source, setSource] = useState('');
+  const [adoptId, setAdoptId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -225,6 +226,7 @@ export function IndependentWorkflows({
       if (close) {
         setDraft(null);
         setId(null);
+        setAdoptId(null);
       }
       setNotice('Changes saved.');
     } catch (e) {
@@ -233,10 +235,11 @@ export function IndependentWorkflows({
       setBusy(false);
     }
   }
-  function newDraft() {
+  function newDraft(adopt = false) {
     const selected = legacy.find((a) => a.id === source);
     const config = structuredClone(selected?.config ?? blank);
-    config.name = selected ? selected.name + ' workflow' : '';
+    config.name = selected ? selected.name + (adopt ? '' : ' workflow') : '';
+    setAdoptId(adopt ? selected?.id ?? null : null);
     setDraft({ schemaVersion: 1, kind: 'workflow', config, bindings: [] });
     setId(null);
     setAdvanced(false);
@@ -247,6 +250,7 @@ export function IndependentWorkflows({
     if (clone) definition.config.name += ' copy';
     setDraft(definition);
     setId(clone ? null : w.id);
+    setAdoptId(null);
     setAdvanced(false);
     setNotice('');
   }
@@ -264,7 +268,8 @@ export function IndependentWorkflows({
             {legacy.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
           </select>
         </label>
-        <Button onClick={newDraft}>New workflow</Button>
+        <Button onClick={() => newDraft()}>New workflow</Button>
+        <Button disabled={!source} onClick={() => newDraft(true)}>Convert legacy agent</Button>
       </div>
       <label className="block text-sm">
         Import independent workflow JSON
@@ -280,6 +285,7 @@ export function IndependentWorkflows({
               await post(base + '/workflows/import-preview', raw);
               setDraft(raw as Definition);
               setId(null);
+              setAdoptId(null);
               setAdvanced(false);
               setNotice('Workflow validated. Save to create a disabled workflow.');
             } catch (err) {
@@ -354,14 +360,14 @@ export function IndependentWorkflows({
       {notice && <p role="status" className="text-sm text-muted">{notice}</p>}
       {draft && (
         <div className="rounded-lg border border-border p-3 space-y-3">
-          <h3 className="font-medium">{id ? 'Edit workflow revision' : 'Create workflow'}</h3>
+          <h3 className="font-medium">{id ? 'Edit workflow revision' : adoptId ? 'Convert existing agent to workflow' : 'Create workflow'}</h3>
           <label className="block text-sm">
             Workflow name
             <input className={field} value={draft.config.name} onChange={(e) => updateConfig({ name: e.target.value })} />
           </label>
           <div className="grid gap-2 sm:grid-cols-2">
             <label className="block text-sm">Creator
-              <select className={field} value={draft.config.brandId} disabled={!!id}
+              <select className={field} value={draft.config.brandId} disabled={!!id || !!adoptId}
                 onChange={(e) => updateConfig({ brandId: e.target.value, projectId: null, learningIds: [], ltx: undefined, h3Audio: undefined })}>
                 <option value="">Choose creator</option>
                 {brands.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
@@ -458,7 +464,7 @@ export function IndependentWorkflows({
             </div>
           )}
           <div className="flex flex-wrap gap-2">
-            <Button variant="primary" busy={busy} onClick={() => void action('/workflows' + (id ? '/' + id : ''), {
+            <Button variant="primary" busy={busy} onClick={() => void action('/workflows' + (id ? '/' + id : adoptId ? '/adopt/' + adoptId : ''), {
               ...draft,
               bindings: draft.bindings.filter((b) => bindingStages.includes(b.stage)),
             }, true)}>Save workflow</Button>

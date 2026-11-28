@@ -32,6 +32,12 @@ pnpm test:e2e              # Playwright (desktop + 360px)
 docker compose up -d --build
 ```
 
+## Commit quality
+
+Install the tracked local pre-commit hook once per checkout with `pnpm hooks:install`. It formats and lints fully staged files using the repository's Prettier and ESLint configuration, rejects partial staging, and never stages unrelated files. Use `pnpm quality:staged:fix` explicitly or `pnpm quality:staged` for a read-only staged check. Keep existing lint errors at zero; do not disable rules, skip checks, or reformat unrelated files.
+
+GitHub API commits bypass local hooks. For remote-only edits, build the complete candidate on a separate `quality-preview/` branch, wait for its read-only Code quality workflow (format, lint, hook tests), and fast-forward the existing PR branch only after it passes and the original head is unchanged. Do not merge a failing candidate or weaken the required full CI. The candidate branch is not a second PR. Existing warnings remain visible.
+
 ## Windows / PowerShell traps seen here
 
 - Agent shells need `. .\infra\scripts\docker-env.ps1` before `docker` commands. If tests are started with `TEST_DATABASE_URL` set, unset it first so the harness starts its own container.

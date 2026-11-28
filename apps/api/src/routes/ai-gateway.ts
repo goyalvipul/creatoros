@@ -54,7 +54,14 @@ type State = {
   hosted_seen: string | null;
   production_policy: unknown;
 };
-type GatewayAuth = { ctx: Ctx; mode: Mode; hash: string; scopes: string[]; exclusive?: boolean; readOnly?: boolean };
+type GatewayAuth = {
+  ctx: Ctx;
+  mode: Mode;
+  hash: string;
+  scopes: string[];
+  exclusive?: boolean;
+  readOnly?: boolean;
+};
 type RequestRow = {
   id: string;
   mode: Mode;
@@ -300,12 +307,18 @@ export function aiGatewayRoutes(app: FastifyInstance, deps: AppDeps) {
     },
   );
   async function authenticate(req: FastifyRequest, required?: string): Promise<GatewayAuth> {
-    const match = /^Bearer (kk_(local|hosted)_[a-f0-9]{64})$/.exec(req.headers.authorization ?? '');
+    const match = /^*** ?? '');
     if (!match) throw unauthorized();
     const hash = digest(match[1]!);
     const selected = mode.parse(match[2]);
     const local = selected === 'local';
-    const [r] = rows<{ org_id: string; user_id: string; scopes: string[]; agent_exclusive: boolean; parallel_read: boolean }>(
+    const [r] = rows<{
+      org_id: string;
+      user_id: string;
+      scopes: string[];
+      agent_exclusive: boolean;
+      parallel_read: boolean;
+    }>(
       await deps.db.execute(
         sql`select g.org_id,m.user_id,g.agent_exclusive,(${local} and g.mode='hosted') as parallel_read,case when ${local} then g.local_scopes else g.hosted_scopes end as scopes from ai_gateway_connections g join organization_memberships m on m.org_id=g.org_id and m.user_id=case when ${local} then g.local_owner else g.hosted_owner end join users u on u.id=m.user_id where g.enabled and (g.mode=${selected} or (${local} and g.mode='hosted' and g.agent_exclusive and g.agent_parallel_reads and g.local_owner=g.hosted_owner)) and (case when ${local} then g.local_hash else g.hosted_hash end)=${hash} and m.role='OWNER' and m.status='ACTIVE' and u.status='ACTIVE'`,
       ),
@@ -335,9 +348,20 @@ export function aiGatewayRoutes(app: FastifyInstance, deps: AppDeps) {
       method: req.method,
       path: req.url.split('?')[0],
     });
-    const readScopes=new Set(Object.values(operations).filter(op=>!op.write).map(op=>op.scope));
-    const allowed=r.parallel_read?r.scopes.filter(scope=>readScopes.has(scope)):r.scopes;
-    return { ctx, mode: selected, hash, scopes: allowed, exclusive: !local && r.agent_exclusive,readOnly:r.parallel_read };
+    const readScopes = new Set(
+      Object.values(operations)
+        .filter((op) => !op.write)
+        .map((op) => op.scope),
+    );
+    const allowed = r.parallel_read ? r.scopes.filter((scope) => readScopes.has(scope)) : r.scopes;
+    return {
+      ctx,
+      mode: selected,
+      hash,
+      scopes: allowed,
+      exclusive: !local && r.agent_exclusive,
+      readOnly: r.parallel_read,
+    };
   }
   const envelope = (req: FastifyRequest, data: unknown) => ({
     data,
@@ -578,7 +602,12 @@ export function aiGatewayRoutes(app: FastifyInstance, deps: AppDeps) {
   });
   app.get('/ai-gateway/status', async (req) => {
     const a = await authenticate(req);
-    return envelope(req, { mode: a.mode, scopes: a.scopes, exclusive: a.exclusive,readOnly:a.readOnly===true });
+    return envelope(req, {
+      mode: a.mode,
+      scopes: a.scopes,
+      exclusive: a.exclusive,
+      readOnly: a.readOnly === true,
+    });
   });
   app.get('/ai-gateway/tools', async (req) => {
     const a = await authenticate(req);

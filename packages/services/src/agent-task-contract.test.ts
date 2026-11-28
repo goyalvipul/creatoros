@@ -254,13 +254,41 @@ describe('Agent task version 3 scene asset review', () => {
   });
 });
 
-it('accepts only assigned analytics snapshots as learning evidence',()=>{
- const observation={snapshotId:id,publicationId:other,platform:'youtube',title:'Observed video',
- publishedAt:'2026-11-01T00:00:00Z',observedAt:'2026-11-07T00:00:00Z',
- views:120,likes:4,comments:null,shares:null,impressions:null,watchTimeSeconds:null,avgViewPct:null};
- const input=agentTaskInput.parse({taskType:'ANALYTICS_REVIEW',brandId:id,projectId:null,instructions:'Evaluate only evidence',days:30,observations:[observation]});
- expect(agentEventPayload(id,'ANALYTICS_REVIEW',new Date(0)).data.schemaVersion).toBe(4);
- const result={taskType:'ANALYTICS_REVIEW',summary:'One observed post; insufficient comparison',proposals:[{key:'Experiment',value:'Test a similar hook',evidence:'Observed views',snapshotIds:[id]}],limitations:['No retention']};
- expect(validateAgentResult(input,result).taskType).toBe('ANALYTICS_REVIEW');
- expect(()=>validateAgentResult(input,{...result,proposals:[{...result.proposals[0],snapshotIds:[other]}]})).toThrow('agent_analytics_evidence_mismatch');
+it('accepts only assigned analytics snapshots as learning evidence', () => {
+  const observation = {
+    snapshotId: id,
+    publicationId: other,
+    platform: 'youtube',
+    title: 'Observed video',
+    publishedAt: '2026-11-01T00:00:00Z',
+    observedAt: '2026-11-07T00:00:00Z',
+    views: 120,
+    likes: 4,
+    comments: null,
+    shares: null,
+    impressions: null,
+    watchTimeSeconds: null,
+    avgViewPct: null,
+  };
+  const input = agentTaskInput.parse({
+    taskType: 'ANALYTICS_REVIEW',
+    brandId: id,
+    projectId: null,
+    instructions: 'Evaluate only evidence',
+    days: 30,
+    observations: [observation],
+  });
+  expect(agentEventPayload(id, 'ANALYTICS_REVIEW', new Date(0)).data.schemaVersion).toBe(4);
+  const result = {
+    taskType: 'ANALYTICS_REVIEW',
+    summary: 'One observed post; insufficient comparison',
+    proposals: [
+      { key: 'Experiment', value: 'Test a similar hook', evidence: 'Observed views', snapshotIds: [id] },
+    ],
+    limitations: ['No retention'],
+  };
+  expect(validateAgentResult(input, result).taskType).toBe('ANALYTICS_REVIEW');
+  expect(() =>
+    validateAgentResult(input, { ...result, proposals: [{ ...result.proposals[0], snapshotIds: [other] }] }),
+  ).toThrow('agent_analytics_evidence_mismatch');
 });

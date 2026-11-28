@@ -24,7 +24,14 @@ import { isDedicatedUploadRoot } from './ai-gateway-production-policy';
 
 const rows = <T>(r: unknown) => (r as { rows: T[] }).rows;
 type Kind = 'IMAGE' | 'AUDIO';
-type Auth = { ctx: Ctx; mode: 'local' | 'hosted'; hash: string; scopes: string[]; exclusive?: boolean; readOnly?: boolean };
+type Auth = {
+  ctx: Ctx;
+  mode: 'local' | 'hosted';
+  hash: string;
+  scopes: string[];
+  exclusive?: boolean;
+  readOnly?: boolean;
+};
 export const binaryUploadSchema = z
   .object({
     rootId: z.uuid(),

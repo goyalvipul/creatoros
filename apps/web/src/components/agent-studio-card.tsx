@@ -3,19 +3,29 @@ import { useState } from 'react';
 import { Badge, Button } from '@/components/ui';
 import { post, useApi } from '@/lib/api';
 import { AgentAssetCatalogue } from '@/components/agent-asset-catalogue';
-import { AgentKnowledge,AgentContextFields,type SkillVersion,type SkillRef } from '@/components/agent-knowledge';
-import { AgentWorkflowBuilder,defaultStages,type WorkflowNode } from '@/components/agent-workflow-builder';
+import {
+  AgentKnowledge,
+  AgentContextFields,
+  type SkillVersion,
+  type SkillRef,
+} from '@/components/agent-knowledge';
+import { AgentWorkflowBuilder, defaultStages, type WorkflowNode } from '@/components/agent-workflow-builder';
 const path = '/integrations/ai-gateway/agent-studio';
 type Config = {
   name: string;
   brandId: string;
   subscriptionId: string;
   workflow: 'STRATEGY' | 'SCRIPT' | 'IMAGE' | 'H3_SHORT' | 'LTX_SHORT' | 'ANALYTICS';
-  schedule: { kind: 'MANUAL' | 'DAILY' | 'WEEKLY' | 'ON_RUN_COMPLETED' | 'ON_RUN_BLOCKED'; time: string; weekdays?:number[];sourceAgentId?:string };
-  graph?:WorkflowNode[];
-  sharedSkills?:SkillRef[];
-  learningIds?:string[];
-  analyticsDays?:number;
+  schedule: {
+    kind: 'MANUAL' | 'DAILY' | 'WEEKLY' | 'ON_RUN_COMPLETED' | 'ON_RUN_BLOCKED';
+    time: string;
+    weekdays?: number[];
+    sourceAgentId?: string;
+  };
+  graph?: WorkflowNode[];
+  sharedSkills?: SkillRef[];
+  learningIds?: string[];
+  analyticsDays?: number;
   instructions: string;
   skills: { name: string; instructions: string }[];
   memory: { key: string; value: string }[];
@@ -55,14 +65,14 @@ type Run = {
   stage: number;
   detail: string | null;
   projectId: string | null;
-  triggerRunId?:string|null;
+  triggerRunId?: string | null;
   jobId: string | null;
   fileId: string | null;
 };
 type Board = {
   exclusive: boolean;
-  parallelReads:boolean;
-  skills:SkillVersion[];
+  parallelReads: boolean;
+  skills: SkillVersion[];
   agents: Agent[];
   runs: Run[];
   usage: { agentId: string; tasks: number; images: number; vidiqReserved: number }[];
@@ -139,14 +149,19 @@ export function AgentStudioCard() {
     : config.workflow === 'SCRIPT'
       ? 2
       : 1;
-  const required=defaultStages(config.workflow,config.research,config.assetQuality??false);
-  const extra=config.graph?.filter(n=>!required.includes(n.stage)).length??0;
-  const neededTasks = count * (baseTasks + extra + (config.research === 'VIDIQ' ? 1 : 0)) + (config.retrySlots ?? 0);
+  const required = defaultStages(config.workflow, config.research, config.assetQuality ?? false);
+  const extra = config.graph?.filter((n) => !required.includes(n.stage)).length ?? 0;
+  const neededTasks =
+    count * (baseTasks + extra + (config.research === 'VIDIQ' ? 1 : 0)) + (config.retrySlots ?? 0);
   const baseImages = video ? imageAttempts + 1 : config.workflow === 'IMAGE' ? 1 : 0;
   const neededImages = count * baseImages + (baseImages ? (config.retrySlots ?? 0) : 0);
   const neededCredits = config.research === 'VIDIQ' ? count * (config.vidiqWatch ? 15 : 5) : 0;
   function patch<K extends keyof Config>(key: K, value: Config[K]) {
-    setConfig((old) => ({ ...old, [key]: value, ...(['research','assetQuality'].includes(key)?{graph:undefined}:{}) }));
+    setConfig((old) => ({
+      ...old,
+      [key]: value,
+      ...(['research', 'assetQuality'].includes(key) ? { graph: undefined } : {}),
+    }));
   }
   const perform = async (suffix: string, body: unknown = {}) => {
     setBusy(true);
@@ -254,11 +269,28 @@ export function AgentStudioCard() {
             ))}
           </details>
           <AgentAssetCatalogue brands={data.brands} />
-          <AgentKnowledge skills={data.skills} brands={data.brands} runs={data.runs} agents={data.agents} onSaved={mutate}/>
-          {data.exclusive&&<div className="rounded border border-border p-2 text-sm">
-            <p>Concurrent local access: {data.parallelReads?'read-only enabled':'disabled'}. Uses the separate owner local credential; hosted agent writes remain isolated. This does not enable concurrent hosted interactive writes.</p>
-            <Button disabled={busy} onClick={()=>void perform('/parallel-reads',{enabled:!data.parallelReads})}>{data.parallelReads?'Disable parallel reads':'Enable parallel local reads'}</Button>
-          </div>}
+          <AgentKnowledge
+            skills={data.skills}
+            brands={data.brands}
+            runs={data.runs}
+            agents={data.agents}
+            onSaved={mutate}
+          />
+          {data.exclusive && (
+            <div className="rounded border border-border p-2 text-sm">
+              <p>
+                Concurrent local access: {data.parallelReads ? 'read-only enabled' : 'disabled'}. Uses the
+                separate owner local credential; hosted agent writes remain isolated. This does not enable
+                concurrent hosted interactive writes.
+              </p>
+              <Button
+                disabled={busy}
+                onClick={() => void perform('/parallel-reads', { enabled: !data.parallelReads })}
+              >
+                {data.parallelReads ? 'Disable parallel reads' : 'Enable parallel local reads'}
+              </Button>
+            </div>
+          )}
           {open && (
             <div className="space-y-3 rounded border border-border p-3">
               <h4 className="font-semibold">{editId ? 'Edit agent revision' : 'New agent'}</h4>
@@ -303,7 +335,15 @@ export function AgentStudioCard() {
                     className={field}
                     value={config.brandId}
                     disabled={!!editId}
-                    onChange={(e) => setConfig((c) => ({ ...c, brandId: e.target.value, projectId: null, learningIds:[],schedule:{kind:'MANUAL',time:c.schedule.time} }))}
+                    onChange={(e) =>
+                      setConfig((c) => ({
+                        ...c,
+                        brandId: e.target.value,
+                        projectId: null,
+                        learningIds: [],
+                        schedule: { kind: 'MANUAL', time: c.schedule.time },
+                      }))
+                    }
                   >
                     <option value="">Select creator</option>
                     {data.brands.map((b) => (
@@ -340,7 +380,7 @@ export function AgentStudioCard() {
                         projectId: null,
                         maxRegenerations: 0,
                         videosPerRun: 1,
-                        graph:undefined,
+                        graph: undefined,
                         assetQuality: e.target.value === 'H3_SHORT' || e.target.value === 'LTX_SHORT',
                         maxSceneAssets: 1,
                         ltx:
@@ -370,9 +410,9 @@ export function AgentStudioCard() {
                     value={config.schedule.kind}
                     onChange={(e) =>
                       patch('schedule', {
-                        time:config.schedule.time,
+                        time: config.schedule.time,
                         kind: e.target.value as Config['schedule']['kind'],
-                        weekdays:e.target.value==='WEEKLY'?[1]:undefined,
+                        weekdays: e.target.value === 'WEEKLY' ? [1] : undefined,
                       })
                     }
                   >
@@ -392,13 +432,68 @@ export function AgentStudioCard() {
                     onChange={(e) => patch('schedule', { ...config.schedule, time: e.target.value })}
                   />
                 </label>
-                {config.schedule.kind==='WEEKLY'&&<div className="sm:col-span-2 text-sm">
-                  <p>Weekdays (Vancouver)</p><div className="flex flex-wrap gap-2">{['Mon','Tue','Wed','Thu','Fri','Sat','Sun'].map((day,i)=><label key={day} className="flex gap-1"><input type="checkbox" checked={config.schedule.weekdays?.includes(i+1)??false} onChange={e=>patch('schedule',{...config.schedule,weekdays:e.target.checked?[...(config.schedule.weekdays??[]),i+1]:(config.schedule.weekdays??[]).filter(x=>x!==i+1)})}/>{day}</label>)}</div>
-                </div>}
-                {config.schedule.kind.startsWith('ON_')&&<label className="text-sm">Source agent<select className={field} value={config.schedule.sourceAgentId??''} onChange={e=>patch('schedule',{...config.schedule,sourceAgentId:e.target.value||undefined})}>
-                  <option value="">Choose same-creator agent</option>{data.agents.filter(a=>a.id!==editId&&a.config.brandId===config.brandId).map(a=><option key={a.id} value={a.id}>{a.name}</option>)}
-                </select><span className="text-xs text-muted">Same-day source event, one run per agent per day.</span></label>}
-                {(config.workflow==='ANALYTICS'||config.graph?.some(n=>n.stage==='ANALYTICS_REVIEW'))&&<label className="text-sm">Published content lookback (days)<input className={field} type="number" min={7} max={90} value={config.analyticsDays??30} onChange={e=>patch('analyticsDays',Number(e.target.value))}/></label>}
+                {config.schedule.kind === 'WEEKLY' && (
+                  <div className="sm:col-span-2 text-sm">
+                    <p>Weekdays (Vancouver)</p>
+                    <div className="flex flex-wrap gap-2">
+                      {['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((day, i) => (
+                        <label key={day} className="flex gap-1">
+                          <input
+                            type="checkbox"
+                            checked={config.schedule.weekdays?.includes(i + 1) ?? false}
+                            onChange={(e) =>
+                              patch('schedule', {
+                                ...config.schedule,
+                                weekdays: e.target.checked
+                                  ? [...(config.schedule.weekdays ?? []), i + 1]
+                                  : (config.schedule.weekdays ?? []).filter((x) => x !== i + 1),
+                              })
+                            }
+                          />
+                          {day}
+                        </label>
+                      ))}
+                    </div>
+                  </div>
+                )}
+                {config.schedule.kind.startsWith('ON_') && (
+                  <label className="text-sm">
+                    Source agent
+                    <select
+                      className={field}
+                      value={config.schedule.sourceAgentId ?? ''}
+                      onChange={(e) =>
+                        patch('schedule', { ...config.schedule, sourceAgentId: e.target.value || undefined })
+                      }
+                    >
+                      <option value="">Choose same-creator agent</option>
+                      {data.agents
+                        .filter((a) => a.id !== editId && a.config.brandId === config.brandId)
+                        .map((a) => (
+                          <option key={a.id} value={a.id}>
+                            {a.name}
+                          </option>
+                        ))}
+                    </select>
+                    <span className="text-xs text-muted">
+                      Same-day source event, one run per agent per day.
+                    </span>
+                  </label>
+                )}
+                {(config.workflow === 'ANALYTICS' ||
+                  config.graph?.some((n) => n.stage === 'ANALYTICS_REVIEW')) && (
+                  <label className="text-sm">
+                    Published content lookback (days)
+                    <input
+                      className={field}
+                      type="number"
+                      min={7}
+                      max={90}
+                      value={config.analyticsDays ?? 30}
+                      onChange={(e) => patch('analyticsDays', Number(e.target.value))}
+                    />
+                  </label>
+                )}
                 {['H3_SHORT', 'LTX_SHORT'].includes(config.workflow) ? (
                   <label className="text-sm">
                     GPU worker
@@ -616,8 +711,19 @@ export function AgentStudioCard() {
                   onChange={(e) => patch('instructions', e.target.value)}
                 />
               </label>
-              <AgentWorkflowBuilder required={required} graph={config.graph} onChange={v=>patch('graph',v)}/>
-              <AgentContextFields brandId={config.brandId} skills={data.skills} selected={config.sharedSkills??[]} lessons={config.learningIds??[]} onSkills={v=>patch('sharedSkills',v)} onLessons={v=>patch('learningIds',v)}/>
+              <AgentWorkflowBuilder
+                required={required}
+                graph={config.graph}
+                onChange={(v) => patch('graph', v)}
+              />
+              <AgentContextFields
+                brandId={config.brandId}
+                skills={data.skills}
+                selected={config.sharedSkills ?? []}
+                lessons={config.learningIds ?? []}
+                onSkills={(v) => patch('sharedSkills', v)}
+                onLessons={(v) => patch('learningIds', v)}
+              />
               <h5 className="text-sm font-medium">Inline skills</h5>
               {config.skills.map((s, i) => (
                 <div className="space-y-1" key={i}>
@@ -715,7 +821,7 @@ export function AgentStudioCard() {
                     setConfig((c) => ({
                       ...c,
                       research: e.target.value as Config['research'],
-                      graph:undefined,
+                      graph: undefined,
                       vidiqCredits: e.target.value === 'VIDIQ' ? 5 : 0,
                       vidiqWatch: false,
                       acceptHostCreditRisk: false,
@@ -857,7 +963,7 @@ export function AgentStudioCard() {
                             </p>
                           ))}
                       </details>
-                      {r.triggerRunId&&<p>Triggered by run: {r.triggerRunId}</p>}
+                      {r.triggerRunId && <p>Triggered by run: {r.triggerRunId}</p>}
                       {r.projectId && <p>Project: {r.projectId}</p>}
                       {r.jobId && <p>Render: {r.jobId}</p>}
                       {r.fileId && <p>Media: {r.fileId}</p>}

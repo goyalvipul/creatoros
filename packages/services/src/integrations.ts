@@ -119,7 +119,12 @@ export function connectorContext(
 
 const publicConn = (c: Conn, identity: unknown = null) => ({
   identity,
-  account: c.provider === 'instagram' ? instagramAccount(c) : c.provider === 'threads' ? threadsAccount(c) : undefined,
+  account:
+    c.provider === 'instagram'
+      ? instagramAccount(c)
+      : c.provider === 'threads'
+        ? threadsAccount(c)
+        : undefined,
   id: c.id,
   provider: c.provider,
   label: c.label,
@@ -214,9 +219,8 @@ export async function listIntegrations(ctx: Ctx, overrides: Partial<ConnectorCon
     const conn =
       conns
         .filter((c) => c.provider === provider)
-        .sort(
-          (a, b) => rank(a.state) - rank(b.state) || b.createdAt.getTime() - a.createdAt.getTime(),
-        )[0] ?? null;
+        .sort((a, b) => rank(a.state) - rank(b.state) || b.createdAt.getTime() - a.createdAt.getTime())[0] ??
+      null;
     const connector = getConnector(provider);
     let caps;
     try {
@@ -284,24 +288,41 @@ export async function startOAuth(
   overrides: Partial<ConnectorContext> = {},
 ) {
   if (provider === 'facebook')
-    return startFacebookOAuth(ctx, { videos: input.videos, scopes: input.scopes, reconnect: input.reconnect });
+    return startFacebookOAuth(ctx, {
+      videos: input.videos,
+      scopes: input.scopes,
+      reconnect: input.reconnect,
+    });
   const cctx = connectorContext(ctx.db, ctx.env, null, overrides, provider);
   // Separate Google OAuth connection: Drive grants do not alter Gmail or YouTube permissions.
-  const res = provider === 'google'
-    ? (() => {
-        const client = readGoogleClientConfig(ctx.env.processEnv, 'google');
-        if (!client) return { status: 'NOT_CONFIGURED' as const, steps: ['Configure DRIVE_GOOGLE_CLIENT_ID and DRIVE_GOOGLE_REDIRECT_URI.'], oauth: null, authorizeUrl: null };
-        const pkce = generatePkce();
-        const state = randomState();
-        const scopes = [...GOOGLE_SCOPES.identity, ...GOOGLE_SCOPES.driveFile];
-        return {
-          status: 'REDIRECT' as const,
-          steps: [],
-          authorizeUrl: buildGoogleAuthUrl({ client, scopes, state, codeChallenge: pkce.challenge, loginHint: input.loginHint }),
-          oauth: { state, verifier: pkce.verifier, scopes },
-        };
-      })()
-    : await getConnector(provider).connect(cctx, input);
+  const res =
+    provider === 'google'
+      ? (() => {
+          const client = readGoogleClientConfig(ctx.env.processEnv, 'google');
+          if (!client)
+            return {
+              status: 'NOT_CONFIGURED' as const,
+              steps: ['Configure DRIVE_GOOGLE_CLIENT_ID and DRIVE_GOOGLE_REDIRECT_URI.'],
+              oauth: null,
+              authorizeUrl: null,
+            };
+          const pkce = generatePkce();
+          const state = randomState();
+          const scopes = [...GOOGLE_SCOPES.identity, ...GOOGLE_SCOPES.driveFile];
+          return {
+            status: 'REDIRECT' as const,
+            steps: [],
+            authorizeUrl: buildGoogleAuthUrl({
+              client,
+              scopes,
+              state,
+              codeChallenge: pkce.challenge,
+              loginHint: input.loginHint,
+            }),
+            oauth: { state, verifier: pkce.verifier, scopes },
+          };
+        })()
+      : await getConnector(provider).connect(cctx, input);
   if (res.status !== 'REDIRECT' || !res.oauth)
     return { status: res.status, steps: res.steps ?? [], authorizeUrl: null };
   await ctx.db.insert(oauthStates).values({
@@ -516,7 +537,10 @@ async function completeThreadsOAuth(
   const values = {
     label: profile.username ? `@${profile.username}` : accountId,
     principalHint: accountId,
-    encryptedTokenRef: encryptJson({ ...creds, principal: accountId, scopes: creds.scopes?.length ? creds.scopes : st.scopes }, env.encryptionKey),
+    encryptedTokenRef: encryptJson(
+      { ...creds, principal: accountId, scopes: creds.scopes?.length ? creds.scopes : st.scopes },
+      env.encryptionKey,
+    ),
     scopes: creds.scopes?.length ? creds.scopes : st.scopes,
     expiresAt: creds.expiresAt ? new Date(creds.expiresAt) : null,
     state: 'ACTIVE' as const,
@@ -886,11 +910,21 @@ export async function testConnection(
         .set({
           config: {
             ...(conn.config as object),
-            access: { publicProfile: access.publicProfile, stories: access.stories, publish: false, analytics: false },
+            access: {
+              publicProfile: access.publicProfile,
+              stories: access.stories,
+              publish: false,
+              analytics: false,
+            },
           },
         })
         .where(eq(providerConnections.id, conn.id));
-      return { ok: access.publicProfile, state, detail: access.detail ?? undefined, checkedAt: new Date().toISOString() };
+      return {
+        ok: access.publicProfile,
+        state,
+        detail: access.detail ?? undefined,
+        checkedAt: new Date().toISOString(),
+      };
     } catch (e) {
       const err = e as ConnectorError;
       const state = err.kind === 'AUTH_EXPIRED' ? 'AUTH_EXPIRED' : 'ERROR';

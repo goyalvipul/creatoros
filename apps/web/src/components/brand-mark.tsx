@@ -13,7 +13,13 @@ export function BrandLogo({ className }: { className?: string }) {
 
 /** Ribbon mark for loading screens, and for the installed app where the wordmark does not fit. */
 export function BrandSymbol({ className }: { className?: string }) {
-  return <img src="/brand/kemokem-symbol-transparent.png" alt="Kemokem" className={clsx('shrink-0 object-contain', className)} />;
+  return (
+    <img
+      src="/brand/kemokem-symbol-transparent.png"
+      alt="Kemokem"
+      className={clsx('shrink-0 object-contain', className)}
+    />
+  );
 }
 
 export function BrandSplash({ label }: { label: string }) {

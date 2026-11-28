@@ -21,13 +21,15 @@ export function validateTrimRange(input: {
   fps: number | null;
 }): { startMs: number; endMs: number; spanMs: number } {
   const { startMs, endMs } = input;
-  if (!Number.isInteger(startMs) || !Number.isInteger(endMs)) throw new TrimError('Start and end must be whole milliseconds.');
+  if (!Number.isInteger(startMs) || !Number.isInteger(endMs))
+    throw new TrimError('Start and end must be whole milliseconds.');
   if (startMs < 0 || endMs <= startMs) throw new TrimError('The end has to be after the start.');
   const frame = frameMs(input.fps);
   if (endMs - startMs < frame) throw new TrimError('Select at least one frame.');
   if (endMs - startMs > 6 * 60 * 60 * 1000) throw new TrimError('A clip cannot be longer than 6 hours.');
   if (input.durationMs != null) {
-    if (!Number.isFinite(input.durationMs) || input.durationMs <= 0) throw new TrimError('This video has no duration yet.');
+    if (!Number.isFinite(input.durationMs) || input.durationMs <= 0)
+      throw new TrimError('This video has no duration yet.');
     if (endMs > input.durationMs + frame * 2) throw new TrimError('The end is past the end of the video.');
   }
   return { startMs, endMs, spanMs: endMs - startMs };
@@ -41,7 +43,11 @@ export function trimSeconds(ms: number): string {
  * Frame-accurate re-encode. -ss and -to come after -i so the cut is not limited to a keyframe.
  * Audio is optional (`0:a?`). Rotation is written back onto the video stream when the source had it.
  */
-export function accurateTrimArgs(input: { startMs: number; endMs: number; rotate?: number | null }): string[] {
+export function accurateTrimArgs(input: {
+  startMs: number;
+  endMs: number;
+  rotate?: number | null;
+}): string[] {
   const args = [
     '-y',
     '-hide_banner',
@@ -136,10 +142,17 @@ export function clipFileName(raw: string): string {
   return `${stem.slice(0, 80)}.mp4`;
 }
 
-export function trimFileName(sourceName: string, startMs: number, endMs: number, taken: Iterable<string>): string {
+export function trimFileName(
+  sourceName: string,
+  startMs: number,
+  endMs: number,
+  taken: Iterable<string>,
+): string {
   const dot = sourceName.lastIndexOf('.');
   // eslint-disable-next-line no-control-regex -- Reject or strip control characters from external input.
-  const raw = (dot > 0 ? sourceName.slice(0, dot) : sourceName).replace(/[\\/:*?"<>|\u0000-\u001f]/g, '').trim();
+  const raw = (dot > 0 ? sourceName.slice(0, dot) : sourceName)
+    .replace(/[\\/:*?"<>|\u0000-\u001f]/g, '')
+    .trim();
   const stem = (raw || 'clip').slice(0, 80);
   const stamp = `${String(startMs).padStart(7, '0')}-${String(endMs).padStart(7, '0')}`;
   const base = `${stem}-trim-${stamp}`;
@@ -195,7 +208,9 @@ export function planTrimOutput(input: {
   if (extName(fileName) !== 'mp4') throw new TrimError('The new clip has to be an mp4.');
   const sameFile = fileName.toLowerCase() === sourceName.toLowerCase();
   if (sameFile && !input.replace) {
-    throw new TrimError('That name is the original file. Turn on Replace the original file, or choose another name.');
+    throw new TrimError(
+      'That name is the original file. Turn on Replace the original file, or choose another name.',
+    );
   }
   if (!sameFile && used.has(fileName.toLowerCase())) {
     throw new TrimError('A file with that name is already in that folder.');
@@ -230,7 +245,12 @@ export function planTrimOutput(input: {
 }
 
 /** Accurate cuts should match the requested length. Fast copies may start at the previous keyframe. */
-export function trimDurationOk(mode: 'ACCURATE' | 'FAST', requestedMs: number, actualMs: number, fps: number | null): boolean {
+export function trimDurationOk(
+  mode: 'ACCURATE' | 'FAST',
+  requestedMs: number,
+  actualMs: number,
+  fps: number | null,
+): boolean {
   if (!Number.isFinite(actualMs) || actualMs < 50) return false;
   const frame = frameMs(fps);
   if (mode === 'ACCURATE') return Math.abs(actualMs - requestedMs) <= Math.max(150, frame * 2);

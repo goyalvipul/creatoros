@@ -29,7 +29,10 @@ const rowsOf = <T>(r: unknown): T[] => (r as { rows: T[] }).rows;
 const yt = new YouTubeConnector();
 
 function redact(message: string) {
-  return message.replace(/access_token=[^&\s]+/gi, 'access_token=redacted').replace(/Bearer\s+\S+/gi, 'Bearer redacted').slice(0, 300);
+  return message
+    .replace(/access_token=[^&\s]+/gi, 'access_token=redacted')
+    .replace(/Bearer\s+\S+/gi, 'Bearer redacted')
+    .slice(0, 300);
 }
 
 async function writeContent(
@@ -181,14 +184,17 @@ export async function syncAnalytics(
     );
     try {
       const outcome = await syncOne(ctx, account);
-      const missed = outcome.missed
-        ? `${outcome.missed} posts were not returned by the platform.`
-        : null;
+      const missed = outcome.missed ? `${outcome.missed} posts were not returned by the platform.` : null;
       await ctx.db.execute(sql`
         update analytics_sync_runs set status = 'OK', finished_at = now(), error = ${missed},
           stats = ${JSON.stringify({ updated: outcome.updated, missed: outcome.missed })}::jsonb
         where id = ${run!.id}`);
-      results.push({ accountId: account.id, status: 'OK', updated: outcome.updated, error: missed ?? undefined });
+      results.push({
+        accountId: account.id,
+        status: 'OK',
+        updated: outcome.updated,
+        error: missed ?? undefined,
+      });
     } catch (e) {
       const error = redact((e as Error).message || 'Sync failed');
       await ctx.db.execute(sql`
@@ -202,7 +208,13 @@ export async function syncAnalytics(
 
 async function syncOne(
   ctx: Ctx,
-  account: { id: string; platform: string; connId: string | null; principal: string | null; externalIds: string[] | null },
+  account: {
+    id: string;
+    platform: string;
+    connId: string | null;
+    principal: string | null;
+    externalIds: string[] | null;
+  },
 ) {
   if (!account.connId) return { updated: 0, missed: 0 };
   const [conn] = await ctx.db
@@ -236,17 +248,82 @@ async function syncOne(
     const period = `from ${window.start} to ${window.end}. This is not a lifetime total.`;
     let videoAnalytics = new Map<string, Record<string, number>>();
     if (available('watch_time')) {
-      const rich = 'views,estimatedMinutesWatched,averageViewDuration,averageViewPercentage,likes,comments,shares,subscribersGained,subscribersLost';
+      const rich =
+        'views,estimatedMinutesWatched,averageViewDuration,averageViewPercentage,likes,comments,shares,subscribersGained,subscribersLost';
       try {
         const channel = youtubeChannelRow(
-          await fetchYoutubeAnalyticsReport(cctx, { startDate: window.start, endDate: window.end, metrics: rich }),
+          await fetchYoutubeAnalyticsReport(cctx, {
+            startDate: window.start,
+            endDate: window.end,
+            metrics: rich,
+          }),
         );
-        await writeAccount(ctx, account.id, platform, 'watch_time', channel.estimatedMinutesWatched ?? null, channel.estimatedMinutesWatched != null, 'youtubeAnalytics/v2 reports', `Minutes watched ${period}`, window.end);
-        await writeAccount(ctx, account.id, platform, 'views_period', channel.views ?? null, channel.views != null, 'youtubeAnalytics/v2 reports views', `Views ${period}`, window.end);
-        await writeAccount(ctx, account.id, platform, 'subscribers_gained', channel.subscribersGained ?? null, channel.subscribersGained != null, 'youtubeAnalytics/v2 reports subscribersGained', `Subscribers gained ${period}`, window.end);
-        await writeAccount(ctx, account.id, platform, 'subscribers_lost', channel.subscribersLost ?? null, channel.subscribersLost != null, 'youtubeAnalytics/v2 reports subscribersLost', `Subscribers lost ${period}`, window.end);
-        await writeAccount(ctx, account.id, platform, 'avg_view_duration', channel.averageViewDuration ?? null, channel.averageViewDuration != null, 'youtubeAnalytics/v2 reports averageViewDuration', `Average view duration in seconds ${period}`, window.end);
-        await writeAccount(ctx, account.id, platform, 'shares_period', channel.shares ?? null, channel.shares != null, 'youtubeAnalytics/v2 reports shares', `Shares ${period}`, window.end);
+        await writeAccount(
+          ctx,
+          account.id,
+          platform,
+          'watch_time',
+          channel.estimatedMinutesWatched ?? null,
+          channel.estimatedMinutesWatched != null,
+          'youtubeAnalytics/v2 reports',
+          `Minutes watched ${period}`,
+          window.end,
+        );
+        await writeAccount(
+          ctx,
+          account.id,
+          platform,
+          'views_period',
+          channel.views ?? null,
+          channel.views != null,
+          'youtubeAnalytics/v2 reports views',
+          `Views ${period}`,
+          window.end,
+        );
+        await writeAccount(
+          ctx,
+          account.id,
+          platform,
+          'subscribers_gained',
+          channel.subscribersGained ?? null,
+          channel.subscribersGained != null,
+          'youtubeAnalytics/v2 reports subscribersGained',
+          `Subscribers gained ${period}`,
+          window.end,
+        );
+        await writeAccount(
+          ctx,
+          account.id,
+          platform,
+          'subscribers_lost',
+          channel.subscribersLost ?? null,
+          channel.subscribersLost != null,
+          'youtubeAnalytics/v2 reports subscribersLost',
+          `Subscribers lost ${period}`,
+          window.end,
+        );
+        await writeAccount(
+          ctx,
+          account.id,
+          platform,
+          'avg_view_duration',
+          channel.averageViewDuration ?? null,
+          channel.averageViewDuration != null,
+          'youtubeAnalytics/v2 reports averageViewDuration',
+          `Average view duration in seconds ${period}`,
+          window.end,
+        );
+        await writeAccount(
+          ctx,
+          account.id,
+          platform,
+          'shares_period',
+          channel.shares ?? null,
+          channel.shares != null,
+          'youtubeAnalytics/v2 reports shares',
+          `Shares ${period}`,
+          window.end,
+        );
         videoAnalytics = indexYoutubeByVideo(
           await fetchYoutubeAnalyticsReport(cctx, {
             startDate: window.start,
@@ -267,7 +344,8 @@ async function syncOne(
               maxResults: '200',
             }),
           );
-          for (const [id, row] of shown) videoAnalytics.set(id, { ...(videoAnalytics.get(id) ?? {}), ...row });
+          for (const [id, row] of shown)
+            videoAnalytics.set(id, { ...(videoAnalytics.get(id) ?? {}), ...row });
           const channelShown = youtubeChannelRow(
             await fetchYoutubeAnalyticsReport(cctx, {
               startDate: window.start,
@@ -276,7 +354,17 @@ async function syncOne(
             }),
           );
           if (channelShown.impressions != null)
-            await writeAccount(ctx, account.id, platform, 'impressions_period', channelShown.impressions, true, 'youtubeAnalytics/v2 reports impressions', `Thumbnail impressions ${period} YouTube only returns this for channels that have it.`, window.end);
+            await writeAccount(
+              ctx,
+              account.id,
+              platform,
+              'impressions_period',
+              channelShown.impressions,
+              true,
+              'youtubeAnalytics/v2 reports impressions',
+              `Thumbnail impressions ${period} YouTube only returns this for channels that have it.`,
+              window.end,
+            );
         } catch (e) {
           if (!(e instanceof ConnectorError)) throw e;
         }
@@ -288,7 +376,17 @@ async function syncOne(
             endDate: window.end,
             metrics: 'estimatedMinutesWatched',
           });
-          await writeAccount(ctx, account.id, platform, 'watch_time', youtubeMinutesWatched(rows), true, 'youtubeAnalytics/v2 reports estimatedMinutesWatched', `Minutes watched ${period}`, window.end);
+          await writeAccount(
+            ctx,
+            account.id,
+            platform,
+            'watch_time',
+            youtubeMinutesWatched(rows),
+            true,
+            'youtubeAnalytics/v2 reports estimatedMinutesWatched',
+            `Minutes watched ${period}`,
+            window.end,
+          );
           const byVideo = await fetchYoutubeAnalyticsReport(cctx, {
             startDate: window.start,
             endDate: window.end,
@@ -299,11 +397,29 @@ async function syncOne(
           videoAnalytics = indexYoutubeByVideo(byVideo);
         } catch (err) {
           if (!(err instanceof ConnectorError)) throw err;
-          await writeAccount(ctx, account.id, platform, 'watch_time', null, false, 'youtubeAnalytics/v2', redact(err.message));
+          await writeAccount(
+            ctx,
+            account.id,
+            platform,
+            'watch_time',
+            null,
+            false,
+            'youtubeAnalytics/v2',
+            redact(err.message),
+          );
         }
       }
     } else {
-      await writeAccount(ctx, account.id, platform, 'watch_time', null, false, 'youtubeAnalytics/v2', 'Needs yt-analytics.readonly. Reconnect YouTube and check that permission.');
+      await writeAccount(
+        ctx,
+        account.id,
+        platform,
+        'watch_time',
+        null,
+        false,
+        'youtubeAnalytics/v2',
+        'Needs yt-analytics.readonly. Reconnect YouTube and check that permission.',
+      );
     }
     if (available('demographics')) {
       try {
@@ -330,7 +446,16 @@ async function syncOne(
         );
       } catch (e) {
         if (!(e instanceof ConnectorError)) throw e;
-        await writeAccount(ctx, account.id, platform, 'demographics', null, false, 'youtubeAnalytics/v2 demographics', redact(e.message));
+        await writeAccount(
+          ctx,
+          account.id,
+          platform,
+          'demographics',
+          null,
+          false,
+          'youtubeAnalytics/v2 demographics',
+          redact(e.message),
+        );
       }
     }
     for (let i = 0; i < ids.length; i += 50) {
@@ -344,7 +469,8 @@ async function syncOne(
         )[0];
         if (!pub || !post.stats) continue;
         const row = videoAnalytics.get(post.externalId) ?? {};
-        const clickRate = typeof row.impressionClickThroughRate === 'number' ? row.impressionClickThroughRate * 100 : null;
+        const clickRate =
+          typeof row.impressionClickThroughRate === 'number' ? row.impressionClickThroughRate * 100 : null;
         await writeContent(
           ctx,
           pub.id,
@@ -353,13 +479,19 @@ async function syncOne(
             likes: post.stats.likes ?? null,
             comments: post.stats.comments ?? null,
             shares: row.shares ?? null,
-            watchTimeSeconds: typeof row.estimatedMinutesWatched === 'number' ? Math.round(row.estimatedMinutesWatched * 60) : null,
+            watchTimeSeconds:
+              typeof row.estimatedMinutesWatched === 'number'
+                ? Math.round(row.estimatedMinutesWatched * 60)
+                : null,
             avgViewPct: row.averageViewPercentage ?? null,
             followersGained: row.subscribersGained ?? null,
           },
           'youtube/v3/videos statistics + youtubeAnalytics/v2',
           {
-            totalWatchSeconds: typeof row.estimatedMinutesWatched === 'number' ? Math.round(row.estimatedMinutesWatched * 60) : null,
+            totalWatchSeconds:
+              typeof row.estimatedMinutesWatched === 'number'
+                ? Math.round(row.estimatedMinutesWatched * 60)
+                : null,
             periodViews: row.views,
             periodLikes: row.likes,
             periodComments: row.comments,
@@ -384,16 +516,53 @@ async function syncOne(
         const series = await fetchInstagramFollowerSeries(cctx);
         if (series.days.length === 0) {
           const profile = await fetchInstagramProfile(cctx);
-          await writeAccount(ctx, account.id, platform, 'followers', profile.followersCount, profile.followersCount != null, 'graph.instagram.com/me followers_count', 'Current follower count from the profile.');
+          await writeAccount(
+            ctx,
+            account.id,
+            platform,
+            'followers',
+            profile.followersCount,
+            profile.followersCount != null,
+            'graph.instagram.com/me followers_count',
+            'Current follower count from the profile.',
+          );
         }
         for (const day of series.days)
-          await writeAccount(ctx, account.id, platform, 'followers', day.value, true, 'graph.instagram.com/me/insights follower_count', 'Daily follower total returned by Instagram.', day.date);
+          await writeAccount(
+            ctx,
+            account.id,
+            platform,
+            'followers',
+            day.value,
+            true,
+            'graph.instagram.com/me/insights follower_count',
+            'Daily follower total returned by Instagram.',
+            day.date,
+          );
       } catch (e) {
         if (!(e instanceof ConnectorError)) throw e;
-        await writeAccount(ctx, account.id, platform, 'followers', null, false, 'graph.instagram.com/me/insights', redact(e.message));
+        await writeAccount(
+          ctx,
+          account.id,
+          platform,
+          'followers',
+          null,
+          false,
+          'graph.instagram.com/me/insights',
+          redact(e.message),
+        );
       }
     } else {
-      await writeAccount(ctx, account.id, platform, 'followers', null, false, 'graph.instagram.com/me/insights', 'instagram_business_manage_insights is not granted.');
+      await writeAccount(
+        ctx,
+        account.id,
+        platform,
+        'followers',
+        null,
+        false,
+        'graph.instagram.com/me/insights',
+        'instagram_business_manage_insights is not granted.',
+      );
     }
     if (available('demographics')) {
       try {
@@ -414,24 +583,63 @@ async function syncOne(
         );
       } catch (e) {
         if (!(e instanceof ConnectorError)) throw e;
-        await writeAccount(ctx, account.id, platform, 'demographics', null, false, 'graph.instagram.com/me/insights metric=follower_demographics', redact(e.message));
+        await writeAccount(
+          ctx,
+          account.id,
+          platform,
+          'demographics',
+          null,
+          false,
+          'graph.instagram.com/me/insights metric=follower_demographics',
+          redact(e.message),
+        );
       }
     }
     if (available('reach')) {
       try {
         const window = await fetchInstagramAccountWindow(cctx);
         const accountMetrics: [string, number | null | undefined, string][] = [
-          ['reach_28d', window.reach, 'Accounts reached in the last 28 days Instagram reports. Not a lifetime total.'],
+          [
+            'reach_28d',
+            window.reach,
+            'Accounts reached in the last 28 days Instagram reports. Not a lifetime total.',
+          ],
           ['views_28d', window.views, 'Views in the last 28 days Instagram reports. Not a lifetime total.'],
-          ['accounts_engaged_28d', window.accounts_engaged, 'Accounts that interacted in the last 28 days Instagram reports.'],
-          ['interactions_28d', window.total_interactions, 'Interactions in the last 28 days Instagram reports.'],
+          [
+            'accounts_engaged_28d',
+            window.accounts_engaged,
+            'Accounts that interacted in the last 28 days Instagram reports.',
+          ],
+          [
+            'interactions_28d',
+            window.total_interactions,
+            'Interactions in the last 28 days Instagram reports.',
+          ],
         ];
         for (const [metric, value, definition] of accountMetrics) {
-          await writeAccount(ctx, account.id, platform, metric, value ?? null, value != null, 'graph.instagram.com/me/insights period=days_28', definition);
+          await writeAccount(
+            ctx,
+            account.id,
+            platform,
+            metric,
+            value ?? null,
+            value != null,
+            'graph.instagram.com/me/insights period=days_28',
+            definition,
+          );
         }
       } catch (e) {
         if (!(e instanceof ConnectorError)) throw e;
-        await writeAccount(ctx, account.id, platform, 'reach_28d', null, false, 'graph.instagram.com/me/insights period=days_28', redact(e.message));
+        await writeAccount(
+          ctx,
+          account.id,
+          platform,
+          'reach_28d',
+          null,
+          false,
+          'graph.instagram.com/me/insights period=days_28',
+          redact(e.message),
+        );
       }
     }
     if (!available('views') && !available('likes')) return { updated, missed };
@@ -499,17 +707,50 @@ async function syncOne(
         );
       } catch (e) {
         if (!(e instanceof ConnectorError)) throw e;
-        await writeAccount(ctx, account.id, platform, 'followers', null, false, 'graph.facebook.com/{page-id}/insights metric=page_follows', redact(e.message));
+        await writeAccount(
+          ctx,
+          account.id,
+          platform,
+          'followers',
+          null,
+          false,
+          'graph.facebook.com/{page-id}/insights metric=page_follows',
+          redact(e.message),
+        );
       }
     } else if (!available('followers')) {
-      await writeAccount(ctx, account.id, platform, 'followers', null, false, 'graph.facebook.com/{page-id}/insights metric=page_follows', 'Needs read_insights. Reconnect Facebook and check that permission.');
+      await writeAccount(
+        ctx,
+        account.id,
+        platform,
+        'followers',
+        null,
+        false,
+        'graph.facebook.com/{page-id}/insights metric=page_follows',
+        'Needs read_insights. Reconnect Facebook and check that permission.',
+      );
     }
     if (available('views') && account.principal) {
       const page = await fetchFacebookPageMetrics(cctx, account.principal);
       const pageMetrics: [string, number | null | undefined, string, string][] = [
-        ['page_media_views', page.page_media_view, 'graph.facebook.com/{page-id}/insights metric=page_media_view', 'Page media views for the latest day Facebook returned.'],
-        ['page_engagements', page.page_post_engagements, 'graph.facebook.com/{page-id}/insights metric=page_post_engagements', 'Page post engagements for the latest day Facebook returned.'],
-        ['page_views', page.page_views_total, 'graph.facebook.com/{page-id}/insights metric=page_views_total', 'Page views for the latest day Facebook returned.'],
+        [
+          'page_media_views',
+          page.page_media_view,
+          'graph.facebook.com/{page-id}/insights metric=page_media_view',
+          'Page media views for the latest day Facebook returned.',
+        ],
+        [
+          'page_engagements',
+          page.page_post_engagements,
+          'graph.facebook.com/{page-id}/insights metric=page_post_engagements',
+          'Page post engagements for the latest day Facebook returned.',
+        ],
+        [
+          'page_views',
+          page.page_views_total,
+          'graph.facebook.com/{page-id}/insights metric=page_views_total',
+          'Page views for the latest day Facebook returned.',
+        ],
       ];
       for (const [metric, value, endpoint, definition] of pageMetrics) {
         if (value == null) continue;
@@ -527,13 +768,24 @@ async function syncOne(
           null,
           slices.length > 0,
           'graph.facebook.com/{page-id}/insights page_follows_country,page_follows_city',
-          slices.length ? 'Page follows by country and city.' : 'Facebook returned no country or city breakdown.',
+          slices.length
+            ? 'Page follows by country and city.'
+            : 'Facebook returned no country or city breakdown.',
           null,
           slices,
         );
       } catch (e) {
         if (!(e instanceof ConnectorError)) throw e;
-        await writeAccount(ctx, account.id, platform, 'demographics', null, false, 'graph.facebook.com page insights', redact(e.message));
+        await writeAccount(
+          ctx,
+          account.id,
+          platform,
+          'demographics',
+          null,
+          false,
+          'graph.facebook.com page insights',
+          redact(e.message),
+        );
       }
     }
     if (!available('reactions') && !available('views')) return { updated, missed };
@@ -607,10 +859,28 @@ async function syncOne(
         );
       } catch (e) {
         if (!(e instanceof ConnectorError)) throw e;
-        await writeAccount(ctx, account.id, platform, 'followers', null, false, 'graph.threads.net/me/threads_insights', redact(e.message));
+        await writeAccount(
+          ctx,
+          account.id,
+          platform,
+          'followers',
+          null,
+          false,
+          'graph.threads.net/me/threads_insights',
+          redact(e.message),
+        );
       }
     } else {
-      await writeAccount(ctx, account.id, platform, 'followers', null, false, 'graph.threads.net/me/threads_insights', 'Needs threads_manage_insights. Reconnect Threads and allow insights.');
+      await writeAccount(
+        ctx,
+        account.id,
+        platform,
+        'followers',
+        null,
+        false,
+        'graph.threads.net/me/threads_insights',
+        'Needs threads_manage_insights. Reconnect Threads and allow insights.',
+      );
     }
     if (!available('views')) return { updated, missed };
     await mapPool(ids, 4, async (externalId) => {
@@ -632,7 +902,12 @@ async function syncOne(
             shares: insight.shares ?? null,
           },
           'graph.threads.net/{media-id}/insights',
-          { replies: insight.replies, reposts: insight.reposts, quotes: insight.quotes, shares: insight.shares },
+          {
+            replies: insight.replies,
+            reposts: insight.reposts,
+            quotes: insight.quotes,
+            shares: insight.shares,
+          },
         );
         updated += 1;
       } catch (e) {

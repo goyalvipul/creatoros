@@ -177,7 +177,13 @@ export function PageHeader({
   return (
     <header className="mb-5 flex flex-wrap items-start justify-between gap-5">
       <div className="min-w-0">
-        <h1 className={v5 ? 'font-serif text-[33px] leading-tight font-medium tracking-tight' : 'text-xl font-semibold tracking-tight md:text-2xl'}>
+        <h1
+          className={
+            v5
+              ? 'font-serif text-[33px] leading-tight font-medium tracking-tight'
+              : 'text-xl font-semibold tracking-tight md:text-2xl'
+          }
+        >
           {title}
         </h1>
         {subtitle && <p className="mt-2 max-w-3xl text-[13px] leading-relaxed text-muted">{subtitle}</p>}
@@ -464,9 +470,7 @@ export function Tabs<T extends string>({
           onClick={() => onChange(t.id)}
           className={clsx(
             'flex shrink-0 cursor-pointer items-center gap-1.5 font-medium',
-            v5
-              ? 'border-b-2 px-3 py-2.5 text-xs'
-              : 'min-h-9 rounded-md px-3 text-sm',
+            v5 ? 'border-b-2 px-3 py-2.5 text-xs' : 'min-h-9 rounded-md px-3 text-sm',
             value === t.id
               ? v5
                 ? 'border-accent text-text'

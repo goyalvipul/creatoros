@@ -83,7 +83,9 @@ export function planFileOperation(input: {
     folder = separators(folder, os).replace(/[\\/]+$/, '');
     if (!folder) throw new FileOpError('Choose a folder on this machine.');
     if (os === 'windows' && !/^[a-zA-Z]:\\/.test(folder) && !folder.startsWith('\\\\'))
-      throw new FileOpError('Use the full path of a folder on this machine, such as D:\\ComfyUI\\output\\Final.');
+      throw new FileOpError(
+        'Use the full path of a folder on this machine, such as D:\\ComfyUI\\output\\Final.',
+      );
     if (os === 'posix' && !folder.startsWith('/'))
       throw new FileOpError('Use the full path of a folder on this machine.');
     checkName(currentName);
@@ -94,12 +96,18 @@ export function planFileOperation(input: {
   const dest = longestRoot(input.roots, toKey, os);
   if (!dest) throw new FileOpError('That folder is not inside a folder this machine is indexing.');
   if (toKey === fromKey)
-    throw new FileOpError(input.kind === 'RENAME' ? 'That is already the file name.' : 'The file is already in that folder.');
+    throw new FileOpError(
+      input.kind === 'RENAME' ? 'That is already the file name.' : 'The file is already in that folder.',
+    );
   return { fromPath, toPath, rootId: dest.id, fileName: baseName(toPath), ext: extName(toPath) };
 }
 
 /** A confirmed folder delete. The folder has to sit inside an indexed root, and it cannot be that root. */
-export function planFolderDelete(input: { displayPath: string; os: PathOs; roots: FileOpRoot[] }): PlannedFileOp {
+export function planFolderDelete(input: {
+  displayPath: string;
+  os: PathOs;
+  roots: FileOpRoot[];
+}): PlannedFileOp {
   const fromPath = separators(input.displayPath.trim(), input.os).replace(/[\\/]+$/, '');
   if (!fromPath) throw new FileOpError('This folder has no path.');
   const key = canonicalPath(fromPath, input.os);
@@ -129,6 +137,7 @@ export function planPublishUpload(input: { fileName: string; rootDisplayPath: st
   const displayPath = root + pathSeparator(input.os) + fileName;
   const key = canonicalPath(displayPath, input.os);
   const rootKey = canonicalPath(root, input.os);
-  if (!isInsideRoot(rootKey, key, input.os)) throw new FileOpError('That file would land outside the selected folder.');
+  if (!isInsideRoot(rootKey, key, input.os))
+    throw new FileOpError('That file would land outside the selected folder.');
   return { displayPath, canonicalPath: key, fileName, ext };
 }

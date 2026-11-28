@@ -188,7 +188,11 @@ export function storageRoutes(app: FastifyInstance, deps: AppDeps) {
     ({ agent }) => claimFileOperations(db, agent),
   );
   agentRoute(
-    { method: 'GET', url: '/agents/windows-tasks', summary: 'Scheduled tasks this PC should check, and any restart the owner asked for' },
+    {
+      method: 'GET',
+      url: '/agents/windows-tasks',
+      summary: 'Scheduled tasks this PC should check, and any restart the owner asked for',
+    },
     ({ agent }) => agentWindowsTasks(db, agent),
   );
   agentRoute(
@@ -579,8 +583,16 @@ export function storageRoutes(app: FastifyInstance, deps: AppDeps) {
       role: 'EDITOR',
       params: idParam,
       body: z.object({
-        startMs: z.number().int().min(0).max(6 * 60 * 60 * 1000),
-        endMs: z.number().int().min(1).max(6 * 60 * 60 * 1000),
+        startMs: z
+          .number()
+          .int()
+          .min(0)
+          .max(6 * 60 * 60 * 1000),
+        endMs: z
+          .number()
+          .int()
+          .min(1)
+          .max(6 * 60 * 60 * 1000),
         mode: z.enum(['ACCURATE', 'FAST']).optional(),
         projectId: z.uuid().nullable().optional(),
         variantId: z.uuid().nullable().optional(),

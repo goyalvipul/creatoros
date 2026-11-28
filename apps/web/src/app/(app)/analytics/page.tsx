@@ -33,7 +33,16 @@ const METRICS = [
 ];
 const statusTone = { ON_TRACK: 'ok', AHEAD: 'ok', BEHIND: 'warn', AT_RISK: 'bad' } as const;
 
-const VIEWS = ['overview', 'content', 'audience', 'platforms', 'recommendations', 'goals', 'health', 'kit'] as const;
+const VIEWS = [
+  'overview',
+  'content',
+  'audience',
+  'platforms',
+  'recommendations',
+  'goals',
+  'health',
+  'kit',
+] as const;
 
 export default function AnalyticsPage() {
   const [tab, setTab] = useState<(typeof VIEWS)[number]>('overview');
@@ -46,7 +55,9 @@ export default function AnalyticsPage() {
         subtitle="Stored platform numbers only. A missing permission stays visible instead of becoming a zero."
       />
       <div className="mb-3 flex flex-wrap items-center gap-2">
-        <label className="text-sm text-muted" htmlFor="analytics-platform">Platform</label>
+        <label className="text-sm text-muted" htmlFor="analytics-platform">
+          Platform
+        </label>
         <Select id="analytics-platform" value={platform} onChange={(e) => setPlatform(e.target.value)}>
           <option value="">All</option>
           <option value="instagram">Instagram</option>

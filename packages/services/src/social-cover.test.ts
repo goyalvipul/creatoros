@@ -9,7 +9,11 @@ const secret = 'test-social-cover-signing-secret';
 describe('social-specific thumbnail download tokens', () => {
   it('binds account, file, organization and expiry', () => {
     const token = signSocialCoverToken(secret, org, item, account, 900000);
-    expect(verifySocialCoverToken(secret, token, 800000)).toEqual({ orgId: org, itemId: item, accountId: account });
+    expect(verifySocialCoverToken(secret, token, 800000)).toEqual({
+      orgId: org,
+      itemId: item,
+      accountId: account,
+    });
     expect(verifySocialCoverToken(secret, token, 900001)).toBeNull();
   });
   it('rejects changes and different secrets', () => {

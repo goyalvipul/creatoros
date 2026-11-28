@@ -80,6 +80,7 @@ Scheduling is not publication: the existing worker publishes at the due time. Pl
 ## Customized thumbnails for each social account
 
 After Prefill socials, open **Schedule videos**, and click **Design cover** beside any platform/account.
+
 - The designer extracts a real frame from that video, builds the platform-specific size, and lets you edit the big headline, supporting text, style (cinematic, bold, minimal), framing and frame timestamp. You may instead upload your own JPEG/PNG/WebP (under 2 MB).
 - Each design is saved **per publish item and social account**. A YouTube cover cannot overwrite the Instagram cover for that video.
 - ChatGPT can suggest different thumbnail headlines, subheadlines, four placement options, three available fonts, hook type and creative framing notes using the optional `thumbnail` object in each `meta__*.json`. The designer loads these when the metadata file is ready. This is a design brief, not an automatic claim that a thumbnail has been researched or that it will outperform alternatives.
@@ -93,6 +94,7 @@ Do not merge based solely on TypeScript/unit-test CI. For a project with media a
 ## Folder analysis and thumbnail policy — reusable master rules
 
 When analyzing a Drive project folder for Kemokem:
+
 1. Read `kemokem-manifest.json` first and preserve every `projectId`, `publishItemId`, `fileInstanceId`, `socialAccountId`, `platform` and existing JSON filename exactly. Never fabricate missing media or identifiers.
 2. Inspect each accessible source video and any lyrics/transcripts/audio that are actually available. Clearly report anything that cannot be verified. Never invent lyrics, reactions, events or endorsements.
 3. Create distinct, truthful titles, captions, hashtags and content settings for every existing supported social-account template. Keep already-published items protected and set `ready=true` only on fully verified, schema-valid content.
@@ -113,6 +115,7 @@ Kemokem can now import actual custom thumbnails when the user presses **Prefill 
 **Important Google OAuth detail:** Kemokem deliberately uses `drive.file`, which does not automatically grant it access to independently created JPGs, even inside an app-created folder. For this reason the corresponding **existing app-owned** `meta__*.json` file may include `thumbnail.imageFile` and the verified JPG's base64 bytes in `thumbnail.imageBase64`. The metadata importer validates that both refer to the exact project video/account. This avoids changing to a broad Google Drive scope or requiring a new OAuth connection. The JSON file is capped at 650 KB and the stored cover itself at 2 MB.
 
 On Prefill:
+
 - Existing scheduled, queued and published posts are protected; nothing is re-published.
 - Imported or updated draft records receive their normal title/caption/tags/AI disclosure.
 - If the matching draft has no manually saved social cover, the validated embedded JPG is saved into Kemokem's shared per-account social cover directory.
@@ -132,6 +135,7 @@ The thumbnail studio provides **static cover design only**. It does not apply an
 Research reference: [10 current CapCut caption treatments](https://www.youtube.com/watch?v=Q04FF5KZyt4) (Patrik Key, Aug. 2026), [bold/thin type pairing and reusable presets](https://www.youtube.com/watch?v=3yQN5RqdZ4U), [Figma's thumbnail font guide](https://www.figma.com/resource-library/best-fonts-for-thumbnails/), and the [MDN canvas font-loading API](https://developer.mozilla.org/en-US/docs/Web/API/CSS_Font_Loading_API). These demonstrate style ideas, **not** evidence of a guaranteed CTR increase. The provided reference Short `zsnD2OjwEsQ` could not be independently fetched during development; do not describe its on-screen typography as inspected.
 
 The editor offers seven independent visual presets:
+
 - `bold-viral`: heavy outline with a single highlighted word
 - `premium-music`: restrained gold accent, high-contrast modern headline
 - `highlight-box`: colored keyword and dark text card
@@ -143,6 +147,7 @@ The editor offers seven independent visual presets:
 Supported fonts: Anton, Bebas Neue, League Spartan, Sora, Space Grotesk and Montserrat, plus three system fallbacks. They load through the Google Fonts CSS API **at runtime**, and the editor explicitly awaits `document.fonts.load` before exporting a JPG to prevent font substitution between preview and save. If external font requests are unavailable, select a system fallback. No font binaries are distributed or committed into the repo.
 
 The metadata `thumbnail` object additionally supports:
+
 - `designPreset`: one of the seven options above
 - `fontStyle`: the exact supported family key
 - `accentColor`: six-digit hex CSS color

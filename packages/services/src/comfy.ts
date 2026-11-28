@@ -36,7 +36,12 @@ const LTX_FILE_MISSING =
   'The LTX workflow file is not on this server, so Generate cannot start. Saving a draft still works.';
 const DEFAULT_MACHINES = [
   { label: 'RTX 3090', baseUrl: 'http://100.85.189.23:8188', role: 'primary' as const, expectedVramGb: 24 },
-  { label: 'RTX 3060', baseUrl: 'http://100.113.189.17:8188', role: 'secondary' as const, expectedVramGb: 12 },
+  {
+    label: 'RTX 3060',
+    baseUrl: 'http://100.113.189.17:8188',
+    role: 'secondary' as const,
+    expectedVramGb: 12,
+  },
 ];
 const MODEL_FOLDERS = [
   'unet',
@@ -85,7 +90,8 @@ interface MediaRow {
   durationMs: number | null;
 }
 
-let cached: { path: string; mtimeMs: number; sha256: string; preset: LtxPreset; graph: unknown } | null = null;
+let cached: { path: string; mtimeMs: number; sha256: string; preset: LtxPreset; graph: unknown } | null =
+  null;
 
 function workflowPath(name: string): string | null {
   const env = process.env.LTX_API_WORKFLOW;
@@ -127,9 +133,14 @@ async function media(ctx: Ctx, id: string | null, kind: 'IMAGE' | 'AUDIO'): Prom
       from file_instances
       where id = ${id} and org_id = ${ctx.orgId} and archived_at is null`),
   )[0];
-  if (!row) throw badRequest(kind === 'IMAGE' ? 'That image is not in the library.' : 'That audio is not in the library.');
+  if (!row)
+    throw badRequest(
+      kind === 'IMAGE' ? 'That image is not in the library.' : 'That audio is not in the library.',
+    );
   if (row.fileType !== kind) {
-    throw badRequest(kind === 'IMAGE' ? 'Choose an image, not another kind of file.' : 'Choose an audio file.');
+    throw badRequest(
+      kind === 'IMAGE' ? 'Choose an image, not another kind of file.' : 'Choose an audio file.',
+    );
   }
   return row;
 }
@@ -184,7 +195,9 @@ export async function saveGpuWorker(
     });
     return row!;
   } catch (e) {
-    const code = (e as { code?: string; cause?: { code?: string } }).code ?? (e as { cause?: { code?: string } }).cause?.code;
+    const code =
+      (e as { code?: string; cause?: { code?: string } }).code ??
+      (e as { cause?: { code?: string } }).cause?.code;
     if (code === '23505') throw badRequest('That address is already in the list.');
     throw e;
   }
@@ -242,7 +255,9 @@ export async function checkGpuWorker(ctx: Ctx, id: string) {
         anyList = true;
         for (const name of body) if (typeof name === 'string') listed.add(name.split(/[\\/]/).pop() ?? name);
       }
-      missingModels = anyList ? LTX_REQUIRED_MODELS.filter((name) => !listed.has(name)) : [...LTX_REQUIRED_MODELS];
+      missingModels = anyList
+        ? LTX_REQUIRED_MODELS.filter((name) => !listed.has(name))
+        : [...LTX_REQUIRED_MODELS];
       lastOk = true;
       lastError = !anyList
         ? 'Connected. ComfyUI did not list its model folders, so the LTX files could not be confirmed.'
@@ -273,7 +288,10 @@ async function ensureDefaultMachines(ctx: Ctx) {
   const existing = await listGpuWorkers(ctx);
   if (existing.length) return existing;
   for (const machine of DEFAULT_MACHINES) {
-    await ctx.db.insert(gpuWorkers).values({ orgId: ctx.orgId, ...machine, enabled: true }).onConflictDoNothing();
+    await ctx.db
+      .insert(gpuWorkers)
+      .values({ orgId: ctx.orgId, ...machine, enabled: true })
+      .onConflictDoNothing();
   }
   return listGpuWorkers(ctx);
 }
@@ -294,7 +312,11 @@ export async function readWorkerQueue(baseUrl: string): Promise<'busy' | 'free' 
 }
 
 /** ComfyUI's own queue, plus a job Creator OS has queued or is still rendering on that PC. */
-export async function machineQueue(db: Db, orgId: string, worker: { id: string; baseUrl: string; enabled: boolean }) {
+export async function machineQueue(
+  db: Db,
+  orgId: string,
+  worker: { id: string; baseUrl: string; enabled: boolean },
+) {
   if (!worker.enabled) return 'offline' as const;
   const live = await readWorkerQueue(worker.baseUrl);
   if (live !== 'free') return live;
@@ -319,7 +341,8 @@ export async function workerQueue(ctx: Ctx, workerId: string) {
 
 /** The picture uploaded onto a PC, so a reopened form can show it again. */
 export async function openWorkerInput(ctx: Ctx, workerId: string, name: string) {
-  if (!name || name.includes('..') || name.includes('\\') || name.startsWith('/')) throw badRequest('That file name is not allowed.');
+  if (!name || name.includes('..') || name.includes('\\') || name.startsWith('/'))
+    throw badRequest('That file name is not allowed.');
   const worker = await workerOrNull(ctx, workerId);
   if (!worker?.enabled) throw notFound('PC');
   const slash = name.lastIndexOf('/');
@@ -408,7 +431,10 @@ export async function getLtxStudio(ctx: Ctx) {
             where l.file_instance_id = f.id and la.is_archived = false
             limit 1
           ) a on true
-          where o.org_id = ${ctx.orgId} and o.job_id in (${sql.join(jobs.map((j) => sql`${j.id}::uuid`), sql`, `)})`),
+          where o.org_id = ${ctx.orgId} and o.job_id in (${sql.join(
+            jobs.map((j) => sql`${j.id}::uuid`),
+            sql`, `,
+          )})`),
       )
     : [];
   return {
@@ -427,14 +453,20 @@ export async function getLtxStudio(ctx: Ctx) {
   };
 }
 
-async function checkedForm(ctx: Ctx, form: LtxForm, opts: { requireMedia: boolean; requireWorker: boolean; allowUploadCopy?: boolean }) {
+async function checkedForm(
+  ctx: Ctx,
+  form: LtxForm,
+  opts: { requireMedia: boolean; requireWorker: boolean; allowUploadCopy?: boolean },
+) {
   const image = await media(ctx, form.imageFileId, 'IMAGE');
   const audio = await media(ctx, form.audioFileId, 'AUDIO');
   const worker = await workerOrNull(ctx, form.workerId);
   let projectTitle: string | null = null;
   if (form.projectId) {
     const found = rowsOf<{ id: string; title: string }>(
-      await ctx.db.execute(sql`select id, title from creative_projects where id = ${form.projectId} and org_id = ${ctx.orgId} and deleted_at is null`),
+      await ctx.db.execute(
+        sql`select id, title from creative_projects where id = ${form.projectId} and org_id = ${ctx.orgId} and deleted_at is null`,
+      ),
     )[0];
     if (!found) throw badRequest('That project is not in this workspace.');
     projectTitle = found.title;
@@ -480,10 +512,18 @@ export async function validateLtx(ctx: Ctx, form: LtxForm) {
 }
 
 /** Queues a render. The worker uploads the image and audio, then posts the API prompt. */
-export async function generateLtx(ctx: Ctx, form: LtxForm, opts?: { skipDraft?: boolean; allowUploadCopy?: boolean }) {
+export async function generateLtx(
+  ctx: Ctx,
+  form: LtxForm,
+  opts?: { skipDraft?: boolean; allowUploadCopy?: boolean },
+) {
   const workflow = ltxApiWorkflow();
   if (!workflow) throw badRequest(LTX_FILE_MISSING);
-  const checked = await checkedForm(ctx, form, { requireMedia: true, requireWorker: true, allowUploadCopy: opts?.allowUploadCopy });
+  const checked = await checkedForm(ctx, form, {
+    requireMedia: true,
+    requireWorker: true,
+    allowUploadCopy: opts?.allowUploadCopy,
+  });
   if (checked.errors.length) throw badRequest(checked.errors[0]!.message, checked.errors);
   if (!opts?.skipDraft) await saveLtxDraft(ctx, form);
   const [job] = await ctx.db
@@ -588,7 +628,10 @@ interface ClaimedJob {
   startedAt: Date | null;
 }
 
-async function readUpload(file: { body: ReadableStream<Uint8Array>; name: string; mime: string }, jobId: string) {
+async function readUpload(
+  file: { body: ReadableStream<Uint8Array>; name: string; mime: string },
+  jobId: string,
+) {
   const reader = file.body.getReader();
   const chunks: Uint8Array[] = [];
   let total = 0;
@@ -601,7 +644,11 @@ async function readUpload(file: { body: ReadableStream<Uint8Array>; name: string
     chunks.push(next.value);
   }
   const base = (file.name.split(/[/\\]/).pop() || 'file').replace(/[^A-Za-z0-9._-]+/g, '_');
-  return { bytes: Buffer.concat(chunks), name: `cos_${jobId.slice(0, 8)}_${base}`, mime: file.mime || 'application/octet-stream' };
+  return {
+    bytes: Buffer.concat(chunks),
+    name: `cos_${jobId.slice(0, 8)}_${base}`,
+    mime: file.mime || 'application/octet-stream',
+  };
 }
 
 async function uploadToComfy(origin: string, file: { bytes: Buffer; name: string; mime: string }) {
@@ -611,7 +658,11 @@ async function uploadToComfy(origin: string, file: { bytes: Buffer; name: string
   form.append('type', 'input');
   let res: Response;
   try {
-    res = await fetch(new URL('/upload/image', origin), { method: 'POST', body: form, signal: AbortSignal.timeout(120_000) });
+    res = await fetch(new URL('/upload/image', origin), {
+      method: 'POST',
+      body: form,
+      signal: AbortSignal.timeout(120_000),
+    });
   } catch {
     throw badRequest('Creator OS could not reach that ComfyUI to send the image or audio.');
   }
@@ -632,7 +683,9 @@ export async function listWorkerLoras(ctx: Ctx, workerId: string) {
   }
   if (!res.ok) throw badRequest('That PC did not list its LoRA files.');
   const body = (await res.json()) as unknown;
-  const loras = (Array.isArray(body) ? body : []).filter((name): name is string => typeof name === 'string' && !name.includes('/') && !name.includes('\\'));
+  const loras = (Array.isArray(body) ? body : []).filter(
+    (name): name is string => typeof name === 'string' && !name.includes('/') && !name.includes('\\'),
+  );
   loras.sort((a, b) => a.localeCompare(b));
   return { loras };
 }
@@ -660,7 +713,11 @@ export function comfyInputName(bytes: Buffer, filename: string): string {
  * ComfyUI can accept an upload while a stale or conflicting filename still points at different pixels.
  * Do not generate a misleading video if the reference cannot be verified.
  */
-export async function assertComfyImageMatches(origin: string, name: string, expected: Buffer): Promise<string> {
+export async function assertComfyImageMatches(
+  origin: string,
+  name: string,
+  expected: Buffer,
+): Promise<string> {
   const parts = name.replace(/\\/g, '/').split('/');
   const filename = parts.pop();
   if (!filename || parts.some((part) => !part || part === '.' || part === '..')) {
@@ -677,7 +734,10 @@ export async function assertComfyImageMatches(origin: string, name: string, expe
   } catch {
     throw badRequest('The GPU could not confirm its reference image. The video was not started.');
   }
-  if (!response.ok) throw badRequest(`The GPU could not read its reference image (HTTP ${response.status}). The video was not started.`);
+  if (!response.ok)
+    throw badRequest(
+      `The GPU could not read its reference image (HTTP ${response.status}). The video was not started.`,
+    );
   let actual: ArrayBuffer;
   try {
     actual = await response.arrayBuffer();
@@ -686,7 +746,9 @@ export async function assertComfyImageMatches(origin: string, name: string, expe
   }
   const actualSha256 = createHash('sha256').update(Buffer.from(actual)).digest('hex');
   if (actualSha256 !== expectedSha256) {
-    throw badRequest('The rendering GPU has a different reference image than the uploaded one. The video was not started.');
+    throw badRequest(
+      'The rendering GPU has a different reference image than the uploaded one. The video was not started.',
+    );
   }
   return expectedSha256;
 }
@@ -706,7 +768,13 @@ function copyAbs(dir: string, rel: string) {
   return abs;
 }
 
-export async function keepComfyInputCopy(dir: string, orgId: string, workerId: string, comfyName: string, bytes: Buffer) {
+export async function keepComfyInputCopy(
+  dir: string,
+  orgId: string,
+  workerId: string,
+  comfyName: string,
+  bytes: Buffer,
+) {
   const rel = comfyInputCopyRel(orgId, workerId, comfyName);
   const abs = rel ? copyAbs(dir, rel) : null;
   if (!abs) return;
@@ -742,7 +810,9 @@ export async function fileForWorker(
     }
   }
   if (!from || from === target.id) return name;
-  throw badRequest('That file was uploaded to the other PC before a copy was kept. Upload it once more, then generate on the PC you picked.');
+  throw badRequest(
+    'That file was uploaded to the other PC before a copy was kept. Upload it once more, then generate on the PC you picked.',
+  );
 }
 
 /** Puts one image, audio, or video file into that PC’s ComfyUI input folder and keeps a copy here. The original on any other machine is not touched. */
@@ -754,10 +824,15 @@ export async function uploadLtxInput(
 ) {
   const worker = await workerOrNull(ctx, workerId);
   if (!worker) throw notFound('PC');
-  if (file.bytes.byteLength > 250 * 1024 * 1024) throw badRequest('That file is over 250 MB, so it was not sent.');
+  if (file.bytes.byteLength > 250 * 1024 * 1024)
+    throw badRequest('That file is over 250 MB, so it was not sent.');
   const base = (file.name.split(/[/\\]/).pop() || 'file').replace(/[^A-Za-z0-9._-]+/g, '_');
   if (!UPLOAD_EXT[kind].test(base)) throw badRequest(UPLOAD_HINT[kind]);
-  const name = await uploadToComfy(worker.baseUrl, { bytes: file.bytes, name: comfyInputName(file.bytes, base), mime: file.mime || 'application/octet-stream' });
+  const name = await uploadToComfy(worker.baseUrl, {
+    bytes: file.bytes,
+    name: comfyInputName(file.bytes, base),
+    mime: file.mime || 'application/octet-stream',
+  });
   await keepComfyInputCopy(ctx.env.attachmentsDir, ctx.orgId, worker.id, name, file.bytes);
   return { name, workerId: worker.id, label: worker.label };
 }
@@ -770,7 +845,9 @@ async function rtxUpscaleInputs(baseUrl: string): Promise<string[] | null> {
     });
     if (!res.ok) return null;
     const body = (await res.json()) as {
-      RTXVideoSuperResolution?: { input?: { required?: Record<string, unknown>; optional?: Record<string, unknown> } };
+      RTXVideoSuperResolution?: {
+        input?: { required?: Record<string, unknown>; optional?: Record<string, unknown> };
+      };
     };
     const input = body.RTXVideoSuperResolution?.input;
     if (!input?.required) return null;
@@ -780,7 +857,10 @@ async function rtxUpscaleInputs(baseUrl: string): Promise<string[] | null> {
   }
 }
 
-function comfyError(body: { node_errors?: Record<string, unknown>; error?: { message?: string } }): string | null {
+function comfyError(body: {
+  node_errors?: Record<string, unknown>;
+  error?: { message?: string };
+}): string | null {
   const nodes = body.node_errors ?? {};
   const first = Object.entries(nodes)[0];
   if (first) return `ComfyUI rejected node ${first[0]}. ${JSON.stringify(first[1]).slice(0, 500)}`;
@@ -818,30 +898,56 @@ export async function submitLtxJob(db: Db, env: ServiceEnv, jobId: string) {
     // Stage the same authoritative image bytes on *each* GPU, even when AutoGen originally
     // uploaded them to the other PC. Do not trust an existing filename or an upload response.
     const originalImage = settings.imageFileId
-      ? await readUpload(await openAgentFile(db, env, claimed.orgId, String(settings.imageFileId)), claimed.id)
+      ? await readUpload(
+          await openAgentFile(db, env, claimed.orgId, String(settings.imageFileId)),
+          claimed.id,
+        )
       : null;
-    const copiedImage = !originalImage && settings.imageUploadName && settings.imageUploadWorkerId
-      ? await readComfyInputCopy(env.attachmentsDir, claimed.orgId, settings.imageUploadWorkerId, settings.imageUploadName)
-      : null;
+    const copiedImage =
+      !originalImage && settings.imageUploadName && settings.imageUploadWorkerId
+        ? await readComfyInputCopy(
+            env.attachmentsDir,
+            claimed.orgId,
+            settings.imageUploadWorkerId,
+            settings.imageUploadName,
+          )
+        : null;
     if (!originalImage && !copiedImage) {
-      throw badRequest('The uploaded reference image has no saved server copy. Upload it again so both GPUs can use the same image.');
+      throw badRequest(
+        'The uploaded reference image has no saved server copy. Upload it again so both GPUs can use the same image.',
+      );
     }
     const imageUpload = originalImage ?? {
       bytes: copiedImage!,
-      name: (settings.imageUploadName?.split(/[/\\]/).pop() || 'reference.png'),
+      name: settings.imageUploadName?.split(/[/\\]/).pop() || 'reference.png',
       mime: 'application/octet-stream',
     };
     const imageName = await uploadToComfy(worker.baseUrl, imageUpload);
     const imageSha256 = await assertComfyImageMatches(worker.baseUrl, imageName, imageUpload.bytes);
     const audioName = settings.audioFileId
-      ? await uploadToComfy(worker.baseUrl, await readUpload(await openAgentFile(db, env, claimed.orgId, String(settings.audioFileId)), claimed.id))
-      : await fileForWorker(env.attachmentsDir, claimed.orgId, worker, { name: settings.audioUploadName, workerId: settings.audioUploadWorkerId });
-    if (!imageName || !audioName) throw badRequest('The image or the song is no longer attached to this clip.');
+      ? await uploadToComfy(
+          worker.baseUrl,
+          await readUpload(
+            await openAgentFile(db, env, claimed.orgId, String(settings.audioFileId)),
+            claimed.id,
+          ),
+        )
+      : await fileForWorker(env.attachmentsDir, claimed.orgId, worker, {
+          name: settings.audioUploadName,
+          workerId: settings.audioUploadWorkerId,
+        });
+    if (!imageName || !audioName)
+      throw badRequest('The image or the song is no longer attached to this clip.');
     const prefix = `CreatorOS/ltx_${claimed.id.slice(0, 8)}`;
     const seed = Math.floor(Math.random() * 1_000_000_000_000_000);
     const frameWidth = Number(settings.width);
     const frameHeight = Number(settings.height);
-    const upscale = ltxUpscaleSize(frameWidth, frameHeight, Number(settings.upscaleWidth), Number(settings.upscaleHeight));
+    const upscale = ltxUpscaleSize(
+      frameWidth,
+      frameHeight,
+      Number(settings.upscaleWidth),
+      Number(settings.upscaleHeight),
+    );
     const prompt = buildLtxApiPrompt(workflow.graph, {
       imageName,
       audioName,
@@ -856,7 +962,8 @@ export async function submitLtxJob(db: Db, env: ServiceEnv, jobId: string) {
       loraStrength: Number(settings.loraStrength),
       upscaleWidth: upscale.upscaleWidth,
       upscaleHeight: upscale.upscaleHeight,
-      upscaleResizeType: settings.upscaleResizeType === 'scale by multiplier' ? 'scale by multiplier' : 'target dimensions',
+      upscaleResizeType:
+        settings.upscaleResizeType === 'scale by multiplier' ? 'scale by multiplier' : 'target dimensions',
       upscaleQuality: settings.upscaleQuality ?? 'ULTRA',
       upscaleScale: Number(settings.upscaleScale ?? 2),
       wantUpscale: settings.wantUpscale !== false,
@@ -881,7 +988,8 @@ export async function submitLtxJob(db: Db, env: ServiceEnv, jobId: string) {
       error?: { message?: string };
     };
     const rejected = comfyError(body);
-    if (!res.ok || rejected || !body.prompt_id) throw badRequest(rejected || `ComfyUI did not start the video (${res.status}).`);
+    if (!res.ok || rejected || !body.prompt_id)
+      throw badRequest(rejected || `ComfyUI did not start the video (${res.status}).`);
     await db.execute(sql`
       update generation_jobs
       set prompt_id = ${body.prompt_id}, external_job_id = ${body.prompt_id},
@@ -926,15 +1034,20 @@ type HistoryEntry = {
 };
 
 function videosFromHistory(entry: HistoryEntry) {
-  const message = (entry.status?.messages ?? []).find((m) => Array.isArray(m) && m[0] === 'execution_error') as
-    | [string, { exception_message?: string }]
-    | undefined;
+  const message = (entry.status?.messages ?? []).find(
+    (m) => Array.isArray(m) && m[0] === 'execution_error',
+  ) as [string, { exception_message?: string }] | undefined;
   const outputs: SavedVideo[] = [];
   for (const [node, out] of Object.entries(entry.outputs ?? {})) {
     for (const file of [...(out.gifs ?? []), ...(out.videos ?? [])]) {
       if (!file.filename) continue;
       if (!/\.(mp4|webm|mkv|mov)$/i.test(file.filename)) continue;
-      outputs.push({ node, filename: file.filename, subfolder: file.subfolder ?? '', type: file.type ?? 'output' });
+      outputs.push({
+        node,
+        filename: file.filename,
+        subfolder: file.subfolder ?? '',
+        type: file.type ?? 'output',
+      });
     }
   }
   const status = entry.status?.status_str;
@@ -949,10 +1062,13 @@ async function loadHistoryEntry(
   promptId: string,
 ): Promise<{ entry: ReturnType<typeof videosFromHistory> | null; missing: boolean; unreachable: boolean }> {
   try {
-    const res = await fetch(new URL(`/history/${promptId}`, baseUrl), { signal: AbortSignal.timeout(15_000) });
+    const res = await fetch(new URL(`/history/${promptId}`, baseUrl), {
+      signal: AbortSignal.timeout(15_000),
+    });
     if (res.ok) {
       const body = (await res.json()) as Record<string, HistoryEntry>;
-      if (body[promptId]) return { entry: videosFromHistory(body[promptId]), missing: false, unreachable: false };
+      if (body[promptId])
+        return { entry: videosFromHistory(body[promptId]), missing: false, unreachable: false };
     }
   } catch {
     return { entry: null, missing: false, unreachable: true };
@@ -961,7 +1077,8 @@ async function loadHistoryEntry(
     const res = await fetch(new URL('/history', baseUrl), { signal: AbortSignal.timeout(20_000) });
     if (!res.ok) return { entry: null, missing: true, unreachable: false };
     const body = (await res.json()) as Record<string, HistoryEntry>;
-    if (body[promptId]) return { entry: videosFromHistory(body[promptId]), missing: false, unreachable: false };
+    if (body[promptId])
+      return { entry: videosFromHistory(body[promptId]), missing: false, unreachable: false };
     return { entry: null, missing: true, unreachable: false };
   } catch {
     return { entry: null, missing: false, unreachable: true };
@@ -1000,9 +1117,19 @@ function variantFormatFor(contentFormat: string | null | undefined) {
 /** When a clip was generated for a Production project, create one publishing variant and attach later videos to that same variant. */
 async function attachLtxVariantToProject(db: Db, job: ClaimedJob) {
   if (!job.projectId) return;
-  if(job.settings?.productionSuperseded||(job.settings?.productionPlanId&&job.settings.productionQualityPassed!==true&&job.settings.productionReviewEligible!==true))return;
+  if (
+    job.settings?.productionSuperseded ||
+    (job.settings?.productionPlanId &&
+      job.settings.productionQualityPassed !== true &&
+      job.settings.productionReviewEligible !== true)
+  )
+    return;
   const source =
-    job.provider === 'comfyui-h3' ? 'comfyui-h3' : job.provider === 'comfyui-qwen-tts' ? 'comfyui-qwen-tts' : 'comfyui-ltx';
+    job.provider === 'comfyui-h3'
+      ? 'comfyui-h3'
+      : job.provider === 'comfyui-qwen-tts'
+        ? 'comfyui-qwen-tts'
+        : 'comfyui-ltx';
   const label = source === 'comfyui-h3' ? 'MiniMax' : source === 'comfyui-qwen-tts' ? 'Voice' : 'LTX';
   let variantId = job.settings?.variantId ?? null;
   let assetId = job.settings?.assetId ?? null;
@@ -1026,7 +1153,9 @@ async function attachLtxVariantToProject(db: Db, job: ClaimedJob) {
   if (variantId && assetId && !assetVersionId) {
     const nextNumber =
       rowsOf<{ n: number }>(
-        await db.execute(sql`select (coalesce(max(number), 0) + 1)::int as n from asset_versions where asset_id = ${assetId}`),
+        await db.execute(
+          sql`select (coalesce(max(number), 0) + 1)::int as n from asset_versions where asset_id = ${assetId}`,
+        ),
       )[0]?.n ?? 1;
     const [version] = await db
       .insert(assetVersions)
@@ -1154,7 +1283,13 @@ async function linkPublishVideo(db: Db, orgId: string, variantId: string, fileId
     on conflict (variant_id, file_instance_id) do nothing`);
 }
 
-async function linkLtxVariantFile(db: Db, orgId: string, jobId: string, assetVersionId: string | null, source = 'comfyui-ltx') {
+async function linkLtxVariantFile(
+  db: Db,
+  orgId: string,
+  jobId: string,
+  assetVersionId: string | null,
+  source = 'comfyui-ltx',
+) {
   if (!assetVersionId) return;
   const [file] = rowsOf<{ fileId: string }>(
     await db.execute(sql`
@@ -1241,7 +1376,12 @@ async function finishLtxSuccess(db: Db, job: ClaimedJob, outputs: SavedVideo[], 
   return true;
 }
 
-async function applyHistoryResult(db: Db, job: ClaimedJob, entry: ReturnType<typeof videosFromHistory>, workerBaseUrl: string) {
+async function applyHistoryResult(
+  db: Db,
+  job: ClaimedJob,
+  entry: ReturnType<typeof videosFromHistory>,
+  workerBaseUrl: string,
+) {
   const original = originalAfterUpscaleFailure(entry);
   if (original) return finishLtxSuccess(db, job, original, UPSCALE_FAILED);
   if (entry.status === 'error' || (entry.completed && entry.error && !entry.outputs.length)) {
@@ -1316,9 +1456,12 @@ export async function linkRecentGeneratedOutputs(db: Db) {
 }
 
 function progressNumbers(job: Record<string, unknown>): { value: number | null; max: number | null } {
-  const nested = job.progress && typeof job.progress === 'object' ? (job.progress as Record<string, unknown>) : {};
-  const value = [nested.value, nested.current, job.progress_value].find((n) => typeof n === 'number') as number | undefined;
-  const max = [nested.max, nested.total, job.progress_max].find((n) => typeof n === 'number') as number | undefined;
+  const nested =
+    job.progress && typeof job.progress === 'object' ? (job.progress as Record<string, unknown>) : {};
+  const value = [nested.value, nested.current, job.progress_value].find((n) => typeof n === 'number') as
+    number | undefined;
+  const max = [nested.max, nested.total, job.progress_max].find((n) => typeof n === 'number') as
+    number | undefined;
   return { value: value ?? null, max: max ?? null };
 }
 
@@ -1397,7 +1540,13 @@ async function recoverFalseFailedLtx(db: Db) {
       entry = await findHistoryByPrefix(worker.baseUrl, job.settings?.filenamePrefix);
     }
     const original = entry ? originalAfterUpscaleFailure(entry) : null;
-    if (!original && entry?.completed && entry.status !== 'error' && entry.outputs.length && (await finishLtxSuccess(db, job, entry.outputs))) {
+    if (
+      !original &&
+      entry?.completed &&
+      entry.status !== 'error' &&
+      entry.outputs.length &&
+      (await finishLtxSuccess(db, job, entry.outputs))
+    ) {
       recovered += 1;
     }
   }
@@ -1450,7 +1599,13 @@ export async function pollRunningLtx(db: Db, env: ServiceEnv) {
     if (!job.promptId) {
       const age = Date.now() - new Date(job.startedAt ?? 0).getTime();
       if (age > 3 * 60_000) await failJob(db, job.id, 'The video did not start. Press Generate again.');
-      else await saveProgress(db, job.id, { phase: 'sending', value: null, max: null, detail: 'Sending the image and audio to the PC.' });
+      else
+        await saveProgress(db, job.id, {
+          phase: 'sending',
+          value: null,
+          max: null,
+          detail: 'Sending the image and audio to the PC.',
+        });
       continue;
     }
     const [worker] = await db

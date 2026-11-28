@@ -19,9 +19,20 @@ describe('uploadFacebookVideo', () => {
       if (typeof init.body === 'string') {
         const body = new URLSearchParams(init.body);
         const phase = body.get('upload_phase') ?? '';
-        calls.push({ url, phase, fileSize: body.has('file_size') ? Number(body.get('file_size')) : undefined });
+        calls.push({
+          url,
+          phase,
+          fileSize: body.has('file_size') ? Number(body.get('file_size')) : undefined,
+        });
         if (phase === 'start') {
-          return new Response(JSON.stringify({ upload_session_id: 'sess', video_id: 'vid', start_offset: '0', end_offset: '4' }));
+          return new Response(
+            JSON.stringify({
+              upload_session_id: 'sess',
+              video_id: 'vid',
+              start_offset: '0',
+              end_offset: '4',
+            }),
+          );
         }
         return new Response(JSON.stringify({ success: true }));
       }
@@ -37,7 +48,9 @@ describe('uploadFacebookVideo', () => {
       const start = Number(form.get('start_offset'));
       const next = start + chunk.size;
       const end = next >= bytes.byteLength ? bytes.byteLength : next + 4;
-      return new Response(JSON.stringify({ start_offset: String(next), end_offset: String(Math.min(end, bytes.byteLength)) }));
+      return new Response(
+        JSON.stringify({ start_offset: String(next), end_offset: String(Math.min(end, bytes.byteLength)) }),
+      );
     };
     const result = await uploadFacebookVideo(fetchImpl, {
       version: 'v23.0',
@@ -65,10 +78,18 @@ describe('uploadFacebookVideo', () => {
   it('keeps a refused chunk retryable', async () => {
     const fetchImpl = async (_url: string, init: RequestInit = {}) => {
       if (typeof init.body === 'string') {
-        return new Response(JSON.stringify({ upload_session_id: 'sess', video_id: 'vid', start_offset: '0', end_offset: '4' }));
+        return new Response(
+          JSON.stringify({ upload_session_id: 'sess', video_id: 'vid', start_offset: '0', end_offset: '4' }),
+        );
       }
       return new Response(
-        JSON.stringify({ error: { code: 6000, error_subcode: 1363045, message: 'There was a problem uploading your video file.' } }),
+        JSON.stringify({
+          error: {
+            code: 6000,
+            error_subcode: 1363045,
+            message: 'There was a problem uploading your video file.',
+          },
+        }),
         { status: 400 },
       );
     };
@@ -154,7 +175,8 @@ describe('uploadInstagramReel', () => {
       if (String(url).includes('/media?')) {
         return new Response(JSON.stringify({ id: 'container' }));
       }
-      if (String(url).includes('status_code')) return new Response(JSON.stringify({ status_code: 'FINISHED' }));
+      if (String(url).includes('status_code'))
+        return new Response(JSON.stringify({ status_code: 'FINISHED' }));
       if (String(url).includes('permalink'))
         return new Response(JSON.stringify({ permalink: 'https://www.instagram.com/reel/AbC123/' }));
       return new Response(JSON.stringify({ id: 'post1' }));
@@ -172,7 +194,9 @@ describe('uploadInstagramReel', () => {
     expect(start.has('upload_type')).toBe(false);
     expect(start.has('trial_params')).toBe(false);
     expect(start.has('is_ai_generated')).toBe(false);
-    expect(new URL(calls.find((u) => u.includes('media_publish'))!).searchParams.get('creation_id')).toBe('container');
+    expect(new URL(calls.find((u) => u.includes('media_publish'))!).searchParams.get('creation_id')).toBe(
+      'container',
+    );
     expect(result.externalId).toBe('post1');
     expect(result.url).toBe('https://www.instagram.com/reel/AbC123/');
   });
@@ -182,7 +206,8 @@ describe('uploadInstagramReel', () => {
     const fetchImpl = async (url: string) => {
       calls.push(String(url));
       if (String(url).includes('/media?')) return new Response(JSON.stringify({ id: 'container' }));
-      if (String(url).includes('status_code')) return new Response(JSON.stringify({ status_code: 'FINISHED' }));
+      if (String(url).includes('status_code'))
+        return new Response(JSON.stringify({ status_code: 'FINISHED' }));
       return new Response(JSON.stringify({ id: 'post1' }));
     };
     await uploadInstagramReel(fetchImpl, {
@@ -286,7 +311,12 @@ describe('uploadTikTokVideo', () => {
       brand_content_toggle: false,
       brand_organic_toggle: false,
     });
-    expect(init.source_info).toEqual({ source: 'FILE_UPLOAD', video_size: 4, chunk_size: 4, total_chunk_count: 1 });
+    expect(init.source_info).toEqual({
+      source: 'FILE_UPLOAD',
+      video_size: 4,
+      chunk_size: 4,
+      total_chunk_count: 1,
+    });
     expect(seen[1]?.range).toBe('bytes 0-3/4');
     expect(result).toEqual({ externalId: '12345', url: 'https://www.tiktok.com/@mehakviking/video/12345' });
   });

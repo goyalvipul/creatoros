@@ -7,18 +7,14 @@ export const YOUTUBE_LIVE_SCOPE = 'https://www.googleapis.com/auth/youtube.force
 export const YOUTUBE_FULL_SCOPE = 'https://www.googleapis.com/auth/youtube';
 
 export const YOUTUBE_LIVE_UNSUPPORTED = [
-  { field: 'Live chat moderation (slow mode, held messages, who can chat)', href: 'https://studio.youtube.com/' },
+  {
+    field: 'Live chat moderation (slow mode, held messages, who can chat)',
+    href: 'https://studio.youtube.com/',
+  },
   { field: 'Automatic live captions', href: 'https://studio.youtube.com/' },
 ] as const;
 
-const ACTIVE = new Set([
-  'PREPARING',
-  'CREATING',
-  'CONNECTING',
-  'LIVE',
-  'INTERRUPTED',
-  'STOPPING',
-]);
+const ACTIVE = new Set(['PREPARING', 'CREATING', 'CONNECTING', 'LIVE', 'INTERRUPTED', 'STOPPING']);
 
 export function liveSessionActive(status: string): boolean {
   return ACTIVE.has(status);
@@ -29,7 +25,10 @@ export function youtubeLivePermitted(scopes: string[] | null | undefined): boole
 }
 
 /** Defaults from `.env`. The stop cannot pass 11 hours, and the notice has to come first. */
-export function liveDurations(notifyMinutes: number, stopMinutes: number): { notifyAfterMs: number; autoStopMs: number } {
+export function liveDurations(
+  notifyMinutes: number,
+  stopMinutes: number,
+): { notifyAfterMs: number; autoStopMs: number } {
   if (!Number.isFinite(notifyMinutes) || notifyMinutes < 1)
     throw new Error('LIVE_NOTIFY_AFTER_MINUTES must be at least 1.');
   if (!Number.isFinite(stopMinutes) || stopMinutes < 1)
@@ -87,7 +86,12 @@ export function stopDue(now: Date, stopAt: Date | null, safetyAt: Date | null): 
 }
 
 export function machineReady(
-  machine: { revokedAt: Date | null; lastSeenAt: Date | null; ffmpeg: string | null; freeBytes: number | null },
+  machine: {
+    revokedAt: Date | null;
+    lastSeenAt: Date | null;
+    ffmpeg: string | null;
+    freeBytes: number | null;
+  },
   now: Date,
   offlineAfterMs: number,
 ): { ok: boolean; reason: string } {
@@ -121,7 +125,10 @@ export function resolveUnderRoot(root: string, relative: string): string | null 
 export function redactStreamSecrets(text: string): string {
   return text
     .replace(/rtmps?:\/\/\S+/gi, 'rtmps://[redacted]')
-    .replace(/(stream[_ ]?key|streamName|ingestionAddress)(["']?\s*[:=]\s*["']?)[^\s"',}]+/gi, '$1$2[redacted]');
+    .replace(
+      /(stream[_ ]?key|streamName|ingestionAddress)(["']?\s*[:=]\s*["']?)[^\s"',}]+/gi,
+      '$1$2[redacted]',
+    );
 }
 
 export function playlistPosition(
@@ -165,7 +172,9 @@ export const LIVE_ENDED_TEXT = 'Your livestream has ended. YouTube is processing
 export const LIVE_REPLAY_TEXT = 'Your livestream replay is public on YouTube.';
 
 export function studioLink(videoId: string | null | undefined): string {
-  return videoId ? `https://studio.youtube.com/video/${encodeURIComponent(videoId)}/edit` : 'https://studio.youtube.com/';
+  return videoId
+    ? `https://studio.youtube.com/video/${encodeURIComponent(videoId)}/edit`
+    : 'https://studio.youtube.com/';
 }
 
 export function watchLink(videoId: string | null | undefined): string | null {

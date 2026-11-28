@@ -55,7 +55,9 @@ export const ORIENTATION_SQL = sql`case
   end
   else 'UNKNOWN' end`;
 
-export const extraExcludeSql = (orgId: string) => sql`not exists(select 1 from file_tag_links t join media_tags mt on mt.id = t.tag_id
+export const extraExcludeSql = (
+  orgId: string,
+) => sql`not exists(select 1 from file_tag_links t join media_tags mt on mt.id = t.tag_id
   where t.file_instance_id = f.id and mt.org_id = ${orgId} and lower(mt.name) = 'extra')`;
 
 export function orientationSql() {
@@ -234,7 +236,9 @@ export async function listLibrary(ctx: Ctx, q: LibraryQuery) {
     const c = decodeCursor(q.cursor);
     where.push(sql`(f.first_seen_at, f.id) < (${c.t}::timestamptz, ${c.id}::uuid)`);
   }
-  const orderBy = q.pending ? `f.mtime desc nulls last, f.first_seen_at desc` : `f.first_seen_at desc, f.id desc`;
+  const orderBy = q.pending
+    ? `f.mtime desc nulls last, f.first_seen_at desc`
+    : `f.first_seen_at desc, f.id desc`;
   const res = await ctx.db.execute(sql`
     select ${FILE_SELECT}
     from file_instances f
@@ -456,7 +460,8 @@ export async function setFileMarks(
     on: boolean;
   },
 ) {
-  if (!input.fileInstanceId && !input.mediaObjectId) throw badRequest('fileInstanceId or mediaObjectId required');
+  if (!input.fileInstanceId && !input.mediaObjectId)
+    throw badRequest('fileInstanceId or mediaObjectId required');
   const fileId = input.fileInstanceId;
   if (fileId) {
     const [inst] = await ctx.db

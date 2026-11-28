@@ -67,14 +67,24 @@ export function creativePayload(form: CreativeForm) {
 export function RichHtml({ html }: { html?: string | null }) {
   const safe = sanitizeRichHtml(html ?? '');
   if (!safe) return <span className="text-muted">—</span>;
-  return <div className="text-sm leading-relaxed [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5" dangerouslySetInnerHTML={{ __html: safe }} />;
+  return (
+    <div
+      className="text-sm leading-relaxed [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5"
+      dangerouslySetInnerHTML={{ __html: safe }}
+    />
+  );
 }
 
 type SpeechRec = {
   lang: string;
   continuous: boolean;
   interimResults: boolean;
-  onresult: ((event: { resultIndex: number; results: ArrayLike<{ isFinal: boolean; 0: { transcript: string } }> }) => void) | null;
+  onresult:
+    | ((event: {
+        resultIndex: number;
+        results: ArrayLike<{ isFinal: boolean; 0: { transcript: string } }>;
+      }) => void)
+    | null;
   onerror: ((event: { error: string }) => void) | null;
   onend: (() => void) | null;
   start: () => void;
@@ -83,7 +93,10 @@ type SpeechRec = {
 
 function speechCtor(): (new () => SpeechRec) | null {
   if (typeof window === 'undefined') return null;
-  const w = window as unknown as { SpeechRecognition?: new () => SpeechRec; webkitSpeechRecognition?: new () => SpeechRec };
+  const w = window as unknown as {
+    SpeechRecognition?: new () => SpeechRec;
+    webkitSpeechRecognition?: new () => SpeechRec;
+  };
   return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null;
 }
 
@@ -138,7 +151,9 @@ export function RichEditor({
       return;
     }
     if (!window.isSecureContext) {
-      setSpeechError('Dictation needs the https address. An http link cannot use the microphone on a laptop.');
+      setSpeechError(
+        'Dictation needs the https address. An http link cannot use the microphone on a laptop.',
+      );
       return;
     }
     setSpeechError(null);
@@ -213,7 +228,17 @@ export function RichEditor({
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => mark(command)}
           >
-            <span className={command === 'bold' ? 'font-bold' : command === 'italic' ? 'italic' : command === 'underline' ? 'underline' : ''}>
+            <span
+              className={
+                command === 'bold'
+                  ? 'font-bold'
+                  : command === 'italic'
+                    ? 'italic'
+                    : command === 'underline'
+                      ? 'underline'
+                      : ''
+              }
+            >
               {label}
             </span>
           </button>
@@ -223,7 +248,11 @@ export function RichEditor({
           aria-pressed={listening}
           aria-label={listening ? 'Stop dictation' : 'Dictate'}
           disabled={!canDictate && !listening}
-          title={canDictate ? 'Dictate into the detailed concept. Chrome sends the audio to its speech service.' : 'Dictation needs Chrome or Edge.'}
+          title={
+            canDictate
+              ? 'Dictate into the detailed concept. Chrome sends the audio to its speech service.'
+              : 'Dictation needs Chrome or Edge.'
+          }
           className="inline-flex min-h-8 items-center gap-1 rounded-md border border-border px-2 text-xs hover:bg-panel2 disabled:opacity-50"
           onClick={() => void (listening ? stopDictation() : startDictation())}
         >
@@ -246,7 +275,10 @@ export function RichEditor({
         </p>
       )}
       {speechError && <p className="mt-1 text-xs text-bad">{speechError}</p>}
-      <p className="mt-1 text-xs text-muted">Bold, italic, underline, and lists. Emoji work from your keyboard. Dictate uses your browser’s speech service.</p>
+      <p className="mt-1 text-xs text-muted">
+        Bold, italic, underline, and lists. Emoji work from your keyboard. Dictate uses your browser’s speech
+        service.
+      </p>
     </div>
   );
 }
@@ -273,11 +305,19 @@ export function CreativeFields({
     <>
       {showConcept && (
         <Field label="Detailed concept">
-          <RichEditor key={formKey} value={value.conceptDetail} onChange={(conceptDetail) => set({ conceptDetail })} />
+          <RichEditor
+            key={formKey}
+            value={value.conceptDetail}
+            onChange={(conceptDetail) => set({ conceptDetail })}
+          />
         </Field>
       )}
       <Field label="Song" hint="A title, and an audio file from the library when you already have one.">
-        <Input value={value.songTitle} placeholder="Song title" onChange={(e) => set({ songTitle: e.target.value })} />
+        <Input
+          value={value.songTitle}
+          placeholder="Song title"
+          onChange={(e) => set({ songTitle: e.target.value })}
+        />
         <Input
           className="mt-2"
           aria-label="Search audio files"
@@ -322,7 +362,11 @@ export function CreativeFields({
         <Textarea rows={4} value={value.narrative} onChange={(e) => set({ narrative: e.target.value })} />
       </Field>
       <Field label="Distribution, packaging, and discovery" hint="How it is packaged and how people find it.">
-        <Textarea rows={3} value={value.distributionPlan} onChange={(e) => set({ distributionPlan: e.target.value })} />
+        <Textarea
+          rows={3}
+          value={value.distributionPlan}
+          onChange={(e) => set({ distributionPlan: e.target.value })}
+        />
       </Field>
     </>
   );

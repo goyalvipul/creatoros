@@ -72,33 +72,33 @@ UI components used everywhere: `PageHeader`, `Select`, `Button`, `ActionButton` 
 
 ### Screens
 
-| Path                                                                            | What it is                                               |
-| ------------------------------------------------------------------------------- | -------------------------------------------------------- |
+| Path                                                                            | What it is                                                                   |
+| ------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
 | `/`                                                                             | Today command center: plan, focus, review, capacity, and the workspace photo |
-| `/today`                                                                        | Inbox and today                                          |
-| `/content`                                                                      | Ideas                                                    |
-| `/production`, `/production/[id]`                                               | Projects, scenes, checklists                             |
-| `/library`                                                                      | Files across machines. Filters, upload marks, Extra tag  |
-| `/publishing`                                                                   | Plan matrix: titles × accounts for the selected brand    |
-| `/publishing/[variantId]`                                                       | One title: link videos, publish each file to one account |
-| `/calendar`                                                                     | Publications, deadlines, commitments                     |
-| `/collaborations`, `/collaborations/threads/[id]`, `/collaborations/deals/[id]` | CRM, email, invoices                                     |
-| `/collaborations/invoices/new`, `/collaborations/invoices/[id]`                 | Invoice document: from, to, lines, bank details          |
-| `/socials/*`                                                                    | Comments, inbox, leads, scheduled. Not the email inbox   |
-| `/channels`                                                                     | Brands → channels → social accounts                      |
-| `/storage`                                                                      | Devices, scan roots, pairing. Folder rows have Edit and Scan now. |
-| `/integrations`                                                                 | OAuth and opt-in scopes                                  |
-| `/analytics`, `/workflows`, `/settings`                                         | Reports, automations, health, demo data                  |
+| `/today`                                                                        | Inbox and today                                                              |
+| `/content`                                                                      | Ideas                                                                        |
+| `/production`, `/production/[id]`                                               | Projects, scenes, checklists                                                 |
+| `/library`                                                                      | Files across machines. Filters, upload marks, Extra tag                      |
+| `/publishing`                                                                   | Plan matrix: titles × accounts for the selected brand                        |
+| `/publishing/[variantId]`                                                       | One title: link videos, publish each file to one account                     |
+| `/calendar`                                                                     | Publications, deadlines, commitments                                         |
+| `/collaborations`, `/collaborations/threads/[id]`, `/collaborations/deals/[id]` | CRM, email, invoices                                                         |
+| `/collaborations/invoices/new`, `/collaborations/invoices/[id]`                 | Invoice document: from, to, lines, bank details                              |
+| `/socials/*`                                                                    | Comments, inbox, leads, scheduled. Not the email inbox                       |
+| `/channels`                                                                     | Brands → channels → social accounts                                          |
+| `/storage`                                                                      | Devices, scan roots, pairing. Folder rows have Edit and Scan now.            |
+| `/integrations`                                                                 | OAuth and opt-in scopes                                                      |
+| `/analytics`, `/workflows`, `/settings`                                         | Reports, automations, health, demo data                                      |
 
 ### Route files
 
-| File                             | Owns                                                |
-| -------------------------------- | --------------------------------------------------- |
-| `apps/api/src/routes/core.ts`    | Auth, health, settings, search                      |
-| `apps/api/src/routes/content.ts` | Brands, projects, assets, publishing, publications  |
-| `apps/api/src/routes/storage.ts` | Devices, roots, library, file stream, library marks |
+| File                             | Owns                                                                |
+| -------------------------------- | ------------------------------------------------------------------- |
+| `apps/api/src/routes/core.ts`    | Auth, health, settings, search                                      |
+| `apps/api/src/routes/content.ts` | Brands, projects, assets, publishing, publications                  |
+| `apps/api/src/routes/storage.ts` | Devices, roots, library, file stream, library marks                 |
 | `apps/api/src/routes/work.ts`    | Integrations OAuth, mail, CRM, backups, jobs, Today board and cover |
-| `apps/api/src/routes/socials.ts` | Social inbox, comments, workflows                   |
+| `apps/api/src/routes/socials.ts` | Social inbox, comments, workflows                                   |
 
 ### Migrations
 
@@ -259,20 +259,20 @@ Web, API, and worker should have been created just now. Migrate should say it ex
 
 ### Day to day
 
-| You want                                       | Command                                                               |
-| ---------------------------------------------- | --------------------------------------------------------------------- |
-| Status                                         | `docker compose ps`                                                   |
-| Follow one log                                 | `docker compose logs -f api` (or `worker`, `web`, `caddy`, `migrate`) |
-| Stop / start the same containers               | `docker compose stop` / `docker compose start`                        |
-| Restart without new code                       | `docker compose restart`                                              |
-| Apply a `.env` change (not `API_INTERNAL_URL`) | `docker compose up -d`                                                |
-| `API_INTERNAL_URL` changed                     | `docker compose up -d --build web`                                    |
-| Change still invisible                         | `docker compose up -d --force-recreate`                               |
-| Health                                         | `curl -sS http://127.0.0.1:8080/api/v1/health/ready`                  |
-| Support bundle, no secrets                     | `pnpm diagnostics`                                                    |
+| You want                                       | Command                                                                                                                                                                                                                                 |
+| ---------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Status                                         | `docker compose ps`                                                                                                                                                                                                                     |
+| Follow one log                                 | `docker compose logs -f api` (or `worker`, `web`, `caddy`, `migrate`)                                                                                                                                                                   |
+| Stop / start the same containers               | `docker compose stop` / `docker compose start`                                                                                                                                                                                          |
+| Restart without new code                       | `docker compose restart`                                                                                                                                                                                                                |
+| Apply a `.env` change (not `API_INTERNAL_URL`) | `docker compose up -d`                                                                                                                                                                                                                  |
+| `API_INTERNAL_URL` changed                     | `docker compose up -d --build web`                                                                                                                                                                                                      |
+| Change still invisible                         | `docker compose up -d --force-recreate`                                                                                                                                                                                                 |
+| Health                                         | `curl -sS http://127.0.0.1:8080/api/v1/health/ready`                                                                                                                                                                                    |
+| Support bundle, no secrets                     | `pnpm diagnostics`                                                                                                                                                                                                                      |
 | Backup / restore                               | Automatic backup is once a day, 03:15 America/Vancouver. `pnpm restore ./backups/<file>.dump` checks; add `--yes` to replace the live database. Scheduled dumps are in the `worker` container at `/data/backups` (`docker compose cp`). |
-| Prove restarts keep data                       | `pnpm restart-test`                                                   |
-| Tailscale HTTPS                                | `pnpm tailscale enable`                                               |
+| Prove restarts keep data                       | `pnpm restart-test`                                                                                                                                                                                                                     |
+| Tailscale HTTPS                                | `pnpm tailscale enable`                                                                                                                                                                                                                 |
 
 Do not change `POSTGRES_PASSWORD` after the first start. Changing `ENCRYPTION_KEY` makes stored OAuth tokens unreadable; reconnect integrations after that.
 

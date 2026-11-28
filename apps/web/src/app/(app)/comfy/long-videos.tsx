@@ -1,7 +1,18 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { H3_ASPECTS, clipTitle, clipVideoFit, h3AspectRatio, h3RequestSeconds, imageFileKey, longVideoOutputFolder, matchMotionFile, motionVideoRange, orderByPlanName } from '@creatoros/domain';
+import {
+  H3_ASPECTS,
+  clipTitle,
+  clipVideoFit,
+  h3AspectRatio,
+  h3RequestSeconds,
+  imageFileKey,
+  longVideoOutputFolder,
+  matchMotionFile,
+  motionVideoRange,
+  orderByPlanName,
+} from '@creatoros/domain';
 import { ApiError, del, patch, post, refresh, useApi } from '@/lib/api';
 import { Button, Card, CardTitle, EmptyState, Field, Input, Notice, Select } from '@/components/ui';
 import { AiImageTools, AiPromptTools } from '@/components/ai-tools';
@@ -29,7 +40,13 @@ type Project = {
   sceneUndo: { scenes?: unknown[] } | null;
   motionPlan: {
     sources: { id: string; filename: string }[];
-    tracks: { id: string; sourceId: string; songStartMs: number; songEndMs: number; anchors: { songMs: number; videoMs: number }[] }[];
+    tracks: {
+      id: string;
+      sourceId: string;
+      songStartMs: number;
+      songEndMs: number;
+      anchors: { songMs: number; videoMs: number }[];
+    }[];
   } | null;
 };
 type Scene = {
@@ -60,7 +77,14 @@ type Scene = {
   videoEndMs: number | null;
   error: string | null;
 };
-type RefImage = { id: string; sceneId: string | null; kind?: string; name: string; durationMs?: number | null; createdAt?: string };
+type RefImage = {
+  id: string;
+  sceneId: string | null;
+  kind?: string;
+  name: string;
+  durationMs?: number | null;
+  createdAt?: string;
+};
 type Detail = { project: Project; scenes: Scene[]; refs: RefImage[]; workers: Worker[] };
 type Worker = { id: string; label: string; enabled: boolean };
 
@@ -69,14 +93,32 @@ const clock = (ms: number) => {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 };
 
-type PlanResult = { sceneCount: number; globalImages: string[]; songDifferenceMs: number; shortSceneCount: number; unusedImages: string[] };
+type PlanResult = {
+  sceneCount: number;
+  globalImages: string[];
+  songDifferenceMs: number;
+  shortSceneCount: number;
+  unusedImages: string[];
+};
 
 function planSummary(data: PlanResult) {
   const parts = [`Filled ${data.sceneCount} sections.`];
-  parts.push(data.globalImages.length ? `Shared pictures: ${data.globalImages.join(', ')}.` : 'No picture is on every clip, so each picture stays on its own section.');
-  if (data.songDifferenceMs > 0) parts.push(`The sections run ${(data.songDifferenceMs / 1000).toFixed(1)}s past the song.`);
-  if (data.songDifferenceMs < 0) parts.push(`The sections end ${(Math.abs(data.songDifferenceMs) / 1000).toFixed(1)}s before the song ends.`);
-  parts.push(data.shortSceneCount > 0 ? `${data.shortSceneCount} section${data.shortSceneCount === 1 ? '' : 's'} of 5 seconds or less use the 3060. The rest use the 3090.` : 'Every section uses the 3090.');
+  parts.push(
+    data.globalImages.length
+      ? `Shared pictures: ${data.globalImages.join(', ')}.`
+      : 'No picture is on every clip, so each picture stays on its own section.',
+  );
+  if (data.songDifferenceMs > 0)
+    parts.push(`The sections run ${(data.songDifferenceMs / 1000).toFixed(1)}s past the song.`);
+  if (data.songDifferenceMs < 0)
+    parts.push(
+      `The sections end ${(Math.abs(data.songDifferenceMs) / 1000).toFixed(1)}s before the song ends.`,
+    );
+  parts.push(
+    data.shortSceneCount > 0
+      ? `${data.shortSceneCount} section${data.shortSceneCount === 1 ? '' : 's'} of 5 seconds or less use the 3060. The rest use the 3090.`
+      : 'Every section uses the 3090.',
+  );
   if (data.unusedImages.length) parts.push(`Not used: ${data.unusedImages.join(', ')}.`);
   return parts.join(' ');
 }
@@ -89,16 +131,28 @@ async function readUploadError(res: Response, fallback: string) {
 function uploadMotionFile(projectId: string, file: File) {
   const body = new FormData();
   body.append('file', file);
-  return fetch(`/api/v1/long-videos/${projectId}/motion`, { method: 'POST', credentials: 'same-origin', headers: { 'x-requested-with': 'creatoros' }, body }).then(async (res) => {
-    if (!res.ok) throw new ApiError(res.status, 'ERROR', await readUploadError(res, 'The video did not upload.'));
+  return fetch(`/api/v1/long-videos/${projectId}/motion`, {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'x-requested-with': 'creatoros' },
+    body,
+  }).then(async (res) => {
+    if (!res.ok)
+      throw new ApiError(res.status, 'ERROR', await readUploadError(res, 'The video did not upload.'));
   });
 }
 
 function uploadSong(projectId: string, file: File) {
   const body = new FormData();
   body.append('file', file);
-  return fetch(`/api/v1/long-videos/${projectId}/audio`, { method: 'POST', credentials: 'same-origin', headers: { 'x-requested-with': 'creatoros' }, body }).then(async (res) => {
-    if (!res.ok) throw new ApiError(res.status, 'ERROR', await readUploadError(res, 'The song did not upload.'));
+  return fetch(`/api/v1/long-videos/${projectId}/audio`, {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'x-requested-with': 'creatoros' },
+    body,
+  }).then(async (res) => {
+    if (!res.ok)
+      throw new ApiError(res.status, 'ERROR', await readUploadError(res, 'The song did not upload.'));
   });
 }
 
@@ -106,9 +160,15 @@ function applyClipPlan(projectId: string, planFile: File, images: File[]) {
   const body = new FormData();
   body.append('plan', planFile);
   for (const image of images) body.append('images', image);
-  return fetch(`/api/v1/long-videos/${projectId}/plan`, { method: 'POST', credentials: 'same-origin', headers: { 'x-requested-with': 'creatoros' }, body }).then(async (res) => {
+  return fetch(`/api/v1/long-videos/${projectId}/plan`, {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'x-requested-with': 'creatoros' },
+    body,
+  }).then(async (res) => {
     const json = (await res.json()) as { data?: PlanResult; error?: { message?: string } };
-    if (!res.ok || !json.data) throw new ApiError(res.status, 'ERROR', json.error?.message ?? 'That plan did not apply.');
+    if (!res.ok || !json.data)
+      throw new ApiError(res.status, 'ERROR', json.error?.message ?? 'That plan did not apply.');
     return planSummary(json.data);
   });
 }
@@ -162,7 +222,8 @@ export function LongVideos({ active = true }: { active?: boolean }) {
           else if (librarySong) await post(`/long-videos/${row.id}/library`, { fileId: librarySong.id });
           if (motion) await uploadMotionFile(row.id, motion);
           else if (libraryMotion) await post(`/long-videos/${row.id}/library`, { fileId: libraryMotion.id });
-          if (planFile) sessionStorage.setItem('cos-long-plan-note', await applyClipPlan(row.id, planFile, images));
+          if (planFile)
+            sessionStorage.setItem('cos-long-plan-note', await applyClipPlan(row.id, planFile, images));
         } catch (err) {
           await del(`/long-videos/${row.id}`).catch(() => undefined);
           throw err;
@@ -178,7 +239,10 @@ export function LongVideos({ active = true }: { active?: boolean }) {
     <div className="space-y-4 p-4">
       <Card>
         <CardTitle>New long video</CardTitle>
-        <p className="mt-1 text-sm text-muted">Name the project, then add the song from the library or an upload, the dance video, the clip JSON, and the pictures. Create builds every section from that file.</p>
+        <p className="mt-1 text-sm text-muted">
+          Name the project, then add the song from the library or an upload, the dance video, the clip JSON,
+          and the pictures. Create builds every section from that file.
+        </p>
         <div className="mt-3 grid gap-3 sm:grid-cols-[1fr_240px]">
           <Field label="Project name">
             <Input value={title} onChange={(e) => setTitle(e.target.value)} />
@@ -186,24 +250,94 @@ export function LongVideos({ active = true }: { active?: boolean }) {
           <Field label="Aspect">
             <Select value={aspect} onChange={(e) => setAspect(e.target.value)}>
               {H3_ASPECTS.map((item) => (
-                <option key={item} value={item}>{item}</option>
+                <option key={item} value={item}>
+                  {item}
+                </option>
               ))}
             </Select>
           </Field>
         </div>
         <div className="mt-3 flex flex-wrap items-center gap-2">
-          <Button size="sm" type="button" disabled={busy} onClick={() => songInput.current?.click()}>Song</Button>
-          <input ref={songInput} className="sr-only" type="file" accept="audio/*,.mp3,.wav,.m4a,.flac" onChange={(e) => { setSong(e.target.files?.[0] ?? null); setLibrarySong(null); e.target.value = ''; }} />
-          <LibraryPick kind="AUDIO" label="Library song" onPick={(file) => { setLibrarySong(file); setSong(null); }} />
-          <Button size="sm" type="button" disabled={busy} onClick={() => motionInput.current?.click()}>Video</Button>
-          <input ref={motionInput} className="sr-only" type="file" accept="video/mp4,video/quicktime,video/webm,.mp4,.mov,.webm" onChange={(e) => { setMotion(e.target.files?.[0] ?? null); setLibraryMotion(null); e.target.value = ''; }} />
-          <LibraryPick kind="VIDEO" label="Library video" onPick={(file) => { setLibraryMotion(file); setMotion(null); }} />
-          <Button size="sm" type="button" disabled={busy} onClick={() => planInput.current?.click()}>Clip plan</Button>
-          <input ref={planInput} className="sr-only" type="file" accept="application/json,.json" onChange={(e) => { setPlanFile(e.target.files?.[0] ?? null); e.target.value = ''; }} />
-          <Button size="sm" type="button" disabled={busy} onClick={() => imageInput.current?.click()}>Pictures</Button>
-          <input ref={imageInput} className="sr-only" type="file" accept="image/*,.png,.jpg,.jpeg,.webp" multiple onChange={(e) => { setImages([...(e.target.files ?? [])]); e.target.value = ''; }} />
-          <Button type="button" disabled={busy} onClick={create}>{busy ? 'Creating' : 'Create project'}</Button>
-          <span className="text-xs text-muted">{librarySong ? librarySong.fileName : song ? song.name : 'No song'} · {libraryMotion ? libraryMotion.fileName : motion ? motion.name : 'No video'} · {planFile ? planFile.name : 'No JSON'} · {images.length ? `${images.length} pictures` : 'no pictures yet'}</span>
+          <Button size="sm" type="button" disabled={busy} onClick={() => songInput.current?.click()}>
+            Song
+          </Button>
+          <input
+            ref={songInput}
+            className="sr-only"
+            type="file"
+            accept="audio/*,.mp3,.wav,.m4a,.flac"
+            onChange={(e) => {
+              setSong(e.target.files?.[0] ?? null);
+              setLibrarySong(null);
+              e.target.value = '';
+            }}
+          />
+          <LibraryPick
+            kind="AUDIO"
+            label="Library song"
+            onPick={(file) => {
+              setLibrarySong(file);
+              setSong(null);
+            }}
+          />
+          <Button size="sm" type="button" disabled={busy} onClick={() => motionInput.current?.click()}>
+            Video
+          </Button>
+          <input
+            ref={motionInput}
+            className="sr-only"
+            type="file"
+            accept="video/mp4,video/quicktime,video/webm,.mp4,.mov,.webm"
+            onChange={(e) => {
+              setMotion(e.target.files?.[0] ?? null);
+              setLibraryMotion(null);
+              e.target.value = '';
+            }}
+          />
+          <LibraryPick
+            kind="VIDEO"
+            label="Library video"
+            onPick={(file) => {
+              setLibraryMotion(file);
+              setMotion(null);
+            }}
+          />
+          <Button size="sm" type="button" disabled={busy} onClick={() => planInput.current?.click()}>
+            Clip plan
+          </Button>
+          <input
+            ref={planInput}
+            className="sr-only"
+            type="file"
+            accept="application/json,.json"
+            onChange={(e) => {
+              setPlanFile(e.target.files?.[0] ?? null);
+              e.target.value = '';
+            }}
+          />
+          <Button size="sm" type="button" disabled={busy} onClick={() => imageInput.current?.click()}>
+            Pictures
+          </Button>
+          <input
+            ref={imageInput}
+            className="sr-only"
+            type="file"
+            accept="image/*,.png,.jpg,.jpeg,.webp"
+            multiple
+            onChange={(e) => {
+              setImages([...(e.target.files ?? [])]);
+              e.target.value = '';
+            }}
+          />
+          <Button type="button" disabled={busy} onClick={create}>
+            {busy ? 'Creating' : 'Create project'}
+          </Button>
+          <span className="text-xs text-muted">
+            {librarySong ? librarySong.fileName : song ? song.name : 'No song'} ·{' '}
+            {libraryMotion ? libraryMotion.fileName : motion ? motion.name : 'No video'} ·{' '}
+            {planFile ? planFile.name : 'No JSON'} ·{' '}
+            {images.length ? `${images.length} pictures` : 'no pictures yet'}
+          </span>
         </div>
         {error ? <Notice tone="bad">{error}</Notice> : null}
       </Card>
@@ -213,16 +347,24 @@ export function LongVideos({ active = true }: { active?: boolean }) {
             <Card key={project.id}>
               <div className="font-medium">{project.title}</div>
               <div className="mt-1 text-sm text-muted">
-                {project.aspect} · {project.durationMs ? clock(project.durationMs) : 'No song yet'} · {project.status}
+                {project.aspect} · {project.durationMs ? clock(project.durationMs) : 'No song yet'} ·{' '}
+                {project.status}
                 {project.batchState === 'run' ? ' · generating' : ''}
               </div>
               <div className="mt-3 flex gap-2">
-                <Button size="sm" onClick={() => choose(project.id)}>Edit</Button>
+                <Button size="sm" onClick={() => choose(project.id)}>
+                  Edit
+                </Button>
                 <Button
                   size="sm"
                   variant="ghost"
                   onClick={() => {
-                    if (!window.confirm(`Delete ${project.title}? A render that is still going is stopped. The song file on the PC is left where it is.`)) return;
+                    if (
+                      !window.confirm(
+                        `Delete ${project.title}? A render that is still going is stopped. The song file on the PC is left where it is.`,
+                      )
+                    )
+                      return;
                     setError(null);
                     del(`/long-videos/${project.id}`)
                       .then(() => refresh('/long-videos'))
@@ -236,7 +378,9 @@ export function LongVideos({ active = true }: { active?: boolean }) {
           ))}
         </div>
       ) : (
-        <EmptyState title="No long videos yet">Create a project and upload the song. The MiniMax form on the other tab is left alone.</EmptyState>
+        <EmptyState title="No long videos yet">
+          Create a project and upload the song. The MiniMax form on the other tab is left alone.
+        </EmptyState>
       )}
     </div>
   );
@@ -303,7 +447,9 @@ function Editor({ id, active, onBack }: { id: string; active: boolean; onBack: (
   return (
     <div className="space-y-4 p-4">
       <div className="flex flex-wrap items-center gap-2">
-        <Button variant="ghost" onClick={onBack}>Back</Button>
+        <Button variant="ghost" onClick={onBack}>
+          Back
+        </Button>
         <input
           className="min-w-40 flex-1 rounded-md border bg-transparent px-2 py-1 text-lg font-semibold"
           aria-label="Project name"
@@ -319,18 +465,29 @@ function Editor({ id, active, onBack }: { id: string; active: boolean; onBack: (
             setTitle(null);
           }}
         />
-        <span className="text-sm text-muted">{ready}/{scenes.length || 0} scenes ready</span>
+        <span className="text-sm text-muted">
+          {ready}/{scenes.length || 0} scenes ready
+        </span>
         <div className="ml-auto flex flex-wrap gap-2">
           <Button
             variant="ghost"
             onClick={() => {
-              if (!window.confirm(`Delete ${project.title}? A render that is still going is stopped. The song file on the PC is left where it is.`)) return;
-              del(`/long-videos/${id}`).then(onBack).catch((e: ApiError) => setError(e.message));
+              if (
+                !window.confirm(
+                  `Delete ${project.title}? A render that is still going is stopped. The song file on the PC is left where it is.`,
+                )
+              )
+                return;
+              del(`/long-videos/${id}`)
+                .then(onBack)
+                .catch((e: ApiError) => setError(e.message));
             }}
           >
             Delete
           </Button>
-          <Button variant="ghost" onClick={() => act(post(`/long-videos/${id}/batch`, { state: 'pause' }))}>Pause</Button>
+          <Button variant="ghost" onClick={() => act(post(`/long-videos/${id}/batch`, { state: 'pause' }))}>
+            Pause
+          </Button>
           <Button
             busy={batchStarting || project.batchState === 'run'}
             onClick={() => {
@@ -338,30 +495,50 @@ function Editor({ id, active, onBack }: { id: string; active: boolean; onBack: (
               setError(null);
               post(`/long-videos/${id}/batch`, { state: 'run' })
                 .then(() => refresh(`/long-videos/${id}`))
-                .catch((e: unknown) => setError(e instanceof ApiError ? e.message : 'Generate all did not start.'))
+                .catch((e: unknown) =>
+                  setError(e instanceof ApiError ? e.message : 'Generate all did not start.'),
+                )
                 .finally(() => setBatchStarting(false));
             }}
           >
             {batchStarting || project.batchState === 'run' ? 'Generating…' : 'Generate all'}
           </Button>
           {aiOn ? (
-            <Button variant="ghost" onClick={() => {
-              if (!window.confirm('Generate images only for scenes that have none? Up to 4, one at a time. Cost estimate unavailable — this may be billable. MiniMax will not start.')) return;
-              act(post(`/ai/images/missing`, { projectId: id, acceptBillable: true }));
-            }}>Generate missing images</Button>
+            <Button
+              variant="ghost"
+              onClick={() => {
+                if (
+                  !window.confirm(
+                    'Generate images only for scenes that have none? Up to 4, one at a time. Cost estimate unavailable — this may be billable. MiniMax will not start.',
+                  )
+                )
+                  return;
+                act(post(`/ai/images/missing`, { projectId: id, acceptBillable: true }));
+              }}
+            >
+              Generate missing images
+            </Button>
           ) : null}
           {scenes.some((scene) => sceneDownload(id, scene)) ? (
-            <FileDownload href={`/api/v1/long-videos/${id}/scenes.zip`} name={`${project.title.replace(/[^\w.-]+/g, '-').slice(0, 60) || 'long-video'}.zip`} label="Download all scenes" busyLabel="Downloading…" />
+            <FileDownload
+              href={`/api/v1/long-videos/${id}/scenes.zip`}
+              name={`${project.title.replace(/[^\w.-]+/g, '-').slice(0, 60) || 'long-video'}.zip`}
+              label="Download all scenes"
+              busyLabel="Downloading…"
+            />
           ) : null}
         </div>
       </div>
       <p className="text-sm text-muted">
-        Videos are saved on the PC that renders them, in easy_media/projects/{longVideoOutputFolder(project.title)}.
-        Production and Publishing use this same name. A finished video is linked there after that PC is scanned.
+        Videos are saved on the PC that renders them, in easy_media/projects/
+        {longVideoOutputFolder(project.title)}. Production and Publishing use this same name. A finished video
+        is linked there after that PC is scanned.
       </p>
       {error ? <Notice tone="bad">{error}</Notice> : null}
       <Notice>
-        Vocal and B-roll are labels for you. Every scene sends its slice of the song with the MiniMax fields below, and the prompt is sent as you wrote it. Pause holds the next scene. A clip already running on the PC finishes.
+        Vocal and B-roll are labels for you. Every scene sends its slice of the song with the MiniMax fields
+        below, and the prompt is sent as you wrote it. Pause holds the next scene. A clip already running on
+        the PC finishes.
       </Notice>
       <Card>
         <div className="grid gap-3 md:grid-cols-4">
@@ -371,26 +548,39 @@ function Editor({ id, active, onBack }: { id: string; active: boolean; onBack: (
               onChange={(e) => act(patch(`/long-videos/${id}`, { workerId: e.target.value || null }))}
             >
               <option value="">Choose a PC</option>
-              {(detail.data?.workers ?? []).filter((w) => w.enabled).map((w) => (
-                <option key={w.id} value={w.id}>{w.label}</option>
-              ))}
+              {(detail.data?.workers ?? [])
+                .filter((w) => w.enabled)
+                .map((w) => (
+                  <option key={w.id} value={w.id}>
+                    {w.label}
+                  </option>
+                ))}
             </Select>
           </Field>
           <Field label="Megapixels">
-            <Select value={String(project.megapixels || 1)} onChange={(e) => act(patch(`/long-videos/${id}`, { megapixels: Number(e.target.value) }))}>
+            <Select
+              value={String(project.megapixels || 1)}
+              onChange={(e) => act(patch(`/long-videos/${id}`, { megapixels: Number(e.target.value) }))}
+            >
               <option value="0.5">0.5</option>
               <option value="1">1</option>
               <option value="1.5">1.5</option>
             </Select>
           </Field>
           <Field label="Size">
-            <Select value={project.refSize || 'max'} onChange={(e) => act(patch(`/long-videos/${id}`, { refSize: e.target.value }))}>
+            <Select
+              value={project.refSize || 'max'}
+              onChange={(e) => act(patch(`/long-videos/${id}`, { refSize: e.target.value }))}
+            >
               <option value="max">Max</option>
               <option value="match">Match</option>
             </Select>
           </Field>
           <Field label="Mode">
-            <Select value={project.taskMode || 'ref'} onChange={(e) => act(patch(`/long-videos/${id}`, { taskMode: e.target.value }))}>
+            <Select
+              value={project.taskMode || 'ref'}
+              onChange={(e) => act(patch(`/long-videos/${id}`, { taskMode: e.target.value }))}
+            >
               <option value="ref">R2V</option>
               <option value="i2v">I2V</option>
               <option value="v2v">V2V</option>
@@ -398,17 +588,35 @@ function Editor({ id, active, onBack }: { id: string; active: boolean; onBack: (
             </Select>
           </Field>
           <Field label="Export frames">
-            <Select value={String(project.fps)} onChange={(e) => act(patch(`/long-videos/${id}`, { fps: Number(e.target.value) }))}>
+            <Select
+              value={String(project.fps)}
+              onChange={(e) => act(patch(`/long-videos/${id}`, { fps: Number(e.target.value) }))}
+            >
               <option value="30">30 fps</option>
               <option value="24">24 fps</option>
             </Select>
           </Field>
         </div>
         <div className="mt-3 flex flex-wrap items-start gap-2">
-          <FileButton label={project.audioName ? 'Replace song' : 'Upload song'} accept="audio/*,.mp3,.wav,.m4a,.flac" onFile={(file) => uploadAudio(id, file, setError)} />
-          <LibraryPick kind="AUDIO" onPick={(file) => act(post(`/long-videos/${id}/library`, { fileId: file.id }))} />
-          {project.audioName ? <span className="text-sm text-muted">{project.audioName} · {clock(project.durationMs ?? 0)}</span> : null}
-          <FileButton label="Upload dance video" accept="video/mp4,video/quicktime,video/webm,.mp4,.mov,.webm" onFile={(file) => uploadMotion(id, file, setError)} />
+          <FileButton
+            label={project.audioName ? 'Replace song' : 'Upload song'}
+            accept="audio/*,.mp3,.wav,.m4a,.flac"
+            onFile={(file) => uploadAudio(id, file, setError)}
+          />
+          <LibraryPick
+            kind="AUDIO"
+            onPick={(file) => act(post(`/long-videos/${id}/library`, { fileId: file.id }))}
+          />
+          {project.audioName ? (
+            <span className="text-sm text-muted">
+              {project.audioName} · {clock(project.durationMs ?? 0)}
+            </span>
+          ) : null}
+          <FileButton
+            label="Upload dance video"
+            accept="video/mp4,video/quicktime,video/webm,.mp4,.mov,.webm"
+            onFile={(file) => uploadMotion(id, file, setError)}
+          />
           {project.sceneUndo?.scenes?.length ? (
             <Button size="sm" type="button" onClick={() => act(post(`/long-videos/${id}/undo`, {}))}>
               Undo section change
@@ -456,26 +664,48 @@ function Editor({ id, active, onBack }: { id: string; active: boolean; onBack: (
             }}
             onError={setError}
           />
-          <FileButton label="Add picture" accept="image/*" onFile={(file) => uploadRef(id, null, file, setError)} />
-          <LibraryPick kind="IMAGE" onPick={(file) => act(post(`/long-videos/${id}/library`, { fileId: file.id }))} />
+          <FileButton
+            label="Add picture"
+            accept="image/*"
+            onFile={(file) => uploadRef(id, null, file, setError)}
+          />
+          <LibraryPick
+            kind="IMAGE"
+            onPick={(file) => act(post(`/long-videos/${id}/library`, { fileId: file.id }))}
+          />
           <RefRow projectId={id} refs={refs.filter((r) => r.sceneId == null)} />
         </div>
         {refs.some((ref) => ref.kind === 'motion') ? (
           <ul className="mt-2 space-y-1 text-sm text-muted">
-            {refs.filter((ref) => ref.kind === 'motion').map((ref) => (
-              <li key={ref.id}>Dance video {ref.name}{ref.durationMs ? ` · ${clock(ref.durationMs)}` : ''}</li>
-            ))}
+            {refs
+              .filter((ref) => ref.kind === 'motion')
+              .map((ref) => (
+                <li key={ref.id}>
+                  Dance video {ref.name}
+                  {ref.durationMs ? ` · ${clock(ref.durationMs)}` : ''}
+                </li>
+              ))}
           </ul>
         ) : null}
         {project.peaks?.length ? (
           <div className="mt-4 flex h-16 items-end gap-px" aria-hidden>
             {project.peaks.map((n, i) => (
-              <span key={i} className="w-1 rounded-sm bg-current opacity-70" style={{ height: `${Math.max(4, n)}%` }} />
+              <span
+                key={i}
+                className="w-1 rounded-sm bg-current opacity-70"
+                style={{ height: `${Math.max(4, n)}%` }}
+              />
             ))}
           </div>
         ) : null}
         {planNote ? <p className="mt-3 text-sm text-muted">{planNote}</p> : null}
-        {project.durationMs ? <audio ref={audio} src={active ? `/api/v1/long-videos/${id}/audio` : undefined} preload={active ? 'auto' : 'none'} /> : null}
+        {project.durationMs ? (
+          <audio
+            ref={audio}
+            src={active ? `/api/v1/long-videos/${id}/audio` : undefined}
+            preload={active ? 'auto' : 'none'}
+          />
+        ) : null}
       </Card>
       <div className="grid gap-3 lg:grid-cols-3">
         {scenes.map((scene, index) => (
@@ -508,24 +738,30 @@ function Editor({ id, active, onBack }: { id: string; active: boolean; onBack: (
 }
 
 function sectionFileName(scene: Scene) {
-  const clean = (scene.label.trim() || `scene-${String(scene.position).padStart(2, '0')}`).replace(/[^\w.-]+/g, '-').replace(/-+/g, '-').slice(0, 40);
+  const clean = (scene.label.trim() || `scene-${String(scene.position).padStart(2, '0')}`)
+    .replace(/[^\w.-]+/g, '-')
+    .replace(/-+/g, '-')
+    .slice(0, 40);
   return `${String(scene.position).padStart(2, '0')}-${clean || 'scene'}.mp4`;
 }
 
 function sceneDownload(projectId: string, scene: Scene) {
   const name = sectionFileName(scene);
-  if (scene.takePath?.startsWith('long-videos/')) return { href: `/api/v1/long-videos/${projectId}/scenes/${scene.id}/video?download=1`, name };
+  if (scene.takePath?.startsWith('long-videos/'))
+    return { href: `/api/v1/long-videos/${projectId}/scenes/${scene.id}/video?download=1`, name };
   const jobId = scene.shownJobId ?? (scene.status === 'READY' ? scene.jobId : null);
   return jobId ? { href: `/api/v1/comfy/jobs/${jobId}/video?download=1`, name } : null;
 }
 
 function scenePreview(projectId: string, scene: Scene, prior: boolean) {
   if (prior) {
-    if (scene.priorTakePath?.startsWith('long-videos/')) return `/api/v1/long-videos/${projectId}/scenes/${scene.id}/video?take=prior`;
+    if (scene.priorTakePath?.startsWith('long-videos/'))
+      return `/api/v1/long-videos/${projectId}/scenes/${scene.id}/video?take=prior`;
     if (scene.priorJobId) return `/api/v1/comfy/jobs/${scene.priorJobId}/video`;
     return null;
   }
-  if (scene.takePath?.startsWith('long-videos/')) return `/api/v1/long-videos/${projectId}/scenes/${scene.id}/video`;
+  if (scene.takePath?.startsWith('long-videos/'))
+    return `/api/v1/long-videos/${projectId}/scenes/${scene.id}/video`;
   const jobId = scene.shownJobId ?? (scene.status === 'READY' ? scene.jobId : null);
   return jobId ? `/api/v1/comfy/jobs/${jobId}/video` : null;
 }
@@ -534,7 +770,13 @@ function sceneSeconds(scene: Scene) {
   return ((scene.endMs - scene.startMs) / 1000).toFixed(1);
 }
 
-type SceneDraft = { label: string; prompt: string; seconds: string; mode: 'vocal' | 'broll'; continuity: 'shot' | 'context' };
+type SceneDraft = {
+  label: string;
+  prompt: string;
+  seconds: string;
+  mode: 'vocal' | 'broll';
+  continuity: 'shot' | 'context';
+};
 
 function sceneDraftKey(id: string) {
   return `cos-long-scene:${id}`;
@@ -545,7 +787,8 @@ function readSceneDraft(id: string): SceneDraft | null {
     const raw = sessionStorage.getItem(sceneDraftKey(id));
     if (!raw) return null;
     const d = JSON.parse(raw) as Partial<SceneDraft>;
-    if (typeof d.label !== 'string' || typeof d.prompt !== 'string' || typeof d.seconds !== 'string') return null;
+    if (typeof d.label !== 'string' || typeof d.prompt !== 'string' || typeof d.seconds !== 'string')
+      return null;
     return {
       label: d.label,
       prompt: d.prompt,
@@ -558,28 +801,68 @@ function readSceneDraft(id: string): SceneDraft | null {
   }
 }
 
-function sceneText(d: { label: string; prompt: string; mode: string; continuity: string; first: boolean; serverLabel: string; serverPrompt: string; serverMode: string; serverContinuity: string }) {
-  const text: { label?: string; prompt?: string; mode?: 'vocal' | 'broll'; continuity?: 'shot' | 'context' } = {};
+function sceneText(d: {
+  label: string;
+  prompt: string;
+  mode: string;
+  continuity: string;
+  first: boolean;
+  serverLabel: string;
+  serverPrompt: string;
+  serverMode: string;
+  serverContinuity: string;
+}) {
+  const text: { label?: string; prompt?: string; mode?: 'vocal' | 'broll'; continuity?: 'shot' | 'context' } =
+    {};
   if (d.label !== d.serverLabel) text.label = d.label;
   if (d.prompt !== d.serverPrompt) text.prompt = d.prompt;
   if (d.mode !== d.serverMode && (d.mode === 'vocal' || d.mode === 'broll')) text.mode = d.mode;
-  if (!d.first && d.continuity !== d.serverContinuity && (d.continuity === 'shot' || d.continuity === 'context')) text.continuity = d.continuity;
+  if (
+    !d.first &&
+    d.continuity !== d.serverContinuity &&
+    (d.continuity === 'shot' || d.continuity === 'context')
+  )
+    text.continuity = d.continuity;
   return text;
 }
 
-function sceneSave(d: { label: string; prompt: string; seconds: string; mode: string; continuity: string; first: boolean; status: string; serverLabel: string; serverPrompt: string; serverMode: string; serverContinuity: string; serverSeconds: string }, timing: boolean) {
+function sceneSave(
+  d: {
+    label: string;
+    prompt: string;
+    seconds: string;
+    mode: string;
+    continuity: string;
+    first: boolean;
+    status: string;
+    serverLabel: string;
+    serverPrompt: string;
+    serverMode: string;
+    serverContinuity: string;
+    serverSeconds: string;
+  },
+  timing: boolean,
+) {
   const text = sceneText(d);
-  if (text.label != null && text.label.length > 160) return { error: 'The section name can be 160 characters.' };
+  if (text.label != null && text.label.length > 160)
+    return { error: 'The section name can be 160 characters.' };
   const sec = Number(d.seconds);
   const current = Number(d.serverSeconds);
-  const duration = !timing && d.status !== 'QUEUED' && d.status !== 'RUNNING' && Number.isFinite(sec) && Math.abs(sec - current) >= 0.05;
+  const duration =
+    !timing &&
+    d.status !== 'QUEUED' &&
+    d.status !== 'RUNNING' &&
+    Number.isFinite(sec) &&
+    Math.abs(sec - current) >= 0.05;
   if (duration && (sec < 1 || sec > 120)) return { error: 'A section can be from 1 to 120 seconds.' };
   return { text, duration: duration ? sec : null };
 }
 
 function fieldError(e: unknown) {
   if (!(e instanceof ApiError)) return 'That did not save.';
-  const issue = Array.isArray(e.details) ? (e.details[0] as { path?: string; message?: string } | undefined) : undefined;
+  const issue = Array.isArray(e.details)
+    ? (e.details[0] as { path?: string; message?: string } | undefined)
+    : undefined;
   if (issue?.message) return issue.path ? `${issue.path}: ${issue.message}` : issue.message;
   return e.message;
 }
@@ -591,11 +874,36 @@ function flushScene(projectId: string, sceneId: string) {
   if (!live || live.epoch !== planEpochLive) return;
   const plan = sceneSave(live, false);
   if ('error' in plan) return;
-  if (Object.keys(plan.text).length) void patch(`/long-videos/${projectId}/scenes/${sceneId}`, plan.text, { keepalive: true }).catch(() => undefined);
-  if (plan.duration != null) void patch(`/long-videos/${projectId}/scenes/${sceneId}`, { durationSec: plan.duration }, { keepalive: true }).catch(() => undefined);
+  if (Object.keys(plan.text).length)
+    void patch(`/long-videos/${projectId}/scenes/${sceneId}`, plan.text, { keepalive: true }).catch(
+      () => undefined,
+    );
+  if (plan.duration != null)
+    void patch(
+      `/long-videos/${projectId}/scenes/${sceneId}`,
+      { durationSec: plan.duration },
+      { keepalive: true },
+    ).catch(() => undefined);
 }
 
-const sceneLive = new Map<string, { epoch: number; label: string; prompt: string; seconds: string; mode: string; continuity: string; first: boolean; status: string; serverLabel: string; serverPrompt: string; serverMode: string; serverContinuity: string; serverSeconds: string }>();
+const sceneLive = new Map<
+  string,
+  {
+    epoch: number;
+    label: string;
+    prompt: string;
+    seconds: string;
+    mode: string;
+    continuity: string;
+    first: boolean;
+    status: string;
+    serverLabel: string;
+    serverPrompt: string;
+    serverMode: string;
+    serverContinuity: string;
+    serverSeconds: string;
+  }
+>();
 
 function shownAspect(value: string) {
   return h3AspectRatio(value) ?? '16:9 (Widescreen)';
@@ -650,9 +958,42 @@ function SceneCard({
   const [showPrior, setShowPrior] = useState(false);
   const [timing, setTiming] = useState(false);
   const [hydrated, setHydrated] = useState(false);
-  const saved = useRef({ label: scene.label, prompt: scene.prompt, mode: scene.mode, continuity: scene.continuity });
-  const live = useRef({ epoch: planEpoch, label, prompt, seconds, mode, continuity, first, status: scene.status, serverLabel: scene.label, serverPrompt: scene.prompt, serverMode: scene.mode, serverContinuity: scene.continuity, serverSeconds: sceneSeconds(scene) });
-  live.current = { epoch: planEpoch, label, prompt, seconds, mode, continuity, first, status: scene.status, serverLabel: scene.label, serverPrompt: scene.prompt, serverMode: scene.mode, serverContinuity: scene.continuity, serverSeconds: sceneSeconds(scene) };
+  const saved = useRef({
+    label: scene.label,
+    prompt: scene.prompt,
+    mode: scene.mode,
+    continuity: scene.continuity,
+  });
+  const live = useRef({
+    epoch: planEpoch,
+    label,
+    prompt,
+    seconds,
+    mode,
+    continuity,
+    first,
+    status: scene.status,
+    serverLabel: scene.label,
+    serverPrompt: scene.prompt,
+    serverMode: scene.mode,
+    serverContinuity: scene.continuity,
+    serverSeconds: sceneSeconds(scene),
+  });
+  live.current = {
+    epoch: planEpoch,
+    label,
+    prompt,
+    seconds,
+    mode,
+    continuity,
+    first,
+    status: scene.status,
+    serverLabel: scene.label,
+    serverPrompt: scene.prompt,
+    serverMode: scene.mode,
+    serverContinuity: scene.continuity,
+    serverSeconds: sceneSeconds(scene),
+  };
   sceneLive.set(scene.id, live.current);
   useEffect(() => {
     const draft = readSceneDraft(scene.id);
@@ -674,11 +1015,13 @@ function SceneCard({
     saved.current.prompt = scene.prompt;
   }, [scene.prompt, prompt]);
   useEffect(() => {
-    if (mode === saved.current.mode && scene.mode !== saved.current.mode) setMode(scene.mode === 'broll' ? 'broll' : 'vocal');
+    if (mode === saved.current.mode && scene.mode !== saved.current.mode)
+      setMode(scene.mode === 'broll' ? 'broll' : 'vocal');
     saved.current.mode = scene.mode;
   }, [scene.mode, mode]);
   useEffect(() => {
-    if (continuity === saved.current.continuity && scene.continuity !== saved.current.continuity) setContinuity(scene.continuity === 'context' ? 'context' : 'shot');
+    if (continuity === saved.current.continuity && scene.continuity !== saved.current.continuity)
+      setContinuity(scene.continuity === 'context' ? 'context' : 'shot');
     saved.current.continuity = scene.continuity;
   }, [scene.continuity, continuity]);
   useEffect(() => {
@@ -688,9 +1031,18 @@ function SceneCard({
   }, [scene.startMs, scene.endMs, timing, seconds, scene.id]);
   useEffect(() => {
     if (!hydrated) return;
-    const dirty = label !== scene.label || prompt !== scene.prompt || mode !== scene.mode || continuity !== scene.continuity || seconds !== sceneSeconds(scene);
+    const dirty =
+      label !== scene.label ||
+      prompt !== scene.prompt ||
+      mode !== scene.mode ||
+      continuity !== scene.continuity ||
+      seconds !== sceneSeconds(scene);
     if (!dirty) sessionStorage.removeItem(sceneDraftKey(scene.id));
-    else sessionStorage.setItem(sceneDraftKey(scene.id), JSON.stringify({ label, prompt, seconds, mode, continuity: first ? 'shot' : continuity }));
+    else
+      sessionStorage.setItem(
+        sceneDraftKey(scene.id),
+        JSON.stringify({ label, prompt, seconds, mode, continuity: first ? 'shot' : continuity }),
+      );
   }, [hydrated, label, prompt, seconds, mode, continuity, first, scene]);
   useEffect(() => {
     if (!hydrated || !active) return;
@@ -709,11 +1061,32 @@ function SceneCard({
         patch(`/long-videos/${projectId}/scenes/${scene.id}`, plan.text).then(done).catch(fail);
       }
       if (plan.duration != null) {
-        patch(`/long-videos/${projectId}/scenes/${scene.id}`, { durationSec: plan.duration }).then(done).catch(fail);
+        patch(`/long-videos/${projectId}/scenes/${scene.id}`, { durationSec: plan.duration })
+          .then(done)
+          .catch(fail);
       }
     }, 400);
     return () => window.clearTimeout(timer);
-  }, [active, hydrated, timing, label, prompt, seconds, mode, continuity, projectId, scene.id, scene.label, scene.prompt, scene.mode, scene.continuity, scene.startMs, scene.endMs, scene.status, onError]);
+  }, [
+    active,
+    hydrated,
+    timing,
+    label,
+    prompt,
+    seconds,
+    mode,
+    continuity,
+    projectId,
+    scene.id,
+    scene.label,
+    scene.prompt,
+    scene.mode,
+    scene.continuity,
+    scene.startMs,
+    scene.endMs,
+    scene.status,
+    onError,
+  ]);
   useEffect(() => {
     const id = scene.id;
     const hide = () => flushScene(projectId, id);
@@ -734,23 +1107,44 @@ function SceneCard({
     <Card>
       <div className="flex items-center justify-between gap-2">
         <div className="font-medium">Scene {String(scene.position).padStart(2, '0')}</div>
-        <span className="text-xs text-muted">{scene.status}{scene.outdated ? ' · old take' : ''}</span>
+        <span className="text-xs text-muted">
+          {scene.status}
+          {scene.outdated ? ' · old take' : ''}
+        </span>
       </div>
-      <div className="mt-1 text-sm text-muted">{clock(scene.startMs)}–{clock(scene.endMs)} · {((scene.endMs - scene.startMs) / 1000).toFixed(1)}s song</div>
-      <p className="text-xs text-muted">{audioLine(scene)}{last ? ' Changing the last section takes time from the sections before it.' : ''}</p>
+      <div className="mt-1 text-sm text-muted">
+        {clock(scene.startMs)}–{clock(scene.endMs)} · {((scene.endMs - scene.startMs) / 1000).toFixed(1)}s
+        song
+      </div>
+      <p className="text-xs text-muted">
+        {audioLine(scene)}
+        {last ? ' Changing the last section takes time from the sections before it.' : ''}
+      </p>
       {motion ? <p className="text-xs text-muted">{motion}</p> : null}
-      <Input className="mt-2" aria-label="Clip title" placeholder={clipTitle(scene.position)} value={label} onChange={(e) => setLabel(e.target.value)} />
+      <Input
+        className="mt-2"
+        aria-label="Clip title"
+        placeholder={clipTitle(scene.position)}
+        value={label}
+        onChange={(e) => setLabel(e.target.value)}
+      />
       <Field label="PC">
         <Select
           value={scene.workerId ?? projectWorkerId ?? ''}
           onChange={(e) => {
             const value = e.target.value;
-            run(patch(`/long-videos/${projectId}/scenes/${scene.id}`, { workerId: value && value !== (projectWorkerId ?? '') ? value : null }));
+            run(
+              patch(`/long-videos/${projectId}/scenes/${scene.id}`, {
+                workerId: value && value !== (projectWorkerId ?? '') ? value : null,
+              }),
+            );
           }}
         >
           {projectWorkerId ? null : <option value="">Choose a PC</option>}
           {workers.map((worker) => (
-            <option key={worker.id} value={worker.id}>{worker.label}</option>
+            <option key={worker.id} value={worker.id}>
+              {worker.label}
+            </option>
           ))}
         </Select>
       </Field>
@@ -774,27 +1168,60 @@ function SceneCard({
           }}
         />
       ) : referenceSrc && scene.videoStartMs != null && scene.videoEndMs != null ? (
-        <TrimPlayer src={referenceSrc} startMs={scene.videoStartMs} endMs={scene.videoEndMs} portrait={portrait} />
+        <TrimPlayer
+          src={referenceSrc}
+          startMs={scene.videoStartMs}
+          endMs={scene.videoEndMs}
+          portrait={portrait}
+        />
       ) : (
-        <div className={`mt-2 flex items-center justify-center rounded-lg bg-black/5 text-xs text-muted ${portrait ? 'mx-auto aspect-[9/16] max-h-72' : 'aspect-video'}`}>
-          {scene.status === 'QUEUED' || scene.status === 'RUNNING' ? 'Generating' : scene.videoName ? `Upload ${scene.videoName}` : 'Preview'}
+        <div
+          className={`mt-2 flex items-center justify-center rounded-lg bg-black/5 text-xs text-muted ${portrait ? 'mx-auto aspect-[9/16] max-h-72' : 'aspect-video'}`}
+        >
+          {scene.status === 'QUEUED' || scene.status === 'RUNNING'
+            ? 'Generating'
+            : scene.videoName
+              ? `Upload ${scene.videoName}`
+              : 'Preview'}
         </div>
       )}
       <div className="mt-2 flex gap-2">
-        <Button variant={mode === 'vocal' ? 'primary' : 'ghost'} onClick={() => { setMode('vocal'); run(patch(`/long-videos/${projectId}/scenes/${scene.id}`, { mode: 'vocal' })); }}>Vocal</Button>
-        <Button variant={mode === 'broll' ? 'primary' : 'ghost'} onClick={() => { setMode('broll'); run(patch(`/long-videos/${projectId}/scenes/${scene.id}`, { mode: 'broll' })); }}>B-roll</Button>
-        <Button variant="ghost" onClick={() => onPlay()} disabled={!canPlay}>Play</Button>
+        <Button
+          variant={mode === 'vocal' ? 'primary' : 'ghost'}
+          onClick={() => {
+            setMode('vocal');
+            run(patch(`/long-videos/${projectId}/scenes/${scene.id}`, { mode: 'vocal' }));
+          }}
+        >
+          Vocal
+        </Button>
+        <Button
+          variant={mode === 'broll' ? 'primary' : 'ghost'}
+          onClick={() => {
+            setMode('broll');
+            run(patch(`/long-videos/${projectId}/scenes/${scene.id}`, { mode: 'broll' }));
+          }}
+        >
+          B-roll
+        </Button>
+        <Button variant="ghost" onClick={() => onPlay()} disabled={!canPlay}>
+          Play
+        </Button>
       </div>
       <details className="mt-2 rounded-md border border-border px-2 py-1">
         <summary className="cursor-pointer text-sm">Details</summary>
         <div className="mt-2 space-y-2 pb-1">
           <div>
             <div className="text-xs text-muted">Song</div>
-            <p className="whitespace-pre-wrap text-sm">{scene.songNotes?.trim() ? scene.songNotes : 'No song lines in the plan.'}</p>
+            <p className="whitespace-pre-wrap text-sm">
+              {scene.songNotes?.trim() ? scene.songNotes : 'No song lines in the plan.'}
+            </p>
           </div>
           <div>
             <div className="text-xs text-muted">Pictures</div>
-            <p className="whitespace-pre-wrap text-sm">{scene.imageNotes?.trim() ? scene.imageNotes : 'No picture order in the plan.'}</p>
+            <p className="whitespace-pre-wrap text-sm">
+              {scene.imageNotes?.trim() ? scene.imageNotes : 'No picture order in the plan.'}
+            </p>
           </div>
         </div>
       </details>
@@ -809,7 +1236,13 @@ function SceneCard({
         targetId={scene.id}
         mode={mode === 'broll' ? 'broll' : 'vocal'}
         currentPrompt={prompt}
-        context={{ projectTitle, sceneNumber: scene.position, timeRange: `${clock(scene.startMs)}–${clock(scene.endMs)}`, idea: prompt, currentPrompt: prompt }}
+        context={{
+          projectTitle,
+          sceneNumber: scene.position,
+          timeRange: `${clock(scene.startMs)}–${clock(scene.endMs)}`,
+          idea: prompt,
+          currentPrompt: prompt,
+        }}
         onApply={(text) => setPrompt(text)}
       />
       <AiImageTools projectId={projectId} sceneId={scene.id} prompt={prompt} />
@@ -818,7 +1251,11 @@ function SceneCard({
           size="sm"
           variant={continuity === 'context' ? 'primary' : 'ghost'}
           disabled={first}
-          title={first ? 'The first scene is always a new shot.' : 'Generate includes this section and walks back through Context to the shot that starts the chain.'}
+          title={
+            first
+              ? 'The first scene is always a new shot.'
+              : 'Generate includes this section and walks back through Context to the shot that starts the chain.'
+          }
           onClick={() => {
             const next = continuity === 'context' ? 'shot' : 'context';
             setContinuity(next);
@@ -828,25 +1265,58 @@ function SceneCard({
           Context
         </Button>
         {scene.priorJobId || scene.priorTakePath ? (
-          <Button size="sm" variant="ghost" onClick={() => setShowPrior((value) => !value)}>{showPrior ? 'Current take' : 'Previous take'}</Button>
+          <Button size="sm" variant="ghost" onClick={() => setShowPrior((value) => !value)}>
+            {showPrior ? 'Current take' : 'Previous take'}
+          </Button>
         ) : null}
-        {scene.status === 'QUEUED' || scene.status === 'RUNNING' ? <span className="text-xs text-muted">A new take is rendering.</span> : null}
+        {scene.status === 'QUEUED' || scene.status === 'RUNNING' ? (
+          <span className="text-xs text-muted">A new take is rendering.</span>
+        ) : null}
       </div>
       <div className="mt-2 flex flex-wrap items-start gap-1.5">
-        <RefRow projectId={projectId} refs={scene.imageOrder?.length ? orderByPlanName([...own, ...shared], scene.imageOrder) : [...own, ...shared].sort(pictureOrder)} />
-        <FileButton label="Add" accept="image/*" onFile={(file) => uploadRef(projectId, scene.id, file, onError)} />
-        <LibraryPick kind="IMAGE" onPick={(file) => run(post(`/long-videos/${projectId}/library`, { fileId: file.id, sceneId: scene.id }))} />
+        <RefRow
+          projectId={projectId}
+          refs={
+            scene.imageOrder?.length
+              ? orderByPlanName([...own, ...shared], scene.imageOrder)
+              : [...own, ...shared].sort(pictureOrder)
+          }
+        />
+        <FileButton
+          label="Add"
+          accept="image/*"
+          onFile={(file) => uploadRef(projectId, scene.id, file, onError)}
+        />
+        <LibraryPick
+          kind="IMAGE"
+          onPick={(file) =>
+            run(post(`/long-videos/${projectId}/library`, { fileId: file.id, sceneId: scene.id }))
+          }
+        />
       </div>
       {scene.error ? <p className="mt-2 text-sm text-red-500">{scene.error}</p> : null}
       <div className="mt-3 flex flex-wrap items-center gap-2">
-        <Button onClick={() => run(post(`/long-videos/${projectId}/scenes/${scene.id}/generate`))} disabled={scene.status === 'QUEUED' || scene.status === 'RUNNING'} title={first || continuity !== 'context' ? 'Generate this section.' : 'Generate this section with the Context chain back to the shot.'}>
+        <Button
+          onClick={() => run(post(`/long-videos/${projectId}/scenes/${scene.id}/generate`))}
+          disabled={scene.status === 'QUEUED' || scene.status === 'RUNNING'}
+          title={
+            first || continuity !== 'context'
+              ? 'Generate this section.'
+              : 'Generate this section with the Context chain back to the shot.'
+          }
+        >
           {scene.takePath ? 'Regenerate' : 'Generate'}
         </Button>
         {scene.status === 'QUEUED' || scene.status === 'RUNNING' ? (
           <Button
             variant="ghost"
             onClick={() => {
-              if (!window.confirm('Stop this render? Sections sent in the same MiniMax job stop with it. A finished video stays.')) return;
+              if (
+                !window.confirm(
+                  'Stop this render? Sections sent in the same MiniMax job stop with it. A finished video stays.',
+                )
+              )
+                return;
               run(post(`/long-videos/${projectId}/scenes/${scene.id}/cancel`));
             }}
           >
@@ -868,16 +1338,41 @@ function SceneCard({
             }}
           />
         </label>
-        {sceneDownload(projectId, scene) ? <FileDownload href={sceneDownload(projectId, scene)!.href} name={sceneDownload(projectId, scene)!.name} label="Download" /> : null}
-        <Button variant="ghost" onClick={() => run(post(`/long-videos/${projectId}/scenes/${scene.id}/split`))}>Split</Button>
-        <Button variant="ghost" onClick={() => run(del(`/long-videos/${projectId}/scenes/${scene.id}`))}>Remove</Button>
+        {sceneDownload(projectId, scene) ? (
+          <FileDownload
+            href={sceneDownload(projectId, scene)!.href}
+            name={sceneDownload(projectId, scene)!.name}
+            label="Download"
+          />
+        ) : null}
+        <Button
+          variant="ghost"
+          onClick={() => run(post(`/long-videos/${projectId}/scenes/${scene.id}/split`))}
+        >
+          Split
+        </Button>
+        <Button variant="ghost" onClick={() => run(del(`/long-videos/${projectId}/scenes/${scene.id}`))}>
+          Remove
+        </Button>
       </div>
-      <p className="mt-1 text-[11px] text-muted">{last ? 'The last scene takes extra time from the one before it.' : 'A shorter length gives the spare seconds to the next scene.'}</p>
+      <p className="mt-1 text-[11px] text-muted">
+        {last
+          ? 'The last scene takes extra time from the one before it.'
+          : 'A shorter length gives the spare seconds to the next scene.'}
+      </p>
     </Card>
   );
 }
 
-function LibraryPick({ kind, label = 'Library', onPick }: { kind: 'AUDIO' | 'IMAGE' | 'VIDEO'; label?: string; onPick: (file: { id: string; fileName: string }) => void }) {
+function LibraryPick({
+  kind,
+  label = 'Library',
+  onPick,
+}: {
+  kind: 'AUDIO' | 'IMAGE' | 'VIDEO';
+  label?: string;
+  onPick: (file: { id: string; fileName: string }) => void;
+}) {
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState('');
   const list = useApi<{ items: { id: string; fileName: string }[] }>(open ? '/library' : null, {
@@ -885,10 +1380,18 @@ function LibraryPick({ kind, label = 'Library', onPick }: { kind: 'AUDIO' | 'IMA
   });
   return (
     <div>
-      <Button size="sm" type="button" variant="ghost" onClick={() => setOpen((value) => !value)}>{label}</Button>
+      <Button size="sm" type="button" variant="ghost" onClick={() => setOpen((value) => !value)}>
+        {label}
+      </Button>
       {open ? (
         <div className="mt-1 w-64 max-w-full rounded-lg border border-border bg-panel p-2">
-          <Input value={q} placeholder={kind === 'AUDIO' ? 'Search songs' : kind === 'VIDEO' ? 'Search videos' : 'Search images'} onChange={(e) => setQ(e.target.value)} />
+          <Input
+            value={q}
+            placeholder={
+              kind === 'AUDIO' ? 'Search songs' : kind === 'VIDEO' ? 'Search videos' : 'Search images'
+            }
+            onChange={(e) => setQ(e.target.value)}
+          />
           <ul className="mt-1 max-h-40 overflow-auto">
             {(list.data?.items ?? []).map((file) => (
               <li key={file.id}>
@@ -905,18 +1408,30 @@ function LibraryPick({ kind, label = 'Library', onPick }: { kind: 'AUDIO' | 'IMA
               </li>
             ))}
           </ul>
-          {list.data && list.data.items.length === 0 ? <p className="px-1 py-1 text-xs text-muted">Nothing matched.</p> : null}
+          {list.data && list.data.items.length === 0 ? (
+            <p className="px-1 py-1 text-xs text-muted">Nothing matched.</p>
+          ) : null}
         </div>
       ) : null}
     </div>
   );
 }
 
-function FileButton({ label, accept, onFile }: { label: string; accept: string; onFile: (file: File) => void }) {
+function FileButton({
+  label,
+  accept,
+  onFile,
+}: {
+  label: string;
+  accept: string;
+  onFile: (file: File) => void;
+}) {
   const input = useRef<HTMLInputElement>(null);
   return (
     <>
-      <Button size="sm" type="button" onClick={() => input.current?.click()}>{label}</Button>
+      <Button size="sm" type="button" onClick={() => input.current?.click()}>
+        {label}
+      </Button>
       <input
         ref={input}
         className="sr-only"
@@ -943,26 +1458,30 @@ function RefRow({ projectId, refs }: { projectId: string; refs: RefImage[] }) {
       {refs.map((ref) => {
         const shared = ref.sceneId == null;
         return (
-        <span key={ref.id} className="relative inline-flex">
-          <img
-            src={`/api/v1/long-videos/${projectId}/refs/${ref.id}`}
-            alt={ref.name}
-            title={shared ? `Shared · ${ref.name}` : ref.name}
-            className={`size-12 rounded-md object-cover ${shared ? 'ring-2 ring-border' : 'ring-2 ring-accent'}`}
-          />
-          <button
-            type="button"
-            className="absolute -right-1 -top-1 flex size-5 items-center justify-center rounded-full border border-border bg-panel text-xs"
-            aria-label={`Remove ${ref.name}`}
-            onClick={() => {
-              const message = shared ? `Remove the shared picture ${ref.name}? Scenes that use it will no longer have it.` : `Remove ${ref.name}?`;
-              if (!window.confirm(message)) return;
-              del(`/long-videos/${projectId}/refs/${ref.id}`).then(() => refresh(`/long-videos/${projectId}`)).catch(() => undefined);
-            }}
-          >
-            ×
-          </button>
-        </span>
+          <span key={ref.id} className="relative inline-flex">
+            <img
+              src={`/api/v1/long-videos/${projectId}/refs/${ref.id}`}
+              alt={ref.name}
+              title={shared ? `Shared · ${ref.name}` : ref.name}
+              className={`size-12 rounded-md object-cover ${shared ? 'ring-2 ring-border' : 'ring-2 ring-accent'}`}
+            />
+            <button
+              type="button"
+              className="absolute -right-1 -top-1 flex size-5 items-center justify-center rounded-full border border-border bg-panel text-xs"
+              aria-label={`Remove ${ref.name}`}
+              onClick={() => {
+                const message = shared
+                  ? `Remove the shared picture ${ref.name}? Scenes that use it will no longer have it.`
+                  : `Remove ${ref.name}?`;
+                if (!window.confirm(message)) return;
+                del(`/long-videos/${projectId}/refs/${ref.id}`)
+                  .then(() => refresh(`/long-videos/${projectId}`))
+                  .catch(() => undefined);
+              }}
+            >
+              ×
+            </button>
+          </span>
         );
       })}
     </>
@@ -1000,7 +1519,12 @@ function PlanImport({
       onError('Choose the clip JSON file.');
       return;
     }
-    if (!window.confirm('Apply this clip plan? It replaces the sections and pictures on this long video. A video already rendered stays on a section that is still in the plan.')) return;
+    if (
+      !window.confirm(
+        'Apply this clip plan? It replaces the sections and pictures on this long video. A video already rendered stays on a section that is still in the plan.',
+      )
+    )
+      return;
     setBusy(true);
     onError(null);
     onBegin();
@@ -1018,7 +1542,9 @@ function PlanImport({
   };
   return (
     <div className="flex w-full flex-wrap items-center gap-2">
-      <Button size="sm" type="button" disabled={busy} onClick={() => jsonInput.current?.click()}>Clip plan</Button>
+      <Button size="sm" type="button" disabled={busy} onClick={() => jsonInput.current?.click()}>
+        Clip plan
+      </Button>
       <input
         ref={jsonInput}
         className="sr-only"
@@ -1029,7 +1555,9 @@ function PlanImport({
           e.target.value = '';
         }}
       />
-      <Button size="sm" type="button" disabled={busy} onClick={() => imageInput.current?.click()}>Pictures</Button>
+      <Button size="sm" type="button" disabled={busy} onClick={() => imageInput.current?.click()}>
+        Pictures
+      </Button>
       <input
         ref={imageInput}
         className="sr-only"
@@ -1041,9 +1569,19 @@ function PlanImport({
           e.target.value = '';
         }}
       />
-      <Button size="sm" type="button" disabled={busy} onClick={apply}>{busy ? 'Applying' : 'Apply plan'}</Button>
-      <span className="text-xs text-muted">{planFile ? planFile.name : 'No JSON'} · {images.length ? `${images.length} pictures` : 'no pictures yet'}</span>
-      <p className="w-full text-xs text-muted">JSON list of clips. song_start_ms and song_end_ms set each section. clip_duration is not used for those boundaries. video_start_ms null means that section has no reference video. When video_start_ms is set, the file named in video_attached is trimmed from video_start_ms to video_end_ms and attached to that section.</p>
+      <Button size="sm" type="button" disabled={busy} onClick={apply}>
+        {busy ? 'Applying' : 'Apply plan'}
+      </Button>
+      <span className="text-xs text-muted">
+        {planFile ? planFile.name : 'No JSON'} ·{' '}
+        {images.length ? `${images.length} pictures` : 'no pictures yet'}
+      </span>
+      <p className="w-full text-xs text-muted">
+        JSON list of clips. song_start_ms and song_end_ms set each section. clip_duration is not used for
+        those boundaries. video_start_ms null means that section has no reference video. When video_start_ms
+        is set, the file named in video_attached is trimmed from video_start_ms to video_end_ms and attached
+        to that section.
+      </p>
     </div>
   );
 }
@@ -1052,9 +1590,15 @@ function uploadMotion(projectId: string, file: File, setError: (m: string | null
   const body = new FormData();
   body.append('file', file);
   setError(null);
-  fetch(`/api/v1/long-videos/${projectId}/motion`, { method: 'POST', credentials: 'same-origin', headers: { 'x-requested-with': 'creatoros' }, body })
+  fetch(`/api/v1/long-videos/${projectId}/motion`, {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'x-requested-with': 'creatoros' },
+    body,
+  })
     .then(async (res) => {
-      if (!res.ok) throw new ApiError(res.status, 'ERROR', (await res.json()).error?.message ?? 'Upload failed');
+      if (!res.ok)
+        throw new ApiError(res.status, 'ERROR', (await res.json()).error?.message ?? 'Upload failed');
       refresh(`/long-videos/${projectId}`);
     })
     .catch((err: ApiError) => setError(err.message));
@@ -1062,11 +1606,24 @@ function uploadMotion(projectId: string, file: File, setError: (m: string | null
 
 function referenceSrc(projectId: string, refs: RefImage[], scene: Scene) {
   if (scene.videoStartMs == null) return null;
-  const ref = matchMotionFile(refs.filter((item) => item.kind === 'motion'), scene.videoName);
+  const ref = matchMotionFile(
+    refs.filter((item) => item.kind === 'motion'),
+    scene.videoName,
+  );
   return ref ? `/api/v1/long-videos/${projectId}/refs/${ref.id}` : null;
 }
 
-function TrimPlayer({ src, startMs, endMs, portrait }: { src: string; startMs: number; endMs: number; portrait: boolean }) {
+function TrimPlayer({
+  src,
+  startMs,
+  endMs,
+  portrait,
+}: {
+  src: string;
+  startMs: number;
+  endMs: number;
+  portrait: boolean;
+}) {
   const video = useRef<HTMLVideoElement>(null);
   const [playing, setPlaying] = useState(false);
   const start = startMs / 1000;
@@ -1118,14 +1675,19 @@ function audioLine(scene: Scene) {
 
 function motionLine(plan: Project['motionPlan'], refs: RefImage[], scene: Scene) {
   if (scene.videoStartMs != null && scene.videoEndMs != null) {
-    const file = matchMotionFile(refs.filter((item) => item.kind === 'motion'), scene.videoName);
+    const file = matchMotionFile(
+      refs.filter((item) => item.kind === 'motion'),
+      scene.videoName,
+    );
     const status = clipVideoFit(scene.videoStartMs, scene.videoEndMs, file);
     return `${file?.name ?? scene.videoName ?? 'Video'} ${(scene.videoStartMs / 1000).toFixed(1)}s–${(scene.videoEndMs / 1000).toFixed(1)}s · ${status}`;
   }
   if (!scene.motionTrackId || !plan) return scene.motionReview ? `Motion: ${scene.motionReview}` : null;
   const track = plan.tracks.find((item) => item.id === scene.motionTrackId);
   const source = plan.sources.find((item) => item.id === track?.sourceId);
-  const ref = source ? refs.find((item) => item.kind === 'motion' && imageFileKey(item.name) === imageFileKey(source.filename)) : undefined;
+  const ref = source
+    ? refs.find((item) => item.kind === 'motion' && imageFileKey(item.name) === imageFileKey(source.filename))
+    : undefined;
   if (!track) return 'Motion: missing track';
   const range = motionVideoRange(track, scene.startMs, scene.endMs, ref?.durationMs ?? null);
   const status = scene.motionReview ?? range.status;
@@ -1136,15 +1698,26 @@ function uploadAudio(projectId: string, file: File, setError: (m: string | null)
   const body = new FormData();
   body.append('file', file);
   setError(null);
-  fetch(`/api/v1/long-videos/${projectId}/audio`, { method: 'POST', credentials: 'same-origin', headers: { 'x-requested-with': 'creatoros' }, body })
+  fetch(`/api/v1/long-videos/${projectId}/audio`, {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'x-requested-with': 'creatoros' },
+    body,
+  })
     .then(async (res) => {
-      if (!res.ok) throw new ApiError(res.status, 'ERROR', (await res.json()).error?.message ?? 'Upload failed');
+      if (!res.ok)
+        throw new ApiError(res.status, 'ERROR', (await res.json()).error?.message ?? 'Upload failed');
       refresh(`/long-videos/${projectId}`);
     })
     .catch((err: ApiError) => setError(err.message));
 }
 
-function uploadRef(projectId: string, sceneId: string | null, file: File | undefined, setError: (m: string | null) => void) {
+function uploadRef(
+  projectId: string,
+  sceneId: string | null,
+  file: File | undefined,
+  setError: (m: string | null) => void,
+) {
   if (!file) return;
   const body = new FormData();
   body.append('file', file);
@@ -1157,7 +1730,8 @@ function uploadRef(projectId: string, sceneId: string | null, file: File | undef
     body,
   })
     .then(async (res) => {
-      if (!res.ok) throw new ApiError(res.status, 'ERROR', (await res.json()).error?.message ?? 'Upload failed');
+      if (!res.ok)
+        throw new ApiError(res.status, 'ERROR', (await res.json()).error?.message ?? 'Upload failed');
       refresh(`/long-videos/${projectId}`);
     })
     .catch((err: ApiError) => setError(err.message));

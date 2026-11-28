@@ -89,7 +89,12 @@ export async function startFacebookOAuth(
   });
   return {
     status: 'REDIRECT' as const,
-    authorizeUrl: buildFacebookAuthUrl({ client, scopes, state, authType: input.reconnect ? 'rerequest' : undefined }),
+    authorizeUrl: buildFacebookAuthUrl({
+      client,
+      scopes,
+      state,
+      authType: input.reconnect ? 'rerequest' : undefined,
+    }),
     steps: [] as string[],
   };
 }

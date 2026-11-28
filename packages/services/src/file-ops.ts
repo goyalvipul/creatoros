@@ -1,5 +1,14 @@
 import { sql, type Db } from '@creatoros/db';
-import { planFileOperation, planFolderDelete, canonicalPath, dirName, isInsideRoot, pathSeparator, type PathOs, FileOpError } from '@creatoros/domain';
+import {
+  planFileOperation,
+  planFolderDelete,
+  canonicalPath,
+  dirName,
+  isInsideRoot,
+  pathSeparator,
+  type PathOs,
+  FileOpError,
+} from '@creatoros/domain';
 import { syncFolderAssets } from './assets';
 import { audit } from './audit';
 import type { AuthedAgent } from './devices';
@@ -100,7 +109,13 @@ export async function requestFileOperation(
     if (taken) throw conflict('A file is already indexed at that path.');
   }
   try {
-    const created = rowsOf<{ id: string; status: string; kind: string; fromPath: string; toPath: string | null }>(
+    const created = rowsOf<{
+      id: string;
+      status: string;
+      kind: string;
+      fromPath: string;
+      toPath: string | null;
+    }>(
       await ctx.db.execute(sql`
         insert into file_operations (org_id, device_id, file_instance_id, kind, from_path, to_path, size_bytes, requested_by)
         values (
@@ -226,7 +241,13 @@ export async function latestFileOperation(ctx: Ctx, fileId: string) {
 
 export async function claimFileOperations(db: Db, agent: AuthedAgent) {
   return db.transaction(async (tx) => {
-    const rows = rowsOf<{ id: string; kind: string; fromPath: string; toPath: string | null; size: number | string }>(
+    const rows = rowsOf<{
+      id: string;
+      kind: string;
+      fromPath: string;
+      toPath: string | null;
+      size: number | string;
+    }>(
       await tx.execute(sql`
         update file_operations o
         set status = 'RUNNING'::file_operation_status, started_at = coalesce(o.started_at, now())

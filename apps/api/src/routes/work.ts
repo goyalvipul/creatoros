@@ -920,11 +920,23 @@ export function workRoutes(app: FastifyInstance, deps: AppDeps) {
     ({ ctx, query }) => getTodayBoard(ctx, ctx.now(), query.brandId),
   );
   route(
-    { method: 'POST', url: '/today/plan/items', tag: 'Today', summary: 'Add an existing task to today', body: z.object({ actionId: uuid }) },
+    {
+      method: 'POST',
+      url: '/today/plan/items',
+      tag: 'Today',
+      summary: 'Add an existing task to today',
+      body: z.object({ actionId: uuid }),
+    },
     ({ ctx, body }) => addPlanItem(ctx, body.actionId),
   );
   route(
-    { method: 'DELETE', url: '/today/plan/items/:id', tag: 'Today', summary: 'Remove a task from today without deleting it', params: idParam },
+    {
+      method: 'DELETE',
+      url: '/today/plan/items/:id',
+      tag: 'Today',
+      summary: 'Remove a task from today without deleting it',
+      params: idParam,
+    },
     ({ ctx, params }) => removePlanItem(ctx, params.id),
   );
   route(
@@ -943,7 +955,13 @@ export function workRoutes(app: FastifyInstance, deps: AppDeps) {
     ({ ctx, params, body }) => updatePlanItem(ctx, params.id, body),
   );
   route(
-    { method: 'PUT', url: '/today/capacity', tag: 'Today', summary: 'Set focused-work capacity for today', body: z.object({ minutes: z.number().int().min(30).max(720) }) },
+    {
+      method: 'PUT',
+      url: '/today/capacity',
+      tag: 'Today',
+      summary: 'Set focused-work capacity for today',
+      body: z.object({ minutes: z.number().int().min(30).max(720) }),
+    },
     ({ ctx, body }) => setCapacity(ctx, body.minutes),
   );
   route(
@@ -956,11 +974,26 @@ export function workRoutes(app: FastifyInstance, deps: AppDeps) {
     },
     ({ ctx, body }) => startFocus(ctx, body.actionId, body.minutes),
   );
-  route({ method: 'POST', url: '/today/focus/pause', tag: 'Today', summary: 'Pause the focus session' }, ({ ctx }) => pauseFocusSession(ctx));
-  route({ method: 'POST', url: '/today/focus/resume', tag: 'Today', summary: 'Resume the focus session' }, ({ ctx }) => resumeFocusSession(ctx));
-  route({ method: 'POST', url: '/today/focus/reset', tag: 'Today', summary: 'End the focus session' }, ({ ctx }) => resetFocusSession(ctx));
   route(
-    { method: 'PUT', url: '/today/focus/note', tag: 'Today', summary: 'Save a resume note', body: z.object({ note: z.string().max(2000) }) },
+    { method: 'POST', url: '/today/focus/pause', tag: 'Today', summary: 'Pause the focus session' },
+    ({ ctx }) => pauseFocusSession(ctx),
+  );
+  route(
+    { method: 'POST', url: '/today/focus/resume', tag: 'Today', summary: 'Resume the focus session' },
+    ({ ctx }) => resumeFocusSession(ctx),
+  );
+  route(
+    { method: 'POST', url: '/today/focus/reset', tag: 'Today', summary: 'End the focus session' },
+    ({ ctx }) => resetFocusSession(ctx),
+  );
+  route(
+    {
+      method: 'PUT',
+      url: '/today/focus/note',
+      tag: 'Today',
+      summary: 'Save a resume note',
+      body: z.object({ note: z.string().max(2000) }),
+    },
     ({ ctx, body }) => saveFocusNote(ctx, body.note),
   );
   route(
@@ -974,7 +1007,13 @@ export function workRoutes(app: FastifyInstance, deps: AppDeps) {
     ({ ctx, body }) => saveReview(ctx, body.notes, body.checks),
   );
   route(
-    { method: 'POST', url: '/today/review/carry', tag: 'Today', summary: 'Move selected unfinished work to tomorrow morning', body: z.object({ actionIds: z.array(uuid).max(20) }) },
+    {
+      method: 'POST',
+      url: '/today/review/carry',
+      tag: 'Today',
+      summary: 'Move selected unfinished work to tomorrow morning',
+      body: z.object({ actionIds: z.array(uuid).max(20) }),
+    },
     ({ ctx, body }) => carryForward(ctx, body.actionIds),
   );
   route(
@@ -1360,7 +1399,18 @@ export function workRoutes(app: FastifyInstance, deps: AppDeps) {
       tag: 'Integrations',
       summary: 'Begin OAuth (PKCE). Returns the consent URL; nothing is connected until you approve.',
       role: 'OWNER',
-      params: z.object({ provider: z.enum(['google', 'gmail', 'youtube', 'instagram', 'facebook', 'tiktok', 'threads', 'snapchat']) }),
+      params: z.object({
+        provider: z.enum([
+          'google',
+          'gmail',
+          'youtube',
+          'instagram',
+          'facebook',
+          'tiktok',
+          'threads',
+          'snapchat',
+        ]),
+      }),
       body: z.object({
         publish: z.boolean().optional(),
         comments: z.boolean().optional(),
@@ -1390,7 +1440,12 @@ export function workRoutes(app: FastifyInstance, deps: AppDeps) {
       .parse(req.query);
     try {
       const denied = [q.error, q.error_description, q.error_message].filter(Boolean).join(': ');
-      const r: any = await completeOAuth(db, env, { state: q.state, code: q.code, error: denied || undefined }, ov());
+      const r: any = await completeOAuth(
+        db,
+        env,
+        { state: q.state, code: q.code, error: denied || undefined },
+        ov(),
+      );
       // Only the provider name goes in the URL; tokens never leave the server.
       return reply.redirect(
         `${env.appBaseUrl}/integrations?connected=${encodeURIComponent(r?.provider ?? '')}`,
@@ -1425,8 +1480,14 @@ export function workRoutes(app: FastifyInstance, deps: AppDeps) {
     { bodyLimit: 16 * 1024, schema: { tags: ['Integrations'], summary: 'Threads uninstall callback' } },
     async (req, reply) => {
       const result = await deauthorizeThreads(db, env, threadsSignedRequest(req));
-      if (!result.configured) return reply.code(404).send({ error: { code: 'NOT_CONFIGURED', message: 'Threads is not configured.' } });
-      if (!result.valid) return reply.code(400).send({ error: { code: 'INVALID_SIGNATURE', message: 'Threads signature was not valid.' } });
+      if (!result.configured)
+        return reply
+          .code(404)
+          .send({ error: { code: 'NOT_CONFIGURED', message: 'Threads is not configured.' } });
+      if (!result.valid)
+        return reply
+          .code(400)
+          .send({ error: { code: 'INVALID_SIGNATURE', message: 'Threads signature was not valid.' } });
       return reply.code(200).send({ data: { received: true } });
     },
   );
@@ -1435,8 +1496,14 @@ export function workRoutes(app: FastifyInstance, deps: AppDeps) {
     { bodyLimit: 16 * 1024, schema: { tags: ['Integrations'], summary: 'Threads data-deletion callback' } },
     async (req, reply) => {
       const result = await deleteThreadsData(db, env, threadsSignedRequest(req));
-      if (!result.configured) return reply.code(404).send({ error: { code: 'NOT_CONFIGURED', message: 'Threads is not configured.' } });
-      if (!result.valid || !('body' in result)) return reply.code(400).send({ error: { code: 'INVALID_SIGNATURE', message: 'Threads signature was not valid.' } });
+      if (!result.configured)
+        return reply
+          .code(404)
+          .send({ error: { code: 'NOT_CONFIGURED', message: 'Threads is not configured.' } });
+      if (!result.valid || !('body' in result))
+        return reply
+          .code(400)
+          .send({ error: { code: 'INVALID_SIGNATURE', message: 'Threads signature was not valid.' } });
       return reply.code(200).send(result.body);
     },
   );
@@ -1449,7 +1516,9 @@ export function workRoutes(app: FastifyInstance, deps: AppDeps) {
       const text = status
         ? 'This Threads data-deletion request is complete. Any stored Threads login and imported Threads posts for that login were removed. Files on your computers were not deleted.'
         : 'This confirmation code was not issued by Kemokem.';
-      return reply.type('text/html; charset=utf-8').send(`<!doctype html><meta charset="utf-8"><title>Threads data deletion</title><p>${text}</p>`);
+      return reply
+        .type('text/html; charset=utf-8')
+        .send(`<!doctype html><meta charset="utf-8"><title>Threads data deletion</title><p>${text}</p>`);
     },
   );
 
@@ -1562,11 +1631,19 @@ export function workRoutes(app: FastifyInstance, deps: AppDeps) {
   // TikTok has no handshake. The signature is checked against the raw body; the worker applies the stored event.
   app.post(
     '/integrations/tiktok/webhook',
-    { bodyLimit: 256 * 1024, schema: { tags: ['Integrations'], summary: 'TikTok webhook delivery (signed)' } },
+    {
+      bodyLimit: 256 * 1024,
+      schema: { tags: ['Integrations'], summary: 'TikTok webhook delivery (signed)' },
+    },
     async (req, reply) => {
       const raw = typeof req.rawBody === 'string' || Buffer.isBuffer(req.rawBody) ? req.rawBody : '';
       try {
-        const r = await receiveTikTokWebhook(db, env, raw, req.headers['tiktok-signature'] as string | undefined);
+        const r = await receiveTikTokWebhook(
+          db,
+          env,
+          raw,
+          req.headers['tiktok-signature'] as string | undefined,
+        );
         req.log.info(
           { received: r.received, stored: r.stored, duplicates: r.duplicates },
           'tiktok webhook accepted',
@@ -1715,7 +1792,11 @@ export function workRoutes(app: FastifyInstance, deps: AppDeps) {
       } catch (e) {
         const msg = (e as Error).message ?? '';
         if (/does not exist/i.test(msg))
-          return { ...base, detail: null, detailError: 'Run the latest database migration to open the analytics dashboard.' };
+          return {
+            ...base,
+            detail: null,
+            detailError: 'Run the latest database migration to open the analytics dashboard.',
+          };
         throw e;
       }
     },
@@ -1725,14 +1806,20 @@ export function workRoutes(app: FastifyInstance, deps: AppDeps) {
       method: 'POST',
       url: '/analytics/sync',
       tag: 'Insights',
-      summary: 'Refresh stored platform metrics. Skips an account synced in the last 15 minutes unless force is set.',
+      summary:
+        'Refresh stored platform metrics. Skips an account synced in the last 15 minutes unless force is set.',
       role: 'OWNER',
       body: z.object({ socialAccountId: uuid.optional(), force: z.boolean().optional() }),
     },
     ({ ctx, body }) => syncAnalytics(ctx, body),
   );
   route(
-    { method: 'GET', url: '/analytics/recommendations', tag: 'Insights', summary: 'Stored analytics recommendations' },
+    {
+      method: 'GET',
+      url: '/analytics/recommendations',
+      tag: 'Insights',
+      summary: 'Stored analytics recommendations',
+    },
     ({ ctx }) => listRecommendations(ctx),
   );
   route(
@@ -1740,7 +1827,8 @@ export function workRoutes(app: FastifyInstance, deps: AppDeps) {
       method: 'POST',
       url: '/analytics/recommendations',
       tag: 'Insights',
-      summary: 'Build recommendations from stored metrics. A model runs only when ANALYTICS_AI_BASE_URL is set.',
+      summary:
+        'Build recommendations from stored metrics. A model runs only when ANALYTICS_AI_BASE_URL is set.',
       role: 'OWNER',
     },
     ({ ctx }) => generateRecommendations(ctx),
@@ -1765,17 +1853,24 @@ export function workRoutes(app: FastifyInstance, deps: AppDeps) {
       method: 'PUT',
       url: '/media-kit',
       tag: 'Insights',
-      summary: 'Save the media kit. Follower numbers are filled from verified snapshots, not from this request.',
+      summary:
+        'Save the media kit. Follower numbers are filled from verified snapshots, not from this request.',
       role: 'OWNER',
       body: z.object({
         slug: z.string().max(40).optional(),
         artistName: z.string().max(120).optional(),
         positioning: z.string().max(280).optional(),
         bio: z.string().max(4000).optional(),
-        photos: z.array(z.object({ url: z.string().url().max(500), alt: z.string().max(120) })).max(8).optional(),
+        photos: z
+          .array(z.object({ url: z.string().url().max(500), alt: z.string().max(120) }))
+          .max(8)
+          .optional(),
         showFollowers: z.boolean().optional(),
         showTopContent: z.boolean().optional(),
-        collaborations: z.array(z.object({ name: z.string().max(160), note: z.string().max(280) })).max(12).optional(),
+        collaborations: z
+          .array(z.object({ name: z.string().max(160), note: z.string().max(280) }))
+          .max(12)
+          .optional(),
         contactEmail: z.string().email().nullable().optional(),
       }),
     },
@@ -1937,7 +2032,10 @@ export function workRoutes(app: FastifyInstance, deps: AppDeps) {
   );
 
   const coverBrand = (req: { query: unknown }) => {
-    const raw = req.query && typeof req.query === 'object' && 'brandId' in req.query ? String((req.query as { brandId?: string }).brandId ?? '') : '';
+    const raw =
+      req.query && typeof req.query === 'object' && 'brandId' in req.query
+        ? String((req.query as { brandId?: string }).brandId ?? '')
+        : '';
     return z.uuid().safeParse(raw).success ? raw : undefined;
   };
   app.get('/today/cover/source', async (req, reply) => {

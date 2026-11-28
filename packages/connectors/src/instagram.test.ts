@@ -180,7 +180,14 @@ describe('Instagram demographics', () => {
         {
           name: 'follower_demographics',
           total_value: {
-            breakdowns: [{ results: [{ dimension_values: ['18-24'], value: 40 }, { dimension_values: ['25-34'], value: 0 }] }],
+            breakdowns: [
+              {
+                results: [
+                  { dimension_values: ['18-24'], value: 40 },
+                  { dimension_values: ['25-34'], value: 0 },
+                ],
+              },
+            ],
           },
         },
       ],

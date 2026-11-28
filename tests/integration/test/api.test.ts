@@ -639,7 +639,16 @@ describe('content flow over HTTP', () => {
       const r = await api.call('GET', `${V1}${p}`, { cookie: viewer });
       expect([p, r.status]).toEqual([p, 200]);
     }
-    for (const p of ['/publications/unmatched', '/publishing/matrix', '/calendar', '/analytics', '/goals', '/socials/platforms', '/workflows', '/brands']) {
+    for (const p of [
+      '/publications/unmatched',
+      '/publishing/matrix',
+      '/calendar',
+      '/analytics',
+      '/goals',
+      '/socials/platforms',
+      '/workflows',
+      '/brands',
+    ]) {
       expect([p, (await api.call('GET', `${V1}${p}`, { cookie: viewer })).status]).toEqual([p, 403]);
       expect([p, (await api.call('GET', `${V1}${p}`, { cookie: editor })).status]).toEqual([p, 403]);
     }
@@ -863,11 +872,16 @@ describe('analytics and public media kit', () => {
     });
     expect(saved.status).toBe(200);
     expect(JSON.stringify(saved.body)).not.toMatch(/accessToken|secret/i);
-    expect((await api.call('POST', `${V1}/media-kit/publish`, { cookie: owner, body: { published: true } })).status).toBe(200);
+    expect(
+      (await api.call('POST', `${V1}/media-kit/publish`, { cookie: owner, body: { published: true } }))
+        .status,
+    ).toBe(200);
     const pub = await api.call('GET', `${V1}/public/media-kits/mehak`);
     expect(pub.status).toBe(200);
     expect(pub.body.data.artistName).toBe('Mehak');
-    expect(pub.body.data.platforms?.every((p: { followers: number | null }) => p.followers == null)).toBe(true);
+    expect(pub.body.data.platforms?.every((p: { followers: number | null }) => p.followers == null)).toBe(
+      true,
+    );
     expect((await api.call('PUT', `${V1}/media-kit`, { body: { bio: 'nope' } })).status).toBe(401);
     const ask = await api.call('POST', `${V1}/public/media-kits/mehak/inquiries`, {
       body: { name: 'Ada', email: 'ada@example.com', message: 'Hello from the kit form.' },

@@ -111,11 +111,22 @@ function LoginForm() {
           Sign in
         </Button>
       </form>
-      <nav className="mt-4 flex flex-wrap justify-center gap-x-3 gap-y-1 text-xs text-muted" aria-label="Policies">
-        <Link href="/about" className="hover:text-text">About</Link>
-        <Link href="/terms" className="hover:text-text">Terms</Link>
-        <Link href="/privacy" className="hover:text-text">Privacy</Link>
-        <Link href="/legal/data-deletion" className="hover:text-text">Data deletion</Link>
+      <nav
+        className="mt-4 flex flex-wrap justify-center gap-x-3 gap-y-1 text-xs text-muted"
+        aria-label="Policies"
+      >
+        <Link href="/about" className="hover:text-text">
+          About
+        </Link>
+        <Link href="/terms" className="hover:text-text">
+          Terms
+        </Link>
+        <Link href="/privacy" className="hover:text-text">
+          Privacy
+        </Link>
+        <Link href="/legal/data-deletion" className="hover:text-text">
+          Data deletion
+        </Link>
       </nav>
     </Card>
   );

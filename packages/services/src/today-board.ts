@@ -1,7 +1,15 @@
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { sql } from '@creatoros/db';
-import { addDays, capacityStatus, focusRemaining, localDate, localMorning, pauseFocus, type FocusClock } from '@creatoros/domain';
+import {
+  addDays,
+  capacityStatus,
+  focusRemaining,
+  localDate,
+  localMorning,
+  pauseFocus,
+  type FocusClock,
+} from '@creatoros/domain';
 import { briefing } from './actions';
 import { badRequest, notFound, type Ctx } from './types';
 
@@ -126,7 +134,14 @@ export async function getTodayBoard(ctx: Ctx, now = new Date(), brandId?: string
       ${brandId ? sql`and p.brand_id = ${brandId}` : sql``}
       order by p.updated_at desc limit 8`),
   );
-  const posts = rowsOf<{ id: string; title: string | null; state: string; plannedAt: string | null; provider: string; handle: string | null }>(
+  const posts = rowsOf<{
+    id: string;
+    title: string | null;
+    state: string;
+    plannedAt: string | null;
+    provider: string;
+    handle: string | null;
+  }>(
     await ctx.db.execute(sql`
       select r.id, r.title, r.state, r.planned_at as "plannedAt", r.provider::text as provider, a.handle
       from publication_records r
@@ -136,15 +151,25 @@ export async function getTodayBoard(ctx: Ctx, now = new Date(), brandId?: string
       order by r.planned_at nulls last
       limit 5`),
   );
-  const invoices = rowsOf<{ id: string; invoiceNo: string; currency: string; amountMinor: string; dueAt: string | null }>(
+  const invoices = rowsOf<{
+    id: string;
+    invoiceNo: string;
+    currency: string;
+    amountMinor: string;
+    dueAt: string | null;
+  }>(
     await ctx.db.execute(sql`
       select id, invoice_no as "invoiceNo", currency, amount_minor::text as "amountMinor", due_at as "dueAt"
       from invoices
       where org_id = ${ctx.orgId} and status = 'OVERDUE'
-      ${brandId ? sql`and (
+      ${
+        brandId
+          ? sql`and (
         invoices.deal_id is null
         or exists (select 1 from deals d where d.id = invoices.deal_id and (d.brand_id = ${brandId} or d.brand_id is null))
-      )` : sql``}
+      )`
+          : sql``
+      }
       order by due_at nulls last
       limit 3`),
   );
@@ -174,22 +199,34 @@ export async function getTodayBoard(ctx: Ctx, now = new Date(), brandId?: string
       select distinct on (platform, metric) platform, metric, value::text as value, collected_at as "collectedAt"
       from account_metric_snapshots
       where org_id = ${ctx.orgId} and value is not null
-      ${brandId ? sql`and social_account_id in (
+      ${
+        brandId
+          ? sql`and social_account_id in (
         select sa.id from social_accounts sa
         join channels c on c.id = sa.channel_id
         where c.brand_id = ${brandId} and sa.org_id = ${ctx.orgId}
-      )` : sql``}
+      )`
+          : sql``
+      }
       order by platform, metric, collected_at desc`),
   );
-  const focus = rowsOf<FocusClock & { id: string; actionId: string | null; actionTitle: string | null; resumeNote: string | null }>(
-    await ctx.db.execute(sql`
+  const focus =
+    rowsOf<
+      FocusClock & {
+        id: string;
+        actionId: string | null;
+        actionTitle: string | null;
+        resumeNote: string | null;
+      }
+    >(
+      await ctx.db.execute(sql`
       select s.id, s.state, s.duration_ms as "durationMs", s.accumulated_ms as "accumulatedMs",
              s.started_at as "startedAt", s.resume_note as "resumeNote", s.action_id as "actionId", a.title as "actionTitle"
       from focus_sessions s
       left join internal_actions a on a.id = s.action_id
       where s.org_id = ${ctx.orgId} and s.user_id = ${userId} and s.state in ('running','paused')
       limit 1`),
-  )[0] ?? null;
+    )[0] ?? null;
   const review = rowsOf<{ notes: string; checks: Record<string, boolean> }>(
     await ctx.db.execute(sql`
       select notes, checks from daily_reviews
@@ -202,13 +239,16 @@ export async function getTodayBoard(ctx: Ctx, now = new Date(), brandId?: string
           where id = ${brandId} and org_id = ${ctx.orgId} and deleted_at is null`),
       )[0]
     : rowsOf<{ coverPath: string | null }>(
-        await ctx.db.execute(sql`select cover_path as "coverPath" from organizations where id = ${ctx.orgId}`),
+        await ctx.db.execute(
+          sql`select cover_path as "coverPath" from organizations where id = ${ctx.orgId}`,
+        ),
       )[0];
   if (brandId) {
     const start = localMorning(day, tz, 0);
     const end = localMorning(addDays(day, 1), tz, 0);
-    const scheduled = rowsOf<{ n: number }>(
-      await ctx.db.execute(sql`
+    const scheduled =
+      rowsOf<{ n: number }>(
+        await ctx.db.execute(sql`
         select count(*)::int as n
         from publication_records r
         where r.org_id = ${ctx.orgId} and r.state <> 'REMOVED'
@@ -216,7 +256,7 @@ export async function getTodayBoard(ctx: Ctx, now = new Date(), brandId?: string
           and r.planned_at < ${end.toISOString()}::timestamptz
           and r.state in ('PLANNED','READY','SCHEDULED')
           ${publicationBrand(brandId)}`),
-    )[0]?.n ?? 0;
+      )[0]?.n ?? 0;
     brief.counts.scheduledToday = scheduled;
   }
   const backup = rowsOf<{ state: string; finishedAt: string | null }>(
@@ -224,13 +264,21 @@ export async function getTodayBoard(ctx: Ctx, now = new Date(), brandId?: string
       select state, finished_at as "finishedAt" from backup_runs
       order by started_at desc limit 1`),
   )[0];
-  const offlineDevices = rowsOf<{ n: number }>(
-    await ctx.db.execute(sql`select count(*)::int as n from devices where org_id = ${ctx.orgId} and state = 'OFFLINE' and revoked_at is null`),
-  )[0]?.n ?? 0;
-  const workersDown = rowsOf<{ n: number }>(
-    await ctx.db.execute(sql`select count(*)::int as n from gpu_workers where org_id = ${ctx.orgId} and enabled and last_ok is false`),
-  )[0]?.n ?? 0;
-  const plannedMinutes = outcomes.filter((item) => item.state !== 'DONE').reduce((sum, item) => sum + (item.effortMinutes ?? 25), 0);
+  const offlineDevices =
+    rowsOf<{ n: number }>(
+      await ctx.db.execute(
+        sql`select count(*)::int as n from devices where org_id = ${ctx.orgId} and state = 'OFFLINE' and revoked_at is null`,
+      ),
+    )[0]?.n ?? 0;
+  const workersDown =
+    rowsOf<{ n: number }>(
+      await ctx.db.execute(
+        sql`select count(*)::int as n from gpu_workers where org_id = ${ctx.orgId} and enabled and last_ok is false`,
+      ),
+    )[0]?.n ?? 0;
+  const plannedMinutes = outcomes
+    .filter((item) => item.state !== 'DONE')
+    .reduce((sum, item) => sum + (item.effortMinutes ?? 25), 0);
   const capacity = capacityStatus(plan.capacityMinutes, plannedMinutes);
   const blocks = outcomes
     .filter((item) => item.blockAt)
@@ -247,7 +295,12 @@ export async function getTodayBoard(ctx: Ctx, now = new Date(), brandId?: string
     calendarConnected: false,
     decisions: [
       ...decisions,
-      ...failedPosts.map((row) => ({ id: row.id, title: row.title, detail: row.detail, href: '/publishing' })),
+      ...failedPosts.map((row) => ({
+        id: row.id,
+        title: row.title,
+        detail: row.detail,
+        href: '/publishing',
+      })),
       ...expired.map((row) => ({
         id: row.id,
         title: `${row.provider} needs reconnecting`,
@@ -262,9 +315,7 @@ export async function getTodayBoard(ctx: Ctx, now = new Date(), brandId?: string
     machines,
     metrics,
     queue,
-    focus: focus
-      ? { ...focus, remainingMs: focusRemaining(focus, now.getTime()) }
-      : null,
+    focus: focus ? { ...focus, remainingMs: focusRemaining(focus, now.getTime()) } : null,
     review,
     health: {
       backup: backup ? { state: backup.state, finishedAt: backup.finishedAt } : null,
@@ -281,7 +332,9 @@ export async function addPlanItem(ctx: Ctx, actionId: string) {
   const day = localDate(ctx.now(), await zone(ctx));
   const plan = await ensurePlan(ctx, day);
   const action = rowsOf<{ id: string }>(
-    await ctx.db.execute(sql`select id from internal_actions where id = ${actionId} and org_id = ${ctx.orgId}`),
+    await ctx.db.execute(
+      sql`select id from internal_actions where id = ${actionId} and org_id = ${ctx.orgId}`,
+    ),
   )[0];
   if (!action) throw notFound('Action');
   await ctx.db.execute(sql`
@@ -296,7 +349,9 @@ export async function addPlanItem(ctx: Ctx, actionId: string) {
 export async function removePlanItem(ctx: Ctx, actionId: string) {
   const day = localDate(ctx.now(), await zone(ctx));
   const plan = await ensurePlan(ctx, day);
-  await ctx.db.execute(sql`delete from daily_plan_items where plan_id = ${plan.id} and action_id = ${actionId} and org_id = ${ctx.orgId}`);
+  await ctx.db.execute(
+    sql`delete from daily_plan_items where plan_id = ${plan.id} and action_id = ${actionId} and org_id = ${ctx.orgId}`,
+  );
   return getTodayBoard(ctx);
 }
 
@@ -325,7 +380,9 @@ export async function setCapacity(ctx: Ctx, minutes: number) {
   if (minutes < 30 || minutes > 720) throw badRequest('Capacity has to be between 30 and 720 minutes.');
   const day = localDate(ctx.now(), await zone(ctx));
   const plan = await ensurePlan(ctx, day);
-  await ctx.db.execute(sql`update daily_plans set capacity_minutes = ${minutes}, updated_at = now() where id = ${plan.id}`);
+  await ctx.db.execute(
+    sql`update daily_plans set capacity_minutes = ${minutes}, updated_at = now() where id = ${plan.id}`,
+  );
   return getTodayBoard(ctx);
 }
 
@@ -341,9 +398,12 @@ async function activeFocus(ctx: Ctx, userId: string) {
 
 export async function startFocus(ctx: Ctx, actionId: string, minutes: number) {
   const userId = requireUser(ctx);
-  if (!MINUTES.includes(minutes as (typeof MINUTES)[number])) throw badRequest('Choose 15, 25, or 50 minutes.');
+  if (!MINUTES.includes(minutes as (typeof MINUTES)[number]))
+    throw badRequest('Choose 15, 25, or 50 minutes.');
   const action = rowsOf<{ id: string }>(
-    await ctx.db.execute(sql`select id from internal_actions where id = ${actionId} and org_id = ${ctx.orgId}`),
+    await ctx.db.execute(
+      sql`select id from internal_actions where id = ${actionId} and org_id = ${ctx.orgId}`,
+    ),
   )[0];
   if (!action) throw notFound('Action');
   const now = ctx.now();
@@ -394,7 +454,9 @@ export async function saveFocusNote(ctx: Ctx, note: string) {
   const userId = requireUser(ctx);
   const current = await activeFocus(ctx, userId);
   if (!current) throw notFound('Focus session');
-  await ctx.db.execute(sql`update focus_sessions set resume_note = ${note.slice(0, 2000)}, updated_at = now() where id = ${current.id}`);
+  await ctx.db.execute(
+    sql`update focus_sessions set resume_note = ${note.slice(0, 2000)}, updated_at = now() where id = ${current.id}`,
+  );
   return getTodayBoard(ctx);
 }
 
@@ -441,8 +503,14 @@ const COVER_MAX_BYTES = 12_000_000;
 
 function coverKind(bytes: Buffer): 'jpg' | 'png' | 'webp' | 'heic' | null {
   if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return 'jpg';
-  if (bytes.length >= 8 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) return 'png';
-  if (bytes.length >= 12 && bytes.subarray(0, 4).toString('ascii') === 'RIFF' && bytes.subarray(8, 12).toString('ascii') === 'WEBP') return 'webp';
+  if (bytes.length >= 8 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47)
+    return 'png';
+  if (
+    bytes.length >= 12 &&
+    bytes.subarray(0, 4).toString('ascii') === 'RIFF' &&
+    bytes.subarray(8, 12).toString('ascii') === 'WEBP'
+  )
+    return 'webp';
   if (bytes.length >= 12 && bytes.subarray(4, 8).toString('ascii') === 'ftyp') {
     const brand = bytes.subarray(8, 12).toString('ascii').toLowerCase();
     if (brand.startsWith('hei') || brand.startsWith('mif')) return 'heic';
@@ -479,7 +547,13 @@ async function brandCoverPath(ctx: Ctx, brandId: string) {
   return allowedCoverPath(row.coverPath, brandId, ctx.orgId);
 }
 
-export async function saveWorkspaceCover(ctx: Ctx, _mime: string, data: string, source?: string, brandId?: string) {
+export async function saveWorkspaceCover(
+  ctx: Ctx,
+  _mime: string,
+  data: string,
+  source?: string,
+  brandId?: string,
+) {
   const banner = decodeCover(data);
   const dir = join(ctx.env.mediaPreviewDir, 'covers');
   await mkdir(dir, { recursive: true });
@@ -496,7 +570,9 @@ export async function saveWorkspaceCover(ctx: Ctx, _mime: string, data: string, 
       update brands set cover_path = ${rel}, updated_at = now()
       where id = ${brandId} and org_id = ${ctx.orgId} and deleted_at is null`);
   } else {
-    await ctx.db.execute(sql`update organizations set cover_path = ${rel}, updated_at = now() where id = ${ctx.orgId}`);
+    await ctx.db.execute(
+      sql`update organizations set cover_path = ${rel}, updated_at = now() where id = ${ctx.orgId}`,
+    );
   }
   return { hasCover: true };
 }
@@ -509,14 +585,22 @@ export async function clearWorkspaceCover(ctx: Ctx, brandId?: string) {
       update brands set cover_path = null, updated_at = now()
       where id = ${brandId} and org_id = ${ctx.orgId} and deleted_at is null`);
     if (current?.startsWith(`covers/b-${brandId}.`)) {
-      for (const name of ['jpg', 'png', 'webp'].flatMap((ext) => [`b-${brandId}.${ext}`, `b-${brandId}.source.${ext}`])) {
+      for (const name of ['jpg', 'png', 'webp'].flatMap((ext) => [
+        `b-${brandId}.${ext}`,
+        `b-${brandId}.source.${ext}`,
+      ])) {
         await rm(join(dir, name), { force: true });
       }
     }
     return { hasCover: false };
   }
-  await ctx.db.execute(sql`update organizations set cover_path = null, updated_at = now() where id = ${ctx.orgId}`);
-  for (const name of ['jpg', 'png', 'webp'].flatMap((ext) => [`${ctx.orgId}.${ext}`, `${ctx.orgId}.source.${ext}`])) {
+  await ctx.db.execute(
+    sql`update organizations set cover_path = null, updated_at = now() where id = ${ctx.orgId}`,
+  );
+  for (const name of ['jpg', 'png', 'webp'].flatMap((ext) => [
+    `${ctx.orgId}.${ext}`,
+    `${ctx.orgId}.source.${ext}`,
+  ])) {
     await rm(join(dir, name), { force: true });
   }
   return { hasCover: false };
@@ -541,7 +625,9 @@ export async function readWorkspaceCoverSource(ctx: Ctx, brandId?: string) {
     ? await brandCoverPath(ctx, brandId)
     : allowedCoverPath(
         rowsOf<{ coverPath: string | null }>(
-          await ctx.db.execute(sql`select cover_path as "coverPath" from organizations where id = ${ctx.orgId}`),
+          await ctx.db.execute(
+            sql`select cover_path as "coverPath" from organizations where id = ${ctx.orgId}`,
+          ),
         )[0]?.coverPath ?? null,
         undefined,
         ctx.orgId,
@@ -557,7 +643,9 @@ export async function readWorkspaceCover(ctx: Ctx, brandId?: string) {
     ? await brandCoverPath(ctx, brandId)
     : allowedCoverPath(
         rowsOf<{ coverPath: string | null }>(
-          await ctx.db.execute(sql`select cover_path as "coverPath" from organizations where id = ${ctx.orgId}`),
+          await ctx.db.execute(
+            sql`select cover_path as "coverPath" from organizations where id = ${ctx.orgId}`,
+          ),
         )[0]?.coverPath ?? null,
         undefined,
         ctx.orgId,

@@ -17,10 +17,7 @@ describe('approve all', () => {
     );
     expect(sent).toEqual(['Thanks']);
     expect(result.sent).toBe(1);
-    expect(result.failed).toEqual([
-      'Bea: reply is empty',
-      'Cy: You already replied to this conversation.',
-    ]);
+    expect(result.failed).toEqual(['Bea: reply is empty', 'Cy: You already replied to this conversation.']);
     expect(approveAllResult(result.sent, result.failed)).toBe(
       'Sent 1. 2 not sent. Bea: reply is empty Cy: You already replied to this conversation.',
     );

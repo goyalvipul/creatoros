@@ -321,7 +321,9 @@ export class YouTubeConnector implements Connector<NormalizedPost, YtVideo> {
     ctx: ConnectorContext,
   ): Promise<{ subscribers: number | null; hidden: boolean; views: number | null }> {
     const res = await this.get<{
-      items?: { statistics?: { subscriberCount?: string; viewCount?: string; hiddenSubscriberCount?: boolean } }[];
+      items?: {
+        statistics?: { subscriberCount?: string; viewCount?: string; hiddenSubscriberCount?: boolean };
+      }[];
     }>(ctx, '/channels', { part: 'statistics', mine: 'true' });
     const s = res.items?.[0]?.statistics;
     return {
@@ -361,7 +363,9 @@ export function youtubeMinutesByVideo(rows: Record<string, string | number>[]): 
 }
 
 /** Numeric analytics columns keyed by video id. A missing column is omitted, not stored as zero. */
-export function indexYoutubeByVideo(rows: Record<string, string | number>[]): Map<string, Record<string, number>> {
+export function indexYoutubeByVideo(
+  rows: Record<string, string | number>[],
+): Map<string, Record<string, number>> {
   const out = new Map<string, Record<string, number>>();
   for (const row of rows) {
     if (typeof row.video !== 'string') continue;

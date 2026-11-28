@@ -81,12 +81,10 @@ export async function createLiveBroadcast(fetchImpl: FetchFn, token: string, dra
       monitorStream: { enableMonitorStream: false },
     },
   };
-  const json = await yt(
-    fetchImpl,
-    token,
-    `${API}/liveBroadcasts?part=snippet,status,contentDetails`,
-    { method: 'POST', body: JSON.stringify(body) },
-  );
+  const json = await yt(fetchImpl, token, `${API}/liveBroadcasts?part=snippet,status,contentDetails`, {
+    method: 'POST',
+    body: JSON.stringify(body),
+  });
   const id = String(json?.id ?? '');
   if (!id) throw new Error('YouTube did not return a broadcast id.');
   return { broadcastId: id, lifeCycleStatus: String(json?.status?.lifeCycleStatus ?? '') };
@@ -98,25 +96,35 @@ export async function createIngestionStream(
   title: string,
   resolution: '720p' | '1080p',
 ) {
-  const json = await yt(fetchImpl, token, // contentDetails.isReusable is included in the body, so the part mask MUST include contentDetails.
-  // The previous mask included status instead and YouTube rejected it with 400 unexpectedPart.
-  `${API}/liveStreams?part=snippet,cdn,contentDetails`, {
-    method: 'POST',
-    body: JSON.stringify({
-      snippet: { title },
-      cdn: { frameRate: '30fps', ingestionType: 'rtmp', resolution },
-      contentDetails: { isReusable: false },
-    }),
-  });
+  const json = await yt(
+    fetchImpl,
+    token, // contentDetails.isReusable is included in the body, so the part mask MUST include contentDetails.
+    // The previous mask included status instead and YouTube rejected it with 400 unexpectedPart.
+    `${API}/liveStreams?part=snippet,cdn,contentDetails`,
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        snippet: { title },
+        cdn: { frameRate: '30fps', ingestionType: 'rtmp', resolution },
+        contentDetails: { isReusable: false },
+      }),
+    },
+  );
   const info = json?.cdn?.ingestionInfo ?? {};
   const streamId = String(json?.id ?? '');
   const ingestionAddress = String(info.ingestionAddress ?? '');
   const streamName = String(info.streamName ?? '');
-  if (!streamId || !ingestionAddress || !streamName) throw new Error('YouTube did not return an ingestion stream.');
+  if (!streamId || !ingestionAddress || !streamName)
+    throw new Error('YouTube did not return an ingestion stream.');
   return { streamId, ingestionAddress, streamName };
 }
 
-export async function bindLiveBroadcast(fetchImpl: FetchFn, token: string, broadcastId: string, streamId: string) {
+export async function bindLiveBroadcast(
+  fetchImpl: FetchFn,
+  token: string,
+  broadcastId: string,
+  streamId: string,
+) {
   await yt(
     fetchImpl,
     token,
@@ -141,7 +149,9 @@ export async function transitionLiveBroadcast(
 
 /** Removes a broadcast that never reached live. YouTube rejects complete from that state. */
 export async function deleteLiveBroadcast(fetchImpl: FetchFn, token: string, broadcastId: string) {
-  await yt(fetchImpl, token, `${API}/liveBroadcasts?id=${encodeURIComponent(broadcastId)}`, { method: 'DELETE' });
+  await yt(fetchImpl, token, `${API}/liveBroadcasts?id=${encodeURIComponent(broadcastId)}`, {
+    method: 'DELETE',
+  });
 }
 
 /** Upcoming broadcasts on this channel. The caller may reuse one only when the match is unambiguous. */
@@ -154,12 +164,19 @@ export async function listUpcomingBroadcasts(fetchImpl: FetchFn, token: string) 
   );
   const items = Array.isArray(json?.items) ? json.items : [];
   return items
-    .map((item: { id?: string; snippet?: { title?: string }; status?: { lifeCycleStatus?: string }; contentDetails?: { boundStreamId?: string } }) => ({
-      broadcastId: String(item.id ?? ''),
-      title: String(item.snippet?.title ?? ''),
-      lifeCycleStatus: String(item.status?.lifeCycleStatus ?? ''),
-      boundStreamId: item.contentDetails?.boundStreamId ? String(item.contentDetails.boundStreamId) : null,
-    }))
+    .map(
+      (item: {
+        id?: string;
+        snippet?: { title?: string };
+        status?: { lifeCycleStatus?: string };
+        contentDetails?: { boundStreamId?: string };
+      }) => ({
+        broadcastId: String(item.id ?? ''),
+        title: String(item.snippet?.title ?? ''),
+        lifeCycleStatus: String(item.status?.lifeCycleStatus ?? ''),
+        boundStreamId: item.contentDetails?.boundStreamId ? String(item.contentDetails.boundStreamId) : null,
+      }),
+    )
     .filter((item: { broadcastId: string }) => item.broadcastId);
 }
 
@@ -180,7 +197,11 @@ export async function readLiveBroadcast(fetchImpl: FetchFn, token: string, broad
 }
 
 export async function readIngestion(fetchImpl: FetchFn, token: string, streamId: string) {
-  const json = await yt(fetchImpl, token, `${API}/liveStreams?part=status&id=${encodeURIComponent(streamId)}`);
+  const json = await yt(
+    fetchImpl,
+    token,
+    `${API}/liveStreams?part=status&id=${encodeURIComponent(streamId)}`,
+  );
   return String(json?.items?.[0]?.status?.streamStatus ?? '');
 }
 
@@ -194,11 +215,22 @@ function pick(source: Record<string, unknown> | undefined, keys: string[]) {
 
 /** Read the video, then write back the fields we did not mean to change. */
 export async function updateLiveVideo(fetchImpl: FetchFn, token: string, videoId: string, edits: VideoEdits) {
-  const current = await yt(fetchImpl, token, `${API}/videos?part=snippet,status&id=${encodeURIComponent(videoId)}`);
+  const current = await yt(
+    fetchImpl,
+    token,
+    `${API}/videos?part=snippet,status&id=${encodeURIComponent(videoId)}`,
+  );
   const item = current?.items?.[0];
   if (!item) throw new Error('YouTube has no video for this broadcast yet.');
   const snippet = {
-    ...pick(item.snippet, ['title', 'description', 'tags', 'categoryId', 'defaultLanguage', 'defaultAudioLanguage']),
+    ...pick(item.snippet, [
+      'title',
+      'description',
+      'tags',
+      'categoryId',
+      'defaultLanguage',
+      'defaultAudioLanguage',
+    ]),
     ...stripUndefined({
       title: edits.title,
       description: edits.description,
@@ -250,7 +282,13 @@ export async function readLiveVideo(fetchImpl: FetchFn, token: string, videoId: 
   };
 }
 
-export async function setLiveThumbnail(fetchImpl: FetchFn, token: string, videoId: string, bytes: Uint8Array, mime: string) {
+export async function setLiveThumbnail(
+  fetchImpl: FetchFn,
+  token: string,
+  videoId: string,
+  bytes: Uint8Array,
+  mime: string,
+) {
   const res = await fetchImpl(`${API}/thumbnails/set?videoId=${encodeURIComponent(videoId)}`, {
     method: 'POST',
     headers: { authorization: `Bearer ${token}`, 'content-type': mime },
@@ -271,7 +309,12 @@ export async function setLiveAgeRestriction(fetchImpl: FetchFn, token: string, v
 }
 
 /** Paid promotion label. The owner chooses yes or no; an unset choice does not call this. */
-export async function setLivePaidPromotion(fetchImpl: FetchFn, token: string, videoId: string, hasPaidProductPlacement: boolean) {
+export async function setLivePaidPromotion(
+  fetchImpl: FetchFn,
+  token: string,
+  videoId: string,
+  hasPaidProductPlacement: boolean,
+) {
   await yt(fetchImpl, token, `${API}/videos?part=paidProductPlacementDetails`, {
     method: 'PUT',
     body: JSON.stringify({ id: videoId, paidProductPlacementDetails: { hasPaidProductPlacement } }),
@@ -279,10 +322,18 @@ export async function setLivePaidPromotion(fetchImpl: FetchFn, token: string, vi
 }
 
 /** Mid-roll ads. A channel that cannot monetize gets an error from YouTube; the caller keeps the broadcast. */
-export async function updateLiveMonetization(fetchImpl: FetchFn, token: string, broadcastId: string, ads: 'on' | 'off') {
+export async function updateLiveMonetization(
+  fetchImpl: FetchFn,
+  token: string,
+  broadcastId: string,
+  ads: 'on' | 'off',
+) {
   const monetizationDetails =
     ads === 'on'
-      ? { adsMonetizationStatus: 'on', cuepointSchedule: { enabled: true, ytOptimizedCuepointConfig: 'MEDIUM' } }
+      ? {
+          adsMonetizationStatus: 'on',
+          cuepointSchedule: { enabled: true, ytOptimizedCuepointConfig: 'MEDIUM' },
+        }
       : { adsMonetizationStatus: 'off' }; // YouTube forbids cuepointSchedule when ads are off.
   const result = await yt(fetchImpl, token, `${API}/liveBroadcasts?part=monetizationDetails`, {
     method: 'PUT',

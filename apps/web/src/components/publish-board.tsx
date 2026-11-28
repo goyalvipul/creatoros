@@ -42,15 +42,7 @@ function clock(ms?: number | null) {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 }
 
-export function VariantBoard({
-  rows,
-  accounts,
-  tz,
-}: {
-  rows: any[];
-  accounts: any[];
-  tz?: string;
-}) {
+export function VariantBoard({ rows, accounts, tz }: { rows: any[]; accounts: any[]; tz?: string }) {
   const [q, setQ] = useState('');
   const [sort, setSort] = useState<'recent' | 'title'>('recent');
   const shown = useMemo(() => {
@@ -58,7 +50,9 @@ export function VariantBoard({
     const list = rows.filter((r) => {
       if (!needle) return true;
       return [r.title, r.projectTitle, r.assetTitle, r.brandName].some((v) =>
-        String(v ?? '').toLowerCase().includes(needle),
+        String(v ?? '')
+          .toLowerCase()
+          .includes(needle),
       );
     });
     return [...list].sort((a, b) =>
@@ -96,7 +90,11 @@ export function VariantBoard({
           onChange={(e) => setQ(e.target.value)}
           className="max-w-xs"
         />
-        <Select aria-label="Sort" value={sort} onChange={(e) => setSort(e.target.value as 'recent' | 'title')}>
+        <Select
+          aria-label="Sort"
+          value={sort}
+          onChange={(e) => setSort(e.target.value as 'recent' | 'title')}
+        >
           <option value="recent">Recently updated</option>
           <option value="title">Title</option>
         </Select>
@@ -132,8 +130,13 @@ function VariantCard({
     <article className="rounded-2xl border border-border bg-panel p-4">
       <div className="flex flex-wrap items-center gap-4">
         <div className="w-56 shrink-0 self-center">
-          <p className="text-[10px] font-semibold tracking-wide text-muted">PROJECT · {String(project).toUpperCase()}</p>
-          <Link href={`/publishing/${row.id}`} className="block truncate text-lg font-semibold hover:underline">
+          <p className="text-[10px] font-semibold tracking-wide text-muted">
+            PROJECT · {String(project).toUpperCase()}
+          </p>
+          <Link
+            href={`/publishing/${row.id}`}
+            className="block truncate text-lg font-semibold hover:underline"
+          >
             {row.title}
           </Link>
           <p className="text-xs text-muted">
@@ -141,7 +144,9 @@ function VariantCard({
             {row.brandName ? ` · ${row.brandName}` : ''}
           </p>
           <div className="mt-1 flex flex-wrap gap-1">
-            <Badge>{row.attached} file{row.attached === 1 ? '' : 's'}</Badge>
+            <Badge>
+              {row.attached} file{row.attached === 1 ? '' : 's'}
+            </Badge>
             {row.scheduled > 0 ? <Badge tone="ok">{row.scheduled} scheduled</Badge> : null}
             {row.attached > 0 && row.scheduled === 0 ? <Badge tone="warn">Needs scheduling</Badge> : null}
           </div>
@@ -169,11 +174,7 @@ function VariantCard({
           </Button>
         </div>
       </div>
-      {open && (
-        <Async res={detail}>
-          {(data) => <FileList variantId={row.id} data={data} tz={tz} />}
-        </Async>
-      )}
+      {open && <Async res={detail}>{(data) => <FileList variantId={row.id} data={data} tz={tz} />}</Async>}
     </article>
   );
 }
@@ -182,7 +183,12 @@ function CardThumbs({ variantId, seeded }: { variantId: string; seeded: string[]
   const detail = useApi<{ items?: { fileInstanceId?: string | null }[] }>(
     seeded ? null : `/variants/${variantId}/publish`,
   );
-  const ids = seeded ?? (detail.data?.items ?? []).map((item) => item.fileInstanceId).filter((id): id is string => Boolean(id)).slice(0, 4);
+  const ids =
+    seeded ??
+    (detail.data?.items ?? [])
+      .map((item) => item.fileInstanceId)
+      .filter((id): id is string => Boolean(id))
+      .slice(0, 4);
   if (!seeded && !detail.data && !detail.error) {
     return <span className="grid size-16 shrink-0 place-items-center rounded-lg bg-panel2" />;
   }
@@ -191,7 +197,11 @@ function CardThumbs({ variantId, seeded }: { variantId: string; seeded: string[]
 
 function ThumbStrip({ ids }: { ids: string[] }) {
   if (ids.length === 0) {
-    return <span className="grid size-16 shrink-0 place-items-center rounded-lg bg-panel2 text-xs text-muted">—</span>;
+    return (
+      <span className="grid size-16 shrink-0 place-items-center rounded-lg bg-panel2 text-xs text-muted">
+        —
+      </span>
+    );
   }
   return (
     <div className="flex h-16 shrink-0 items-center">
@@ -218,7 +228,9 @@ function FileList({ variantId, data, tz }: { variantId: string; data: any; tz?: 
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <div>
           <h3 className="font-medium">Videos attached to this variant</h3>
-          <p className="text-xs text-muted">Each file has separate status and scheduling for each platform.</p>
+          <p className="text-xs text-muted">
+            Each file has separate status and scheduling for each platform.
+          </p>
         </div>
         <div className="flex gap-2">
           <Button onClick={() => setLinkOpen(true)}>
@@ -230,7 +242,9 @@ function FileList({ variantId, data, tz }: { variantId: string; data: any; tz?: 
         </div>
       </div>
       {data.items.length === 0 ? (
-        <EmptyState title="No videos attached">Link a file already on a PC, or upload one into a scanned folder.</EmptyState>
+        <EmptyState title="No videos attached">
+          Link a file already on a PC, or upload one into a scanned folder.
+        </EmptyState>
       ) : (
         <ul className="space-y-2">
           {data.items.map((item: any) => (
@@ -251,7 +265,10 @@ function FileList({ variantId, data, tz }: { variantId: string; data: any; tz?: 
                   ) : null}
                 </span>
                 <div className="min-w-0 flex-1">
-                  <Link href={`/publishing/${variantId}?file=${item.id}`} className="font-medium hover:underline">
+                  <Link
+                    href={`/publishing/${variantId}?file=${item.id}`}
+                    className="font-medium hover:underline"
+                  >
                     {item.fileName}
                   </Link>
                   <p className="text-xs text-muted">
@@ -271,7 +288,10 @@ function FileList({ variantId, data, tz }: { variantId: string; data: any; tz?: 
                       (d) => d.itemId === item.id && d.accountId === account.id,
                     );
                     return (
-                      <li key={account.id} className="inline-flex items-center gap-1 rounded-full border border-border px-2 py-0.5 text-[11px]">
+                      <li
+                        key={account.id}
+                        className="inline-flex items-center gap-1 rounded-full border border-border px-2 py-0.5 text-[11px]"
+                      >
                         <PlatformLogo platform={account.platform} className="size-3.5" />
                         {draft ? draftLabel(draft.uploadState) : '—'}
                       </li>
@@ -284,7 +304,10 @@ function FileList({ variantId, data, tz }: { variantId: string; data: any; tz?: 
                       <Eye className="size-4" /> Preview
                     </Button>
                   </Link>
-                  <Button variant="primary" onClick={() => setScheduleId(scheduleId === item.id ? null : item.id)}>
+                  <Button
+                    variant="primary"
+                    onClick={() => setScheduleId(scheduleId === item.id ? null : item.id)}
+                  >
                     <Calendar className="size-4" /> Schedule
                   </Button>
                   {item.deviceState === 'ONLINE' && (
@@ -294,7 +317,11 @@ function FileList({ variantId, data, tz }: { variantId: string; data: any; tz?: 
                       name={item.fileName}
                     />
                   )}
-                  <Button aria-label={`Actions for ${item.fileName}`} className="size-10 px-0" onClick={() => setActions(item)}>
+                  <Button
+                    aria-label={`Actions for ${item.fileName}`}
+                    className="size-10 px-0"
+                    onClick={() => setActions(item)}
+                  >
                     <MoreHorizontal className="size-4" />
                   </Button>
                 </div>
@@ -314,19 +341,12 @@ function FileList({ variantId, data, tz }: { variantId: string; data: any; tz?: 
         </ul>
       )}
       <p className="mt-3 text-xs text-muted">
-        Originals remain on their source PCs. Unlinking is not deleting. Publishing always requires your explicit confirmation.
+        Originals remain on their source PCs. Unlinking is not deleting. Publishing always requires your
+        explicit confirmation.
       </p>
-      {linkOpen && (
-        <LinkDialog variantId={variantId} onClose={() => setLinkOpen(false)} />
-      )}
+      {linkOpen && <LinkDialog variantId={variantId} onClose={() => setLinkOpen(false)} />}
       {uploadOpen && <UploadDialog variantId={variantId} onClose={() => setUploadOpen(false)} />}
-      {actions && (
-        <FileActions
-          variantId={variantId}
-          item={actions}
-          onClose={() => setActions(null)}
-        />
-      )}
+      {actions && <FileActions variantId={variantId} item={actions} onClose={() => setActions(null)} />}
     </div>
   );
 }
@@ -370,7 +390,10 @@ function QuickSchedule({
       <div className="mb-2 flex items-center justify-between gap-2">
         <div>
           <p className="font-medium">Quick schedule · {item.fileName}</p>
-          <p className="text-xs text-muted">Uses the saved post details when they exist. YouTube still needs a title, type, and privacy, so that opens the full form.</p>
+          <p className="text-xs text-muted">
+            Uses the saved post details when they exist. YouTube still needs a title, type, and privacy, so
+            that opens the full form.
+          </p>
         </div>
         <Button aria-label="Close schedule" onClick={onClose}>
           ×
@@ -396,22 +419,39 @@ function QuickSchedule({
       {account && !account.canPublish && (
         <p className="mt-2 text-xs text-warn">{account.reason} Nothing will be sent.</p>
       )}
-      <p className="mt-2 text-xs text-muted">Nothing is sent now. At the time you confirm, Creator OS posts this file only if the account can publish.</p>
+      <p className="mt-2 text-xs text-muted">
+        Nothing is sent now. At the time you confirm, Creator OS posts this file only if the account can
+        publish.
+      </p>
       <div className="mt-3 flex justify-end gap-2">
         <Button onClick={openEditor}>Open full editor</Button>
         <Button
           variant="primary"
           disabled={!date || !time || !account}
           onClick={() => {
-            if (account?.platform === 'youtube' && (!draft?.title || !draft?.privacy || !draft?.contentForm || !draft?.aiUse)) {
+            if (
+              account?.platform === 'youtube' &&
+              (!draft?.title || !draft?.privacy || !draft?.contentForm || !draft?.aiUse)
+            ) {
               openEditor();
               return;
             }
-            if (account?.platform === 'threads' && (!draft?.aiUse || !['everyone', 'accounts_you_follow', 'followers_only', 'mentioned_only'].includes(draft?.privacy))) {
+            if (
+              account?.platform === 'threads' &&
+              (!draft?.aiUse ||
+                !['everyone', 'accounts_you_follow', 'followers_only', 'mentioned_only'].includes(
+                  draft?.privacy,
+                ))
+            ) {
               openEditor();
               return;
             }
-            if (account?.platform === 'tiktok' && !['PUBLIC_TO_EVERYONE', 'MUTUAL_FOLLOW_FRIENDS', 'FOLLOWER_OF_CREATOR', 'SELF_ONLY'].includes(draft?.privacy)) {
+            if (
+              account?.platform === 'tiktok' &&
+              !['PUBLIC_TO_EVERYONE', 'MUTUAL_FOLLOW_FRIENDS', 'FOLLOWER_OF_CREATOR', 'SELF_ONLY'].includes(
+                draft?.privacy,
+              )
+            ) {
               openEditor();
               return;
             }
@@ -459,8 +499,8 @@ function ConfirmSchedule({
   return (
     <Dialog open onClose={onClose} title="Confirm schedule">
       <p className="text-sm">
-        This saves the time. The file stays on the PC. It is sent at that time only if {account.handle} can publish.
-        Nothing is posted now.
+        This saves the time. The file stays on the PC. It is sent at that time only if {account.handle} can
+        publish. Nothing is posted now.
       </p>
       <dl className="mt-3 space-y-1 text-sm">
         <div>
@@ -527,7 +567,11 @@ export function FileActions({
       <p className="mb-3 text-sm text-muted">{item.fileName} · All operations remain separate.</p>
       <div className="grid gap-2">
         {item.deviceState === 'ONLINE' ? (
-          <FileDownload href={`/api/v1/files/${item.fileInstanceId}/stream?download=1`} name={item.fileName} label="Download original" />
+          <FileDownload
+            href={`/api/v1/files/${item.fileInstanceId}/stream?download=1`}
+            name={item.fileName}
+            label="Download original"
+          />
         ) : (
           <p className="text-sm text-muted">The PC is off, so the original cannot be downloaded right now.</p>
         )}
@@ -571,7 +615,8 @@ export function UploadDialog({ variantId, onClose }: { variantId: string; onClos
       title="Upload a video to a PC"
       submitLabel="Upload and link"
       onSubmit={async () => {
-        if (!file || !rootId) throw new ApiError(400, 'BAD_REQUEST', 'Choose a video and a folder on a PC that is on.');
+        if (!file || !rootId)
+          throw new ApiError(400, 'BAD_REQUEST', 'Choose a video and a folder on a PC that is on.');
         const res = await fetch(
           `/api/v1/variants/${variantId}/upload?rootId=${encodeURIComponent(rootId)}&name=${encodeURIComponent(file.name)}`,
           {
@@ -582,14 +627,19 @@ export function UploadDialog({ variantId, onClose }: { variantId: string; onClos
         );
         const json = await res.json().catch(() => null);
         if (!res.ok) {
-          throw new ApiError(res.status, json?.error?.code ?? 'UPLOAD', json?.error?.message ?? 'The upload did not finish.');
+          throw new ApiError(
+            res.status,
+            json?.error?.code ?? 'UPLOAD',
+            json?.error?.message ?? 'The upload did not finish.',
+          );
         }
         await refresh(`/variants/${variantId}/publish`, '/publishing/matrix', '/library');
         onClose();
       }}
     >
       <p className="text-sm text-muted">
-        The original file is copied, unchanged, into a folder that PC already indexes. It is not compressed. The PC has to be on, and its scanner has to be the current one.
+        The original file is copied, unchanged, into a folder that PC already indexes. It is not compressed.
+        The PC has to be on, and its scanner has to be the current one.
       </p>
       <Field label="Video from this device">
         <input
@@ -651,7 +701,9 @@ export function LinkDialog({ variantId, onClose }: { variantId: string; onClose:
             </button>
           </li>
         ))}
-        {files.data && items.length === 0 && <li className="text-sm text-muted">No videos in the library match that search.</li>}
+        {files.data && items.length === 0 && (
+          <li className="text-sm text-muted">No videos in the library match that search.</li>
+        )}
       </ul>
       {next ? (
         <Button
@@ -679,24 +731,21 @@ export function LinkDialog({ variantId, onClose }: { variantId: string; onClose:
   );
 }
 
-export function ActivityList({
-  rows,
-  empty,
-  tz,
-}: {
-  rows: any[];
-  empty: string;
-  tz?: string;
-}) {
+export function ActivityList({ rows, empty, tz }: { rows: any[]; empty: string; tz?: string }) {
   if (rows.length === 0) return <EmptyState title={empty} />;
   return (
     <ul className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-panel">
       {rows.map((row) => (
         <li key={row.id} className="flex flex-wrap items-center gap-3 px-3 py-2 text-sm">
-          <Link href={`/publishing/${row.variantId}?file=${row.itemId}`} className="min-w-0 flex-1 hover:underline">
+          <Link
+            href={`/publishing/${row.variantId}?file=${row.itemId}`}
+            className="min-w-0 flex-1 hover:underline"
+          >
             <span className="block truncate font-medium">{row.fileName}</span>
             <span className="block truncate text-xs text-muted">
-              {row.title} · <PlatformLogo platform={row.platform} className="inline size-3.5 align-text-bottom" /> {row.handle}
+              {row.title} ·{' '}
+              <PlatformLogo platform={row.platform} className="inline size-3.5 align-text-bottom" />{' '}
+              {row.handle}
             </span>
           </Link>
           <Badge>{draftLabel(row.uploadState)}</Badge>

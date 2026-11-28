@@ -39,19 +39,31 @@ describe('reference image staging across GPU workers', () => {
   });
 
   it('refuses to render when the target GPU has a different image', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => new Response(Uint8Array.from(Buffer.from('wrong image')), { status: 200 })));
-    await expect(assertComfyImageMatches('http://127.0.0.1:8188', 'ref.png', Buffer.from('reference'))).rejects.toThrow(/different reference image/);
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(Uint8Array.from(Buffer.from('wrong image')), { status: 200 })),
+    );
+    await expect(
+      assertComfyImageMatches('http://127.0.0.1:8188', 'ref.png', Buffer.from('reference')),
+    ).rejects.toThrow(/different reference image/);
   });
 
   it('refuses to render when the GPU does not expose its staged image', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => new Response('missing', { status: 404 })));
-    await expect(assertComfyImageMatches('http://127.0.0.1:8188', 'ref.png', Buffer.from('reference'))).rejects.toThrow(/could not read/);
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response('missing', { status: 404 })),
+    );
+    await expect(
+      assertComfyImageMatches('http://127.0.0.1:8188', 'ref.png', Buffer.from('reference')),
+    ).rejects.toThrow(/could not read/);
   });
 
   it('refuses an unsafe returned image path', async () => {
     const fetchMock = vi.fn();
     vi.stubGlobal('fetch', fetchMock);
-    await expect(assertComfyImageMatches('http://127.0.0.1:8188', '../ref.png', Buffer.from('reference'))).rejects.toThrow(/invalid/);
+    await expect(
+      assertComfyImageMatches('http://127.0.0.1:8188', '../ref.png', Buffer.from('reference')),
+    ).rejects.toThrow(/invalid/);
     expect(fetchMock).not.toHaveBeenCalled();
   });
 });

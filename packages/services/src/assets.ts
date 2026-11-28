@@ -263,7 +263,9 @@ export async function listAssets(
     items: page,
     nextCursor:
       rows.length > limit && last
-        ? Buffer.from(`${new Date(last.lastModified ?? last.createdAt).toISOString()}|${last.id}`).toString('base64url')
+        ? Buffer.from(`${new Date(last.lastModified ?? last.createdAt).toISOString()}|${last.id}`).toString(
+            'base64url',
+          )
         : null,
   };
 }

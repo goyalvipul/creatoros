@@ -225,7 +225,10 @@ function ContentList() {
                       </Button>
                     )}
                     {i.convertedProjectId && (
-                      <Link className="self-center text-sm text-accent" href={`/production/${i.convertedProjectId}`}>
+                      <Link
+                        className="self-center text-sm text-accent"
+                        href={`/production/${i.convertedProjectId}`}
+                      >
                         Open project →
                       </Link>
                     )}

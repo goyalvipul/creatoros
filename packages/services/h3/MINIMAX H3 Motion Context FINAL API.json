@@ -52,30 +52,12 @@
       "upscale_by": 1.5,
       "upscale_model": "minimax_h3_latent_upscaler_3d_fp16.safetensors",
       "enabled_tiling": "false",
-      "tracks_info": [
-        "29",
-        0
-      ],
-      "model_loader": [
-        "16",
-        0
-      ],
-      "sampler": [
-        "20",
-        0
-      ],
-      "sampler_2nd": [
-        "24",
-        0
-      ],
-      "sigmas": [
-        "22",
-        0
-      ],
-      "sigmas_2nd": [
-        "33",
-        0
-      ]
+      "tracks_info": ["29", 0],
+      "model_loader": ["16", 0],
+      "sampler": ["20", 0],
+      "sampler_2nd": ["24", 0],
+      "sigmas": ["22", 0],
+      "sigmas_2nd": ["33", 0]
     },
     "class_type": "easy multitrackProject",
     "_meta": {
@@ -84,22 +66,10 @@
   },
   "16": {
     "inputs": {
-      "model": [
-        "21",
-        0
-      ],
-      "clip": [
-        "10",
-        0
-      ],
-      "vae": [
-        "2",
-        0
-      ],
-      "audio_vae": [
-        "1",
-        0
-      ]
+      "model": ["21", 0],
+      "clip": ["10", 0],
+      "vae": ["2", 0],
+      "audio_vae": ["1", 0]
     },
     "class_type": "easy modelLoaderPack",
     "_meta": {
@@ -109,10 +79,7 @@
   "17": {
     "inputs": {
       "project_data": "{\"project_name\":\"longtake_demo\",\"width\":768,\"height\":1376,\"frame_rate\":24,\"clips\":[{\"id\":\"segment-0\",\"index\":0,\"file_path\":\"easy_media/projects/longtake_demo/video_0_1.mp4\",\"file_name\":\"video_0_1.mp4\",\"media_revision\":\"1792710872177287400\",\"source_start_frame\":0,\"source_end_frame\":213,\"source_frame_count\":213,\"updated_at\":1792710882.3294976,\"continuity_mode\":\"shot\",\"audio_locked\":true,\"enabled\":true,\"video_files\":[{\"file_path\":\"easy_media/projects/longtake_demo/video_0_1.mp4\",\"file_name\":\"video_0_1.mp4\",\"media_revision\":\"1792710872177287400\",\"source_frame_count\":213,\"continuity_mode\":\"shot\"}]},{\"id\":\"segment-1\",\"index\":1,\"file_path\":\"easy_media/projects/longtake_demo/video_1_1.mp4\",\"file_name\":\"video_1_1.mp4\",\"media_revision\":\"1792711801153323800\",\"source_start_frame\":0,\"source_end_frame\":192,\"source_frame_count\":192,\"updated_at\":1792711810.7291758,\"continuity_mode\":\"context\",\"audio_locked\":true,\"enabled\":true,\"video_files\":[{\"file_path\":\"easy_media/projects/longtake_demo/video_1_1.mp4\",\"file_name\":\"video_1_1.mp4\",\"media_revision\":\"1792711801153323800\",\"source_frame_count\":192,\"continuity_mode\":\"context\"}]}],\"auto_combine\":true,\"updated_at\":1792711810.7291758}",
-      "project_name": [
-        "15",
-        0
-      ]
+      "project_name": ["15", 0]
     },
     "class_type": "easy multitrackProjectVideoCombine",
     "_meta": {
@@ -136,10 +103,7 @@
       "preview_frames": 48,
       "preview_fps": 24,
       "tiny_vae": "taeh3.safetensors",
-      "model": [
-        "36",
-        0
-      ]
+      "model": ["36", 0]
     },
     "class_type": "ModelPreviewOverrideKJ",
     "_meta": {
@@ -151,10 +115,7 @@
       "scheduler": "beta",
       "steps": 8,
       "denoise": 1,
-      "model": [
-        "21",
-        0
-      ]
+      "model": ["21", 0]
     },
     "class_type": "BasicScheduler",
     "_meta": {
@@ -175,10 +136,7 @@
       "input_mode": "video",
       "output_mode": "save",
       "output_mode.save_metadata": "ComfyUI",
-      "filename_prefix": [
-        "17",
-        1
-      ]
+      "filename_prefix": ["17", 1]
     },
     "class_type": "easy saveVideo",
     "_meta": {
@@ -187,10 +145,7 @@
   },
   "27": {
     "inputs": {
-      "model": [
-        "11",
-        0
-      ]
+      "model": ["11", 0]
     },
     "class_type": "MiniMaxH3MemoryEfficientSageAttentionPatch",
     "_meta": {
@@ -240,10 +195,7 @@
         "strength": 0.5
       },
       "➕ Add Lora": "",
-      "model": [
-        "27",
-        0
-      ]
+      "model": ["27", 0]
     },
     "class_type": "Power Lora Loader (rgthree)",
     "_meta": {
@@ -265,16 +217,10 @@
   },
   "38": {
     "inputs": {
-      "filename_prefix": [
-        "37",
-        2
-      ],
+      "filename_prefix": ["37", 2],
       "format": "mp3",
       "format.quality": "V0",
-      "audio": [
-        "37",
-        0
-      ]
+      "audio": ["37", 0]
     },
     "class_type": "SaveAudioAdvanced",
     "_meta": {

@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { CHATGPT_PLAN, clampYouTubeTitle, joinTags, limitAllows, parseMetadataDraft, parseScenePrompt, redactSecrets, taskProvider } from './ai';
+import {
+  CHATGPT_PLAN,
+  clampYouTubeTitle,
+  joinTags,
+  limitAllows,
+  parseMetadataDraft,
+  parseScenePrompt,
+  redactSecrets,
+  taskProvider,
+} from './ai';
 
 describe('ai routing and guards', () => {
   it('requires OpenAI approval before a ChatGPT plan can write prompts', () => {
@@ -50,6 +59,8 @@ describe('ai routing and guards', () => {
 
   it('redacts keys that leak into an error string', () => {
     expect(redactSecrets('GET ?key=secret-value failed sk-abcdefghijklmnop')).not.toContain('secret-value');
-    expect(redactSecrets('GET ?key=secret-value failed sk-abcdefghijklmnop')).not.toContain('sk-abcdefghijklmnop');
+    expect(redactSecrets('GET ?key=secret-value failed sk-abcdefghijklmnop')).not.toContain(
+      'sk-abcdefghijklmnop',
+    );
   });
 });

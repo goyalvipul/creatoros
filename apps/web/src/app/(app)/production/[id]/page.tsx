@@ -24,7 +24,13 @@ import {
   StateBadge,
   Textarea,
 } from '@/components/ui';
-import { CreativeFields, RichHtml, creativeFrom, creativePayload, type CreativeForm } from '@/components/creative-fields';
+import {
+  CreativeFields,
+  RichHtml,
+  creativeFrom,
+  creativePayload,
+  type CreativeForm,
+} from '@/components/creative-fields';
 import { ApiError, patch, post, refresh, useApi } from '@/lib/api';
 import { title as titleCase, when } from '@/lib/format';
 import { PROJECT_STAGES, projectStageLabel } from '@/lib/options';
@@ -256,27 +262,36 @@ export default function ProjectPage() {
                   <CardTitle>Publishing</CardTitle>
                   {(p.variants ?? []).length === 0 ? (
                     <p className="text-sm text-muted">
-                      No publishing variant yet. Generate an LTX or MiniMax clip with this project selected. The first one creates a variant in this project’s name. Later clips on the same project attach to that variant.
+                      No publishing variant yet. Generate an LTX or MiniMax clip with this project selected.
+                      The first one creates a variant in this project’s name. Later clips on the same project
+                      attach to that variant.
                     </p>
                   ) : (
                     <ul className="space-y-2">
-                      {(p.variants as { id: string; titleMaster: string; readiness: string; format: string; fileName: string | null; createdAt: string }[]).map(
-                        (v) => (
-                          <li key={v.id}>
-                            <Link
-                              href={`/publishing/${v.id}`}
-                              className="flex flex-wrap items-center gap-2 rounded-lg border border-border px-3 py-2 text-sm hover:bg-panel2"
-                            >
-                              <span className="font-medium">{v.titleMaster}</span>
-                              <Badge>{titleCase(v.readiness)}</Badge>
-                              <Badge tone="neutral">{titleCase(v.format)}</Badge>
-                              <span className="text-xs text-muted">
-                                {v.fileName ?? 'Video not in the library yet'} · {when(v.createdAt, tz)}
-                              </span>
-                            </Link>
-                          </li>
-                        ),
-                      )}
+                      {(
+                        p.variants as {
+                          id: string;
+                          titleMaster: string;
+                          readiness: string;
+                          format: string;
+                          fileName: string | null;
+                          createdAt: string;
+                        }[]
+                      ).map((v) => (
+                        <li key={v.id}>
+                          <Link
+                            href={`/publishing/${v.id}`}
+                            className="flex flex-wrap items-center gap-2 rounded-lg border border-border px-3 py-2 text-sm hover:bg-panel2"
+                          >
+                            <span className="font-medium">{v.titleMaster}</span>
+                            <Badge>{titleCase(v.readiness)}</Badge>
+                            <Badge tone="neutral">{titleCase(v.format)}</Badge>
+                            <span className="text-xs text-muted">
+                              {v.fileName ?? 'Video not in the library yet'} · {when(v.createdAt, tz)}
+                            </span>
+                          </Link>
+                        </li>
+                      ))}
                     </ul>
                   )}
                 </Card>
@@ -425,10 +440,18 @@ export default function ProjectPage() {
               }}
             >
               <Field label="Brief">
-                <Textarea rows={3} value={brief.brief} onChange={(e) => setBrief({ ...brief, brief: e.target.value })} />
+                <Textarea
+                  rows={3}
+                  value={brief.brief}
+                  onChange={(e) => setBrief({ ...brief, brief: e.target.value })}
+                />
               </Field>
               <Field label="Concept">
-                <Textarea rows={3} value={brief.concept} onChange={(e) => setBrief({ ...brief, concept: e.target.value })} />
+                <Textarea
+                  rows={3}
+                  value={brief.concept}
+                  onChange={(e) => setBrief({ ...brief, concept: e.target.value })}
+                />
               </Field>
               <Field label="Direction">
                 <Textarea
@@ -437,7 +460,11 @@ export default function ProjectPage() {
                   onChange={(e) => setBrief({ ...brief, approvedDirection: e.target.value })}
                 />
               </Field>
-              <CreativeFields formKey={id} value={brief} onChange={(next: CreativeForm) => setBrief({ ...brief, ...next })} />
+              <CreativeFields
+                formKey={id}
+                value={brief}
+                onChange={(next: CreativeForm) => setBrief({ ...brief, ...next })}
+              />
             </FormDialog>
           </>
         );

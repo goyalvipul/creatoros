@@ -1,6 +1,9 @@
 /** Start times typed as seconds, or as m:ss. Duplicates collapse. Order is earliest first. */
 export function parseAutogenTimestamps(text: string): number[] {
-  const tokens = text.split(/[\s,;]+/).map((part) => part.trim()).filter(Boolean);
+  const tokens = text
+    .split(/[\s,;]+/)
+    .map((part) => part.trim())
+    .filter(Boolean);
   const values: number[] = [];
   for (const token of tokens) {
     const clock = /^(\d+):(\d{1,2})(?:\.(\d+))?$/.exec(token);
@@ -19,7 +22,8 @@ export function autogenClipSeconds(
   startSec: number,
   audioLengthSec: number | null,
 ): number | null {
-  const twelve = (worker.expectedVramGb != null && worker.expectedVramGb <= 16) || /3060|12\s*gb/i.test(worker.label);
+  const twelve =
+    (worker.expectedVramGb != null && worker.expectedVramGb <= 16) || /3060|12\s*gb/i.test(worker.label);
   const wanted = twelve ? 20 : 30;
   if (audioLengthSec == null || !Number.isFinite(audioLengthSec)) return wanted;
   const left = audioLengthSec - startSec;

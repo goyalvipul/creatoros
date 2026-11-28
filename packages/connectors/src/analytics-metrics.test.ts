@@ -15,7 +15,12 @@ describe('platform metric plans', () => {
 
   it('keeps Facebook reaction types as separate counts', () => {
     const counts = parseFacebookReactionCounts({
-      data: [{ name: 'post_reactions_by_type_total', values: [{ value: { like: 4, love: 1, care: 2, anger: 0 } }] }],
+      data: [
+        {
+          name: 'post_reactions_by_type_total',
+          values: [{ value: { like: 4, love: 1, care: 2, anger: 0 } }],
+        },
+      ],
     });
     expect(counts).toEqual({ reactionLike: 4, reactionLove: 1, reactionCare: 2, reactionAnger: 0 });
   });

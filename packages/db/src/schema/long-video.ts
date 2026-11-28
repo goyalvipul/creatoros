@@ -36,7 +36,13 @@ export const longVideoProjects = pgTable(
     exportError: text('export_error'),
     motionPlan: jsonb('motion_plan').$type<{
       sources: { id: string; filename: string }[];
-      tracks: { id: string; sourceId: string; songStartMs: number; songEndMs: number; anchors: { songMs: number; videoMs: number }[] }[];
+      tracks: {
+        id: string;
+        sourceId: string;
+        songStartMs: number;
+        songEndMs: number;
+        anchors: { songMs: number; videoMs: number }[];
+      }[];
     } | null>(),
     sceneUndo: jsonb('scene_undo').$type<Record<string, unknown> | null>(),
     createdAt: createdAt(),

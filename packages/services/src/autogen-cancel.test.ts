@@ -14,7 +14,10 @@ function context(rows: unknown[][]) {
   const execute = vi.fn();
   for (const next of rows) execute.mockResolvedValueOnce({ rows: next });
   const insert = vi.fn(() => ({ values: vi.fn(async () => undefined) }));
-  return { ctx: { orgId, actor: { type: 'user' }, userId: orgId, db: { execute, insert } } as unknown as Ctx, execute };
+  return {
+    ctx: { orgId, actor: { type: 'user' }, userId: orgId, db: { execute, insert } } as unknown as Ctx,
+    execute,
+  };
 }
 
 afterEach(() => vi.unstubAllGlobals());
@@ -35,16 +38,34 @@ describe('AutoGen targeted cancellation', () => {
 
   it('deletes only the selected queued ComfyUI prompt', async () => {
     const { ctx } = context([
-      [{ id: clipId, runId, status: 'RUNNING', workerId, workerLabel: 'RTX 3060', jobId, promptId, jobStatus: 'RUNNING' }],
+      [
+        {
+          id: clipId,
+          runId,
+          status: 'RUNNING',
+          workerId,
+          workerLabel: 'RTX 3060',
+          jobId,
+          promptId,
+          jobStatus: 'RUNNING',
+        },
+      ],
       [{ baseUrl: 'http://gpu3060:8188/' }],
       [{ id: clipId }],
       [],
       [],
     ]);
-    const fetcher = vi.fn()
-      .mockResolvedValueOnce(new Response(JSON.stringify({
-        queue_running: [[0, otherPrompt]], queue_pending: [[1, promptId]],
-      }), { status: 200 }))
+    const fetcher = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            queue_running: [[0, otherPrompt]],
+            queue_pending: [[1, promptId]],
+          }),
+          { status: 200 },
+        ),
+      )
       .mockResolvedValueOnce(new Response(null, { status: 200 }));
     vi.stubGlobal('fetch', fetcher);
     await cancelAutogenClip(ctx, clipId);
@@ -58,16 +79,34 @@ describe('AutoGen targeted cancellation', () => {
 
   it('interrupts only the selected running prompt and never issues a global interrupt', async () => {
     const { ctx } = context([
-      [{ id: clipId, runId, status: 'RUNNING', workerId, workerLabel: 'RTX 3090', jobId, promptId, jobStatus: 'RUNNING' }],
+      [
+        {
+          id: clipId,
+          runId,
+          status: 'RUNNING',
+          workerId,
+          workerLabel: 'RTX 3090',
+          jobId,
+          promptId,
+          jobStatus: 'RUNNING',
+        },
+      ],
       [{ baseUrl: 'http://gpu3090:8188/' }],
       [{ id: clipId }],
       [],
       [],
     ]);
-    const fetcher = vi.fn()
-      .mockResolvedValueOnce(new Response(JSON.stringify({
-        queue_running: [[0, promptId]], queue_pending: [[1, otherPrompt]],
-      }), { status: 200 }))
+    const fetcher = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            queue_running: [[0, promptId]],
+            queue_pending: [[1, otherPrompt]],
+          }),
+          { status: 200 },
+        ),
+      )
       .mockResolvedValueOnce(new Response(null, { status: 200 }));
     vi.stubGlobal('fetch', fetcher);
     await cancelAutogenClip(ctx, clipId);
@@ -77,7 +116,17 @@ describe('AutoGen targeted cancellation', () => {
 
   it('refuses cancellation during the staging window rather than claiming success', async () => {
     const { ctx } = context([
-      [{ id: clipId, runId, status: 'CLAIMED', workerId, workerLabel: 'RTX 3090', jobId: null, promptId: null }],
+      [
+        {
+          id: clipId,
+          runId,
+          status: 'CLAIMED',
+          workerId,
+          workerLabel: 'RTX 3090',
+          jobId: null,
+          promptId: null,
+        },
+      ],
     ]);
     await expect(cancelAutogenClip(ctx, clipId)).rejects.toThrow('being submitted');
   });

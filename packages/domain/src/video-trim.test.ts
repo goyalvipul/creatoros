@@ -1,12 +1,22 @@
 import { describe, expect, it } from 'vitest';
-import { accurateTrimArgs, fastTrimArgs, planTrimOutput, trimDurationOk, validateTrimRange } from './video-trim';
+import {
+  accurateTrimArgs,
+  fastTrimArgs,
+  planTrimOutput,
+  trimDurationOk,
+  validateTrimRange,
+} from './video-trim';
 
 const roots = [{ id: 'r1', displayPath: 'D:\\Mehak', canonicalPath: 'd:\\mehak' }];
 
 describe('video trim', () => {
   it('rejects a range shorter than one frame and a cut past the end', () => {
-    expect(() => validateTrimRange({ startMs: 0, endMs: 10, durationMs: 5000, fps: 24 })).toThrow(/one frame/);
-    expect(() => validateTrimRange({ startMs: 0, endMs: 9000, durationMs: 5000, fps: 24 })).toThrow(/past the end/);
+    expect(() => validateTrimRange({ startMs: 0, endMs: 10, durationMs: 5000, fps: 24 })).toThrow(
+      /one frame/,
+    );
+    expect(() => validateTrimRange({ startMs: 0, endMs: 9000, durationMs: 5000, fps: 24 })).toThrow(
+      /past the end/,
+    );
     expect(validateTrimRange({ startMs: 1000, endMs: 2500, durationMs: 5000, fps: 24 }).spanMs).toBe(1500);
   });
 

@@ -57,7 +57,8 @@ export async function createAccountPlaylist(
       'PLAYLIST_PERMISSION',
     );
   }
-  const privacy = input.privacy === 'PUBLIC' ? 'public' : input.privacy === 'PRIVATE' ? 'private' : 'unlisted';
+  const privacy =
+    input.privacy === 'PUBLIC' ? 'public' : input.privacy === 'PRIVATE' ? 'private' : 'unlisted';
   try {
     return await createYoutubePlaylist(fetch, access.token, { title, privacy });
   } catch (e) {

@@ -1,13 +1,45 @@
 'use client';
 
 import Link from 'next/link';
-import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from 'react';
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+  type RefObject,
+} from 'react';
 import { ApiError, api, del, post, put, refresh, useApi } from '@/lib/api';
 import { FileDownload } from '@/components/file-download';
 import { VideoTrim } from '@/components/video-trim';
 import { VideoThumb, SizedFrame } from '@/components/video-thumb';
-import { ActionButton, Async, Badge, Button, Card, CardTitle, Dialog, EmptyState, Field, Input, Notice, PageHeader, Select, Spinner, Tabs, Textarea } from '@/components/ui';
-import { H3_ASPECTS, LTX_UPSCALE_QUALITIES, h3AspectRatio, ltxUpscaleSize, type LtxResizeType, type LtxUpscaleQuality } from '@creatoros/domain';
+import {
+  ActionButton,
+  Async,
+  Badge,
+  Button,
+  Card,
+  CardTitle,
+  Dialog,
+  EmptyState,
+  Field,
+  Input,
+  Notice,
+  PageHeader,
+  Select,
+  Spinner,
+  Tabs,
+  Textarea,
+} from '@/components/ui';
+import {
+  H3_ASPECTS,
+  LTX_UPSCALE_QUALITIES,
+  h3AspectRatio,
+  ltxUpscaleSize,
+  type LtxResizeType,
+  type LtxUpscaleQuality,
+} from '@creatoros/domain';
 import { clipBounds, clipPlayback } from '@/lib/audio-clip';
 import { removeH3ReferenceVideo } from '@/lib/h3-reference-video';
 import { h3AudioFields, removeH3Audio, shareH3Audio, unshareH3Audio } from '@/lib/h3-audio-reference';
@@ -157,7 +189,9 @@ function WorkerRail({
   return (
     <aside>
       <div className="mb-3 text-[12px] font-bold">Execution & outputs</div>
-      {workers.length === 0 && <p className="text-xs text-[#aebdb9]">No PC is saved yet. Add one under Settings.</p>}
+      {workers.length === 0 && (
+        <p className="text-xs text-[#aebdb9]">No PC is saved yet. Add one under Settings.</p>
+      )}
       {workers.map((w) => {
         const queue = queues[w.id] ?? w.queue;
         const agent = agentFor(w, paired.data?.devices ?? []);
@@ -174,7 +208,9 @@ function WorkerRail({
           </div>
         );
       })}
-      <p className="mt-4 text-[11px] text-[#aebdb9]">Generate is the only control that starts a job. Playback needs that PC online.</p>
+      <p className="mt-4 text-[11px] text-[#aebdb9]">
+        Generate is the only control that starts a job. Playback needs that PC online.
+      </p>
     </aside>
   );
 }
@@ -265,7 +301,8 @@ function StudioSplit({ left, right }: { left: ReactNode; right: ReactNode }) {
 function phoneShape(ratio: string): 'tall' | 'wide' | 'square' {
   const text = ratio.toLowerCase();
   if (text.includes('1:1') || text.includes('square')) return 'square';
-  if (text.includes('9:16') || text.includes('3:4') || text.includes('4:5') || text.includes('portrait')) return 'tall';
+  if (text.includes('9:16') || text.includes('3:4') || text.includes('4:5') || text.includes('portrait'))
+    return 'tall';
   return 'wide';
 }
 
@@ -283,7 +320,12 @@ function frameLabel(width: number, height: number) {
 }
 
 function prettyName(name: string) {
-  return name.replace(/\.[a-z0-9]+$/i, '').replace(/[_-]+/g, ' ').trim() || name;
+  return (
+    name
+      .replace(/\.[a-z0-9]+$/i, '')
+      .replace(/[_-]+/g, ' ')
+      .trim() || name
+  );
 }
 
 function GpuDot({ status }: { status?: 'busy' | 'free' | 'offline' }) {
@@ -317,7 +359,8 @@ type Studio = {
   blockReason: string | null;
   apiExportPresent: boolean;
   workers: Worker[];
-  draft: (Form & { imageName?: string | null; audioName?: string | null; audioDurationMs?: number | null }) | null;
+  draft:
+    (Form & { imageName?: string | null; audioName?: string | null; audioDurationMs?: number | null }) | null;
   jobs: {
     id: string;
     projectId?: string | null;
@@ -369,7 +412,14 @@ type Form = {
   audioUploadName: string | null;
   audioUploadWorkerId: string | null;
 };
-type CheckResult = { ok?: boolean; errors?: Issue[]; warnings?: Issue[]; blockReason?: string | null; prompted?: boolean; loaded?: boolean };
+type CheckResult = {
+  ok?: boolean;
+  errors?: Issue[];
+  warnings?: Issue[];
+  blockReason?: string | null;
+  prompted?: boolean;
+  loaded?: boolean;
+};
 type SavedClip = {
   id: string;
   projectId: string | null;
@@ -497,7 +547,11 @@ export default function ComfyPage() {
     <div>
       <PageHeader
         title={v5 ? 'Creative Studio' : 'ComfyUI'}
-        subtitle={v5 ? undefined : 'Fill the clip and generate only when you press the button. PCs are added under Settings.'}
+        subtitle={
+          v5
+            ? undefined
+            : 'Fill the clip and generate only when you press the button. PCs are added under Settings.'
+        }
       />
       {v5 ? (
         <div className="studio-wrap studio-page">
@@ -519,7 +573,15 @@ export default function ComfyPage() {
             <AiSwitch />
           </div>
           <div className={tab === 'history' || tab === 'settings' || tab === 'autogen' ? 'p-5' : undefined}>
-            <StudioBody tab={tab} recall={recall} onHistory={() => selectTab('history')} onUse={(clip) => { setRecall(clip); selectTab('ltx'); }} />
+            <StudioBody
+              tab={tab}
+              recall={recall}
+              onHistory={() => selectTab('history')}
+              onUse={(clip) => {
+                setRecall(clip);
+                selectTab('ltx');
+              }}
+            />
           </div>
         </div>
       ) : (
@@ -528,7 +590,17 @@ export default function ComfyPage() {
           <AiSwitch />
         </div>
       )}
-      {!v5 && <StudioBody tab={tab} recall={recall} onHistory={() => selectTab('history')} onUse={(clip) => { setRecall(clip); selectTab('ltx'); }} />}
+      {!v5 && (
+        <StudioBody
+          tab={tab}
+          recall={recall}
+          onHistory={() => selectTab('history')}
+          onUse={(clip) => {
+            setRecall(clip);
+            selectTab('ltx');
+          }}
+        />
+      )}
     </div>
   );
 }
@@ -577,10 +649,19 @@ function StudioBody({
   );
 }
 
-function voiceSrc(job: { id: string; status: string; settings?: { localAudio?: string | null; outputs?: { type?: string; filename?: string }[] } } | null) {
+function voiceSrc(
+  job: {
+    id: string;
+    status: string;
+    settings?: { localAudio?: string | null; outputs?: { type?: string; filename?: string }[] };
+  } | null,
+) {
   if (!job || job.status !== 'SUCCEEDED') return null;
-  if (typeof job.settings?.localAudio === 'string' && job.settings.localAudio) return `/api/v1/comfy/jobs/${job.id}/audio`;
-  const outputs = (job.settings?.outputs ?? []).filter((item) => !item.filename || /\.(wav|mp3|flac|ogg|m4a)$/i.test(item.filename));
+  if (typeof job.settings?.localAudio === 'string' && job.settings.localAudio)
+    return `/api/v1/comfy/jobs/${job.id}/audio`;
+  const outputs = (job.settings?.outputs ?? []).filter(
+    (item) => !item.filename || /\.(wav|mp3|flac|ogg|m4a)$/i.test(item.filename),
+  );
   if (outputs.length > 0 && outputs.every((item) => item.type === 'temp')) return null;
   return `/api/v1/comfy/jobs/${job.id}/audio`;
 }
@@ -595,12 +676,17 @@ function jobLabel(status: string, progress?: { phase?: string } | null) {
 
 function useWorkspaceProjectIds() {
   const { id } = useWorkspace();
-  const projects = useApi<{ id: string }[]>(id ? '/projects' : null, { query: { brandId: id ?? undefined, limit: 200 } });
+  const projects = useApi<{ id: string }[]>(id ? '/projects' : null, {
+    query: { brandId: id ?? undefined, limit: 200 },
+  });
   const ids = new Set((projects.data ?? []).map((project) => project.id));
   return { ready: Boolean(id && projects.data), ids, workspaceId: id };
 }
 
-function inWorkspace(job: { projectId?: string | null; brandId?: string | null }, scope: { ready: boolean; ids: Set<string> }) {
+function inWorkspace(
+  job: { projectId?: string | null; brandId?: string | null },
+  scope: { ready: boolean; ids: Set<string> },
+) {
   if (!scope.ready || !job.projectId) return true;
   if ('brandId' in job && job.brandId == null) return true;
   return scope.ids.has(job.projectId);
@@ -612,7 +698,10 @@ function HistoryTab({ onUse }: { onUse: (clip: SavedClip) => void }) {
   const h3 = useApi<{ jobs: Studio['jobs'] }>('/comfy/h3');
   const [openFile, setOpenFile] = useState<string | null>(null);
   const [trimFile, setTrimFile] = useState<{ id: string; projectId: string | null } | null>(null);
-  const clips = [...(ltx.data?.jobs ?? []).map((job) => ({ ...job, kind: 'LTX' as const })), ...(h3.data?.jobs ?? []).map((job) => ({ ...job, kind: 'MiniMax' as const }))]
+  const clips = [
+    ...(ltx.data?.jobs ?? []).map((job) => ({ ...job, kind: 'LTX' as const })),
+    ...(h3.data?.jobs ?? []).map((job) => ({ ...job, kind: 'MiniMax' as const })),
+  ]
     .filter((job) => inWorkspace(job, scope))
     .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
     .slice(0, 10);
@@ -624,7 +713,11 @@ function HistoryTab({ onUse }: { onUse: (clip: SavedClip) => void }) {
   }, [rendering]);
   if (!ltx.data && !h3.data && (ltx.isLoading || h3.isLoading)) return <Spinner />;
   if (clips.length === 0) {
-    return <EmptyState title="No generations yet">Generate a clip on LTX or MiniMax. The latest ones stay here.</EmptyState>;
+    return (
+      <EmptyState title="No generations yet">
+        Generate a clip on LTX or MiniMax. The latest ones stay here.
+      </EmptyState>
+    );
   }
   return (
     <>
@@ -640,7 +733,17 @@ function HistoryTab({ onUse }: { onUse: (clip: SavedClip) => void }) {
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
-                      <Badge tone={job.status === 'SUCCEEDED' ? 'ok' : job.status === 'FAILED' ? 'bad' : job.status === 'RUNNING' && s.progress?.phase !== 'waiting' ? 'info' : 'warn'}>
+                      <Badge
+                        tone={
+                          job.status === 'SUCCEEDED'
+                            ? 'ok'
+                            : job.status === 'FAILED'
+                              ? 'bad'
+                              : job.status === 'RUNNING' && s.progress?.phase !== 'waiting'
+                                ? 'info'
+                                : 'warn'
+                        }
+                      >
                         {jobLabel(job.status, s.progress)}
                       </Badge>
                       <Badge tone="neutral">{job.kind}</Badge>
@@ -673,15 +776,21 @@ function HistoryTab({ onUse }: { onUse: (clip: SavedClip) => void }) {
                     </Button>
                   ) : null}
                 </div>
-                {job.status === 'QUEUED' ? <p className="mt-2 text-sm text-muted">Waiting to send this clip to the PC.</p> : null}
+                {job.status === 'QUEUED' ? (
+                  <p className="mt-2 text-sm text-muted">Waiting to send this clip to the PC.</p>
+                ) : null}
                 {job.status === 'RUNNING' ? (
                   <div className="mt-2">
-                    <p className="text-sm text-muted">{s.progress?.detail ?? 'Working on that PC. This updates about every 15 seconds.'}</p>
+                    <p className="text-sm text-muted">
+                      {s.progress?.detail ?? 'Working on that PC. This updates about every 15 seconds.'}
+                    </p>
                     {s.progress?.max ? (
                       <div className="mt-1 h-1.5 overflow-hidden rounded bg-panel2" aria-hidden>
                         <div
                           className="h-full bg-accent"
-                          style={{ width: `${Math.min(100, Math.round(((s.progress.value ?? 0) / s.progress.max) * 100))}%` }}
+                          style={{
+                            width: `${Math.min(100, Math.round(((s.progress.value ?? 0) / s.progress.max) * 100))}%`,
+                          }}
                         />
                       </div>
                     ) : null}
@@ -695,28 +804,43 @@ function HistoryTab({ onUse }: { onUse: (clip: SavedClip) => void }) {
                 {job.status === 'SUCCEEDED' && s.outputs?.length ? (
                   <div className="mt-2 flex flex-wrap items-center gap-2">
                     <VideoThumb src={`/api/v1/comfy/jobs/${job.id}/video`} className="w-full max-w-sm" />
-                    <FileDownload href={`/api/v1/comfy/jobs/${job.id}/video?download=1`} name={`${job.kind}-${job.id}.mp4`} />
+                    <FileDownload
+                      href={`/api/v1/comfy/jobs/${job.id}/video?download=1`}
+                      name={`${job.kind}-${job.id}.mp4`}
+                    />
                   </div>
                 ) : null}
                 {job.files?.some((f) => f.fileId) ? (
                   <div className="mt-2 flex flex-wrap items-center gap-2">
-                    {job.files.filter((f) => f.fileId).map((f) => (
-                      <span key={f.fileId ?? f.expectedPath} className="inline-flex items-center gap-2">
-                        <Button size="sm" onClick={() => f.fileId && setOpenFile(f.fileId)}>
-                          Open {f.assetTitle ? `${f.assetTitle} / ` : ''}{f.fileName ?? 'library file'}
-                        </Button>
-                        {f.fileId ? <FileDownload href={`/api/v1/files/${f.fileId}/stream?download=1`} name={f.fileName ?? 'video.mp4'} /> : null}
-                        {f.fileId ? (
-                          <Button size="sm" onClick={() => setTrimFile({ id: f.fileId!, projectId: job.projectId ?? null })}>
-                            Edit video
+                    {job.files
+                      .filter((f) => f.fileId)
+                      .map((f) => (
+                        <span key={f.fileId ?? f.expectedPath} className="inline-flex items-center gap-2">
+                          <Button size="sm" onClick={() => f.fileId && setOpenFile(f.fileId)}>
+                            Open {f.assetTitle ? `${f.assetTitle} / ` : ''}
+                            {f.fileName ?? 'library file'}
                           </Button>
-                        ) : null}
-                      </span>
-                    ))}
+                          {f.fileId ? (
+                            <FileDownload
+                              href={`/api/v1/files/${f.fileId}/stream?download=1`}
+                              name={f.fileName ?? 'video.mp4'}
+                            />
+                          ) : null}
+                          {f.fileId ? (
+                            <Button
+                              size="sm"
+                              onClick={() => setTrimFile({ id: f.fileId!, projectId: job.projectId ?? null })}
+                            >
+                              Edit video
+                            </Button>
+                          ) : null}
+                        </span>
+                      ))}
                   </div>
                 ) : job.status === 'SUCCEEDED' ? (
                   <p className="mt-2 text-xs text-muted">
-                    The video is on {machine}. Play it here. It appears in the library after that output folder is scanned.
+                    The video is on {machine}. Play it here. It appears in the library after that output
+                    folder is scanned.
                   </p>
                 ) : null}
               </Card>
@@ -725,7 +849,9 @@ function HistoryTab({ onUse }: { onUse: (clip: SavedClip) => void }) {
         })}
       </ul>
       {openFile ? <LibraryFileOnPage id={openFile} onClose={() => setOpenFile(null)} /> : null}
-      {trimFile ? <VideoTrim fileId={trimFile.id} projectId={trimFile.projectId} onClose={() => setTrimFile(null)} /> : null}
+      {trimFile ? (
+        <VideoTrim fileId={trimFile.id} projectId={trimFile.projectId} onClose={() => setTrimFile(null)} />
+      ) : null}
     </>
   );
 }
@@ -752,10 +878,7 @@ type WindowsTask = {
   restartError: string | null;
 };
 
-function tasksByMachine(
-  devices: { id: string; displayName: string; state: string }[],
-  tasks: WindowsTask[],
-) {
+function tasksByMachine(devices: { id: string; displayName: string; state: string }[], tasks: WindowsTask[]) {
   const groups = new Map<string, { id: string; name: string; state: string; tasks: WindowsTask[] }>();
   for (const device of [...devices].sort((a, b) => a.displayName.localeCompare(b.displayName))) {
     groups.set(device.id, { id: device.id, name: device.displayName, state: device.state, tasks: [] });
@@ -780,7 +903,15 @@ function WindowsTaskRow({ task }: { task: WindowsTask }) {
       <div className="min-w-0">
         <div className="flex flex-wrap items-center gap-2 font-medium">
           <span>{task.label}</span>
-          <Badge tone={task.status === 'RUNNING' ? 'ok' : task.status === 'NOT_FOUND' || task.status === 'DISABLED' ? 'bad' : 'neutral'}>
+          <Badge
+            tone={
+              task.status === 'RUNNING'
+                ? 'ok'
+                : task.status === 'NOT_FOUND' || task.status === 'DISABLED'
+                  ? 'bad'
+                  : 'neutral'
+            }
+          >
             {restarting ? 'Restarting' : taskStatusLabel(task.status)}
           </Badge>
         </div>
@@ -824,7 +955,9 @@ function WindowsTasks() {
   const [form, setForm] = useState({ deviceId: '', label: 'ComfyUI', taskName: '' });
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const waiting = (board.data?.tasks ?? []).some((task) => task.restartStatus === 'PENDING' || task.restartStatus === 'RUNNING');
+  const waiting = (board.data?.tasks ?? []).some(
+    (task) => task.restartStatus === 'PENDING' || task.restartStatus === 'RUNNING',
+  );
   useEffect(() => {
     const timer = setInterval(() => void refresh('/comfy/windows-tasks'), waiting ? 4000 : 15000);
     return () => clearInterval(timer);
@@ -838,13 +971,19 @@ function WindowsTasks() {
           <Card>
             <CardTitle>Windows tasks</CardTitle>
             <p className="mb-3 text-sm text-muted">
-              Add the Task Scheduler name from a paired Windows PC, such as ComfyUI or the Telegram task. Status comes from that PC’s agent. Restart stops the task and starts it again. It does not run any other command.
+              Add the Task Scheduler name from a paired Windows PC, such as ComfyUI or the Telegram task.
+              Status comes from that PC’s agent. Restart stops the task and starts it again. It does not run
+              any other command.
             </p>
             {devices.length === 0 ? (
-              <EmptyState title="No paired PC">Pair the scanner agent on the Windows machine first. Docker does not update that program.</EmptyState>
+              <EmptyState title="No paired PC">
+                Pair the scanner agent on the Windows machine first. Docker does not update that program.
+              </EmptyState>
             ) : (
               <>
-                {tasks.length === 0 ? <p className="mb-3 text-sm text-muted">No scheduled tasks are being watched yet.</p> : null}
+                {tasks.length === 0 ? (
+                  <p className="mb-3 text-sm text-muted">No scheduled tasks are being watched yet.</p>
+                ) : null}
                 <div className="mb-4 space-y-4">
                   {tasksByMachine(devices, tasks).map((group) => {
                     const running = group.tasks.filter((task) => task.status === 'RUNNING').length;
@@ -852,11 +991,17 @@ function WindowsTasks() {
                       <section key={group.id}>
                         <h3 className="mb-2 flex flex-wrap items-center gap-2 text-sm font-semibold">
                           <span>{group.name}</span>
-                          <Badge tone={group.state === 'ONLINE' ? 'ok' : 'neutral'}>{group.state === 'ONLINE' ? 'Online' : 'Offline'}</Badge>
-                          <span className="font-normal text-muted">{running} of {group.tasks.length} running</span>
+                          <Badge tone={group.state === 'ONLINE' ? 'ok' : 'neutral'}>
+                            {group.state === 'ONLINE' ? 'Online' : 'Offline'}
+                          </Badge>
+                          <span className="font-normal text-muted">
+                            {running} of {group.tasks.length} running
+                          </span>
                         </h3>
                         <ul className="space-y-2">
-                          {group.tasks.map((task) => <WindowsTaskRow key={task.id} task={task} />)}
+                          {group.tasks.map((task) => (
+                            <WindowsTaskRow key={task.id} task={task} />
+                          ))}
                         </ul>
                       </section>
                     );
@@ -864,7 +1009,10 @@ function WindowsTasks() {
                 </div>
                 <div className="grid gap-3 md:grid-cols-3">
                   <Field label="PC">
-                    <Select value={form.deviceId} onChange={(e) => setForm({ ...form, deviceId: e.target.value })}>
+                    <Select
+                      value={form.deviceId}
+                      onChange={(e) => setForm({ ...form, deviceId: e.target.value })}
+                    >
                       <option value="">Choose a PC</option>
                       {devices.map((device) => (
                         <option key={device.id} value={device.id}>
@@ -875,10 +1023,18 @@ function WindowsTasks() {
                     </Select>
                   </Field>
                   <Field label="What it is">
-                    <Input value={form.label} placeholder="ComfyUI" onChange={(e) => setForm({ ...form, label: e.target.value })} />
+                    <Input
+                      value={form.label}
+                      placeholder="ComfyUI"
+                      onChange={(e) => setForm({ ...form, label: e.target.value })}
+                    />
                   </Field>
                   <Field label="Task Scheduler name" hint="The name in Task Scheduler, for example \\ComfyUI">
-                    <Input value={form.taskName} placeholder="\\ComfyUI" onChange={(e) => setForm({ ...form, taskName: e.target.value })} />
+                    <Input
+                      value={form.taskName}
+                      placeholder="\\ComfyUI"
+                      onChange={(e) => setForm({ ...form, taskName: e.target.value })}
+                    />
                   </Field>
                 </div>
                 {error ? <p className="mt-3 text-sm text-bad">{error}</p> : null}
@@ -910,7 +1066,13 @@ function WindowsTasks() {
   );
 }
 
-type PairedPc = { id: string; displayName: string; hostname: string | null; state: string; lastSeenAt: string | null };
+type PairedPc = {
+  id: string;
+  displayName: string;
+  hostname: string | null;
+  state: string;
+  lastSeenAt: string | null;
+};
 
 function agentFor(worker: Worker, devices: PairedPc[]) {
   const gb = worker.expectedVramGb != null ? String(worker.expectedVramGb) : '';
@@ -918,10 +1080,21 @@ function agentFor(worker: Worker, devices: PairedPc[]) {
     const name = `${device.displayName} ${device.hostname ?? ''}`;
     return gb !== '' && name.includes(gb);
   });
-  if (!hit) return { label: 'No scanner paired', online: false, seen: null as string | null, name: null as string | null };
+  if (!hit)
+    return {
+      label: 'No scanner paired',
+      online: false,
+      seen: null as string | null,
+      name: null as string | null,
+    };
   const seen = hit.lastSeenAt ? new Date(hit.lastSeenAt).getTime() : 0;
   const online = hit.state === 'ONLINE' && seen > Date.now() - 180_000;
-  return { label: online ? 'Agent online' : 'Agent offline', online, seen: hit.lastSeenAt, name: hit.displayName };
+  return {
+    label: online ? 'Agent online' : 'Agent offline',
+    online,
+    seen: hit.lastSeenAt,
+    name: hit.displayName,
+  };
 }
 
 function MachineSetup() {
@@ -940,71 +1113,95 @@ function MachineSetup() {
           <Card>
             <CardTitle>Machines</CardTitle>
             <p className="mb-3 text-sm text-muted">
-              Add the 3090, the 3060, or any other PC that runs ComfyUI. Use its Tailscale or LAN address. The LTX graph was built for a 24GB card. A 12GB card stays selectable and is warned when the models may not fit. Agent online is the Windows scanner, separate from the ComfyUI connection.
+              Add the 3090, the 3060, or any other PC that runs ComfyUI. Use its Tailscale or LAN address. The
+              LTX graph was built for a 24GB card. A 12GB card stays selectable and is warned when the models
+              may not fit. Agent online is the Windows scanner, separate from the ComfyUI connection.
             </p>
             {workers.length === 0 ? (
-              <EmptyState title="No PC yet">Add the address of a ComfyUI you can reach from this server.</EmptyState>
+              <EmptyState title="No PC yet">
+                Add the address of a ComfyUI you can reach from this server.
+              </EmptyState>
             ) : (
               <ul className="mb-4 space-y-2">
                 {workers.map((w) => {
                   const agent = agentFor(w, devices);
                   return (
-                  <li key={w.id} className="flex flex-wrap items-start justify-between gap-2 rounded-lg border border-border p-3">
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-2 font-medium">
-                        <GpuDot status={w.queue} />
-                        <span>{gpuTitle(w)}</span>
-                        <Badge tone={w.role === 'primary' ? 'info' : 'neutral'}>{w.role === 'primary' ? 'Preferred' : 'Other'}</Badge>
-                        <span className="text-xs font-normal text-muted">
-                          {w.queue === 'busy' ? 'Rendering' : w.queue === 'free' ? 'Free' : 'Offline'}
-                        </span>
-                        <span className={`text-xs font-normal ${agent.online ? 'text-ok' : 'text-muted'}`}>· {agent.label}</span>
+                    <li
+                      key={w.id}
+                      className="flex flex-wrap items-start justify-between gap-2 rounded-lg border border-border p-3"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2 font-medium">
+                          <GpuDot status={w.queue} />
+                          <span>{gpuTitle(w)}</span>
+                          <Badge tone={w.role === 'primary' ? 'info' : 'neutral'}>
+                            {w.role === 'primary' ? 'Preferred' : 'Other'}
+                          </Badge>
+                          <span className="text-xs font-normal text-muted">
+                            {w.queue === 'busy' ? 'Rendering' : w.queue === 'free' ? 'Free' : 'Offline'}
+                          </span>
+                          <span className={`text-xs font-normal ${agent.online ? 'text-ok' : 'text-muted'}`}>
+                            · {agent.label}
+                          </span>
+                        </div>
+                        <div className="truncate text-xs text-muted">{w.baseUrl}</div>
+                        <div className="text-xs text-muted">
+                          {agent.name
+                            ? `Scanner ${agent.name}, seen ${ago(agent.seen)}. `
+                            : 'No scanner agent is paired for this PC. '}
+                          {w.lastOk == null
+                            ? 'Not checked yet.'
+                            : w.lastOk
+                              ? `${w.deviceName ?? 'Connected'}${w.reportedVramGb ? `, ${w.reportedVramGb} GB` : ''}${w.comfyVersion ? `, ComfyUI ${w.comfyVersion}` : ''}`
+                              : 'Last check failed.'}
+                          {w.lastError ? ` ${w.lastError}` : ''}
+                        </div>
                       </div>
-                      <div className="truncate text-xs text-muted">{w.baseUrl}</div>
-                      <div className="text-xs text-muted">
-                        {agent.name ? `Scanner ${agent.name}, seen ${ago(agent.seen)}. ` : 'No scanner agent is paired for this PC. '}
-                        {w.lastOk == null
-                          ? 'Not checked yet.'
-                          : w.lastOk
-                            ? `${w.deviceName ?? 'Connected'}${w.reportedVramGb ? `, ${w.reportedVramGb} GB` : ''}${w.comfyVersion ? `, ComfyUI ${w.comfyVersion}` : ''}`
-                            : 'Last check failed.'}
-                        {w.lastError ? ` ${w.lastError}` : ''}
+                      <div className="flex gap-2">
+                        <ActionButton
+                          onAction={async () => {
+                            await post(`/comfy/workers/${w.id}/check`);
+                            await refresh('/comfy/ltx');
+                          }}
+                        >
+                          Check
+                        </ActionButton>
+                        <ActionButton
+                          variant="danger"
+                          confirm="Remove this PC from the list? Renders already recorded stay."
+                          onAction={async () => {
+                            await del(`/comfy/workers/${w.id}`);
+                            await refresh('/comfy/ltx');
+                          }}
+                        >
+                          Remove
+                        </ActionButton>
                       </div>
-                    </div>
-                    <div className="flex gap-2">
-                      <ActionButton
-                        onAction={async () => {
-                          await post(`/comfy/workers/${w.id}/check`);
-                          await refresh('/comfy/ltx');
-                        }}
-                      >
-                        Check
-                      </ActionButton>
-                      <ActionButton
-                        variant="danger"
-                        confirm="Remove this PC from the list? Renders already recorded stay."
-                        onAction={async () => {
-                          await del(`/comfy/workers/${w.id}`);
-                          await refresh('/comfy/ltx');
-                        }}
-                      >
-                        Remove
-                      </ActionButton>
-                    </div>
-                  </li>
+                    </li>
                   );
                 })}
               </ul>
             )}
             <div className="grid gap-3 md:grid-cols-2">
               <Field label="Name">
-                <Input value={machine.label} placeholder="RTX 3090" onChange={(e) => setMachine({ ...machine, label: e.target.value })} />
+                <Input
+                  value={machine.label}
+                  placeholder="RTX 3090"
+                  onChange={(e) => setMachine({ ...machine, label: e.target.value })}
+                />
               </Field>
               <Field label="Address" hint="Private address only, for example http://100.x.x.x:8188">
-                <Input value={machine.baseUrl} placeholder="http://100.x.x.x:8188" onChange={(e) => setMachine({ ...machine, baseUrl: e.target.value })} />
+                <Input
+                  value={machine.baseUrl}
+                  placeholder="http://100.x.x.x:8188"
+                  onChange={(e) => setMachine({ ...machine, baseUrl: e.target.value })}
+                />
               </Field>
               <Field label="Expected memory">
-                <Select value={machine.expectedVramGb} onChange={(e) => setMachine({ ...machine, expectedVramGb: e.target.value })}>
+                <Select
+                  value={machine.expectedVramGb}
+                  onChange={(e) => setMachine({ ...machine, expectedVramGb: e.target.value })}
+                >
                   <option value="24">24 GB (3090)</option>
                   <option value="12">12 GB (3060)</option>
                   <option value="8">8 GB</option>
@@ -1013,7 +1210,10 @@ function MachineSetup() {
                 </Select>
               </Field>
               <Field label="Preference">
-                <Select value={machine.role} onChange={(e) => setMachine({ ...machine, role: e.target.value })}>
+                <Select
+                  value={machine.role}
+                  onChange={(e) => setMachine({ ...machine, role: e.target.value })}
+                >
                   <option value="primary">Preferred</option>
                   <option value="secondary">Other</option>
                 </Select>
@@ -1033,7 +1233,12 @@ function MachineSetup() {
                     role: machine.role,
                     expectedVramGb: Number(machine.expectedVramGb),
                   });
-                  setMachine({ label: '', baseUrl: '', role: 'secondary', expectedVramGb: machine.expectedVramGb });
+                  setMachine({
+                    label: '',
+                    baseUrl: '',
+                    role: 'secondary',
+                    expectedVramGb: machine.expectedVramGb,
+                  });
                   await refresh('/comfy/ltx');
                 } catch (e) {
                   setError(e instanceof ApiError ? e.message : 'Could not add that PC.');
@@ -1051,7 +1256,15 @@ function MachineSetup() {
   );
 }
 
-function LtxStudio({ recall, onHistory, active = true }: { recall: SavedClip | null; onHistory: () => void; active?: boolean }) {
+function LtxStudio({
+  recall,
+  onHistory,
+  active = true,
+}: {
+  recall: SavedClip | null;
+  onHistory: () => void;
+  active?: boolean;
+}) {
   const scope = useWorkspaceProjectIds();
   const studio = useApi<Studio>('/comfy/ltx');
   const [form, setForm] = useState<Form | null>(null);
@@ -1061,7 +1274,10 @@ function LtxStudio({ recall, onHistory, active = true }: { recall: SavedClip | n
   const [result, setResult] = useState<CheckResult | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [loras, setLoras] = useState<string[]>([]);
-  const [queues, setQueues] = usePcQueue((studio.data?.workers ?? []).map((worker) => worker.id), active);
+  const [queues, setQueues] = usePcQueue(
+    (studio.data?.workers ?? []).map((worker) => worker.id),
+    active,
+  );
   const [clipNote, setClipNote] = useState('');
   const [advanced, setAdvanced] = useState(false);
   const [picking, setPicking] = useState<'image' | 'audio' | null>(null);
@@ -1170,8 +1386,15 @@ function LtxStudio({ recall, onHistory, active = true }: { recall: SavedClip | n
         loraStrength: num(s.loraStrength, base.loraStrength),
         upscaleWidth: num(s.upscaleWidth, base.upscaleWidth),
         upscaleHeight: num(s.upscaleHeight, base.upscaleHeight),
-        upscaleResizeType: s.upscaleResizeType === 'scale by multiplier' ? 'scale by multiplier' : 'target dimensions',
-        upscaleQuality: s.upscaleQuality === 'LOW' || s.upscaleQuality === 'MEDIUM' || s.upscaleQuality === 'HIGH' || s.upscaleQuality === 'ULTRA' ? s.upscaleQuality : 'ULTRA',
+        upscaleResizeType:
+          s.upscaleResizeType === 'scale by multiplier' ? 'scale by multiplier' : 'target dimensions',
+        upscaleQuality:
+          s.upscaleQuality === 'LOW' ||
+          s.upscaleQuality === 'MEDIUM' ||
+          s.upscaleQuality === 'HIGH' ||
+          s.upscaleQuality === 'ULTRA'
+            ? s.upscaleQuality
+            : 'ULTRA',
         upscaleScale: num(s.upscaleScale, base.upscaleScale),
         wantUpscale: s.wantUpscale !== false,
         imageUploadName: imageFileId ? null : (s.imageUploadName ?? null),
@@ -1353,7 +1576,11 @@ function LtxStudio({ recall, onHistory, active = true }: { recall: SavedClip | n
 
   async function uploadToPc(kind: 'image' | 'audio', file: File) {
     if (!form?.workerId) {
-      setResult({ ok: false, errors: [{ field: 'workerId', message: 'Choose the PC first. The file is saved on that PC.' }], warnings: [] });
+      setResult({
+        ok: false,
+        errors: [{ field: 'workerId', message: 'Choose the PC first. The file is saved on that PC.' }],
+        warnings: [],
+      });
       return;
     }
     setBusy(`upload-${kind}`);
@@ -1367,8 +1594,12 @@ function LtxStudio({ recall, onHistory, active = true }: { recall: SavedClip | n
         credentials: 'same-origin',
         headers: { 'x-requested-with': 'creatoros', accept: 'application/json' },
       });
-      const json = (await res.json().catch(() => null)) as { data?: { name?: string }; error?: { message?: string } } | null;
-      if (!res.ok || !json?.data?.name) throw new ApiError(res.status, 'ERROR', json?.error?.message ?? 'That file was not saved on the PC.');
+      const json = (await res.json().catch(() => null)) as {
+        data?: { name?: string };
+        error?: { message?: string };
+      } | null;
+      if (!res.ok || !json?.data?.name)
+        throw new ApiError(res.status, 'ERROR', json?.error?.message ?? 'That file was not saved on the PC.');
       if (kind === 'image') {
         set({ imageFileId: null, imageUploadName: json.data.name, imageUploadWorkerId: form.workerId });
         setImageName(file.name);
@@ -1379,7 +1610,13 @@ function LtxStudio({ recall, onHistory, active = true }: { recall: SavedClip | n
       }
       setResult({ ok: true, warnings: [], errors: [] });
     } catch (e) {
-      setResult({ ok: false, errors: [{ field: kind, message: e instanceof ApiError ? e.message : 'That file was not saved on the PC.' }], warnings: [] });
+      setResult({
+        ok: false,
+        errors: [
+          { field: kind, message: e instanceof ApiError ? e.message : 'That file was not saved on the PC.' },
+        ],
+        warnings: [],
+      });
     } finally {
       setBusy(null);
     }
@@ -1393,7 +1630,13 @@ function LtxStudio({ recall, onHistory, active = true }: { recall: SavedClip | n
       const frame = youtubeFrame(form.width, form.height);
       const upscale = ltxUpscaleSize(frame.width, frame.height, form.upscaleWidth, form.upscaleHeight);
       const body = { ...form, ...frame, ...upscale };
-      if (body.width !== form.width || body.height !== form.height || body.upscaleWidth !== form.upscaleWidth || body.upscaleHeight !== form.upscaleHeight) set(body);
+      if (
+        body.width !== form.width ||
+        body.height !== form.height ||
+        body.upscaleWidth !== form.upscaleWidth ||
+        body.upscaleHeight !== form.upscaleHeight
+      )
+        set(body);
       if (kind === 'draft') {
         await put('/comfy/ltx/draft', body);
         setResult({ ok: true, warnings: [], errors: [] });
@@ -1410,7 +1653,11 @@ function LtxStudio({ recall, onHistory, active = true }: { recall: SavedClip | n
     } catch (e) {
       const err = e instanceof ApiError ? e : null;
       const details = Array.isArray(err?.details) ? (err.details as Issue[]) : null;
-      setResult({ ok: false, errors: details ?? [{ field: 'form', message: err?.message ?? 'That did not save.' }], warnings: [] });
+      setResult({
+        ok: false,
+        errors: details ?? [{ field: 'form', message: err?.message ?? 'That did not save.' }],
+        warnings: [],
+      });
     } finally {
       setBusy(null);
     }
@@ -1423,7 +1670,10 @@ function LtxStudio({ recall, onHistory, active = true }: { recall: SavedClip | n
         const preset = data.preset ?? PRESET_FALLBACK;
         if (!form) return <Spinner />;
         if (uxV5()) {
-          const recent = [...data.jobs].filter((job) => inWorkspace(job, scope)).sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()).slice(0, 2);
+          const recent = [...data.jobs]
+            .filter((job) => inWorkspace(job, scope))
+            .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+            .slice(0, 2);
           const shown = recent.find((job) => job.id === previewId) ?? recent[0] ?? null;
           const other = recent.find((job) => job.id !== shown?.id) ?? null;
           const imageSrc = form.imageFileId
@@ -1432,8 +1682,9 @@ function LtxStudio({ recall, onHistory, active = true }: { recall: SavedClip | n
               ? `/api/v1/comfy/workers/${form.imageUploadWorkerId || form.workerId}/input?name=${encodeURIComponent(form.imageUploadName)}`
               : null;
           const machine = workers.find((worker) => worker.id === form.workerId);
-          const queue = form.workerId ? queues[form.workerId] ?? machine?.queue : undefined;
-          const queueLabel = queue === 'busy' ? 'Rendering' : queue === 'offline' ? 'Offline' : machine ? 'Ready' : 'No PC';
+          const queue = form.workerId ? (queues[form.workerId] ?? machine?.queue) : undefined;
+          const queueLabel =
+            queue === 'busy' ? 'Rendering' : queue === 'offline' ? 'Offline' : machine ? 'Ready' : 'No PC';
           const applyJob = (job: Studio['jobs'][number]) => {
             const s = job.settings;
             set({
@@ -1451,8 +1702,15 @@ function LtxStudio({ recall, onHistory, active = true }: { recall: SavedClip | n
               loraStrength: num(s.loraStrength, form.loraStrength),
               upscaleWidth: num(s.upscaleWidth, form.upscaleWidth),
               upscaleHeight: num(s.upscaleHeight, form.upscaleHeight),
-              upscaleResizeType: s.upscaleResizeType === 'scale by multiplier' ? 'scale by multiplier' : 'target dimensions',
-              upscaleQuality: s.upscaleQuality === 'LOW' || s.upscaleQuality === 'MEDIUM' || s.upscaleQuality === 'HIGH' || s.upscaleQuality === 'ULTRA' ? s.upscaleQuality : 'ULTRA',
+              upscaleResizeType:
+                s.upscaleResizeType === 'scale by multiplier' ? 'scale by multiplier' : 'target dimensions',
+              upscaleQuality:
+                s.upscaleQuality === 'LOW' ||
+                s.upscaleQuality === 'MEDIUM' ||
+                s.upscaleQuality === 'HIGH' ||
+                s.upscaleQuality === 'ULTRA'
+                  ? s.upscaleQuality
+                  : 'ULTRA',
               upscaleScale: num(s.upscaleScale, form.upscaleScale),
               wantUpscale: s.wantUpscale !== false,
               imageUploadName: s.imageFileId ? null : (s.imageUploadName ?? null),
@@ -1468,40 +1726,46 @@ function LtxStudio({ recall, onHistory, active = true }: { recall: SavedClip | n
             <StudioSplit
               left={
                 <div className="space-y-4">
-                  {data.generation !== 'READY' && data.blockReason ? <Notice tone="warn">{data.blockReason}</Notice> : null}
+                  {data.generation !== 'READY' && data.blockReason ? (
+                    <Notice tone="warn">{data.blockReason}</Notice>
+                  ) : null}
                   <div className="studio-pair">
-                  <ProjectPick value={form.projectId} onChange={(projectId) => set({ projectId })} quiet />
-                  <Field label="Run on">
-                    <div className="flex items-center gap-2">
-                      <GpuDot status={queue} />
-                      <Select
-                        className="min-w-0 flex-1"
-                        aria-label="PC"
-                        value={form.workerId ?? ''}
-                        onChange={(e) => {
-                          const id = e.target.value || null;
-                          rememberWorker(id);
-                          set({ workerId: id });
-                        }}
-                      >
-                        <option value="">Choose a PC</option>
-                        {workers.map((worker) => {
-                          const state = queues[worker.id] ?? worker.queue;
-                          return (
-                            <option key={worker.id} value={worker.id}>
-                              {gpuTitle(worker)}
-                              {state === 'busy' ? ' — busy' : state === 'offline' ? ' — offline' : ''}
-                            </option>
-                          );
-                        })}
-                      </Select>
-                    </div>
-                  </Field>
+                    <ProjectPick value={form.projectId} onChange={(projectId) => set({ projectId })} quiet />
+                    <Field label="Run on">
+                      <div className="flex items-center gap-2">
+                        <GpuDot status={queue} />
+                        <Select
+                          className="min-w-0 flex-1"
+                          aria-label="PC"
+                          value={form.workerId ?? ''}
+                          onChange={(e) => {
+                            const id = e.target.value || null;
+                            rememberWorker(id);
+                            set({ workerId: id });
+                          }}
+                        >
+                          <option value="">Choose a PC</option>
+                          {workers.map((worker) => {
+                            const state = queues[worker.id] ?? worker.queue;
+                            return (
+                              <option key={worker.id} value={worker.id}>
+                                {gpuTitle(worker)}
+                                {state === 'busy' ? ' — busy' : state === 'offline' ? ' — offline' : ''}
+                              </option>
+                            );
+                          })}
+                        </Select>
+                      </div>
+                    </Field>
                   </div>
                   <section>
                     <div className="mb-2 flex items-center justify-between">
                       <h2 className="text-sm font-semibold">01 Source assets</h2>
-                      <button type="button" className="text-xs font-semibold text-accent" onClick={() => setPicking('image')}>
+                      <button
+                        type="button"
+                        className="text-xs font-semibold text-accent"
+                        onClick={() => setPicking('image')}
+                      >
                         Browse library
                       </button>
                     </div>
@@ -1531,16 +1795,29 @@ function LtxStudio({ recall, onHistory, active = true }: { recall: SavedClip | n
                       <div className="mt-2">
                         <div className="grid grid-cols-2 gap-2">
                           <Field label="Start (seconds)">
-                            <LooseNumber value={form.audioStartSec} onValue={(audioStartSec) => setTrim(audioStartSec, form.durationSec)} />
+                            <LooseNumber
+                              value={form.audioStartSec}
+                              onValue={(audioStartSec) => setTrim(audioStartSec, form.durationSec)}
+                            />
                           </Field>
                           <Field label="Use (seconds)">
-                            <LooseNumber value={form.durationSec} onValue={(durationSec) => setTrim(form.audioStartSec, durationSec)} />
+                            <LooseNumber
+                              value={form.durationSec}
+                              onValue={(durationSec) => setTrim(form.audioStartSec, durationSec)}
+                            />
                           </Field>
                         </div>
                         {audioSeconds != null && audioSeconds > 0 ? (
-                          <TrimBar total={audioSeconds} start={form.audioStartSec} length={form.durationSec} onChange={setTrim} />
+                          <TrimBar
+                            total={audioSeconds}
+                            start={form.audioStartSec}
+                            length={form.durationSec}
+                            onChange={setTrim}
+                          />
                         ) : (
-                          <p className="mt-1 text-xs text-muted">The length appears once the audio has loaded.</p>
+                          <p className="mt-1 text-xs text-muted">
+                            The length appears once the audio has loaded.
+                          </p>
                         )}
                         {clipNote ? <p className="mt-1 text-xs text-muted">{clipNote}</p> : null}
                       </div>
@@ -1573,25 +1850,46 @@ function LtxStudio({ recall, onHistory, active = true }: { recall: SavedClip | n
                   </section>
                   <section>
                     <h2 className="mb-2 text-sm font-semibold">02 Motion & performance</h2>
-                    <Textarea rows={5} value={form.prompt} aria-label="Prompt" onChange={(e) => set({ prompt: e.target.value })} />
+                    <Textarea
+                      rows={5}
+                      value={form.prompt}
+                      aria-label="Prompt"
+                      onChange={(e) => set({ prompt: e.target.value })}
+                    />
                     <p className="mt-1 text-xs text-muted">Describe motion and camera action.</p>
                   </section>
                   <section>
                     <div className="mb-2 flex items-center justify-between">
                       <h2 className="text-sm font-semibold">03 Output</h2>
-                      <button type="button" className="text-xs font-semibold text-accent" onClick={() => setAdvanced(true)}>
+                      <button
+                        type="button"
+                        className="text-xs font-semibold text-accent"
+                        onClick={() => setAdvanced(true)}
+                      >
                         Edit settings
                       </button>
                     </div>
                     <div className="flex flex-wrap gap-2">
-                      <button type="button" className="rounded-lg border border-border px-2.5 py-1.5 text-xs font-semibold" onClick={() => setAdvanced(true)}>
+                      <button
+                        type="button"
+                        className="rounded-lg border border-border px-2.5 py-1.5 text-xs font-semibold"
+                        onClick={() => setAdvanced(true)}
+                      >
                         {frameLabel(form.width, form.height)}
                         {form.wantUpscale ? ` · ${form.upscaleWidth}×${form.upscaleHeight}` : ''}
                       </button>
-                      <button type="button" className="rounded-lg border border-border px-2.5 py-1.5 text-xs font-semibold" onClick={() => setAdvanced(true)}>
+                      <button
+                        type="button"
+                        className="rounded-lg border border-border px-2.5 py-1.5 text-xs font-semibold"
+                        onClick={() => setAdvanced(true)}
+                      >
                         {form.durationSec} sec
                       </button>
-                      <button type="button" className="rounded-lg border border-border px-2.5 py-1.5 text-xs font-semibold" onClick={() => setAdvanced(true)}>
+                      <button
+                        type="button"
+                        className="rounded-lg border border-border px-2.5 py-1.5 text-xs font-semibold"
+                        onClick={() => setAdvanced(true)}
+                      >
                         {form.fps} FPS
                       </button>
                       <button
@@ -1606,13 +1904,19 @@ function LtxStudio({ recall, onHistory, active = true }: { recall: SavedClip | n
                   <section>
                     <div className="mb-2 flex items-center justify-between">
                       <h2 className="text-sm font-semibold">Identity & model</h2>
-                      <button type="button" className="text-xs font-semibold text-accent" onClick={() => setManageLora((open) => !open)}>
+                      <button
+                        type="button"
+                        className="text-xs font-semibold text-accent"
+                        onClick={() => setManageLora((open) => !open)}
+                      >
                         Manage
                       </button>
                     </div>
                     <div className="flex items-center justify-between gap-3 rounded-xl border border-border bg-panel2 px-3 py-2.5">
                       <div className="min-w-0">
-                        <div className="truncate text-sm font-semibold">{prettyName(form.loraName) || 'LoRA'} · LoRA</div>
+                        <div className="truncate text-sm font-semibold">
+                          {prettyName(form.loraName) || 'LoRA'} · LoRA
+                        </div>
                         <div className="truncate text-xs text-muted">
                           {form.loraName || 'No file'} · Strength {form.loraStrength}
                           {machine ? ` · ${gpuTitle(machine)}` : ''}
@@ -1622,7 +1926,12 @@ function LtxStudio({ recall, onHistory, active = true }: { recall: SavedClip | n
                     </div>
                     {manageLora ? (
                       <div className="mt-2">
-                        <Input list="ltx-loras" aria-label="LoRA file" value={form.loraName} onChange={(e) => set({ loraName: e.target.value })} />
+                        <Input
+                          list="ltx-loras"
+                          aria-label="LoRA file"
+                          value={form.loraName}
+                          onChange={(e) => set({ loraName: e.target.value })}
+                        />
                         <datalist id="ltx-loras">
                           {loras.map((name) => (
                             <option key={name} value={name} />
@@ -1665,18 +1974,32 @@ function LtxStudio({ recall, onHistory, active = true }: { recall: SavedClip | n
                             <LooseNumber value={form.fps} onValue={(fps) => set({ fps })} />
                           </Field>
                           <Field label="LoRA strength">
-                            <LooseNumber value={form.loraStrength} onValue={(loraStrength) => set({ loraStrength })} />
+                            <LooseNumber
+                              value={form.loraStrength}
+                              onValue={(loraStrength) => set({ loraStrength })}
+                            />
                           </Field>
                         </div>
                         <label className="flex items-center gap-2 text-sm">
-                          <input type="checkbox" checked={form.wantUpscale} onChange={(e) => set({ wantUpscale: e.target.checked })} />
+                          <input
+                            type="checkbox"
+                            checked={form.wantUpscale}
+                            onChange={(e) => set({ wantUpscale: e.target.checked })}
+                          />
                           Enable upscale after rendering
                         </label>
                         <Field label="Negative prompt">
-                          <Textarea rows={3} value={form.negativePrompt} onChange={(e) => set({ negativePrompt: e.target.value })} />
+                          <Textarea
+                            rows={3}
+                            value={form.negativePrompt}
+                            onChange={(e) => set({ negativePrompt: e.target.value })}
+                          />
                         </Field>
                         <Field label="Audio start (seconds)">
-                          <LooseNumber value={form.audioStartSec} onValue={(audioStartSec) => setTrim(audioStartSec, form.durationSec)} />
+                          <LooseNumber
+                            value={form.audioStartSec}
+                            onValue={(audioStartSec) => setTrim(audioStartSec, form.durationSec)}
+                          />
                         </Field>
                       </div>
                     ) : null}
@@ -1703,7 +2026,8 @@ function LtxStudio({ recall, onHistory, active = true }: { recall: SavedClip | n
                         if (!clipOn.current) {
                           clipOn.current = true;
                           holding.current = true;
-                          if (clipTimer.current == null) clipTimer.current = window.setInterval(enforceClip, 100);
+                          if (clipTimer.current == null)
+                            clipTimer.current = window.setInterval(enforceClip, 100);
                         }
                         setPlaying(true);
                       }}
@@ -1756,268 +2080,360 @@ function LtxStudio({ recall, onHistory, active = true }: { recall: SavedClip | n
         }
         return (
           <div className="space-y-4">
-          <div className={uxV5() ? 'studio-col space-y-4' : 'space-y-4'}>
-            {data.generation === 'READY' ? (
-              <Notice tone="info" dismissible={false} title="Generate runs on the PC you pick">
-                The video is written into that PC’s ComfyUI output folder. Validate only checks this form. Check only asks what that PC has installed.
-              </Notice>
-            ) : (
-              <Notice tone="warn" dismissible={false} title="Generation is not started">
-                {data.blockReason}
-              </Notice>
-            )}
+            <div className={uxV5() ? 'studio-col space-y-4' : 'space-y-4'}>
+              {data.generation === 'READY' ? (
+                <Notice tone="info" dismissible={false} title="Generate runs on the PC you pick">
+                  The video is written into that PC’s ComfyUI output folder. Validate only checks this form.
+                  Check only asks what that PC has installed.
+                </Notice>
+              ) : (
+                <Notice tone="warn" dismissible={false} title="Generation is not started">
+                  {data.blockReason}
+                </Notice>
+              )}
 
-            <Card>
-              <CardTitle>LTX clip</CardTitle>
-              <p className="mb-3 text-sm text-muted">
-                Workflow: {preset.width}×{preset.height}, {preset.fps} fps, {preset.durationSec}s from {preset.audioStartSec}s, LoRA {preset.loraName} at {preset.loraStrength}. Upscale {preset.upscale.width}×{preset.upscale.height} {preset.upscale.quality}.
-              </p>
-              <div className="grid gap-3 md:grid-cols-2">
-                <ProjectPick value={form.projectId} onChange={(projectId) => set({ projectId })} />
-                <Field
-                  label="Run on"
-                  hint="Green is free. Red is rendering. Choosing a PC checks it again."
-                >
-                  <div className="flex items-center gap-2">
-                    <GpuDot status={form.workerId ? (queues[form.workerId] ?? workers.find((w) => w.id === form.workerId)?.queue) : undefined} />
-                    <Select
-                      className="min-w-0 flex-1"
-                      value={form.workerId ?? ''}
-                      onChange={(e) => {
-                        const id = e.target.value || null;
-                        rememberWorker(id);
-                        set({ workerId: id });
-                      }}
-                    >
-                      <option value="">Choose a PC</option>
-                      {workers.map((w) => {
-                        const queue = queues[w.id] ?? w.queue;
-                        return (
-                          <option key={w.id} value={w.id}>
-                            {gpuTitle(w)}
-                            {queue === 'busy' ? ' — busy' : queue === 'offline' ? ' — offline' : ''}
-                          </option>
-                        );
-                      })}
-                    </Select>
-                  </div>
-                </Field>
-                <FilePick
-                  kind="IMAGE"
-                  label="Starting image"
-                  selected={imageName}
-                  uploaded={!!form.imageUploadName}
-                  busy={busy === 'upload-image'}
-                  onSelect={(file) => {
-                    set({ imageFileId: file.id, imageUploadName: null, imageUploadWorkerId: null });
-                    setImageName(file.fileName);
-                  }}
-                  onUpload={(file) => uploadToPc('image', file)}
-                />
-                <FilePick
-                  kind="AUDIO"
-                  label="Song"
-                  selected={audioName}
-                  uploaded={!!form.audioUploadName}
-                  busy={busy === 'upload-audio'}
-                  onSelect={(file) => {
-                    set({ audioFileId: file.id, audioUploadName: null, audioUploadWorkerId: null });
-                    setAudioName(file.fileName);
-                    const ms = file.tech?.durationMs;
-                    setAudioSeconds(typeof ms === 'number' ? ms / 1000 : null);
-                  }}
-                  onUpload={(file) => uploadToPc('audio', file)}
-                />
-                <Field label="Start (seconds)" hint={audioSeconds != null ? `Song length ${audioSeconds.toFixed(1)}s` : 'Length appears after the file has been probed.'}>
-                  <LooseNumber value={form.audioStartSec} onValue={(audioStartSec) => set({ audioStartSec })} />
-                </Field>
-                <Field label="Duration (seconds)" hint={`The workflow file uses ${preset.durationSec} seconds.`}>
-                  <LooseNumber value={form.durationSec} onValue={(durationSec) => set({ durationSec })} />
-                </Field>
-                <div className="md:col-span-2">
-                  <SizeChart
-                    title="Resolution chart"
-                    note="Both values must divide by 32."
-                    rows={FRAME_SIZES}
-                    onPick={(width, height) => set({ width, height, ...ltxUpscaleSize(width, height) })}
-                  />
-                </div>
-                <Field label="Width">
-                  <LooseNumber value={form.width} onValue={(width) => set({ width })} />
-                </Field>
-                <Field label="Height">
-                  <LooseNumber value={form.height} onValue={(height) => set({ height })} />
-                </Field>
-                <Field label="Frame rate">
-                  <LooseNumber value={form.fps} onValue={(fps) => set({ fps })} />
-                </Field>
-                <Field label="LoRA file" hint={loras.length ? 'These are the LoRA files on the PC you picked.' : 'Type the file name, or pick a PC to load its list.'}>
-                  <Input list="ltx-loras" value={form.loraName} onChange={(e) => set({ loraName: e.target.value })} />
-                  <datalist id="ltx-loras">
-                    {loras.map((name) => (
-                      <option key={name} value={name} />
-                    ))}
-                  </datalist>
-                </Field>
-                <Field label="LoRA strength" hint={`The workflow file uses ${preset.loraStrength}.`}>
-                  <LooseNumber value={form.loraStrength} onValue={(loraStrength) => set({ loraStrength })} />
-                </Field>
-              </div>
-              {form.imageFileId ? (
-                // The preview is a cached thumbnail. A missing one just hides.
-                <img
-                  alt=""
-                  src={`/api/v1/files/${form.imageFileId}/preview`}
-                  className="mt-3 max-h-48 rounded-lg"
-                  onError={(e) => {
-                    e.currentTarget.style.display = 'none';
-                  }}
-                />
-              ) : null}
-              {audioSrc && form ? (
-                <div className="mt-3">
-                  <audio
-                    ref={audioRef}
-                    className="w-full"
-                    controls
-                    src={audioSrc}
-                    preload="metadata"
-                    onLoadedMetadata={(e) => {
-                      const el = e.currentTarget;
-                      if (Number.isFinite(el.duration)) setAudioSeconds(el.duration);
-                      const { start, end } = boundsRef.current;
-                      if (Number.isFinite(el.duration) && start >= el.duration) {
-                        setClipNote(`This file is ${el.duration.toFixed(1)}s, so it cannot start at ${start}s.`);
-                        return;
-                      }
-                      try {
-                        el.currentTime = start;
-                      } catch {
-                        /* seek when the browser allows it */
-                      }
-                      setClipNote(`Playing from ${start}s for ${Math.round((end - start) * 10) / 10}s.`);
-                    }}
-                    onTimeUpdate={() => enforceClip()}
-                    onPlay={() => {
-                      if (!clipOn.current) {
-                        clipOn.current = true;
-                        holding.current = true;
-                        if (clipTimer.current == null) clipTimer.current = window.setInterval(enforceClip, 100);
-                      }
-                      setPlaying(true);
-                    }}
-                    onPause={() => {
-                      if (holding.current) return;
-                      clipOn.current = false;
-                      if (clipTimer.current != null) {
-                        window.clearInterval(clipTimer.current);
-                        clipTimer.current = null;
-                      }
-                      setPlaying(false);
-                    }}
-                    onEnded={() => stopClip()}
-                  />
-                  {clipNote ? <p className="mt-1 text-xs text-muted">{clipNote}</p> : null}
-                </div>
-              ) : null}
-              <Field label="Prompt" className="mt-3">
-                <div className="relative">
-                  <button
-                    type="button"
-                    className="absolute right-2 top-2 z-10 rounded px-1 text-sm text-muted hover:text-text"
-                    aria-label="Clear prompt"
-                    title="Clear prompt"
-                    onClick={() => set({ prompt: '' })}
+              <Card>
+                <CardTitle>LTX clip</CardTitle>
+                <p className="mb-3 text-sm text-muted">
+                  Workflow: {preset.width}×{preset.height}, {preset.fps} fps, {preset.durationSec}s from{' '}
+                  {preset.audioStartSec}s, LoRA {preset.loraName} at {preset.loraStrength}. Upscale{' '}
+                  {preset.upscale.width}×{preset.upscale.height} {preset.upscale.quality}.
+                </p>
+                <div className="grid gap-3 md:grid-cols-2">
+                  <ProjectPick value={form.projectId} onChange={(projectId) => set({ projectId })} />
+                  <Field
+                    label="Run on"
+                    hint="Green is free. Red is rendering. Choosing a PC checks it again."
                   >
-                    ×
-                  </button>
-                  <Textarea className="pr-8" rows={6} value={form.prompt} onChange={(e) => set({ prompt: e.target.value })} />
-                </div>
-              </Field>
-              <Field label="Negative prompt" className="mt-3">
-                <Textarea rows={4} value={form.negativePrompt} onChange={(e) => set({ negativePrompt: e.target.value })} />
-              </Field>
-              <label className="mt-3 flex items-center gap-2 text-sm">
-                <input type="checkbox" checked={form.wantUpscale} onChange={(e) => set({ wantUpscale: e.target.checked })} />
-                Keep the upscale
-              </label>
-              {form.wantUpscale ? (
-                <div className="mt-3 grid gap-3 md:grid-cols-2">
+                    <div className="flex items-center gap-2">
+                      <GpuDot
+                        status={
+                          form.workerId
+                            ? (queues[form.workerId] ?? workers.find((w) => w.id === form.workerId)?.queue)
+                            : undefined
+                        }
+                      />
+                      <Select
+                        className="min-w-0 flex-1"
+                        value={form.workerId ?? ''}
+                        onChange={(e) => {
+                          const id = e.target.value || null;
+                          rememberWorker(id);
+                          set({ workerId: id });
+                        }}
+                      >
+                        <option value="">Choose a PC</option>
+                        {workers.map((w) => {
+                          const queue = queues[w.id] ?? w.queue;
+                          return (
+                            <option key={w.id} value={w.id}>
+                              {gpuTitle(w)}
+                              {queue === 'busy' ? ' — busy' : queue === 'offline' ? ' — offline' : ''}
+                            </option>
+                          );
+                        })}
+                      </Select>
+                    </div>
+                  </Field>
+                  <FilePick
+                    kind="IMAGE"
+                    label="Starting image"
+                    selected={imageName}
+                    uploaded={!!form.imageUploadName}
+                    busy={busy === 'upload-image'}
+                    onSelect={(file) => {
+                      set({ imageFileId: file.id, imageUploadName: null, imageUploadWorkerId: null });
+                      setImageName(file.fileName);
+                    }}
+                    onUpload={(file) => uploadToPc('image', file)}
+                  />
+                  <FilePick
+                    kind="AUDIO"
+                    label="Song"
+                    selected={audioName}
+                    uploaded={!!form.audioUploadName}
+                    busy={busy === 'upload-audio'}
+                    onSelect={(file) => {
+                      set({ audioFileId: file.id, audioUploadName: null, audioUploadWorkerId: null });
+                      setAudioName(file.fileName);
+                      const ms = file.tech?.durationMs;
+                      setAudioSeconds(typeof ms === 'number' ? ms / 1000 : null);
+                    }}
+                    onUpload={(file) => uploadToPc('audio', file)}
+                  />
+                  <Field
+                    label="Start (seconds)"
+                    hint={
+                      audioSeconds != null
+                        ? `Song length ${audioSeconds.toFixed(1)}s`
+                        : 'Length appears after the file has been probed.'
+                    }
+                  >
+                    <LooseNumber
+                      value={form.audioStartSec}
+                      onValue={(audioStartSec) => set({ audioStartSec })}
+                    />
+                  </Field>
+                  <Field
+                    label="Duration (seconds)"
+                    hint={`The workflow file uses ${preset.durationSec} seconds.`}
+                  >
+                    <LooseNumber value={form.durationSec} onValue={(durationSec) => set({ durationSec })} />
+                  </Field>
                   <div className="md:col-span-2">
-                    <UpscaleChoices form={form} set={set} />
+                    <SizeChart
+                      title="Resolution chart"
+                      note="Both values must divide by 32."
+                      rows={FRAME_SIZES}
+                      onPick={(width, height) => set({ width, height, ...ltxUpscaleSize(width, height) })}
+                    />
                   </div>
-                  {form.upscaleResizeType === 'target dimensions' ? (
-                    <>
-                      <div className="md:col-span-2">
-                        <SizeChart title="Upscale resolution" rows={UPSCALE_SIZES} onPick={(upscaleWidth, upscaleHeight) => set({ upscaleWidth, upscaleHeight })} />
-                      </div>
-                      <Field label="Upscale width">
-                        <LooseNumber value={form.upscaleWidth} onValue={(upscaleWidth) => set({ upscaleWidth })} />
-                      </Field>
-                      <Field label="Upscale height">
-                        <LooseNumber value={form.upscaleHeight} onValue={(upscaleHeight) => set({ upscaleHeight })} />
-                      </Field>
-                    </>
-                  ) : null}
+                  <Field label="Width">
+                    <LooseNumber value={form.width} onValue={(width) => set({ width })} />
+                  </Field>
+                  <Field label="Height">
+                    <LooseNumber value={form.height} onValue={(height) => set({ height })} />
+                  </Field>
+                  <Field label="Frame rate">
+                    <LooseNumber value={form.fps} onValue={(fps) => set({ fps })} />
+                  </Field>
+                  <Field
+                    label="LoRA file"
+                    hint={
+                      loras.length
+                        ? 'These are the LoRA files on the PC you picked.'
+                        : 'Type the file name, or pick a PC to load its list.'
+                    }
+                  >
+                    <Input
+                      list="ltx-loras"
+                      value={form.loraName}
+                      onChange={(e) => set({ loraName: e.target.value })}
+                    />
+                    <datalist id="ltx-loras">
+                      {loras.map((name) => (
+                        <option key={name} value={name} />
+                      ))}
+                    </datalist>
+                  </Field>
+                  <Field label="LoRA strength" hint={`The workflow file uses ${preset.loraStrength}.`}>
+                    <LooseNumber
+                      value={form.loraStrength}
+                      onValue={(loraStrength) => set({ loraStrength })}
+                    />
+                  </Field>
                 </div>
-              ) : null}
-              {!uxV5() && <LastOnMachine jobs={data.jobs.filter((job) => inWorkspace(job, scope))} workerId={form.workerId} kind="video" />}
-              <div className="mt-4 flex flex-wrap gap-2">
-                <Button busy={busy === 'draft'} onClick={() => run('draft')}>
-                  Save draft
-                </Button>
-                <Button busy={busy === 'validate'} onClick={() => run('validate')}>
-                  Validate
-                </Button>
-                <Button variant="primary" busy={busy === 'generate'} onClick={() => run('generate')}>
-                  Generate
-                </Button>
-              </div>
-              {result ? (
-                <div className="mt-3 space-y-1 text-sm">
-                  {result.prompted ? <p>Sent to the PC. This page updates when the video is ready.</p> : null}
-                  {result.loaded ? <p>Loaded from history. Change anything, then press Generate. Nothing was sent.</p> : null}
-                  {result.ok && !result.prompted && !result.blockReason && !result.loaded ? <p>Saved. Nothing was sent to a GPU.</p> : null}
-                  {result.ok && result.blockReason ? <p>The form checks passed. {result.blockReason}</p> : null}
-                  {!result.ok && result.blockReason ? <p>{result.blockReason}</p> : null}
-                  {result.errors?.map((e) => (
-                    <p key={e.field + e.message} className="text-bad">
-                      {e.message}
-                    </p>
-                  ))}
-                  {result.warnings?.map((e) => (
-                    <p key={e.field + e.message} className="text-muted">
-                      {e.message}
-                    </p>
-                  ))}
-                </div>
-              ) : null}
-            </Card>
-            <p className="text-sm text-muted">Progress and finished videos are on the History tab.</p>
-          </div>
-          {uxV5() && (
-            <div className="studio-preview">
-              <div className="flex items-center justify-between text-[13px] font-bold">
-                <span>Generation preview</span>
-                <span className="text-[11px] font-semibold text-[#9fb1a7]">Project output</span>
-              </div>
-              <div className="studio-screen">
                 {form.imageFileId ? (
-                  <img alt="" src={`/api/v1/files/${form.imageFileId}/preview`} />
-                ) : (
-                  <span className="px-6 text-center text-xs text-[#9fb1a7]">The starting image and the last finished video show here.</span>
+                  // The preview is a cached thumbnail. A missing one just hides.
+                  <img
+                    alt=""
+                    src={`/api/v1/files/${form.imageFileId}/preview`}
+                    className="mt-3 max-h-48 rounded-lg"
+                    onError={(e) => {
+                      e.currentTarget.style.display = 'none';
+                    }}
+                  />
+                ) : null}
+                {audioSrc && form ? (
+                  <div className="mt-3">
+                    <audio
+                      ref={audioRef}
+                      className="w-full"
+                      controls
+                      src={audioSrc}
+                      preload="metadata"
+                      onLoadedMetadata={(e) => {
+                        const el = e.currentTarget;
+                        if (Number.isFinite(el.duration)) setAudioSeconds(el.duration);
+                        const { start, end } = boundsRef.current;
+                        if (Number.isFinite(el.duration) && start >= el.duration) {
+                          setClipNote(
+                            `This file is ${el.duration.toFixed(1)}s, so it cannot start at ${start}s.`,
+                          );
+                          return;
+                        }
+                        try {
+                          el.currentTime = start;
+                        } catch {
+                          /* seek when the browser allows it */
+                        }
+                        setClipNote(`Playing from ${start}s for ${Math.round((end - start) * 10) / 10}s.`);
+                      }}
+                      onTimeUpdate={() => enforceClip()}
+                      onPlay={() => {
+                        if (!clipOn.current) {
+                          clipOn.current = true;
+                          holding.current = true;
+                          if (clipTimer.current == null)
+                            clipTimer.current = window.setInterval(enforceClip, 100);
+                        }
+                        setPlaying(true);
+                      }}
+                      onPause={() => {
+                        if (holding.current) return;
+                        clipOn.current = false;
+                        if (clipTimer.current != null) {
+                          window.clearInterval(clipTimer.current);
+                          clipTimer.current = null;
+                        }
+                        setPlaying(false);
+                      }}
+                      onEnded={() => stopClip()}
+                    />
+                    {clipNote ? <p className="mt-1 text-xs text-muted">{clipNote}</p> : null}
+                  </div>
+                ) : null}
+                <Field label="Prompt" className="mt-3">
+                  <div className="relative">
+                    <button
+                      type="button"
+                      className="absolute right-2 top-2 z-10 rounded px-1 text-sm text-muted hover:text-text"
+                      aria-label="Clear prompt"
+                      title="Clear prompt"
+                      onClick={() => set({ prompt: '' })}
+                    >
+                      ×
+                    </button>
+                    <Textarea
+                      className="pr-8"
+                      rows={6}
+                      value={form.prompt}
+                      onChange={(e) => set({ prompt: e.target.value })}
+                    />
+                  </div>
+                </Field>
+                <Field label="Negative prompt" className="mt-3">
+                  <Textarea
+                    rows={4}
+                    value={form.negativePrompt}
+                    onChange={(e) => set({ negativePrompt: e.target.value })}
+                  />
+                </Field>
+                <label className="mt-3 flex items-center gap-2 text-sm">
+                  <input
+                    type="checkbox"
+                    checked={form.wantUpscale}
+                    onChange={(e) => set({ wantUpscale: e.target.checked })}
+                  />
+                  Keep the upscale
+                </label>
+                {form.wantUpscale ? (
+                  <div className="mt-3 grid gap-3 md:grid-cols-2">
+                    <div className="md:col-span-2">
+                      <UpscaleChoices form={form} set={set} />
+                    </div>
+                    {form.upscaleResizeType === 'target dimensions' ? (
+                      <>
+                        <div className="md:col-span-2">
+                          <SizeChart
+                            title="Upscale resolution"
+                            rows={UPSCALE_SIZES}
+                            onPick={(upscaleWidth, upscaleHeight) => set({ upscaleWidth, upscaleHeight })}
+                          />
+                        </div>
+                        <Field label="Upscale width">
+                          <LooseNumber
+                            value={form.upscaleWidth}
+                            onValue={(upscaleWidth) => set({ upscaleWidth })}
+                          />
+                        </Field>
+                        <Field label="Upscale height">
+                          <LooseNumber
+                            value={form.upscaleHeight}
+                            onValue={(upscaleHeight) => set({ upscaleHeight })}
+                          />
+                        </Field>
+                      </>
+                    ) : null}
+                  </div>
+                ) : null}
+                {!uxV5() && (
+                  <LastOnMachine
+                    jobs={data.jobs.filter((job) => inWorkspace(job, scope))}
+                    workerId={form.workerId}
+                    kind="video"
+                  />
                 )}
-              </div>
-              <LastOnMachine jobs={data.jobs.filter((job) => inWorkspace(job, scope))} workerId={form.workerId} kind="video" />
-              <div className="flex flex-wrap gap-2">
-                <Link href="/library" className="rounded-lg border border-[#40565a] px-2 py-1 text-[11px] font-bold">Open in Library</Link>
-                <Link href="/publishing" className="rounded-lg border border-[#40565a] px-2 py-1 text-[11px] font-bold">Prepare publishing</Link>
-              </div>
+                <div className="mt-4 flex flex-wrap gap-2">
+                  <Button busy={busy === 'draft'} onClick={() => run('draft')}>
+                    Save draft
+                  </Button>
+                  <Button busy={busy === 'validate'} onClick={() => run('validate')}>
+                    Validate
+                  </Button>
+                  <Button variant="primary" busy={busy === 'generate'} onClick={() => run('generate')}>
+                    Generate
+                  </Button>
+                </div>
+                {result ? (
+                  <div className="mt-3 space-y-1 text-sm">
+                    {result.prompted ? (
+                      <p>Sent to the PC. This page updates when the video is ready.</p>
+                    ) : null}
+                    {result.loaded ? (
+                      <p>Loaded from history. Change anything, then press Generate. Nothing was sent.</p>
+                    ) : null}
+                    {result.ok && !result.prompted && !result.blockReason && !result.loaded ? (
+                      <p>Saved. Nothing was sent to a GPU.</p>
+                    ) : null}
+                    {result.ok && result.blockReason ? (
+                      <p>The form checks passed. {result.blockReason}</p>
+                    ) : null}
+                    {!result.ok && result.blockReason ? <p>{result.blockReason}</p> : null}
+                    {result.errors?.map((e) => (
+                      <p key={e.field + e.message} className="text-bad">
+                        {e.message}
+                      </p>
+                    ))}
+                    {result.warnings?.map((e) => (
+                      <p key={e.field + e.message} className="text-muted">
+                        {e.message}
+                      </p>
+                    ))}
+                  </div>
+                ) : null}
+              </Card>
+              <p className="text-sm text-muted">Progress and finished videos are on the History tab.</p>
             </div>
-          )}
-          <div className={uxV5() ? 'studio-col' : undefined}>
-            {active ? <WorkerRail workers={workers} selectedId={form.workerId} queues={queues} /> : null}
-          </div>
+            {uxV5() && (
+              <div className="studio-preview">
+                <div className="flex items-center justify-between text-[13px] font-bold">
+                  <span>Generation preview</span>
+                  <span className="text-[11px] font-semibold text-[#9fb1a7]">Project output</span>
+                </div>
+                <div className="studio-screen">
+                  {form.imageFileId ? (
+                    <img alt="" src={`/api/v1/files/${form.imageFileId}/preview`} />
+                  ) : (
+                    <span className="px-6 text-center text-xs text-[#9fb1a7]">
+                      The starting image and the last finished video show here.
+                    </span>
+                  )}
+                </div>
+                <LastOnMachine
+                  jobs={data.jobs.filter((job) => inWorkspace(job, scope))}
+                  workerId={form.workerId}
+                  kind="video"
+                />
+                <div className="flex flex-wrap gap-2">
+                  <Link
+                    href="/library"
+                    className="rounded-lg border border-[#40565a] px-2 py-1 text-[11px] font-bold"
+                  >
+                    Open in Library
+                  </Link>
+                  <Link
+                    href="/publishing"
+                    className="rounded-lg border border-[#40565a] px-2 py-1 text-[11px] font-bold"
+                  >
+                    Prepare publishing
+                  </Link>
+                </div>
+              </div>
+            )}
+            <div className={uxV5() ? 'studio-col' : undefined}>
+              {active ? <WorkerRail workers={workers} selectedId={form.workerId} queues={queues} /> : null}
+            </div>
           </div>
         );
       }}
@@ -2092,7 +2508,10 @@ function TrimBar({
   const width = (Math.max(0.2, end - start) / total) * 100;
   return (
     <div ref={bar} className="relative mt-2 h-8 rounded-lg bg-panel2">
-      <div className="absolute inset-y-1 rounded bg-accent/35" style={{ left: `${left}%`, width: `${width}%` }} />
+      <div
+        className="absolute inset-y-1 rounded bg-accent/35"
+        style={{ left: `${left}%`, width: `${width}%` }}
+      />
       <button
         type="button"
         aria-label="Trim start"
@@ -2145,7 +2564,9 @@ function SourceCard({
             className="absolute inset-0 grid place-items-center"
             onClick={onPlay}
           >
-            <span className="grid size-7 place-items-center rounded-full bg-black/60 text-[11px] text-white">{playing ? '❚❚' : '▶'}</span>
+            <span className="grid size-7 place-items-center rounded-full bg-black/60 text-[11px] text-white">
+              {playing ? '❚❚' : '▶'}
+            </span>
           </button>
         ) : null}
       </div>
@@ -2213,15 +2634,25 @@ function StudioResult({
   const picture = (
     <>
       {ready && kind === 'video' ? (
-        <video className="studio-picture" controls playsInline preload="metadata" src={`/api/v1/comfy/jobs/${job.id}/video`} />
+        <video
+          className="studio-picture"
+          controls
+          playsInline
+          preload="metadata"
+          src={`/api/v1/comfy/jobs/${job.id}/video`}
+        />
       ) : ready && kind === 'audio' && voiceSrc(job) ? (
         <audio className="w-full" controls preload="none" src={voiceSrc(job) ?? undefined} />
       ) : ready && kind === 'audio' ? (
-        <p className="grid min-h-24 place-items-center text-center text-xs text-muted">This voice was only a preview on the PC and is no longer there. Generate it again.</p>
+        <p className="grid min-h-24 place-items-center text-center text-xs text-muted">
+          This voice was only a preview on the PC and is no longer there. Generate it again.
+        </p>
       ) : fallback || job?.settings.imageFileId ? (
         <Still fileId={job?.settings.imageFileId ?? null} src={fallback} className="studio-picture" />
       ) : (
-        <p className="grid min-h-40 place-items-center text-center text-xs text-muted">The last result for this tab shows here.</p>
+        <p className="grid min-h-40 place-items-center text-center text-xs text-muted">
+          The last result for this tab shows here.
+        </p>
       )}
     </>
   );
@@ -2230,10 +2661,18 @@ function StudioResult({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-sm font-semibold">Preview & iterations</h2>
         <div className="flex gap-2">
-          <button type="button" className="rounded-lg border border-border px-2 py-1 text-[11px] font-semibold" onClick={() => stageRef.current?.requestFullscreen?.()}>
+          <button
+            type="button"
+            className="rounded-lg border border-border px-2 py-1 text-[11px] font-semibold"
+            onClick={() => stageRef.current?.requestFullscreen?.()}
+          >
             Fullscreen
           </button>
-          <button type="button" className="rounded-lg border border-border px-2 py-1 text-[11px] font-semibold" onClick={onHistory}>
+          <button
+            type="button"
+            className="rounded-lg border border-border px-2 py-1 text-[11px] font-semibold"
+            onClick={onHistory}
+          >
             Jobs
           </button>
         </div>
@@ -2267,7 +2706,11 @@ function StudioResult({
           {job && job.status !== 'SUCCEEDED' ? (
             <p className="mt-2 text-xs text-muted">
               {jobLabel(job.status, job.settings.progress)}
-              {job.settings.progress?.phase ? '' : job.settings.progress?.detail ? ` · ${job.settings.progress.detail}` : ''}
+              {job.settings.progress?.phase
+                ? ''
+                : job.settings.progress?.detail
+                  ? ` · ${job.settings.progress.detail}`
+                  : ''}
               {job.error ? ` · ${job.error}` : ''}
             </p>
           ) : null}
@@ -2284,7 +2727,9 @@ function StudioResult({
                 className={clsxCard(item!.id === job.id)}
                 onClick={() => onPick(item!.id)}
               >
-                <div className="truncate text-xs font-semibold">{item!.projectTitle || item!.settings.projectTitle || tag}</div>
+                <div className="truncate text-xs font-semibold">
+                  {item!.projectTitle || item!.settings.projectTitle || tag}
+                </div>
                 <div className="text-[11px] text-muted">
                   {ago(item!.createdAt)} · {jobLabel(item!.status, item!.settings.progress)}
                 </div>
@@ -2296,27 +2741,49 @@ function StudioResult({
         )}
       </div>
       <div className="flex flex-wrap gap-2">
-        <Link href={fileId ? `/library?file=${fileId}` : '/library'} className="cursor-pointer rounded-lg border border-border px-2 py-1 text-[11px] font-semibold">
+        <Link
+          href={fileId ? `/library?file=${fileId}` : '/library'}
+          className="cursor-pointer rounded-lg border border-border px-2 py-1 text-[11px] font-semibold"
+        >
           Open in Library
         </Link>
-        <Link href="/publishing" className="cursor-pointer rounded-lg border border-border px-2 py-1 text-[11px] font-semibold">
+        <Link
+          href="/publishing"
+          className="cursor-pointer rounded-lg border border-border px-2 py-1 text-[11px] font-semibold"
+        >
           Prepare publishing
         </Link>
         {fileId && kind === 'video' ? (
-          <button type="button" className="cursor-pointer rounded-lg border border-border px-2 py-1 text-[11px] font-semibold" onClick={() => setTrim(true)}>
+          <button
+            type="button"
+            className="cursor-pointer rounded-lg border border-border px-2 py-1 text-[11px] font-semibold"
+            onClick={() => setTrim(true)}
+          >
             Edit video
           </button>
         ) : null}
         {onReuse ? (
-          <button type="button" className="cursor-pointer rounded-lg border border-border px-2 py-1 text-[11px] font-semibold" disabled={!job} onClick={onReuse}>
+          <button
+            type="button"
+            className="cursor-pointer rounded-lg border border-border px-2 py-1 text-[11px] font-semibold"
+            disabled={!job}
+            onClick={onReuse}
+          >
             Reuse settings
           </button>
         ) : null}
-        <button type="button" className="cursor-pointer rounded-lg border border-border px-2 py-1 text-[11px] font-semibold disabled:cursor-not-allowed" disabled={!other} onClick={() => other && onPick(other.id)}>
+        <button
+          type="button"
+          className="cursor-pointer rounded-lg border border-border px-2 py-1 text-[11px] font-semibold disabled:cursor-not-allowed"
+          disabled={!other}
+          onClick={() => other && onPick(other.id)}
+        >
           Compare
         </button>
       </div>
-      {trim && fileId ? <VideoTrim fileId={fileId} projectId={job?.projectId ?? null} onClose={() => setTrim(false)} /> : null}
+      {trim && fileId ? (
+        <VideoTrim fileId={fileId} projectId={job?.projectId ?? null} onClose={() => setTrim(false)} />
+      ) : null}
     </div>
   );
 }
@@ -2339,7 +2806,11 @@ function UpscaleChoices({ form, set }: { form: Form; set: (patch: Partial<Form>)
         </Select>
       </Field>
       <Field label="Quality">
-        <Select aria-label="Quality" value={form.upscaleQuality} onChange={(e) => set({ upscaleQuality: e.target.value as LtxUpscaleQuality })}>
+        <Select
+          aria-label="Quality"
+          value={form.upscaleQuality}
+          onChange={(e) => set({ upscaleQuality: e.target.value as LtxUpscaleQuality })}
+        >
           {LTX_UPSCALE_QUALITIES.map((quality) => (
             <option key={quality} value={quality}>
               {quality}
@@ -2432,7 +2903,12 @@ function SizeChart({
   const [open, setOpen] = useState(false);
   return (
     <div className="relative">
-      <button type="button" className="text-sm text-accent underline" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+      <button
+        type="button"
+        className="text-sm text-accent underline"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+      >
         {title}
       </button>
       {open ? (
@@ -2449,7 +2925,11 @@ function SizeChart({
               {rows.map(([label, width, height]) => (
                 <tr key={label}>
                   <td className="py-1">
-                    <button type="button" className="text-left hover:underline" onClick={() => onPick(width, height)}>
+                    <button
+                      type="button"
+                      className="text-left hover:underline"
+                      onClick={() => onPick(width, height)}
+                    >
                       {label}
                     </button>
                   </td>
@@ -2480,14 +2960,16 @@ function LibraryFileOnPage({ id, onClose }: { id: string; onClose: () => void })
       <Async res={res}>
         {(row) => (
           <div className="space-y-3 text-sm">
-            {row.fileType === 'VIDEO' ? (
-              <VideoThumb fileId={id} className="max-h-80 w-full" />
+            {row.fileType === 'VIDEO' ? <VideoThumb fileId={id} className="max-h-80 w-full" /> : null}
+            {row.fileType === 'AUDIO' ? (
+              <audio className="w-full" controls src={`/api/v1/files/${id}/stream`} />
             ) : null}
-            {row.fileType === 'AUDIO' ? <audio className="w-full" controls src={`/api/v1/files/${id}/stream`} /> : null}
             {row.fileType === 'IMAGE' ? (
               <SizedFrame fileId={id} kind="IMAGE" online={row.effectiveAvailability === 'AVAILABLE'} />
             ) : null}
-            <p className="break-all text-xs text-muted">{row.copyPaths?.local || row.displayPath || 'Path is on the PC that holds this file.'}</p>
+            <p className="break-all text-xs text-muted">
+              {row.copyPaths?.local || row.displayPath || 'Path is on the PC that holds this file.'}
+            </p>
             {row.effectiveAvailability === 'AVAILABLE' ? (
               <FileDownload href={`/api/v1/files/${id}/stream?download=1`} name={row.fileName} />
             ) : null}
@@ -2518,9 +3000,12 @@ function FilePick({
   onUpload: (file: File) => void;
 }) {
   const [q, setQ] = useState('');
-  const list = useApi<{ items: { id: string; fileName: string; tech?: { durationMs?: number } }[] }>(q.trim() ? '/library' : null, {
-    query: { kind, q, limit: 20 },
-  });
+  const list = useApi<{ items: { id: string; fileName: string; tech?: { durationMs?: number } }[] }>(
+    q.trim() ? '/library' : null,
+    {
+      query: { kind, q, limit: 20 },
+    },
+  );
   return (
     <Field
       label={label}
@@ -2532,7 +3017,11 @@ function FilePick({
             : 'Search the library, or upload a file onto the PC you picked.'
       }
     >
-      <Input value={q} placeholder={kind === 'IMAGE' ? 'Search images' : kind === 'VIDEO' ? 'Search videos' : 'Search audio'} onChange={(e) => setQ(e.target.value)} />
+      <Input
+        value={q}
+        placeholder={kind === 'IMAGE' ? 'Search images' : kind === 'VIDEO' ? 'Search videos' : 'Search audio'}
+        onChange={(e) => setQ(e.target.value)}
+      />
       <label className="mt-2 inline-flex cursor-pointer text-sm text-accent underline">
         {busy ? 'Uploading…' : 'Upload to the PC'}
         <input
@@ -2557,7 +3046,11 @@ function FilePick({
         <ul className="mt-1 max-h-40 overflow-auto rounded-lg border border-border">
           {list.data.items.map((file) => (
             <li key={file.id}>
-              <button type="button" className="w-full px-2 py-1.5 text-left text-sm hover:bg-panel2" onClick={() => onSelect(file)}>
+              <button
+                type="button"
+                className="w-full px-2 py-1.5 text-left text-sm hover:bg-panel2"
+                onClick={() => onSelect(file)}
+              >
                 {file.fileName}
               </button>
             </li>
@@ -2580,7 +3073,9 @@ function ProjectPick({
   quiet?: boolean;
 }) {
   const { id: workspaceId } = useWorkspace();
-  const projects = useApi<{ id: string; title: string }[]>(workspaceId ? '/projects' : null, { query: { limit: 200, brandId: workspaceId } });
+  const projects = useApi<{ id: string; title: string }[]>(workspaceId ? '/projects' : null, {
+    query: { limit: 200, brandId: workspaceId },
+  });
   const [creating, setCreating] = useState(false);
   const [title, setTitle] = useState('');
   const [made, setMade] = useState<{ id: string; title: string }[]>([]);
@@ -2637,7 +3132,11 @@ function ProjectPick({
               setBusy(true);
               setError('');
               try {
-                const created = await post<{ id: string; title: string }>('/projects', { title: name, type: 'OTHER', brandId: workspaceId ?? undefined });
+                const created = await post<{ id: string; title: string }>('/projects', {
+                  title: name,
+                  type: 'OTHER',
+                  brandId: workspaceId ?? undefined,
+                });
                 setMade((items) => [{ id: created.id, title: created.title || name }, ...items]);
                 onChange(created.id);
                 setCreating(false);
@@ -2666,7 +3165,14 @@ function ProjectPick({
     );
   }
   return (
-    <Field label="Project" hint={quiet ? undefined : 'Empty leaves Production and Publishing alone. A later clip on the same project joins the publishing row that is already there.'}>
+    <Field
+      label="Project"
+      hint={
+        quiet
+          ? undefined
+          : 'Empty leaves Production and Publishing alone. A later clip on the same project joins the publishing row that is already there.'
+      }
+    >
       {control}
     </Field>
   );
@@ -2691,7 +3197,19 @@ function LastOnMachine({
       {job ? (
         <div className="mt-2 space-y-2 text-sm">
           <div className="flex flex-wrap items-center gap-2">
-            <Badge tone={job.status === 'SUCCEEDED' ? 'ok' : job.status === 'FAILED' ? 'bad' : job.status === 'RUNNING' && job.settings.progress?.phase !== 'waiting' ? 'info' : 'warn'}>{jobLabel(job.status, job.settings.progress)}</Badge>
+            <Badge
+              tone={
+                job.status === 'SUCCEEDED'
+                  ? 'ok'
+                  : job.status === 'FAILED'
+                    ? 'bad'
+                    : job.status === 'RUNNING' && job.settings.progress?.phase !== 'waiting'
+                      ? 'info'
+                      : 'warn'
+              }
+            >
+              {jobLabel(job.status, job.settings.progress)}
+            </Badge>
             <span className="text-muted">{ago(job.createdAt)}</span>
           </div>
           {job.status === 'QUEUED' || job.status === 'RUNNING' ? (
@@ -2704,7 +3222,9 @@ function LastOnMachine({
             ) : voiceSrc(job) ? (
               <audio className="w-full" controls preload="none" src={voiceSrc(job) ?? undefined} />
             ) : (
-              <p className="text-xs text-muted">This voice was only a preview on the PC and is no longer there. Generate it again.</p>
+              <p className="text-xs text-muted">
+                This voice was only a preview on the PC and is no longer there. Generate it again.
+              </p>
             )
           ) : null}
           {file?.fileId ? (
@@ -2712,7 +3232,9 @@ function LastOnMachine({
               Open {file.fileName ?? 'file'} in the library
             </a>
           ) : job.status === 'SUCCEEDED' ? (
-            <p className="text-xs text-muted">Play it here. It shows in the library after that PC’s output folder is scanned.</p>
+            <p className="text-xs text-muted">
+              Play it here. It shows in the library after that PC’s output folder is scanned.
+            </p>
           ) : null}
         </div>
       ) : null}
@@ -2725,7 +3247,12 @@ function AudioTab({ onHistory = () => {}, active = true }: { onHistory?: () => v
   const studio = useApi<{
     ready: boolean;
     blockReason: string | null;
-    defaults: { referenceText: string; targetText: string; builtinName: string; clips?: { file: string; label: string; referenceText: string }[] };
+    defaults: {
+      referenceText: string;
+      targetText: string;
+      builtinName: string;
+      clips?: { file: string; label: string; referenceText: string }[];
+    };
     workers: Worker[];
     draft: {
       projectId?: string | null;
@@ -2753,7 +3280,10 @@ function AudioTab({ onHistory = () => {}, active = true }: { onHistory?: () => v
     targetText: string;
     audioName: string | null;
   } | null>(null);
-  const [queues, setQueues] = usePcQueue((studio.data?.workers ?? []).map((worker) => worker.id), active);
+  const [queues, setQueues] = usePcQueue(
+    (studio.data?.workers ?? []).map((worker) => worker.id),
+    active,
+  );
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState('');
 
@@ -2812,8 +3342,12 @@ function AudioTab({ onHistory = () => {}, active = true }: { onHistory?: () => v
         credentials: 'same-origin',
         headers: { 'x-requested-with': 'creatoros', accept: 'application/json' },
       });
-      const json = (await res.json().catch(() => null)) as { data?: { name?: string }; error?: { message?: string } } | null;
-      if (!res.ok || !json?.data?.name) throw new Error(json?.error?.message ?? 'That file was not saved on the PC.');
+      const json = (await res.json().catch(() => null)) as {
+        data?: { name?: string };
+        error?: { message?: string };
+      } | null;
+      if (!res.ok || !json?.data?.name)
+        throw new Error(json?.error?.message ?? 'That file was not saved on the PC.');
       set({
         useBuiltin: false,
         audioFileId: null,
@@ -2845,7 +3379,10 @@ function AudioTab({ onHistory = () => {}, active = true }: { onHistory?: () => v
           targetText: form.targetText,
         };
         if (uxV5()) {
-          const recent = [...data.jobs].filter((job) => inWorkspace(job, scope)).sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()).slice(0, 2);
+          const recent = [...data.jobs]
+            .filter((job) => inWorkspace(job, scope))
+            .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+            .slice(0, 2);
           const shown = recent.find((job) => job.id === audioPreview) ?? recent[0] ?? null;
           const other = recent.find((job) => job.id !== shown?.id) ?? null;
           return (
@@ -2856,7 +3393,13 @@ function AudioTab({ onHistory = () => {}, active = true }: { onHistory?: () => v
                   <ProjectPick value={form.projectId} onChange={(projectId) => set({ projectId })} quiet />
                   <Field label="Run on">
                     <div className="flex items-center gap-2">
-                      <GpuDot status={form.workerId ? (queues[form.workerId] ?? workers.find((w) => w.id === form.workerId)?.queue) : undefined} />
+                      <GpuDot
+                        status={
+                          form.workerId
+                            ? (queues[form.workerId] ?? workers.find((w) => w.id === form.workerId)?.queue)
+                            : undefined
+                        }
+                      />
                       <Select
                         className="min-w-0 flex-1"
                         aria-label="PC"
@@ -2894,10 +3437,22 @@ function AudioTab({ onHistory = () => {}, active = true }: { onHistory?: () => v
                           return;
                         }
                         const clip = (data.defaults.clips ?? []).find((item) => item.file === value);
-                        set({ useBuiltin: true, builtinClip: value, referenceText: clip?.referenceText ?? form.referenceText });
+                        set({
+                          useBuiltin: true,
+                          builtinClip: value,
+                          referenceText: clip?.referenceText ?? form.referenceText,
+                        });
                       }}
                     >
-                      {(data.defaults.clips ?? [{ file: data.defaults.builtinName, label: data.defaults.builtinName, referenceText: '' }]).map((clip) => (
+                      {(
+                        data.defaults.clips ?? [
+                          {
+                            file: data.defaults.builtinName,
+                            label: data.defaults.builtinName,
+                            referenceText: '',
+                          },
+                        ]
+                      ).map((clip) => (
                         <option key={clip.file} value={clip.file}>
                           {clip.label}
                         </option>
@@ -2926,10 +3481,18 @@ function AudioTab({ onHistory = () => {}, active = true }: { onHistory?: () => v
                     />
                   ) : null}
                   <Field label="Text in that audio">
-                    <Textarea rows={4} value={form.referenceText} onChange={(e) => set({ referenceText: e.target.value })} />
+                    <Textarea
+                      rows={4}
+                      value={form.referenceText}
+                      onChange={(e) => set({ referenceText: e.target.value })}
+                    />
                   </Field>
                   <Field label="What to say">
-                    <Textarea rows={4} value={form.targetText} onChange={(e) => set({ targetText: e.target.value })} />
+                    <Textarea
+                      rows={4}
+                      value={form.targetText}
+                      onChange={(e) => set({ targetText: e.target.value })}
+                    />
                   </Field>
                   <div className="flex justify-end gap-2 border-t border-border pt-3">
                     <Button
@@ -2988,133 +3551,170 @@ function AudioTab({ onHistory = () => {}, active = true }: { onHistory?: () => v
         }
         return (
           <div>
-          <Card>
-            <CardTitle>Voice</CardTitle>
-            <p className="mb-3 text-sm text-muted">
-              Qwen3 clones the reference voice, then speaks the line you write. Nothing is sent until Generate.
-            </p>
-            {data.blockReason ? (
-              <div className="mb-3">
-                <Notice tone="warn">{data.blockReason}</Notice>
-              </div>
-            ) : null}
-            <div className="grid gap-3 md:grid-cols-2">
-              <ProjectPick value={form.projectId} onChange={(projectId) => set({ projectId })} />
-              <Field label="Run on" hint="Green is free. Red is rendering. Choosing a PC checks it again.">
-                <div className="flex items-center gap-2">
-                  <GpuDot status={form.workerId ? (queues[form.workerId] ?? workers.find((w) => w.id === form.workerId)?.queue) : undefined} />
-                  <Select
-                    className="min-w-0 flex-1"
-                    value={form.workerId ?? ''}
-                    onChange={(e) => {
-                      const id = e.target.value || null;
-                      try {
-                        if (id) localStorage.setItem('cos-qwen-worker', id);
-                      } catch {
-                        /* private mode */
+            <Card>
+              <CardTitle>Voice</CardTitle>
+              <p className="mb-3 text-sm text-muted">
+                Qwen3 clones the reference voice, then speaks the line you write. Nothing is sent until
+                Generate.
+              </p>
+              {data.blockReason ? (
+                <div className="mb-3">
+                  <Notice tone="warn">{data.blockReason}</Notice>
+                </div>
+              ) : null}
+              <div className="grid gap-3 md:grid-cols-2">
+                <ProjectPick value={form.projectId} onChange={(projectId) => set({ projectId })} />
+                <Field label="Run on" hint="Green is free. Red is rendering. Choosing a PC checks it again.">
+                  <div className="flex items-center gap-2">
+                    <GpuDot
+                      status={
+                        form.workerId
+                          ? (queues[form.workerId] ?? workers.find((w) => w.id === form.workerId)?.queue)
+                          : undefined
                       }
-                      set({ workerId: id });
+                    />
+                    <Select
+                      className="min-w-0 flex-1"
+                      value={form.workerId ?? ''}
+                      onChange={(e) => {
+                        const id = e.target.value || null;
+                        try {
+                          if (id) localStorage.setItem('cos-qwen-worker', id);
+                        } catch {
+                          /* private mode */
+                        }
+                        set({ workerId: id });
+                      }}
+                    >
+                      <option value="">Choose a PC</option>
+                      {workers.map((w) => (
+                        <option key={w.id} value={w.id}>
+                          {gpuTitle(w)}
+                          {(queues[w.id] ?? w.queue) === 'busy'
+                            ? ' — busy'
+                            : (queues[w.id] ?? w.queue) === 'offline'
+                              ? ' — offline'
+                              : ''}
+                        </option>
+                      ))}
+                    </Select>
+                  </div>
+                </Field>
+                <Field label="Reference audio">
+                  <Select
+                    value={form.useBuiltin ? form.builtinClip : 'own'}
+                    onChange={(e) => {
+                      const value = e.target.value;
+                      if (value === 'own') {
+                        set({ useBuiltin: false });
+                        return;
+                      }
+                      const clip = (data.defaults.clips ?? []).find((item) => item.file === value);
+                      set({
+                        useBuiltin: true,
+                        builtinClip: value,
+                        referenceText: clip?.referenceText ?? form.referenceText,
+                      });
                     }}
                   >
-                    <option value="">Choose a PC</option>
-                    {workers.map((w) => (
-                      <option key={w.id} value={w.id}>
-                        {gpuTitle(w)}
-                        {(queues[w.id] ?? w.queue) === 'busy' ? ' — busy' : (queues[w.id] ?? w.queue) === 'offline' ? ' — offline' : ''}
+                    {(
+                      data.defaults.clips ?? [
+                        {
+                          file: data.defaults.builtinName,
+                          label: data.defaults.builtinName,
+                          referenceText: '',
+                        },
+                      ]
+                    ).map((clip) => (
+                      <option key={clip.file} value={clip.file}>
+                        {clip.label}
                       </option>
                     ))}
+                    <option value="own">A file I choose</option>
                   </Select>
-                </div>
-              </Field>
-              <Field label="Reference audio">
-                <Select
-                  value={form.useBuiltin ? form.builtinClip : 'own'}
-                  onChange={(e) => {
-                    const value = e.target.value;
-                    if (value === 'own') {
-                      set({ useBuiltin: false });
-                      return;
+                </Field>
+              </div>
+              {!form.useBuiltin ? (
+                <div className="mt-3">
+                  <FilePick
+                    kind="AUDIO"
+                    label="Your reference clip"
+                    selected={form.audioName}
+                    uploaded={!!form.audioUploadName}
+                    busy={busy === 'upload'}
+                    onSelect={(file) =>
+                      set({
+                        useBuiltin: false,
+                        audioFileId: file.id,
+                        audioUploadName: null,
+                        audioUploadWorkerId: null,
+                        audioName: file.fileName,
+                      })
                     }
-                    const clip = (data.defaults.clips ?? []).find((item) => item.file === value);
-                    set({ useBuiltin: true, builtinClip: value, referenceText: clip?.referenceText ?? form.referenceText });
+                    onUpload={(file) => void upload(file)}
+                  />
+                </div>
+              ) : null}
+              <Field label="Text in that audio" className="mt-3">
+                <Textarea
+                  rows={6}
+                  value={form.referenceText}
+                  onChange={(e) => set({ referenceText: e.target.value })}
+                />
+              </Field>
+              <Field label="What to say" className="mt-3">
+                <Textarea
+                  rows={5}
+                  value={form.targetText}
+                  onChange={(e) => set({ targetText: e.target.value })}
+                />
+              </Field>
+              {!uxV5() && (
+                <LastOnMachine
+                  jobs={data.jobs.filter((job) => inWorkspace(job, scope))}
+                  workerId={form.workerId}
+                  kind="audio"
+                />
+              )}
+              <div className="mt-4 flex flex-wrap gap-2">
+                <Button
+                  busy={busy === 'draft'}
+                  onClick={async () => {
+                    setBusy('draft');
+                    setError('');
+                    try {
+                      await put('/comfy/audio/draft', payload);
+                    } catch (e) {
+                      setError(e instanceof ApiError ? e.message : 'That did not save.');
+                    } finally {
+                      setBusy(null);
+                    }
                   }}
                 >
-                  {(data.defaults.clips ?? [{ file: data.defaults.builtinName, label: data.defaults.builtinName, referenceText: '' }]).map((clip) => (
-                    <option key={clip.file} value={clip.file}>
-                      {clip.label}
-                    </option>
-                  ))}
-                  <option value="own">A file I choose</option>
-                </Select>
-              </Field>
-            </div>
-            {!form.useBuiltin ? (
-              <div className="mt-3">
-                <FilePick
-                  kind="AUDIO"
-                  label="Your reference clip"
-                  selected={form.audioName}
-                  uploaded={!!form.audioUploadName}
-                  busy={busy === 'upload'}
-                  onSelect={(file) =>
-                    set({
-                      useBuiltin: false,
-                      audioFileId: file.id,
-                      audioUploadName: null,
-                      audioUploadWorkerId: null,
-                      audioName: file.fileName,
-                    })
-                  }
-                  onUpload={(file) => void upload(file)}
-                />
+                  Save draft
+                </Button>
+                <Button
+                  variant="primary"
+                  busy={busy === 'generate'}
+                  onClick={async () => {
+                    setBusy('generate');
+                    setError('');
+                    try {
+                      await post('/comfy/audio/generate', payload);
+                      if (form.workerId) setQueues((q) => ({ ...q, [form.workerId!]: 'busy' }));
+                      await refresh('/comfy/audio');
+                    } catch (e) {
+                      setError(e instanceof ApiError ? e.message : 'The voice was not started.');
+                    } finally {
+                      setBusy(null);
+                    }
+                  }}
+                >
+                  Generate
+                </Button>
               </div>
-            ) : null}
-            <Field label="Text in that audio" className="mt-3">
-              <Textarea rows={6} value={form.referenceText} onChange={(e) => set({ referenceText: e.target.value })} />
-            </Field>
-            <Field label="What to say" className="mt-3">
-              <Textarea rows={5} value={form.targetText} onChange={(e) => set({ targetText: e.target.value })} />
-            </Field>
-            {!uxV5() && <LastOnMachine jobs={data.jobs.filter((job) => inWorkspace(job, scope))} workerId={form.workerId} kind="audio" />}
-            <div className="mt-4 flex flex-wrap gap-2">
-              <Button
-                busy={busy === 'draft'}
-                onClick={async () => {
-                  setBusy('draft');
-                  setError('');
-                  try {
-                    await put('/comfy/audio/draft', payload);
-                  } catch (e) {
-                    setError(e instanceof ApiError ? e.message : 'That did not save.');
-                  } finally {
-                    setBusy(null);
-                  }
-                }}
-              >
-                Save draft
-              </Button>
-              <Button
-                variant="primary"
-                busy={busy === 'generate'}
-                onClick={async () => {
-                  setBusy('generate');
-                  setError('');
-                  try {
-                    await post('/comfy/audio/generate', payload);
-                    if (form.workerId) setQueues((q) => ({ ...q, [form.workerId!]: 'busy' }));
-                    await refresh('/comfy/audio');
-                  } catch (e) {
-                    setError(e instanceof ApiError ? e.message : 'The voice was not started.');
-                  } finally {
-                    setBusy(null);
-                  }
-                }}
-              >
-                Generate
-              </Button>
-            </div>
-            {error ? <p className="mt-3 text-sm text-bad">{error}</p> : null}
-          </Card>
+              {error ? <p className="mt-3 text-sm text-bad">{error}</p> : null}
+            </Card>
           </div>
         );
       }}
@@ -3209,11 +3809,20 @@ function h3Seconds(clip: H3Clip) {
   return parseTimecode(clip.durationSec) ?? 8;
 }
 
-function h3ImageSrc(image: { fileId: string | null; uploadName: string | null; uploadWorkerId: string | null; preview?: string }, workerId: string | null) {
+function h3ImageSrc(
+  image: {
+    fileId: string | null;
+    uploadName: string | null;
+    uploadWorkerId: string | null;
+    preview?: string;
+  },
+  workerId: string | null,
+) {
   if (image.preview?.startsWith('blob:')) return image.preview;
   if (image.fileId) return `/api/v1/files/${image.fileId}/preview`;
   const worker = image.uploadWorkerId || workerId;
-  if (image.uploadName && worker) return `/api/v1/comfy/workers/${worker}/input?name=${encodeURIComponent(image.uploadName)}`;
+  if (image.uploadName && worker)
+    return `/api/v1/comfy/workers/${worker}/input?name=${encodeURIComponent(image.uploadName)}`;
   return '';
 }
 
@@ -3285,16 +3894,51 @@ function TrackMarks({
     <span className="mr-0.5 flex shrink-0">
       <button type="button" className={button} title={shareLabel} aria-pressed={share} onClick={onShare}>
         <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" aria-hidden="true">
-          <circle cx="4" cy="8" r="1.6" fill={share ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="1.2" />
-          <circle cx="12" cy="4" r="1.6" fill={share ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="1.2" />
-          <circle cx="12" cy="12" r="1.6" fill={share ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="1.2" />
+          <circle
+            cx="4"
+            cy="8"
+            r="1.6"
+            fill={share ? 'currentColor' : 'none'}
+            stroke="currentColor"
+            strokeWidth="1.2"
+          />
+          <circle
+            cx="12"
+            cy="4"
+            r="1.6"
+            fill={share ? 'currentColor' : 'none'}
+            stroke="currentColor"
+            strokeWidth="1.2"
+          />
+          <circle
+            cx="12"
+            cy="12"
+            r="1.6"
+            fill={share ? 'currentColor' : 'none'}
+            stroke="currentColor"
+            strokeWidth="1.2"
+          />
           <path d="M5.5 7.2 10.4 4.8M5.5 8.8l4.9 2.4" stroke="currentColor" strokeWidth="1.2" />
         </svg>
       </button>
       <button type="button" className={button} title={lockLabel} aria-pressed={locked} onClick={onLock}>
         <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" aria-hidden="true">
-          <rect x="3.2" y="7" width="9.6" height="6.2" rx="1" fill={locked ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="1.2" />
-          <path d={locked ? 'M5.2 7V5.2a2.8 2.8 0 0 1 5.6 0V7' : 'M5.2 7V5.2a2.8 2.8 0 0 1 5.2-.8'} fill="none" stroke="currentColor" strokeWidth="1.2" />
+          <rect
+            x="3.2"
+            y="7"
+            width="9.6"
+            height="6.2"
+            rx="1"
+            fill={locked ? 'currentColor' : 'none'}
+            stroke="currentColor"
+            strokeWidth="1.2"
+          />
+          <path
+            d={locked ? 'M5.2 7V5.2a2.8 2.8 0 0 1 5.6 0V7' : 'M5.2 7V5.2a2.8 2.8 0 0 1 5.2-.8'}
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.2"
+          />
         </svg>
       </button>
     </span>
@@ -3364,14 +4008,25 @@ function H3AudioTrim({
         <>
           <div className="grid grid-cols-2 gap-2">
             <Field label="Start (seconds)">
-              <LooseNumber value={clip.audioStartSec} onValue={(audioStartSec) => setTrim(audioStartSec, clip.audioUseSec || cap)} />
+              <LooseNumber
+                value={clip.audioStartSec}
+                onValue={(audioStartSec) => setTrim(audioStartSec, clip.audioUseSec || cap)}
+              />
             </Field>
             <Field label="Use (seconds)">
-              <LooseNumber value={clip.audioUseSec || cap} onValue={(audioUseSec) => setTrim(clip.audioStartSec, audioUseSec)} />
+              <LooseNumber
+                value={clip.audioUseSec || cap}
+                onValue={(audioUseSec) => setTrim(clip.audioStartSec, audioUseSec)}
+              />
             </Field>
           </div>
           {total != null && total > 0 ? (
-            <TrimBar total={total} start={clip.audioStartSec} length={clip.audioUseSec || cap} onChange={setTrim} />
+            <TrimBar
+              total={total}
+              start={clip.audioStartSec}
+              length={clip.audioUseSec || cap}
+              onChange={setTrim}
+            />
           ) : (
             <p className="text-xs text-muted">The length appears once the audio has loaded.</p>
           )}
@@ -3408,7 +4063,10 @@ function H3AudioTrim({
                 const duration = e.currentTarget.duration;
                 if (Number.isFinite(duration)) {
                   const room = Math.min(H3_MAX_SECONDS, Math.max(0.2, duration - clip.audioStartSec));
-                  const use = Math.min(clip.audioUseSec > 0 ? clip.audioUseSec : Math.min(H3_MAX_SECONDS, duration), room);
+                  const use = Math.min(
+                    clip.audioUseSec > 0 ? clip.audioUseSec : Math.min(H3_MAX_SECONDS, duration),
+                    room,
+                  );
                   onChange({
                     audioSeconds: duration,
                     ...(clip.audioTrim ? { audioUseSec: use, durationSec: formatTimecode(use) } : {}),
@@ -3420,7 +4078,12 @@ function H3AudioTrim({
               onTimeUpdate={(e) => {
                 const el = e.currentTarget;
                 const { start, end } = clipBounds(clip.audioStartSec, clip.audioUseSec || cap);
-                const action = clipPlayback(el.currentTime, start, end, el.seekable.length ? el.seekable.end(el.seekable.length - 1) : null);
+                const action = clipPlayback(
+                  el.currentTime,
+                  start,
+                  end,
+                  el.seekable.length ? el.seekable.end(el.seekable.length - 1) : null,
+                );
                 if (action === 'restart') {
                   el.pause();
                   el.currentTime = start;
@@ -3467,8 +4130,13 @@ function H3VideoTrim({
           checked={clip.videoTrim}
           onChange={(e) => {
             const on = e.target.checked;
-            const use = clip.videoUseSec > 0 ? Math.min(clip.videoUseSec, cap) : Math.min(cap, h3Seconds(clip));
-            onChange(on ? { videoTrim: true, videoStartSec: clip.videoStartSec || 0, videoUseSec: use } : { videoTrim: false });
+            const use =
+              clip.videoUseSec > 0 ? Math.min(clip.videoUseSec, cap) : Math.min(cap, h3Seconds(clip));
+            onChange(
+              on
+                ? { videoTrim: true, videoStartSec: clip.videoStartSec || 0, videoUseSec: use }
+                : { videoTrim: false },
+            );
           }}
         />
         Trim this video
@@ -3482,14 +4150,25 @@ function H3VideoTrim({
         <>
           <div className="grid grid-cols-2 gap-2">
             <Field label="Start (seconds)">
-              <LooseNumber value={clip.videoStartSec} onValue={(videoStartSec) => setTrim(videoStartSec, clip.videoUseSec || cap)} />
+              <LooseNumber
+                value={clip.videoStartSec}
+                onValue={(videoStartSec) => setTrim(videoStartSec, clip.videoUseSec || cap)}
+              />
             </Field>
             <Field label="Use (seconds)">
-              <LooseNumber value={clip.videoUseSec || cap} onValue={(videoUseSec) => setTrim(clip.videoStartSec, videoUseSec)} />
+              <LooseNumber
+                value={clip.videoUseSec || cap}
+                onValue={(videoUseSec) => setTrim(clip.videoStartSec, videoUseSec)}
+              />
             </Field>
           </div>
           {total != null && total > 0 ? (
-            <TrimBar total={total} start={clip.videoStartSec} length={clip.videoUseSec || cap} onChange={setTrim} />
+            <TrimBar
+              total={total}
+              start={clip.videoStartSec}
+              length={clip.videoUseSec || cap}
+              onChange={setTrim}
+            />
           ) : (
             <p className="text-xs text-muted">The length appears once the video has loaded.</p>
           )}
@@ -3503,7 +4182,10 @@ function H3VideoTrim({
                 const duration = e.currentTarget.duration;
                 if (!Number.isFinite(duration)) return;
                 const room = Math.min(H3_MAX_SECONDS, Math.max(0.2, duration - clip.videoStartSec));
-                const use = Math.min(clip.videoUseSec > 0 ? clip.videoUseSec : Math.min(H3_MAX_SECONDS, duration), room);
+                const use = Math.min(
+                  clip.videoUseSec > 0 ? clip.videoUseSec : Math.min(H3_MAX_SECONDS, duration),
+                  room,
+                );
                 onChange({ videoSeconds: duration, ...(clip.videoTrim ? { videoUseSec: use } : {}) });
               }}
             />
@@ -3559,7 +4241,10 @@ function H3Tab({ onHistory = () => {}, active = true }: { onHistory?: () => void
   const [browser, setBrowser] = useState(false);
   const [photoQ, setPhotoQ] = useState('');
   const promptRef = useRef<HTMLTextAreaElement>(null);
-  const [queues, setQueues] = usePcQueue((studio.data?.workers ?? []).map((worker) => worker.id), active);
+  const [queues, setQueues] = usePcQueue(
+    (studio.data?.workers ?? []).map((worker) => worker.id),
+    active,
+  );
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState('');
   const h3Stage = useRef<HTMLDivElement>(null);
@@ -3589,7 +4274,10 @@ function H3Tab({ onHistory = () => {}, active = true }: { onHistory?: () => void
       audioUploadName: segment.audioUploadName,
       audioUploadWorkerId: segment.audioUploadWorkerId,
       audioName: segment.audioName ?? segment.audioUploadName,
-      audioLocked: typeof segment.audioLocked === 'boolean' ? segment.audioLocked : (data.draft?.audioLocked !== false && !!(segment.audioFileId || segment.audioUploadName)),
+      audioLocked:
+        typeof segment.audioLocked === 'boolean'
+          ? segment.audioLocked
+          : data.draft?.audioLocked !== false && !!(segment.audioFileId || segment.audioUploadName),
       audioTrim: segment.audioTrim === true,
       audioStartSec: typeof segment.audioStartSec === 'number' ? segment.audioStartSec : 0,
       audioUseSec: typeof segment.audioUseSec === 'number' ? segment.audioUseSec : 0,
@@ -3665,13 +4353,17 @@ function H3Tab({ onHistory = () => {}, active = true }: { onHistory?: () => void
               ...item,
               ...(patch.audioFileId !== undefined ? { audioFileId: patch.audioFileId } : {}),
               ...(patch.audioUploadName !== undefined ? { audioUploadName: patch.audioUploadName } : {}),
-              ...(patch.audioUploadWorkerId !== undefined ? { audioUploadWorkerId: patch.audioUploadWorkerId } : {}),
+              ...(patch.audioUploadWorkerId !== undefined
+                ? { audioUploadWorkerId: patch.audioUploadWorkerId }
+                : {}),
               ...(patch.audioName !== undefined ? { audioName: patch.audioName } : {}),
               ...(patch.audioTrim !== undefined ? { audioTrim: patch.audioTrim } : {}),
               ...(patch.audioStartSec !== undefined ? { audioStartSec: patch.audioStartSec } : {}),
               ...(patch.audioUseSec !== undefined ? { audioUseSec: patch.audioUseSec } : {}),
               ...(patch.audioSeconds !== undefined ? { audioSeconds: patch.audioSeconds } : {}),
-              ...(patch.audioUseSec !== undefined && patch.durationSec !== undefined ? { durationSec: patch.durationSec } : {}),
+              ...(patch.audioUseSec !== undefined && patch.durationSec !== undefined
+                ? { durationSec: patch.durationSec }
+                : {}),
             };
           }
           if (current.shareVideo && videoChange) {
@@ -3679,7 +4371,9 @@ function H3Tab({ onHistory = () => {}, active = true }: { onHistory?: () => void
               ...item,
               ...(patch.videoFileId !== undefined ? { videoFileId: patch.videoFileId } : {}),
               ...(patch.videoUploadName !== undefined ? { videoUploadName: patch.videoUploadName } : {}),
-              ...(patch.videoUploadWorkerId !== undefined ? { videoUploadWorkerId: patch.videoUploadWorkerId } : {}),
+              ...(patch.videoUploadWorkerId !== undefined
+                ? { videoUploadWorkerId: patch.videoUploadWorkerId }
+                : {}),
               ...(patch.videoName !== undefined ? { videoName: patch.videoName } : {}),
               ...(patch.videoTrim !== undefined ? { videoTrim: patch.videoTrim } : {}),
               ...(patch.videoStartSec !== undefined ? { videoStartSec: patch.videoStartSec } : {}),
@@ -3739,8 +4433,12 @@ function H3Tab({ onHistory = () => {}, active = true }: { onHistory?: () => void
         credentials: 'same-origin',
         headers: { 'x-requested-with': 'creatoros', accept: 'application/json' },
       });
-      const json = (await res.json().catch(() => null)) as { data?: { name?: string }; error?: { message?: string } } | null;
-      if (!res.ok || !json?.data?.name) throw new Error(json?.error?.message ?? 'That file was not saved on the PC.');
+      const json = (await res.json().catch(() => null)) as {
+        data?: { name?: string };
+        error?: { message?: string };
+      } | null;
+      if (!res.ok || !json?.data?.name)
+        throw new Error(json?.error?.message ?? 'That file was not saved on the PC.');
       if (kind === 'audio') {
         updateClip(index, {
           audioFileId: null,
@@ -3806,7 +4504,9 @@ function H3Tab({ onHistory = () => {}, active = true }: { onHistory?: () => void
           prompt: form.clips[0]?.prompt ?? '',
           aspectRatio: form.aspectRatio,
           megapixels: form.megapixels,
-          audioLocked: form.clips.some((item) => item.audioLocked && !!(item.audioFileId || item.audioUploadName)),
+          audioLocked: form.clips.some(
+            (item) => item.audioLocked && !!(item.audioFileId || item.audioUploadName),
+          ),
           shareAudio: form.shareAudio,
           videoLocked: form.videoLocked,
           shareVideo: form.shareVideo,
@@ -3840,60 +4540,81 @@ function H3Tab({ onHistory = () => {}, active = true }: { onHistory?: () => void
             })),
           })),
         };
-        const recent = [...data.jobs].filter((job) => inWorkspace(job, scope)).sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()).slice(0, 2);
+        const recent = [...data.jobs]
+          .filter((job) => inWorkspace(job, scope))
+          .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+          .slice(0, 2);
         const shown = recent.find((job) => job.id === h3Preview) ?? recent[0] ?? null;
         const other = recent.find((job) => job.id !== shown?.id) ?? null;
         const formPane = (
           <div>
-          {!uxV5() && (
-            <>
-            <CardTitle>MiniMax H3</CardTitle>
-            <p className="mb-3 text-sm text-muted">
-              A timeline of segments. The first one is a new shot. Later ones can continue it. Generate sends the whole timeline. Nothing starts until then.
-            </p>
-            </>
-          )}
+            {!uxV5() && (
+              <>
+                <CardTitle>MiniMax H3</CardTitle>
+                <p className="mb-3 text-sm text-muted">
+                  A timeline of segments. The first one is a new shot. Later ones can continue it. Generate
+                  sends the whole timeline. Nothing starts until then.
+                </p>
+              </>
+            )}
             {data.blockReason ? (
               <div className="mb-3">
                 <Notice tone="warn">{data.blockReason}</Notice>
               </div>
             ) : null}
             <div className={uxV5() ? 'studio-quad mb-3' : 'mb-3 grid gap-3 sm:grid-cols-2'}>
-            <ProjectPick
-              value={form.projectId}
-              onChange={(projectId) => setForm((current) => (current ? { ...current, projectId } : current))}
-              quiet={uxV5()}
-            />
-            <Field label="Run on" hint={uxV5() ? undefined : 'Green is free. Red is rendering. Choosing a PC checks it again.'}>
-              <div className="flex items-center gap-2">
-                <GpuDot status={form.workerId ? (queues[form.workerId] ?? workers.find((w) => w.id === form.workerId)?.queue) : undefined} />
-                <Select
-                  className="min-w-0 flex-1"
-                  value={form.workerId ?? ''}
-                  onChange={(e) => {
-                    const id = e.target.value || null;
-                    try {
-                      if (id) localStorage.setItem('cos-h3-worker', id);
-                    } catch {
-                      /* private mode */
+              <ProjectPick
+                value={form.projectId}
+                onChange={(projectId) =>
+                  setForm((current) => (current ? { ...current, projectId } : current))
+                }
+                quiet={uxV5()}
+              />
+              <Field
+                label="Run on"
+                hint={uxV5() ? undefined : 'Green is free. Red is rendering. Choosing a PC checks it again.'}
+              >
+                <div className="flex items-center gap-2">
+                  <GpuDot
+                    status={
+                      form.workerId
+                        ? (queues[form.workerId] ?? workers.find((w) => w.id === form.workerId)?.queue)
+                        : undefined
                     }
-                    setForm((current) => (current ? { ...current, workerId: id } : current));
-                  }}
-                >
-                  <option value="">Choose a PC</option>
-                  {workers.map((w) => (
-                    <option key={w.id} value={w.id}>
-                      {gpuTitle(w)}
-                      {(queues[w.id] ?? w.queue) === 'busy' ? ' — busy' : (queues[w.id] ?? w.queue) === 'offline' ? ' — offline' : ''}
-                    </option>
-                  ))}
-                </Select>
-              </div>
-            </Field>
+                  />
+                  <Select
+                    className="min-w-0 flex-1"
+                    value={form.workerId ?? ''}
+                    onChange={(e) => {
+                      const id = e.target.value || null;
+                      try {
+                        if (id) localStorage.setItem('cos-h3-worker', id);
+                      } catch {
+                        /* private mode */
+                      }
+                      setForm((current) => (current ? { ...current, workerId: id } : current));
+                    }}
+                  >
+                    <option value="">Choose a PC</option>
+                    {workers.map((w) => (
+                      <option key={w.id} value={w.id}>
+                        {gpuTitle(w)}
+                        {(queues[w.id] ?? w.queue) === 'busy'
+                          ? ' — busy'
+                          : (queues[w.id] ?? w.queue) === 'offline'
+                            ? ' — offline'
+                            : ''}
+                      </option>
+                    ))}
+                  </Select>
+                </div>
+              </Field>
               <Field label="Aspect">
                 <Select
                   value={form.aspectRatio}
-                  onChange={(e) => setForm((current) => (current ? { ...current, aspectRatio: e.target.value } : current))}
+                  onChange={(e) =>
+                    setForm((current) => (current ? { ...current, aspectRatio: e.target.value } : current))
+                  }
                 >
                   {H3_ASPECTS.map((aspect) => (
                     <option key={aspect} value={aspect}>
@@ -3902,10 +4623,19 @@ function H3Tab({ onHistory = () => {}, active = true }: { onHistory?: () => void
                   ))}
                 </Select>
               </Field>
-              <Field label="Megapixels" hint={uxV5() ? undefined : 'MiniMax · 24 fps. The frame size comes from the aspect and this size.'}>
+              <Field
+                label="Megapixels"
+                hint={
+                  uxV5() ? undefined : 'MiniMax · 24 fps. The frame size comes from the aspect and this size.'
+                }
+              >
                 <Select
                   value={String(form.megapixels)}
-                  onChange={(e) => setForm((current) => (current ? { ...current, megapixels: Number(e.target.value) } : current))}
+                  onChange={(e) =>
+                    setForm((current) =>
+                      current ? { ...current, megapixels: Number(e.target.value) } : current,
+                    )
+                  }
                 >
                   <option value="0.5">0.5</option>
                   <option value="1">1</option>
@@ -3933,11 +4663,17 @@ function H3Tab({ onHistory = () => {}, active = true }: { onHistory?: () => void
                             }
                           }}
                         />
-                        <span className="absolute left-1 top-1 rounded bg-black/75 px-1 text-[10px] text-white">{n + 1}</span>
+                        <span className="absolute left-1 top-1 rounded bg-black/75 px-1 text-[10px] text-white">
+                          {n + 1}
+                        </span>
                         <button
                           type="button"
                           className="absolute right-1 top-1 rounded bg-black/75 px-1 text-[10px] text-white"
-                          onClick={() => updateClip(index, { images: clip.images.filter((item) => item.key !== image.key) })}
+                          onClick={() =>
+                            updateClip(index, {
+                              images: clip.images.filter((item) => item.key !== image.key),
+                            })
+                          }
                         >
                           ×
                         </button>
@@ -3951,20 +4687,40 @@ function H3Tab({ onHistory = () => {}, active = true }: { onHistory?: () => void
                             setForm((current) => {
                               if (!current) return current;
                               const match = (pic: H3Image) =>
-                                (image.fileId && pic.fileId === image.fileId) || (image.uploadName && pic.uploadName === image.uploadName);
+                                (image.fileId && pic.fileId === image.fileId) ||
+                                (image.uploadName && pic.uploadName === image.uploadName);
                               return {
                                 ...current,
                                 clips: current.clips.map((item, i) => {
                                   if (i === index) {
-                                    return { ...item, images: item.images.map((pic) => (pic.key === image.key ? { ...pic, shared } : pic)) };
+                                    return {
+                                      ...item,
+                                      images: item.images.map((pic) =>
+                                        pic.key === image.key ? { ...pic, shared } : pic,
+                                      ),
+                                    };
                                   }
                                   if (shared) {
                                     if (item.images.some(match)) {
-                                      return { ...item, images: item.images.map((pic) => (match(pic) ? { ...pic, shared: true } : pic)) };
+                                      return {
+                                        ...item,
+                                        images: item.images.map((pic) =>
+                                          match(pic) ? { ...pic, shared: true } : pic,
+                                        ),
+                                      };
                                     }
-                                    return { ...item, images: [...item.images, { ...image, key: crypto.randomUUID(), shared: true }] };
+                                    return {
+                                      ...item,
+                                      images: [
+                                        ...item.images,
+                                        { ...image, key: crypto.randomUUID(), shared: true },
+                                      ],
+                                    };
                                   }
-                                  return { ...item, images: item.images.filter((pic) => !(pic.shared && match(pic))) };
+                                  return {
+                                    ...item,
+                                    images: item.images.filter((pic) => !(pic.shared && match(pic))),
+                                  };
                                 }),
                               };
                             });
@@ -3989,29 +4745,34 @@ function H3Tab({ onHistory = () => {}, active = true }: { onHistory?: () => void
                 <div className="mb-1 flex items-center justify-between gap-2">
                   <span className="text-sm font-medium">User prompt</span>
                   <div className="flex gap-1">
-                    <Button size="sm" aria-label="Clear prompt" title="Clear prompt" onClick={() => updateClip(index, { prompt: '' })}>
+                    <Button
+                      size="sm"
+                      aria-label="Clear prompt"
+                      title="Clear prompt"
+                      onClick={() => updateClip(index, { prompt: '' })}
+                    >
                       ×
                     </Button>
-                  <Button
-                    size="sm"
-                    onClick={() =>
-                      setForm((current) =>
-                        current
-                          ? {
-                              ...current,
-                              clips: current.clips.map((item) => ({
-                                ...item,
-                                prompt: clip.prompt,
-                                images: clip.images.map((image) => ({ ...image, shared: true })),
-                                taskMode: clip.taskMode,
-                              })),
-                            }
-                          : current,
-                      )
-                    }
-                  >
-                    Apply to all
-                  </Button>
+                    <Button
+                      size="sm"
+                      onClick={() =>
+                        setForm((current) =>
+                          current
+                            ? {
+                                ...current,
+                                clips: current.clips.map((item) => ({
+                                  ...item,
+                                  prompt: clip.prompt,
+                                  images: clip.images.map((image) => ({ ...image, shared: true })),
+                                  taskMode: clip.taskMode,
+                                })),
+                              }
+                            : current,
+                        )
+                      }
+                    >
+                      Apply to all
+                    </Button>
                   </div>
                 </div>
                 <Textarea
@@ -4046,7 +4807,9 @@ function H3Tab({ onHistory = () => {}, active = true }: { onHistory?: () => void
                     </Button>
                   ))}
                 </div>
-                <p className="mt-1 text-xs text-muted">Picture 1 is the first photo. The words &lt;Picture 1&gt; in the prompt point at that photo.</p>
+                <p className="mt-1 text-xs text-muted">
+                  Picture 1 is the first photo. The words &lt;Picture 1&gt; in the prompt point at that photo.
+                </p>
               </div>
             </div>
             <div className="mt-3 flex gap-2">
@@ -4103,9 +4866,16 @@ function H3Tab({ onHistory = () => {}, active = true }: { onHistory?: () => void
                       return;
                     }
                     const file = clip.audioSeconds;
-                    const room = Math.min(H3_MAX_SECONDS, file != null && file > clip.audioStartSec ? file - clip.audioStartSec : H3_MAX_SECONDS);
+                    const room = Math.min(
+                      H3_MAX_SECONDS,
+                      file != null && file > clip.audioStartSec ? file - clip.audioStartSec : H3_MAX_SECONDS,
+                    );
                     const use = Math.round(Math.max(0.2, Math.min(seconds, room)) * 10) / 10;
-                    updateClip(index, { durationSec: formatTimecode(use), audioStartSec: clip.audioStartSec, audioUseSec: use });
+                    updateClip(index, {
+                      durationSec: formatTimecode(use),
+                      audioStartSec: clip.audioStartSec,
+                      audioUseSec: use,
+                    });
                   }}
                 />
               </Field>
@@ -4123,13 +4893,19 @@ function H3Tab({ onHistory = () => {}, active = true }: { onHistory?: () => void
                 </Select>
               </Field>
               <Field label="Size">
-                <Select value={clip.refImageSize} onChange={(e) => updateClip(index, { refImageSize: e.target.value as H3RefSize })}>
+                <Select
+                  value={clip.refImageSize}
+                  onChange={(e) => updateClip(index, { refImageSize: e.target.value as H3RefSize })}
+                >
                   <option value="max">Max</option>
                   <option value="match">Match</option>
                 </Select>
               </Field>
               <Field label="Mode">
-                <Select value={clip.taskMode} onChange={(e) => updateClip(index, { taskMode: e.target.value as H3Mode })}>
+                <Select
+                  value={clip.taskMode}
+                  onChange={(e) => updateClip(index, { taskMode: e.target.value as H3Mode })}
+                >
                   {H3_MODES.map((item) => (
                     <option key={item.id} value={item.id}>
                       {item.label}
@@ -4162,9 +4938,14 @@ function H3Tab({ onHistory = () => {}, active = true }: { onHistory?: () => void
               <div className="mt-0.5 flex min-w-[36rem] gap-0.5">
                 {form.clips.map((item, i) => {
                   const span = h3Seconds(item);
-                  const slice = item.videoTrim && item.videoUseSec > 0 ? Math.min(span, item.videoUseSec) : span;
+                  const slice =
+                    item.videoTrim && item.videoUseSec > 0 ? Math.min(span, item.videoUseSec) : span;
                   return (
-                    <div key={`${item.key}-video`} className="group relative min-w-[5.5rem]" style={{ flex: span }}>
+                    <div
+                      key={`${item.key}-video`}
+                      className="group relative min-w-[5.5rem]"
+                      style={{ flex: span }}
+                    >
                       <div
                         className={`flex max-w-full items-center rounded text-white ${item.videoFileId || item.videoUploadName ? 'pr-6' : ''} ${i === index ? 'bg-orange-500' : 'bg-orange-800'}`}
                         style={{ width: `${Math.max(18, (slice / span) * 100)}%` }}
@@ -4175,13 +4956,23 @@ function H3Tab({ onHistory = () => {}, active = true }: { onHistory?: () => void
                           className="min-w-0 flex-1 truncate px-2 py-1.5 text-left text-xs"
                           onClick={() => setSelected(i)}
                         >
-                          {h3MediaLabel(item.videoName, 'No video', item.videoTrim, item.videoStartSec, item.videoUseSec)}
+                          {h3MediaLabel(
+                            item.videoName,
+                            'No video',
+                            item.videoTrim,
+                            item.videoStartSec,
+                            item.videoUseSec,
+                          )}
                         </button>
                         <TrackMarks
                           share={form.shareVideo}
                           locked={form.videoLocked}
                           shareLabel="Use this video on every segment"
-                          lockLabel={form.videoLocked ? 'Video is locked when every segment has a file' : 'A segment with no video lets MiniMax choose the motion'}
+                          lockLabel={
+                            form.videoLocked
+                              ? 'Video is locked when every segment has a file'
+                              : 'A segment with no video lets MiniMax choose the motion'
+                          }
                           onShare={() => {
                             setSelected(i);
                             setForm((current) => {
@@ -4190,13 +4981,17 @@ function H3Tab({ onHistory = () => {}, active = true }: { onHistory?: () => void
                               return {
                                 ...current,
                                 shareVideo,
-                                clips: shareVideo ? current.clips.map((row) => ({ ...row, ...h3VideoFields(item) })) : current.clips,
+                                clips: shareVideo
+                                  ? current.clips.map((row) => ({ ...row, ...h3VideoFields(item) }))
+                                  : current.clips,
                               };
                             });
                           }}
                           onLock={() => {
                             setSelected(i);
-                            setForm((current) => (current ? { ...current, videoLocked: !current.videoLocked } : current));
+                            setForm((current) =>
+                              current ? { ...current, videoLocked: !current.videoLocked } : current,
+                            );
                           }}
                         />
                       </div>
@@ -4221,9 +5016,14 @@ function H3Tab({ onHistory = () => {}, active = true }: { onHistory?: () => void
               <div className="mt-0.5 flex min-w-[36rem] gap-0.5">
                 {form.clips.map((item, i) => {
                   const span = h3Seconds(item);
-                  const slice = item.audioTrim && item.audioUseSec > 0 ? Math.min(span, item.audioUseSec) : span;
+                  const slice =
+                    item.audioTrim && item.audioUseSec > 0 ? Math.min(span, item.audioUseSec) : span;
                   return (
-                    <div key={`${item.key}-audio`} className="group relative min-w-[5.5rem]" style={{ flex: span }}>
+                    <div
+                      key={`${item.key}-audio`}
+                      className="group relative min-w-[5.5rem]"
+                      style={{ flex: span }}
+                    >
                       <div
                         className={`flex max-w-full items-center rounded text-white ${item.audioFileId || item.audioUploadName ? 'pr-6' : ''} ${i === index ? 'bg-sky-500' : 'bg-sky-900'}`}
                         style={{ width: `${Math.max(18, (slice / span) * 100)}%` }}
@@ -4234,13 +5034,27 @@ function H3Tab({ onHistory = () => {}, active = true }: { onHistory?: () => void
                           className="min-w-0 flex-1 truncate px-2 py-1.5 text-left text-xs"
                           onClick={() => setSelected(i)}
                         >
-                          {h3MediaLabel(item.audioName, 'MiniMax audio', item.audioTrim, item.audioStartSec, item.audioUseSec)}
+                          {h3MediaLabel(
+                            item.audioName,
+                            'MiniMax audio',
+                            item.audioTrim,
+                            item.audioStartSec,
+                            item.audioUseSec,
+                          )}
                         </button>
                         <TrackMarks
                           share={form.shareAudio}
                           locked={item.audioLocked && !!(item.audioFileId || item.audioUploadName)}
-                          shareLabel={form.shareAudio ? 'Stop sharing and remove the copied audio from other segments' : 'Share this audio across all segments'}
-                          lockLabel={item.audioLocked && (item.audioFileId || item.audioUploadName) ? 'Keep this source audio in segment ' + (i + 1) : 'Let MiniMax generate audio for segment ' + (i + 1)}
+                          shareLabel={
+                            form.shareAudio
+                              ? 'Stop sharing and remove the copied audio from other segments'
+                              : 'Share this audio across all segments'
+                          }
+                          lockLabel={
+                            item.audioLocked && (item.audioFileId || item.audioUploadName)
+                              ? 'Keep this source audio in segment ' + (i + 1)
+                              : 'Let MiniMax generate audio for segment ' + (i + 1)
+                          }
                           onShare={() => {
                             setSelected(i);
                             setForm((current) => {
@@ -4249,24 +5063,46 @@ function H3Tab({ onHistory = () => {}, active = true }: { onHistory?: () => void
                               return {
                                 ...current,
                                 shareAudio,
-                                clips: shareAudio ? shareH3Audio(current.clips, i) : unshareH3Audio(current.clips, i),
+                                clips: shareAudio
+                                  ? shareH3Audio(current.clips, i)
+                                  : unshareH3Audio(current.clips, i),
                               };
                             });
                           }}
                           onLock={() => {
                             setSelected(i);
-                            setForm((current) => !current ? current : {
-                              ...current,
-                              clips: current.clips.map((row, j) => j === i ? { ...row, audioLocked: !!(row.audioFileId || row.audioUploadName) && !row.audioLocked } : row),
-                            });
+                            setForm((current) =>
+                              !current
+                                ? current
+                                : {
+                                    ...current,
+                                    clips: current.clips.map((row, j) =>
+                                      j === i
+                                        ? {
+                                            ...row,
+                                            audioLocked:
+                                              !!(row.audioFileId || row.audioUploadName) && !row.audioLocked,
+                                          }
+                                        : row,
+                                    ),
+                                  },
+                            );
                           }}
                         />
                       </div>
                       {item.audioFileId || item.audioUploadName ? (
                         <button
                           type="button"
-                          title={form.shareAudio ? 'Remove shared audio from every segment' : `Remove audio from segment ${i + 1}`}
-                          aria-label={form.shareAudio ? 'Remove shared audio from every segment' : `Remove audio from segment ${i + 1}`}
+                          title={
+                            form.shareAudio
+                              ? 'Remove shared audio from every segment'
+                              : `Remove audio from segment ${i + 1}`
+                          }
+                          aria-label={
+                            form.shareAudio
+                              ? 'Remove shared audio from every segment'
+                              : `Remove audio from segment ${i + 1}`
+                          }
                           className="absolute right-0.5 top-0.5 z-10 grid h-5 w-5 place-items-center rounded bg-black/80 text-sm font-semibold text-white opacity-100 transition-colors hover:bg-red-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-white sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100"
                           onClick={() => {
                             setSelected(i);
@@ -4289,11 +5125,13 @@ function H3Tab({ onHistory = () => {}, active = true }: { onHistory?: () => void
                       if (!current) return current;
                       const next = blankH3Clip(clip.prompt, 'context');
                       next.taskMode = clip.taskMode;
-                      next.images = clip.images.filter((image) => image.shared || current.view === 'combined').map((image) => ({
-                        ...image,
-                        key: crypto.randomUUID(),
-                        shared: true,
-                      }));
+                      next.images = clip.images
+                        .filter((image) => image.shared || current.view === 'combined')
+                        .map((image) => ({
+                          ...image,
+                          key: crypto.randomUUID(),
+                          shared: true,
+                        }));
                       if (current.shareAudio) Object.assign(next, h3AudioFields(clip));
                       if (current.shareVideo) Object.assign(next, h3VideoFields(clip));
                       setSelected(current.clips.length);
@@ -4333,13 +5171,18 @@ function H3Tab({ onHistory = () => {}, active = true }: { onHistory?: () => void
                     videoUploadName: null,
                     videoUploadWorkerId: null,
                     videoName: file.fileName,
-                    videoSeconds: typeof file.tech?.durationMs === 'number' ? file.tech.durationMs / 1000 : null,
+                    videoSeconds:
+                      typeof file.tech?.durationMs === 'number' ? file.tech.durationMs / 1000 : null,
                   })
                 }
                 onUpload={(file) => void upload('video', file, index)}
               />
               {clip.videoFileId || clip.videoUploadName ? (
-                <H3VideoTrim clip={clip} workerId={form.workerId} onChange={(patch) => updateClip(index, patch)} />
+                <H3VideoTrim
+                  clip={clip}
+                  workerId={form.workerId}
+                  onChange={(patch) => updateClip(index, patch)}
+                />
               ) : null}
               <FilePick
                 kind="AUDIO"
@@ -4356,16 +5199,28 @@ function H3Tab({ onHistory = () => {}, active = true }: { onHistory?: () => void
                     audioTrim: false,
                     audioStartSec: 0,
                     audioUseSec: 0,
-                    audioSeconds: typeof file.tech?.durationMs === 'number' ? file.tech.durationMs / 1000 : null,
-                    durationSec: clip.durationSec || (file.tech?.durationMs ? String(Math.round((file.tech.durationMs / 1000) * 100) / 100) : ''),
+                    audioSeconds:
+                      typeof file.tech?.durationMs === 'number' ? file.tech.durationMs / 1000 : null,
+                    durationSec:
+                      clip.durationSec ||
+                      (file.tech?.durationMs
+                        ? String(Math.round((file.tech.durationMs / 1000) * 100) / 100)
+                        : ''),
                   })
                 }
                 onUpload={(file) => void upload('audio', file, index)}
               />
               {clip.audioFileId || clip.audioUploadName ? (
-                <p className="text-xs text-muted">{clip.audioLocked ? 'Source audio will be locked for this segment.' : 'Audio is a reference only; MiniMax generates this segment’s sound. Click its lock icon to preserve the audio.'}</p>
+                <p className="text-xs text-muted">
+                  {clip.audioLocked
+                    ? 'Source audio will be locked for this segment.'
+                    : 'Audio is a reference only; MiniMax generates this segment’s sound. Click its lock icon to preserve the audio.'}
+                </p>
               ) : (
-                <p className="text-xs text-muted">No audio here: MiniMax generates this segment’s sound. Click Share to copy an attached clip across segments.</p>
+                <p className="text-xs text-muted">
+                  No audio here: MiniMax generates this segment’s sound. Click Share to copy an attached clip
+                  across segments.
+                </p>
               )}
               {clip.audioFileId || clip.audioUploadName ? (
                 <H3AudioTrim
@@ -4378,7 +5233,11 @@ function H3Tab({ onHistory = () => {}, active = true }: { onHistory?: () => void
             </div>
             <Dialog open={browser} onClose={() => setBrowser(false)} title="Photos" wide>
               <div className="p-4">
-                <Input value={photoQ} placeholder="Search photos" onChange={(e) => setPhotoQ(e.target.value)} />
+                <Input
+                  value={photoQ}
+                  placeholder="Search photos"
+                  onChange={(e) => setPhotoQ(e.target.value)}
+                />
                 <label className="mt-2 inline-flex cursor-pointer text-sm text-accent underline">
                   {busy === `image-${clip.key}` ? 'Uploading…' : 'Upload a photo'}
                   <input
@@ -4435,7 +5294,13 @@ function H3Tab({ onHistory = () => {}, active = true }: { onHistory?: () => void
                 </div>
               </div>
             </Dialog>
-            {!uxV5() && <LastOnMachine jobs={data.jobs.filter((job) => inWorkspace(job, scope))} workerId={form.workerId} kind="video" />}
+            {!uxV5() && (
+              <LastOnMachine
+                jobs={data.jobs.filter((job) => inWorkspace(job, scope))}
+                workerId={form.workerId}
+                kind="video"
+              />
+            )}
             <div className="mt-4 flex flex-wrap gap-2">
               <Button
                 busy={busy === 'draft'}
@@ -4474,7 +5339,13 @@ function H3Tab({ onHistory = () => {}, active = true }: { onHistory?: () => void
               </Button>
             </div>
             {error ? <p className="mt-3 text-sm text-bad">{error}</p> : null}
-          {!uxV5() && <LastOnMachine jobs={data.jobs.filter((job) => inWorkspace(job, scope))} workerId={form.workerId} kind="video" />}
+            {!uxV5() && (
+              <LastOnMachine
+                jobs={data.jobs.filter((job) => inWorkspace(job, scope))}
+                workerId={form.workerId}
+                kind="video"
+              />
+            )}
           </div>
         );
         if (uxV5()) {
@@ -4501,4 +5372,3 @@ function H3Tab({ onHistory = () => {}, active = true }: { onHistory?: () => void
     </Async>
   );
 }
-

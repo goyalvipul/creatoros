@@ -268,10 +268,16 @@ export function InvoiceEditor({ invoiceId }: { invoiceId?: string }) {
                       onChange={(e) => setLine(index, { taxPercent: e.target.value })}
                     />
                   </td>
-                  <td className="py-2 pr-2 pt-3">{money(totals[index]?.amount ?? 0, form.currency || 'USD')}</td>
+                  <td className="py-2 pr-2 pt-3">
+                    {money(totals[index]?.amount ?? 0, form.currency || 'USD')}
+                  </td>
                   <td className="py-2">
                     {form.lines.length > 1 && (
-                      <Button type="button" size="sm" onClick={() => set({ lines: form.lines.filter((_, i) => i !== index) })}>
+                      <Button
+                        type="button"
+                        size="sm"
+                        onClick={() => set({ lines: form.lines.filter((_, i) => i !== index) })}
+                      >
                         Remove
                       </Button>
                     )}
@@ -299,7 +305,10 @@ export function InvoiceEditor({ invoiceId }: { invoiceId?: string }) {
           </div>
         </dl>
         <div className="mt-6">
-          <Field label="Pay to account details" hint="Bank name, account name, account number, routing or IBAN, and the rail such as ACH or wire.">
+          <Field
+            label="Pay to account details"
+            hint="Bank name, account name, account number, routing or IBAN, and the rail such as ACH or wire."
+          >
             <Textarea
               rows={5}
               value={form.bankDetails}

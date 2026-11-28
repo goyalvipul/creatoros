@@ -1,7 +1,18 @@
 'use client';
 
 import { useState } from 'react';
-import { ActionButton, Badge, Button, Card, CardTitle, EmptyState, Field, Input, Provenance, Textarea } from '@/components/ui';
+import {
+  ActionButton,
+  Badge,
+  Button,
+  Card,
+  CardTitle,
+  EmptyState,
+  Field,
+  Input,
+  Provenance,
+  Textarea,
+} from '@/components/ui';
 import { post, put, refresh, useApi } from '@/lib/api';
 import { title as titleCase } from '@/lib/format';
 import { PlatformLogo } from '@/components/platform-logo';
@@ -19,7 +30,16 @@ type Post = {
   project: string | null;
   collectedAt: string | null;
   endpoint: string | null;
-  metrics: { views: Metric; likes: Metric; comments: Metric; shares: Metric; reach: Metric; saves: Metric; watchTime: Metric; avgView: Metric };
+  metrics: {
+    views: Metric;
+    likes: Metric;
+    comments: Metric;
+    shares: Metric;
+    reach: Metric;
+    saves: Metric;
+    watchTime: Metric;
+    avgView: Metric;
+  };
   details: Record<string, number>;
   mediaKind: string | null;
   note: string | null;
@@ -63,12 +83,23 @@ function num(m: Metric) {
 function Bars({ rows }: { rows: { day: string; posts: number }[] }) {
   const max = Math.max(1, ...rows.map((r) => r.posts));
   if (rows.length === 0)
-    return <EmptyState title="No posts in this period">Published posts show here by the day they went out.</EmptyState>;
+    return (
+      <EmptyState title="No posts in this period">
+        Published posts show here by the day they went out.
+      </EmptyState>
+    );
   return (
     <div className="flex h-36 items-end gap-1" role="img" aria-label="Posts per day">
       {rows.map((r) => (
-        <div key={r.day} className="flex min-w-0 flex-1 flex-col items-center gap-1" title={`${r.day}: ${r.posts} posts`}>
-          <div className="w-full rounded-sm bg-accent" style={{ height: `${Math.max(4, Math.round((112 * r.posts) / max))}px` }} />
+        <div
+          key={r.day}
+          className="flex min-w-0 flex-1 flex-col items-center gap-1"
+          title={`${r.day}: ${r.posts} posts`}
+        >
+          <div
+            className="w-full rounded-sm bg-accent"
+            style={{ height: `${Math.max(4, Math.round((112 * r.posts) / max))}px` }}
+          />
           <span className="w-full truncate text-center text-[10px] text-muted">{r.day.slice(5)}</span>
         </div>
       ))}
@@ -103,31 +134,55 @@ export function AnalyticsBoard({
       <div className="space-y-5">
         <div className="flex flex-wrap items-center gap-2">
           <p className="text-xs text-muted">
-            {new Date(detail.range.from).toLocaleDateString()} – {new Date(detail.range.to).toLocaleDateString()}
+            {new Date(detail.range.from).toLocaleDateString()} –{' '}
+            {new Date(detail.range.to).toLocaleDateString()}
           </p>
           <Button className="ml-auto" size="sm" disabled={syncing} onClick={() => void refreshNow(true)}>
             {syncing ? 'Refreshing…' : 'Refresh metrics'}
           </Button>
         </div>
         <section className="grid grid-cols-2 gap-3 md:grid-cols-4">
-          <Card><CardTitle>Posts</CardTitle><p className="text-2xl font-semibold tabular-nums">{posts.length}</p></Card>
-          <Card><CardTitle>With views</CardTitle><p className="text-2xl font-semibold tabular-nums">{posts.filter((p) => p.metrics.views.value != null).length}</p></Card>
-          <Card><CardTitle>Views unavailable</CardTitle><p className="text-2xl font-semibold tabular-nums">{posts.filter((p) => p.metrics.views.state === 'UNAVAILABLE').length}</p></Card>
-          <Card><CardTitle>Source not recorded</CardTitle><p className="text-2xl font-semibold tabular-nums">{posts.filter((p) => p.provenance === 'UNKNOWN').length}</p></Card>
+          <Card>
+            <CardTitle>Posts</CardTitle>
+            <p className="text-2xl font-semibold tabular-nums">{posts.length}</p>
+          </Card>
+          <Card>
+            <CardTitle>With views</CardTitle>
+            <p className="text-2xl font-semibold tabular-nums">
+              {posts.filter((p) => p.metrics.views.value != null).length}
+            </p>
+          </Card>
+          <Card>
+            <CardTitle>Views unavailable</CardTitle>
+            <p className="text-2xl font-semibold tabular-nums">
+              {posts.filter((p) => p.metrics.views.state === 'UNAVAILABLE').length}
+            </p>
+          </Card>
+          <Card>
+            <CardTitle>Source not recorded</CardTitle>
+            <p className="text-2xl font-semibold tabular-nums">
+              {posts.filter((p) => p.provenance === 'UNKNOWN').length}
+            </p>
+          </Card>
         </section>
         <Card>
           <CardTitle>Posts per day</CardTitle>
           <Bars rows={detail.byDay} />
-          <p className="mt-2 text-xs text-muted">Each bar is a post that was published that day. It is not views gained that day.</p>
+          <p className="mt-2 text-xs text-muted">
+            Each bar is a post that was published that day. It is not views gained that day.
+          </p>
         </Card>
         {detail.notes.map((n) => (
-          <p key={n} className="text-xs text-muted">{n}</p>
+          <p key={n} className="text-xs text-muted">
+            {n}
+          </p>
         ))}
       </div>
     );
   if (tab === 'content') return <Content posts={posts} />;
   if (tab === 'audience') return <Audience detail={detail} />;
-  if (tab === 'platforms') return <Platforms detail={detail} onSync={() => void refreshNow(true)} busy={syncing} />;
+  if (tab === 'platforms')
+    return <Platforms detail={detail} onSync={() => void refreshNow(true)} busy={syncing} />;
   if (tab === 'recommendations') return <Recommendations />;
   if (tab === 'health') return <Health detail={detail} />;
   if (tab === 'kit') return <KitEditor />;
@@ -213,58 +268,93 @@ function Content({ posts }: { posts: Post[] }) {
   return (
     <ul className="grid gap-3 md:grid-cols-2">
       {posts.map((p) => {
-        const facts = Object.entries(p.details ?? {}).filter(([key, value]) => Number.isFinite(value) && !['reach', 'saves', 'shares', 'periodShares', 'replies'].includes(key));
+        const facts = Object.entries(p.details ?? {}).filter(
+          ([key, value]) =>
+            Number.isFinite(value) && !['reach', 'saves', 'shares', 'periodShares', 'replies'].includes(key),
+        );
         return (
-        <li key={p.id}>
-          <Card className="h-full">
-            <div className="flex gap-3">
-              {p.thumb ? (
-                <img src={p.thumb} alt="" className="size-16 rounded-md object-cover" />
-              ) : (
-                <div className="grid size-16 place-items-center rounded-md bg-panel2 text-[10px] text-muted">No still</div>
-              )}
-              <div className="min-w-0 flex-1">
-                <div className="truncate font-medium">
-                  {p.url ? <a className="hover:underline" href={p.url} target="_blank" rel="noreferrer">{p.title || p.url}</a> : p.title || 'Untitled'}
-                </div>
-                <div className="flex items-center gap-1.5 text-xs text-muted">
-                  <PlatformLogo platform={p.platform} className="size-3.5" />
-                  <span>{p.handle}{kindLabel(p.mediaKind) ? ` · ${kindLabel(p.mediaKind)}` : ''}{p.project ? ` · ${p.project}` : ''}</span>
+          <li key={p.id}>
+            <Card className="h-full">
+              <div className="flex gap-3">
+                {p.thumb ? (
+                  <img src={p.thumb} alt="" className="size-16 rounded-md object-cover" />
+                ) : (
+                  <div className="grid size-16 place-items-center rounded-md bg-panel2 text-[10px] text-muted">
+                    No still
+                  </div>
+                )}
+                <div className="min-w-0 flex-1">
+                  <div className="truncate font-medium">
+                    {p.url ? (
+                      <a className="hover:underline" href={p.url} target="_blank" rel="noreferrer">
+                        {p.title || p.url}
+                      </a>
+                    ) : (
+                      p.title || 'Untitled'
+                    )}
+                  </div>
+                  <div className="flex items-center gap-1.5 text-xs text-muted">
+                    <PlatformLogo platform={p.platform} className="size-3.5" />
+                    <span>
+                      {p.handle}
+                      {kindLabel(p.mediaKind) ? ` · ${kindLabel(p.mediaKind)}` : ''}
+                      {p.project ? ` · ${p.project}` : ''}
+                    </span>
+                  </div>
                 </div>
               </div>
-            </div>
-            <dl className="mt-3 grid grid-cols-3 gap-2 text-sm">
-              <div><dt className="text-xs text-muted">Views</dt><dd>{num(p.metrics.views)}</dd></div>
-              <div><dt className="text-xs text-muted">{p.platform === 'facebook' ? 'Reactions' : 'Likes'}</dt><dd>{num(p.metrics.likes)}</dd></div>
-              <div><dt className="text-xs text-muted">{p.platform === 'threads' ? 'Replies' : 'Comments'}</dt><dd>{num(p.metrics.comments)}</dd></div>
-              {p.metrics.shares.state !== 'UNAVAILABLE' && (
-                <div><dt className="text-xs text-muted">{p.platform === 'youtube' ? 'Shares in period' : 'Shares'}</dt><dd>{num(p.metrics.shares)}</dd></div>
-              )}
-              {p.metrics.reach.state !== 'UNAVAILABLE' && (
-                <div><dt className="text-xs text-muted">Reach</dt><dd>{num(p.metrics.reach)}</dd></div>
-              )}
-              {p.metrics.saves.state !== 'UNAVAILABLE' && (
-                <div><dt className="text-xs text-muted">Saves</dt><dd>{num(p.metrics.saves)}</dd></div>
-              )}
-            </dl>
-            {facts.length > 0 && (
-              <dl className="mt-3 grid grid-cols-2 gap-2 text-sm">
-                {facts.map(([key, value]) => (
-                  <div key={key}>
-                    <dt className="text-xs text-muted">{DETAIL_LABELS[key] ?? key}</dt>
-                    <dd>{detailValue(key, value)}</dd>
+              <dl className="mt-3 grid grid-cols-3 gap-2 text-sm">
+                <div>
+                  <dt className="text-xs text-muted">Views</dt>
+                  <dd>{num(p.metrics.views)}</dd>
+                </div>
+                <div>
+                  <dt className="text-xs text-muted">{p.platform === 'facebook' ? 'Reactions' : 'Likes'}</dt>
+                  <dd>{num(p.metrics.likes)}</dd>
+                </div>
+                <div>
+                  <dt className="text-xs text-muted">{p.platform === 'threads' ? 'Replies' : 'Comments'}</dt>
+                  <dd>{num(p.metrics.comments)}</dd>
+                </div>
+                {p.metrics.shares.state !== 'UNAVAILABLE' && (
+                  <div>
+                    <dt className="text-xs text-muted">
+                      {p.platform === 'youtube' ? 'Shares in period' : 'Shares'}
+                    </dt>
+                    <dd>{num(p.metrics.shares)}</dd>
                   </div>
-                ))}
+                )}
+                {p.metrics.reach.state !== 'UNAVAILABLE' && (
+                  <div>
+                    <dt className="text-xs text-muted">Reach</dt>
+                    <dd>{num(p.metrics.reach)}</dd>
+                  </div>
+                )}
+                {p.metrics.saves.state !== 'UNAVAILABLE' && (
+                  <div>
+                    <dt className="text-xs text-muted">Saves</dt>
+                    <dd>{num(p.metrics.saves)}</dd>
+                  </div>
+                )}
               </dl>
-            )}
-            {p.note && <p className="mt-2 text-xs text-muted">{p.note}</p>}
-            <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-muted">
-              <Provenance value={p.provenance} />
-              {p.collectedAt && <span>Synced {new Date(p.collectedAt).toLocaleString()}</span>}
-              {p.endpoint && <span className="truncate">{p.endpoint}</span>}
-            </div>
-          </Card>
-        </li>
+              {facts.length > 0 && (
+                <dl className="mt-3 grid grid-cols-2 gap-2 text-sm">
+                  {facts.map(([key, value]) => (
+                    <div key={key}>
+                      <dt className="text-xs text-muted">{DETAIL_LABELS[key] ?? key}</dt>
+                      <dd>{detailValue(key, value)}</dd>
+                    </div>
+                  ))}
+                </dl>
+              )}
+              {p.note && <p className="mt-2 text-xs text-muted">{p.note}</p>}
+              <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-muted">
+                <Provenance value={p.provenance} />
+                {p.collectedAt && <span>Synced {new Date(p.collectedAt).toLocaleString()}</span>}
+                {p.endpoint && <span className="truncate">{p.endpoint}</span>}
+              </div>
+            </Card>
+          </li>
         );
       })}
     </ul>
@@ -273,11 +363,14 @@ function Content({ posts }: { posts: Post[] }) {
 
 function Audience({ detail }: { detail: Detail }) {
   const rows = detail.followers.filter((f) => f.metric !== 'demographics');
-  const breakdowns = detail.followers.filter((f) => f.metric === 'demographics' && f.detail && f.detail.length > 0);
+  const breakdowns = detail.followers.filter(
+    (f) => f.metric === 'demographics' && f.detail && f.detail.length > 0,
+  );
   if (rows.length === 0 && breakdowns.length === 0)
     return (
       <EmptyState title="No follower history yet">
-        Refresh metrics after an account is connected. Counts stay blank until a platform returns them. They are not added across Instagram, Facebook and YouTube.
+        Refresh metrics after an account is connected. Counts stay blank until a platform returns them. They
+        are not added across Instagram, Facebook and YouTube.
       </EmptyState>
     );
   const byAccount = new Map<string, typeof rows>();
@@ -294,17 +387,34 @@ function Audience({ detail }: { detail: Detail }) {
         const account = detail.accounts.find((a) => a.id === list[0]!.accountId);
         const latest = list[list.length - 1]!;
         const label = ACCOUNT_LABELS[latest.metric] ?? latest.metric.replaceAll('_', ' ');
-        const shown = latest.state === 'UNAVAILABLE' || latest.value == null ? 'Unavailable' : latest.value.toLocaleString();
+        const shown =
+          latest.state === 'UNAVAILABLE' || latest.value == null
+            ? 'Unavailable'
+            : latest.value.toLocaleString();
         return (
           <Card key={key}>
             <CardTitle>
-              {account ? <span className="inline-flex items-center gap-1.5"><PlatformLogo platform={account.platform} className="size-4" />{account.handle}</span> : 'Account'}
-              {' · '}{label}
+              {account ? (
+                <span className="inline-flex items-center gap-1.5">
+                  <PlatformLogo platform={account.platform} className="size-4" />
+                  {account.handle}
+                </span>
+              ) : (
+                'Account'
+              )}
+              {' · '}
+              {label}
             </CardTitle>
             <p className="text-2xl font-semibold tabular-nums">{shown}</p>
-            <p className="text-xs text-muted">{latest.endpoint} · {new Date(latest.collectedAt).toLocaleString()}</p>
+            <p className="text-xs text-muted">
+              {latest.endpoint} · {new Date(latest.collectedAt).toLocaleString()}
+            </p>
             {(latest.metric === 'followers' || latest.metric === 'subscribers') && (
-              <Bars rows={list.filter((r) => r.reportingOn && r.value != null).map((r) => ({ day: r.reportingOn!, posts: r.value ?? 0 }))} />
+              <Bars
+                rows={list
+                  .filter((r) => r.reportingOn && r.value != null)
+                  .map((r) => ({ day: r.reportingOn!, posts: r.value ?? 0 }))}
+              />
             )}
           </Card>
         );
@@ -315,14 +425,23 @@ function Audience({ detail }: { detail: Detail }) {
         return (
           <Card key={`${row.accountId}-demo`}>
             <CardTitle>
-              {account ? <span className="inline-flex items-center gap-1.5"><PlatformLogo platform={account.platform} className="size-4" />{account.handle}</span> : 'Account'}
+              {account ? (
+                <span className="inline-flex items-center gap-1.5">
+                  <PlatformLogo platform={account.platform} className="size-4" />
+                  {account.handle}
+                </span>
+              ) : (
+                'Account'
+              )}
               {' · Audience'}
             </CardTitle>
             <p className="text-xs text-muted">{row.endpoint}</p>
             <ul className="mt-2 space-y-1 text-sm">
               {slices.slice(0, 12).map((slice) => (
                 <li key={`${slice.dimension}-${slice.label}`} className="flex justify-between gap-3">
-                  <span>{slice.dimension} · {slice.label}</span>
+                  <span>
+                    {slice.dimension} · {slice.label}
+                  </span>
                   <span className="tabular-nums">{slice.value.toLocaleString()}</span>
                 </li>
               ))}
@@ -336,13 +455,38 @@ function Audience({ detail }: { detail: Detail }) {
 
 function Platforms({ detail, onSync, busy }: { detail: Detail; onSync: () => void; busy: boolean }) {
   const extra = [
-    { platform: 'tiktok', handle: 'Not connected', capabilities: [] as Account['capabilities'], lastSync: null, lastError: 'No TikTok connector is configured.', token: 'unknown', state: null, id: 'tiktok', url: null },
-    { platform: 'threads', handle: 'Not connected', capabilities: [] as Account['capabilities'], lastSync: null, lastError: 'Connect Threads under Integrations. Facebook Page permissions do not include it.', token: 'unknown', state: null, id: 'threads', url: null },
+    {
+      platform: 'tiktok',
+      handle: 'Not connected',
+      capabilities: [] as Account['capabilities'],
+      lastSync: null,
+      lastError: 'No TikTok connector is configured.',
+      token: 'unknown',
+      state: null,
+      id: 'tiktok',
+      url: null,
+    },
+    {
+      platform: 'threads',
+      handle: 'Not connected',
+      capabilities: [] as Account['capabilities'],
+      lastSync: null,
+      lastError: 'Connect Threads under Integrations. Facebook Page permissions do not include it.',
+      token: 'unknown',
+      state: null,
+      id: 'threads',
+      url: null,
+    },
   ];
-  const rows = [...detail.accounts, ...extra.filter((e) => !detail.accounts.some((a) => a.platform === e.platform))];
+  const rows = [
+    ...detail.accounts,
+    ...extra.filter((e) => !detail.accounts.some((a) => a.platform === e.platform)),
+  ];
   return (
     <div className="space-y-3">
-      <Button size="sm" disabled={busy} onClick={onSync}>{busy ? 'Refreshing…' : 'Refresh all accounts'}</Button>
+      <Button size="sm" disabled={busy} onClick={onSync}>
+        {busy ? 'Refreshing…' : 'Refresh all accounts'}
+      </Button>
       {rows.map((a) => (
         <Card key={a.id}>
           <div className="flex flex-wrap items-center gap-2">
@@ -350,16 +494,22 @@ function Platforms({ detail, onSync, busy }: { detail: Detail; onSync: () => voi
               <PlatformLogo platform={a.platform} className="size-4" />
               {a.handle === 'Not connected' ? titleCase(a.platform) : a.handle}
             </h3>
-            {a.lastSync && <span className="text-xs text-muted">Last sync {new Date(a.lastSync).toLocaleString()}</span>}
+            {a.lastSync && (
+              <span className="text-xs text-muted">Last sync {new Date(a.lastSync).toLocaleString()}</span>
+            )}
             {a.token === 'expired' && <Badge tone="bad">Token expired</Badge>}
           </div>
           {a.lastError && <p className="mt-1 text-sm text-warn">{a.lastError}</p>}
           <ul className="mt-2 space-y-1 text-sm">
-            {a.capabilities.length === 0 && <li className="text-muted">No metrics are collected for this platform.</li>}
+            {a.capabilities.length === 0 && (
+              <li className="text-muted">No metrics are collected for this platform.</li>
+            )}
             {a.capabilities.map((c) => (
               <li key={c.metric} className="flex flex-wrap gap-2">
                 <span className="w-28 font-medium">{c.metric}</span>
-                <Badge tone={c.status === 'AVAILABLE' ? 'ok' : 'warn'}>{c.status.replaceAll('_', ' ').toLowerCase()}</Badge>
+                <Badge tone={c.status === 'AVAILABLE' ? 'ok' : 'warn'}>
+                  {c.status.replaceAll('_', ' ').toLowerCase()}
+                </Badge>
                 <span className="text-muted">{c.reason}</span>
               </li>
             ))}
@@ -379,7 +529,10 @@ function Recommendations() {
         variant="primary"
         onAction={async () => {
           const out = await post<any>('/analytics/recommendations', {});
-          setNote(out.note ?? (out.algorithm === 'rules' ? 'Calculated from stored view counts. Not a model.' : null));
+          setNote(
+            out.note ??
+              (out.algorithm === 'rules' ? 'Calculated from stored view counts. Not a model.' : null),
+          );
           await refresh('/analytics/recommendations');
         }}
       >
@@ -395,7 +548,9 @@ function Recommendations() {
                 <h3 className="font-medium">{rec.title}</h3>
                 <p className="mt-2 text-sm">{rec.observed}</p>
                 <p className="mt-2 text-sm text-muted">{rec.hypothesis}</p>
-                <p className="mt-2 text-xs text-muted">Sample {rec.sampleSize}. Review {rec.reviewOn}. {rec.uncertainty}</p>
+                <p className="mt-2 text-xs text-muted">
+                  Sample {rec.sampleSize}. Review {rec.reviewOn}. {rec.uncertainty}
+                </p>
                 <p className="mt-2 text-sm">Try: {rec.action}</p>
                 <div className="mt-3">
                   <ActionButton
@@ -412,7 +567,11 @@ function Recommendations() {
           );
         })}
       </ul>
-      {(res.data ?? []).length === 0 && <EmptyState title="No recommendations yet">Generate uses the view counts already stored. It does not call a platform.</EmptyState>}
+      {(res.data ?? []).length === 0 && (
+        <EmptyState title="No recommendations yet">
+          Generate uses the view counts already stored. It does not call a platform.
+        </EmptyState>
+      )}
     </div>
   );
 }
@@ -428,8 +587,13 @@ function Health({ detail }: { detail: Detail }) {
               {a.handle}
             </span>
           </CardTitle>
-          <p className="text-sm">Connection {a.state ?? 'not linked'} · token {a.token}</p>
-          <p className="text-sm text-muted">Last sync {a.lastSync ? new Date(a.lastSync).toLocaleString() : 'never'} {a.lastStatus ? `(${a.lastStatus})` : ''}</p>
+          <p className="text-sm">
+            Connection {a.state ?? 'not linked'} · token {a.token}
+          </p>
+          <p className="text-sm text-muted">
+            Last sync {a.lastSync ? new Date(a.lastSync).toLocaleString() : 'never'}{' '}
+            {a.lastStatus ? `(${a.lastStatus})` : ''}
+          </p>
           {a.lastError && <p className="text-sm text-warn">{a.lastError}</p>}
         </Card>
       ))}
@@ -452,7 +616,8 @@ function KitEditor() {
     <Card>
       <CardTitle>Public media kit</CardTitle>
       <p className="mb-3 text-sm text-muted">
-        The public page reads only what you publish. Follower counts are copied from verified snapshots at publish time. Private messages, tokens and unpaid deals are not included.
+        The public page reads only what you publish. Follower counts are copied from verified snapshots at
+        publish time. Private messages, tokens and unpaid deals are not included.
       </p>
       <form
         className="space-y-3"
@@ -487,12 +652,47 @@ function KitEditor() {
         <Field label="Collaborations you want listed (one name per line)">
           <Textarea value={collab} onChange={(e) => setCollab(e.target.value)} rows={3} />
         </Field>
-        <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={showFollowers} onChange={(e) => setShowFollowers(e.target.checked)} /> Show verified follower counts</label>
-        <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={showTop} onChange={(e) => setShowTop(e.target.checked)} /> Show top posts that have verified views</label>
+        <label className="flex items-center gap-2 text-sm">
+          <input
+            type="checkbox"
+            checked={showFollowers}
+            onChange={(e) => setShowFollowers(e.target.checked)}
+          />{' '}
+          Show verified follower counts
+        </label>
+        <label className="flex items-center gap-2 text-sm">
+          <input type="checkbox" checked={showTop} onChange={(e) => setShowTop(e.target.checked)} /> Show top
+          posts that have verified views
+        </label>
         <div className="flex flex-wrap gap-2">
-          <Button type="submit" variant="primary">Save draft</Button>
-          <ActionButton onAction={async () => { await put('/media-kit', { slug, artistName: 'Mehak', positioning, bio, showFollowers, showTopContent: showTop, contactEmail: email || null }); await post('/media-kit/publish', { published: true }); await refresh('/media-kit'); }}>Publish</ActionButton>
-          <ActionButton onAction={async () => { await post('/media-kit/publish', { published: false }); await refresh('/media-kit'); }}>Unpublish</ActionButton>
+          <Button type="submit" variant="primary">
+            Save draft
+          </Button>
+          <ActionButton
+            onAction={async () => {
+              await put('/media-kit', {
+                slug,
+                artistName: 'Mehak',
+                positioning,
+                bio,
+                showFollowers,
+                showTopContent: showTop,
+                contactEmail: email || null,
+              });
+              await post('/media-kit/publish', { published: true });
+              await refresh('/media-kit');
+            }}
+          >
+            Publish
+          </ActionButton>
+          <ActionButton
+            onAction={async () => {
+              await post('/media-kit/publish', { published: false });
+              await refresh('/media-kit');
+            }}
+          >
+            Unpublish
+          </ActionButton>
         </div>
       </form>
       <p className="mt-3 text-sm">{loaded?.published ? `Published at /kit/${slug}` : 'Not published.'}</p>

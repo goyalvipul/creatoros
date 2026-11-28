@@ -21,6 +21,7 @@ export function threadsPostError(input: { text: string; topic: string; reply: st
   if (topic && (topic.length > 50 || /[.&]/.test(topic) || /\s/.test(topic)))
     return 'A Threads topic is one word, up to 50 characters, with no period or ampersand.';
   if (!REPLY_IDS.has(input.reply)) return 'Choose who can reply on Threads.';
-  if (input.ai !== 'YES' && input.ai !== 'NO') return 'Choose whether this post should show the Threads AI label.';
+  if (input.ai !== 'YES' && input.ai !== 'NO')
+    return 'Choose whether this post should show the Threads AI label.';
   return '';
 }

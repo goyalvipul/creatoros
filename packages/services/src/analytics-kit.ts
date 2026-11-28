@@ -1,5 +1,10 @@
 import { sql } from '@creatoros/db';
-import { buildPublicProjection, classifyMetric, ruleRecommendations, type PublicKit } from '@creatoros/domain';
+import {
+  buildPublicProjection,
+  classifyMetric,
+  ruleRecommendations,
+  type PublicKit,
+} from '@creatoros/domain';
 import { createAction } from './actions';
 import { badRequest, notFound, type Ctx } from './types';
 
@@ -18,7 +23,13 @@ export interface MediaKitInput {
 }
 
 async function kitRow(ctx: Ctx) {
-  return rowsOf<{ id: string; slug: string; draft: MediaKitInput; published: PublicKit | null; publishedAt: string | null }>(
+  return rowsOf<{
+    id: string;
+    slug: string;
+    draft: MediaKitInput;
+    published: PublicKit | null;
+    publishedAt: string | null;
+  }>(
     await ctx.db.execute(sql`
       select id, slug, draft, published, published_at as "publishedAt"
       from media_kits where org_id = ${ctx.orgId}`),
@@ -27,7 +38,9 @@ async function kitRow(ctx: Ctx) {
 
 async function projection(ctx: Ctx, input: MediaKitInput): Promise<PublicKit> {
   const brand = rowsOf<{ name: string }>(
-    await ctx.db.execute(sql`select name from brands where org_id = ${ctx.orgId} and deleted_at is null order by created_at limit 1`),
+    await ctx.db.execute(
+      sql`select name from brands where org_id = ${ctx.orgId} and deleted_at is null order by created_at limit 1`,
+    ),
   )[0];
   const accounts = rowsOf<{
     platform: string;
@@ -49,7 +62,13 @@ async function projection(ctx: Ctx, input: MediaKitInput): Promise<PublicKit> {
       ) s on true
       where a.org_id = ${ctx.orgId} and a.deleted_at is null`),
   );
-  const top = rowsOf<{ title: string | null; platform: string; url: string | null; views: number; provenance: string }>(
+  const top = rowsOf<{
+    title: string | null;
+    platform: string;
+    url: string | null;
+    views: number;
+    provenance: string;
+  }>(
     await ctx.db.execute(sql`
       select r.title, sa.platform::text as platform, r.canonical_url as url,
              (m.views)::float8 as views, m.provenance::text as provenance
@@ -70,7 +89,10 @@ async function projection(ctx: Ctx, input: MediaKitInput): Promise<PublicKit> {
       platform: a.platform,
       handle: a.handle,
       url: a.url,
-      followers: a.state === 'ZERO' || a.state === 'VALUE' ? classifyMetric(a.value, true) : classifyMetric(null, false),
+      followers:
+        a.state === 'ZERO' || a.state === 'VALUE'
+          ? classifyMetric(a.value, true)
+          : classifyMetric(null, false),
       source: a.endpoint,
       updatedAt: a.collectedAt,
     })),
@@ -85,11 +107,21 @@ async function projection(ctx: Ctx, input: MediaKitInput): Promise<PublicKit> {
 export async function getMediaKit(ctx: Ctx) {
   const row = await kitRow(ctx);
   if (!row) return { slug: 'mehak', draft: null, published: false };
-  return { id: row.id, slug: row.slug, draft: row.draft, published: Boolean(row.publishedAt), publishedAt: row.publishedAt };
+  return {
+    id: row.id,
+    slug: row.slug,
+    draft: row.draft,
+    published: Boolean(row.publishedAt),
+    publishedAt: row.publishedAt,
+  };
 }
 
 export async function saveMediaKit(ctx: Ctx, input: MediaKitInput) {
-  const slug = (input.slug || 'mehak').toLowerCase().replace(/[^a-z0-9-]/g, '').slice(0, 40) || 'mehak';
+  const slug =
+    (input.slug || 'mehak')
+      .toLowerCase()
+      .replace(/[^a-z0-9-]/g, '')
+      .slice(0, 40) || 'mehak';
   const draft = await projection(ctx, input);
   const copy = { ...input, slug };
   const existing = await kitRow(ctx);
@@ -108,7 +140,9 @@ export async function setMediaKitPublished(ctx: Ctx, published: boolean) {
   const row = await kitRow(ctx);
   if (!row) throw notFound('Media kit');
   if (!published) {
-    await ctx.db.execute(sql`update media_kits set published = null, published_at = null, updated_at = now() where id = ${row.id}`);
+    await ctx.db.execute(
+      sql`update media_kits set published = null, published_at = null, updated_at = now() where id = ${row.id}`,
+    );
     return { published: false };
   }
   const preview = await projection(ctx, row.draft ?? {});
@@ -133,7 +167,9 @@ export async function addMediaKitInquiry(
   if (!input.name.trim() || !input.email.includes('@') || input.message.trim().length < 8)
     throw badRequest('Name, a real email, and a short message are required');
   const row = rowsOf<{ id: string; orgId: string }>(
-    await base.db.execute(sql`select id, org_id as "orgId" from media_kits where slug = ${slug} and published_at is not null`),
+    await base.db.execute(
+      sql`select id, org_id as "orgId" from media_kits where slug = ${slug} and published_at is not null`,
+    ),
   )[0];
   if (!row) throw notFound('Media kit');
   await base.db.execute(sql`
@@ -161,7 +197,13 @@ export async function listRecommendations(ctx: Ctx) {
 }
 
 export async function generateRecommendations(ctx: Ctx) {
-  const posts = rowsOf<{ id: string; title: string | null; platform: string; views: number | null; publishedAt: string | null }>(
+  const posts = rowsOf<{
+    id: string;
+    title: string | null;
+    platform: string;
+    views: number | null;
+    publishedAt: string | null;
+  }>(
     await ctx.db.execute(sql`
       select r.id, r.title, sa.platform::text as platform,
              coalesce((m.views)::float8, (r.latest_stats->>'views')::float8) as views,
@@ -185,7 +227,13 @@ export async function generateRecommendations(ctx: Ctx) {
       insert into analytics_recommendations (org_id, algorithm, body)
       values (${ctx.orgId}, ${algorithm}, ${JSON.stringify(rec)}::jsonb)`);
   }
-  return { algorithm, recommendations: stored, note: ai ? undefined : 'No analytics model is configured. These notes are calculated from stored view counts.' };
+  return {
+    algorithm,
+    recommendations: stored,
+    note: ai
+      ? undefined
+      : 'No analytics model is configured. These notes are calculated from stored view counts.',
+  };
 }
 
 async function optionalModel(ctx: Ctx, evidence: unknown): Promise<unknown[] | null> {
@@ -213,8 +261,18 @@ async function optionalModel(ctx: Ctx, evidence: unknown): Promise<unknown[] | n
 }
 
 export async function startExperiment(ctx: Ctx, recommendationId: string) {
-  const row = rowsOf<{ body: { title?: string; action?: string; metric?: string; reviewOn?: string; evidence?: { views: number }[] } }>(
-    await ctx.db.execute(sql`select body from analytics_recommendations where id = ${recommendationId} and org_id = ${ctx.orgId}`),
+  const row = rowsOf<{
+    body: {
+      title?: string;
+      action?: string;
+      metric?: string;
+      reviewOn?: string;
+      evidence?: { views: number }[];
+    };
+  }>(
+    await ctx.db.execute(
+      sql`select body from analytics_recommendations where id = ${recommendationId} and org_id = ${ctx.orgId}`,
+    ),
   )[0];
   if (!row) throw notFound('Recommendation');
   const rec = row.body;

@@ -124,7 +124,13 @@ export function WorkspaceSwitch({
   }, [open, layout]);
 
   const list = (
-    <div className={layout === 'menu' ? 'absolute bottom-full left-0 z-50 mb-2 w-64 rounded-xl border border-border bg-panel p-2 text-text shadow-lg' : 'mt-2 space-y-1'}>
+    <div
+      className={
+        layout === 'menu'
+          ? 'absolute bottom-full left-0 z-50 mb-2 w-64 rounded-xl border border-border bg-panel p-2 text-text shadow-lg'
+          : 'mt-2 space-y-1'
+      }
+    >
       <p className="px-2 pb-1 text-[10px] font-extrabold tracking-[0.14em] text-muted">WORKSPACES</p>
       {brands.map((item) => (
         <button
@@ -150,7 +156,11 @@ export function WorkspaceSwitch({
             aria-label="New workspace name"
             className="min-h-11 min-w-0 flex-1 rounded-lg border border-border bg-bg px-2 text-sm"
           />
-          <button type="submit" disabled={busy} className="min-h-11 rounded-lg bg-[#193d37] px-3 text-xs font-semibold text-[#f7ceab]">
+          <button
+            type="submit"
+            disabled={busy}
+            className="min-h-11 rounded-lg bg-[#193d37] px-3 text-xs font-semibold text-[#f7ceab]"
+          >
             {busy ? '…' : 'Add'}
           </button>
         </form>
@@ -220,12 +230,20 @@ export function WorkspaceBar({ canCreate }: { canCreate: boolean }) {
     open && rect
       ? createPortal(
           <>
-            <button type="button" aria-label="Close workspaces" className="fixed inset-0 z-40" onClick={() => setOpen(false)} />
+            <button
+              type="button"
+              aria-label="Close workspaces"
+              className="fixed inset-0 z-40"
+              onClick={() => setOpen(false)}
+            />
             <div
               role="listbox"
               aria-label="Workspaces"
               className="fixed z-50 w-64 rounded-xl border border-border bg-panel p-2 text-text shadow-lg"
-              style={{ top: rect.bottom + 8, left: Math.min(rect.left, Math.max(8, window.innerWidth - 272)) }}
+              style={{
+                top: rect.bottom + 8,
+                left: Math.min(rect.left, Math.max(8, window.innerWidth - 272)),
+              }}
             >
               {brands.map((item) => (
                 <button
@@ -252,7 +270,11 @@ export function WorkspaceBar({ canCreate }: { canCreate: boolean }) {
                     aria-label="New workspace name"
                     className="min-h-11 min-w-0 flex-1 rounded-lg border border-border bg-bg px-2 text-sm"
                   />
-                  <button type="submit" disabled={busy} className="min-h-11 rounded-lg bg-[#193d37] px-3 text-xs font-semibold text-[#f7ceab]">
+                  <button
+                    type="submit"
+                    disabled={busy}
+                    className="min-h-11 rounded-lg bg-[#193d37] px-3 text-xs font-semibold text-[#f7ceab]"
+                  >
                     {busy ? '…' : 'Add'}
                   </button>
                 </form>

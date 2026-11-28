@@ -6,15 +6,16 @@ type Conn = typeof providerConnections.$inferSelect;
 type Acct = typeof socialAccounts.$inferSelect;
 
 /** Providers whose connections must map to exactly one Channels > social account to import posts. */
-const PLATFORM_OF: Record<string, 'instagram' | 'facebook' | 'youtube' | 'tiktok' | 'threads' | 'snapchat'> = {
-  instagram: 'instagram',
-  facebook: 'facebook',
-  meta: 'instagram',
-  youtube: 'youtube',
-  tiktok: 'tiktok',
-  threads: 'threads',
-  snapchat: 'snapchat',
-};
+const PLATFORM_OF: Record<string, 'instagram' | 'facebook' | 'youtube' | 'tiktok' | 'threads' | 'snapchat'> =
+  {
+    instagram: 'instagram',
+    facebook: 'facebook',
+    meta: 'instagram',
+    youtube: 'youtube',
+    tiktok: 'tiktok',
+    threads: 'threads',
+    snapchat: 'snapchat',
+  };
 
 export const needsAccountLink = (provider: string) => provider in PLATFORM_OF;
 
@@ -29,11 +30,11 @@ export function connectionIdentity(conn: Conn) {
   const verifiedId =
     conn.provider === 'instagram' || conn.provider === 'facebook' || conn.provider === 'threads'
       ? (conn.principalHint ?? null)
-        : conn.provider === 'youtube'
-          ? (cfg.youtube?.channelId ?? null)
-          : conn.provider === 'snapchat'
-            ? (conn.principalHint ?? null)
-            : null;
+      : conn.provider === 'youtube'
+        ? (cfg.youtube?.channelId ?? null)
+        : conn.provider === 'snapchat'
+          ? (conn.principalHint ?? null)
+          : null;
   const username = typeof cfg.username === 'string' && cfg.username ? cfg.username : null;
   return { platform, verifiedId, username };
 }

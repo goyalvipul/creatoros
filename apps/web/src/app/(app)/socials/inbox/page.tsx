@@ -374,7 +374,9 @@ function ReplyBox({
       el?.setSelectionRange(pos, pos);
     });
   }
-  const groups = recent.length ? [{ name: 'Recent', emojis: recent.join(' ') }, ...EMOJI_GROUPS] : EMOJI_GROUPS;
+  const groups = recent.length
+    ? [{ name: 'Recent', emojis: recent.join(' ') }, ...EMOJI_GROUPS]
+    : EMOJI_GROUPS;
   return (
     <div>
       {error && <Notice tone="bad">{error}</Notice>}
@@ -410,53 +412,53 @@ function ReplyBox({
           placeholder="Write a reply"
         />
         <div className="mt-2 flex gap-2">
-        <button
-          type="button"
-          aria-label="Insert emoji"
-          aria-expanded={open}
-          className="inline-flex min-h-10 cursor-pointer items-center rounded-lg border border-border bg-panel px-2.5 text-lg leading-none hover:bg-panel2"
-          onClick={() => setOpen((v) => !v)}
-        >
-          😊
-        </button>
-        <ActionButton
-          disabled={!text.trim()}
-          onAction={async () => {
-            await post(`/socials/threads/${id}/reply`, {
-              connectionId: t.replyAs.connectionId,
-              text,
-              requestId: `ui-${crypto.randomUUID()}`,
-              send: false,
-            });
-            setText('');
-            await refresh('/socials');
-          }}
-          success="Draft saved"
-        >
-          Save draft
-        </ActionButton>
-        <ActionButton
-          variant="primary"
-          disabled={!text.trim() || !t.eligibility.canSend || !t.replyAs}
-          onAction={async () => {
-            try {
-              setError('');
+          <button
+            type="button"
+            aria-label="Insert emoji"
+            aria-expanded={open}
+            className="inline-flex min-h-10 cursor-pointer items-center rounded-lg border border-border bg-panel px-2.5 text-lg leading-none hover:bg-panel2"
+            onClick={() => setOpen((v) => !v)}
+          >
+            😊
+          </button>
+          <ActionButton
+            disabled={!text.trim()}
+            onAction={async () => {
               await post(`/socials/threads/${id}/reply`, {
                 connectionId: t.replyAs.connectionId,
                 text,
                 requestId: `ui-${crypto.randomUUID()}`,
-                send: true,
+                send: false,
               });
               setText('');
               await refresh('/socials');
-            } catch (e) {
-              setError((e as Error).message);
-            }
-          }}
-          success="Sent"
-        >
-          Send
-        </ActionButton>
+            }}
+            success="Draft saved"
+          >
+            Save draft
+          </ActionButton>
+          <ActionButton
+            variant="primary"
+            disabled={!text.trim() || !t.eligibility.canSend || !t.replyAs}
+            onAction={async () => {
+              try {
+                setError('');
+                await post(`/socials/threads/${id}/reply`, {
+                  connectionId: t.replyAs.connectionId,
+                  text,
+                  requestId: `ui-${crypto.randomUUID()}`,
+                  send: true,
+                });
+                setText('');
+                await refresh('/socials');
+              } catch (e) {
+                setError((e as Error).message);
+              }
+            }}
+            success="Sent"
+          >
+            Send
+          </ActionButton>
         </div>
       </div>
     </div>
@@ -481,8 +483,8 @@ function Messages({ messages }: { messages: any[] }) {
           <div className="whitespace-pre-wrap break-words">
             {m.text || (
               <span className="italic text-muted">
-                No text (photo, video, reel, story reply, reaction or removed message). Open it on the platform to
-                see it.
+                No text (photo, video, reel, story reply, reaction or removed message). Open it on the
+                platform to see it.
               </span>
             )}
           </div>
@@ -508,7 +510,11 @@ function Thread({ id, onBack }: { id: string; onBack: () => void }) {
     <Async res={res}>
       {(t) => (
         <Card className="flex h-[min(40rem,calc(100dvh-13rem))] flex-col">
-          <button type="button" className="mb-2 cursor-pointer text-sm text-accent lg:hidden" onClick={onBack}>
+          <button
+            type="button"
+            className="mb-2 cursor-pointer text-sm text-accent lg:hidden"
+            onClick={onBack}
+          >
             ← Back to list
           </button>
           <div className="mb-2 text-sm">
@@ -537,7 +543,12 @@ function Thread({ id, onBack }: { id: string; onBack: () => void }) {
                 </div>
                 <div className="line-clamp-2">{t.media.caption ?? '(no caption)'}</div>
                 {t.media.permalink && (
-                  <a href={t.media.permalink} target="_blank" rel="noreferrer" className="text-xs text-accent">
+                  <a
+                    href={t.media.permalink}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="text-xs text-accent"
+                  >
                     Open on Instagram
                   </a>
                 )}

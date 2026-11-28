@@ -67,7 +67,7 @@ export function FileDownload({
       {...anchor}
       aria-disabled={busy || undefined}
       aria-label={icon ? 'Download original' : undefined}
-      title={icon ? 'Download original' : note ?? undefined}
+      title={icon ? 'Download original' : (note ?? undefined)}
       className={
         icon
           ? `inline-flex size-10 shrink-0 items-center justify-center rounded-lg border border-border bg-panel hover:bg-panel2${busy ? ' pointer-events-none opacity-60' : ''}`
@@ -90,7 +90,7 @@ export function FileDownload({
           .finally(() => setBusy(false));
       }}
     >
-      {icon ? <Download className="size-4" aria-hidden /> : busy ? busyLabel : note ?? label}
+      {icon ? <Download className="size-4" aria-hidden /> : busy ? busyLabel : (note ?? label)}
     </a>
   );
 }

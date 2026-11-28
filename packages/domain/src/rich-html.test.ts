@@ -3,7 +3,9 @@ import { richHtmlToText, sanitizeRichHtml } from './rich-html';
 
 describe('sanitizeRichHtml', () => {
   it('keeps bold, italic, and emoji', () => {
-    expect(sanitizeRichHtml('<b class="x" onclick="alert(1)">Hook</b> 🔥 <i>now</i>')).toBe('<b>Hook</b> 🔥 <i>now</i>');
+    expect(sanitizeRichHtml('<b class="x" onclick="alert(1)">Hook</b> 🔥 <i>now</i>')).toBe(
+      '<b>Hook</b> 🔥 <i>now</i>',
+    );
   });
 
   it('drops scripts and unknown tags', () => {

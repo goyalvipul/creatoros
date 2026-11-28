@@ -27,7 +27,9 @@ describe('organization-scoped signed media URLs', () => {
   it('rejects legacy unscoped media tokens', () => {
     const payload = `${one.instanceId}.${one.userId}.${now + 60_000}`;
     const signature = createHmac('sha256', key).update(payload).digest('hex');
-    expect(verifyMediaToken(key, `${Buffer.from(payload).toString('base64url')}.${signature}`, now)).toBeNull();
+    expect(
+      verifyMediaToken(key, `${Buffer.from(payload).toString('base64url')}.${signature}`, now),
+    ).toBeNull();
   });
 
   it('rejects malformed and missing expiry', () => {

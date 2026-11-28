@@ -90,14 +90,29 @@ export function defaultDelivery(typeOrCategory: string): DeliveryChoice {
   return DEFAULT_TYPE[typeOrCategory] ?? DEFAULT_CATEGORY[typeOrCategory] ?? 'in_app';
 }
 
-export function notificationMeta(type: string): { category: NotificationCategory; priority: string; label: string } {
-  const known = (NOTIFICATION_CATALOG as Record<string, { category: NotificationCategory; priority: string; label: string }>)[type];
+export function notificationMeta(type: string): {
+  category: NotificationCategory;
+  priority: string;
+  label: string;
+} {
+  const known = (
+    NOTIFICATION_CATALOG as Record<
+      string,
+      { category: NotificationCategory; priority: string; label: string }
+    >
+  )[type];
   return known ?? { category: 'system', priority: 'normal', label: type };
 }
 
 /** App paths only. A push click must not open another site or another user's record by URL. */
 export function safeNotificationPath(value: string | null | undefined): string {
-  if (!value || !value.startsWith('/') || value.startsWith('//') || value.includes('://') || value.includes('\\'))
+  if (
+    !value ||
+    !value.startsWith('/') ||
+    value.startsWith('//') ||
+    value.includes('://') ||
+    value.includes('\\')
+  )
     return '/notifications';
   return value.slice(0, 300);
 }

@@ -3,7 +3,49 @@ import { attachmentHeaders } from '../attachment';
 import multipart from '@fastify/multipart';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { productionRunBoard, controlProductionRun, recoverProductionPlan, productionPlanStatus, setProductionPreference, controlProductionJob, productionPackageForItem, getProductionCover, machineMonitor, restartMonitoredComfy, AppError, checkGpuWorker, createAutogenRun, cancelAutogenClip, forbidden, generateH3, generateLtx, generateQwen, getH3Studio, getLtxStudio, getQwenStudio, listAutogen, listWorkerLoras, openLtxVideo, openQwenAudio, sliceAudioRange, toPlayableAudio, openWorkerInput, workerQueue, removeGpuWorker, saveGpuWorker, saveH3Draft, saveLtxDraft, saveQwenDraft, unauthorized, uploadLtxInput, validateLtx, listWindowsTasks, addWindowsTask, removeWindowsTask, requestWindowsTaskRestart } from '@creatoros/services';
+import {
+  productionRunBoard,
+  controlProductionRun,
+  recoverProductionPlan,
+  productionPlanStatus,
+  setProductionPreference,
+  controlProductionJob,
+  productionPackageForItem,
+  getProductionCover,
+  machineMonitor,
+  restartMonitoredComfy,
+  AppError,
+  checkGpuWorker,
+  createAutogenRun,
+  cancelAutogenClip,
+  forbidden,
+  generateH3,
+  generateLtx,
+  generateQwen,
+  getH3Studio,
+  getLtxStudio,
+  getQwenStudio,
+  listAutogen,
+  listWorkerLoras,
+  openLtxVideo,
+  openQwenAudio,
+  sliceAudioRange,
+  toPlayableAudio,
+  openWorkerInput,
+  workerQueue,
+  removeGpuWorker,
+  saveGpuWorker,
+  saveH3Draft,
+  saveLtxDraft,
+  saveQwenDraft,
+  unauthorized,
+  uploadLtxInput,
+  validateLtx,
+  listWindowsTasks,
+  addWindowsTask,
+  removeWindowsTask,
+  requestWindowsTaskRestart,
+} from '@creatoros/services';
 import type { AppDeps } from '../http';
 import { ctxFor, makeRouter, originAllowed } from '../http';
 
@@ -25,7 +67,10 @@ const form = z.object({
   loraStrength: z.number().min(0).max(2),
   upscaleWidth: z.number().int().min(64).max(4096),
   upscaleHeight: z.number().int().min(64).max(4096),
-  upscaleResizeType: z.enum(['target dimensions', 'scale by multiplier']).optional().default('target dimensions'),
+  upscaleResizeType: z
+    .enum(['target dimensions', 'scale by multiplier'])
+    .optional()
+    .default('target dimensions'),
   upscaleQuality: z.enum(['LOW', 'MEDIUM', 'HIGH', 'ULTRA']).optional().default('ULTRA'),
   upscaleScale: z.number().min(1).max(4).optional().default(2),
   wantUpscale: z.boolean(),
@@ -39,26 +84,148 @@ export async function comfyRoutes(app: FastifyInstance, deps: AppDeps): Promise<
   await app.register(multipart, { limits: { fileSize: 250 * 1024 * 1024, files: 41 } });
   const route = makeRouter(app, deps);
   const idParam = z.object({ id: uuid });
-  route({method:'GET',url:'/comfy/production-runs',tag:'ComfyUI',summary:'Production runs and execution history',role:'OWNER'},({ctx})=>productionRunBoard(ctx));
-  route({method:'GET',url:'/comfy/production-runs/:id',tag:'ComfyUI',summary:'Detailed production run',role:'OWNER',params:idParam},({ctx,params})=>productionRunBoard(ctx,params.id));
-  route({method:'POST',url:'/comfy/production-runs/:id/control',tag:'ComfyUI',summary:'Pause, resume or stop a daily run',role:'OWNER',params:idParam,body:z.object({action:z.enum(['pause','resume','stop'])}).strict()},({ctx,params,body})=>controlProductionRun(ctx,params.id,body.action));
-  route({method:'GET',url:'/comfy/production-plans/:id',tag:'ComfyUI',summary:'Inspect executable plan, assets and attempts',role:'OWNER',params:idParam},({ctx,params})=>productionPlanStatus(ctx,params.id));
-  route({method:'POST',url:'/comfy/production-plans/:id/recover',tag:'ComfyUI',summary:'Resume a safely recoverable production plan',role:'OWNER',params:idParam,body:z.object({action:z.enum(['resume','retry_inspection'])}).strict()},({ctx,params,body})=>recoverProductionPlan(ctx,params.id,body.action));
-  route({method:'POST',url:'/comfy/production-preferences/:id',tag:'ComfyUI',summary:'Authorize bounded billable postprocessing or pause future runs',role:'OWNER',params:idParam,body:z.object({paused:z.boolean().optional(),billablePostprocess:z.boolean().optional()}).strict()},({ctx,params,body})=>setProductionPreference(ctx,params.id,body));
-  route({method:'POST',url:'/comfy/production-jobs/:id/control',tag:'ComfyUI',summary:'Manage a specific production job',role:'OWNER',params:idParam,body:z.object({action:z.enum(['adopt','pause','resume','stop','retry','cancel_render'])}).strict()},({ctx,params,body})=>controlProductionJob(ctx,params.id,body.action));
-  route({method:'GET',url:'/comfy/production-package/:id',tag:'ComfyUI',summary:'Review SEO and cover package for a publishing item',role:'OWNER',params:idParam},({ctx,params})=>productionPackageForItem(ctx,params.id));
-  app.get('/comfy/production-covers/:id/:platform',async(req,reply)=>{
-    if(!req.session)throw unauthorized();
-    if(req.session.role!=='OWNER')throw forbidden();
-    const p=z.object({id:uuid,platform:z.enum(['youtube','instagram','facebook','tiktok','threads','x'])}).parse(req.params);
-    const bytes=await getProductionCover(ctxFor(deps,req),p.id,p.platform);
-    return reply.header('cache-control','private, no-store').header('x-content-type-options','nosniff').type('image/jpeg').send(bytes);
+  route(
+    {
+      method: 'GET',
+      url: '/comfy/production-runs',
+      tag: 'ComfyUI',
+      summary: 'Production runs and execution history',
+      role: 'OWNER',
+    },
+    ({ ctx }) => productionRunBoard(ctx),
+  );
+  route(
+    {
+      method: 'GET',
+      url: '/comfy/production-runs/:id',
+      tag: 'ComfyUI',
+      summary: 'Detailed production run',
+      role: 'OWNER',
+      params: idParam,
+    },
+    ({ ctx, params }) => productionRunBoard(ctx, params.id),
+  );
+  route(
+    {
+      method: 'POST',
+      url: '/comfy/production-runs/:id/control',
+      tag: 'ComfyUI',
+      summary: 'Pause, resume or stop a daily run',
+      role: 'OWNER',
+      params: idParam,
+      body: z.object({ action: z.enum(['pause', 'resume', 'stop']) }).strict(),
+    },
+    ({ ctx, params, body }) => controlProductionRun(ctx, params.id, body.action),
+  );
+  route(
+    {
+      method: 'GET',
+      url: '/comfy/production-plans/:id',
+      tag: 'ComfyUI',
+      summary: 'Inspect executable plan, assets and attempts',
+      role: 'OWNER',
+      params: idParam,
+    },
+    ({ ctx, params }) => productionPlanStatus(ctx, params.id),
+  );
+  route(
+    {
+      method: 'POST',
+      url: '/comfy/production-plans/:id/recover',
+      tag: 'ComfyUI',
+      summary: 'Resume a safely recoverable production plan',
+      role: 'OWNER',
+      params: idParam,
+      body: z.object({ action: z.enum(['resume', 'retry_inspection']) }).strict(),
+    },
+    ({ ctx, params, body }) => recoverProductionPlan(ctx, params.id, body.action),
+  );
+  route(
+    {
+      method: 'POST',
+      url: '/comfy/production-preferences/:id',
+      tag: 'ComfyUI',
+      summary: 'Authorize bounded billable postprocessing or pause future runs',
+      role: 'OWNER',
+      params: idParam,
+      body: z
+        .object({ paused: z.boolean().optional(), billablePostprocess: z.boolean().optional() })
+        .strict(),
+    },
+    ({ ctx, params, body }) => setProductionPreference(ctx, params.id, body),
+  );
+  route(
+    {
+      method: 'POST',
+      url: '/comfy/production-jobs/:id/control',
+      tag: 'ComfyUI',
+      summary: 'Manage a specific production job',
+      role: 'OWNER',
+      params: idParam,
+      body: z
+        .object({ action: z.enum(['adopt', 'pause', 'resume', 'stop', 'retry', 'cancel_render']) })
+        .strict(),
+    },
+    ({ ctx, params, body }) => controlProductionJob(ctx, params.id, body.action),
+  );
+  route(
+    {
+      method: 'GET',
+      url: '/comfy/production-package/:id',
+      tag: 'ComfyUI',
+      summary: 'Review SEO and cover package for a publishing item',
+      role: 'OWNER',
+      params: idParam,
+    },
+    ({ ctx, params }) => productionPackageForItem(ctx, params.id),
+  );
+  app.get('/comfy/production-covers/:id/:platform', async (req, reply) => {
+    if (!req.session) throw unauthorized();
+    if (req.session.role !== 'OWNER') throw forbidden();
+    const p = z
+      .object({ id: uuid, platform: z.enum(['youtube', 'instagram', 'facebook', 'tiktok', 'threads', 'x']) })
+      .parse(req.params);
+    const bytes = await getProductionCover(ctxFor(deps, req), p.id, p.platform);
+    return reply
+      .header('cache-control', 'private, no-store')
+      .header('x-content-type-options', 'nosniff')
+      .type('image/jpeg')
+      .send(bytes);
   });
-  route({method:'GET',url:'/comfy/machine-monitor',tag:'ComfyUI',summary:'Read live queues, memory and current machine work',role:'OWNER'},async({ctx,reply})=>{reply.header('cache-control','no-store');return machineMonitor(ctx);});
-  route({method:'POST',url:'/comfy/machine-monitor/:id/restart',tag:'ComfyUI',summary:'Request an idle ComfyUI task restart',role:'OWNER',params:idParam,body:z.object({taskId:uuid}).strict()},({ctx,params,body})=>restartMonitoredComfy(ctx,params.id,body.taskId));
+  route(
+    {
+      method: 'GET',
+      url: '/comfy/machine-monitor',
+      tag: 'ComfyUI',
+      summary: 'Read live queues, memory and current machine work',
+      role: 'OWNER',
+    },
+    async ({ ctx, reply }) => {
+      reply.header('cache-control', 'no-store');
+      return machineMonitor(ctx);
+    },
+  );
+  route(
+    {
+      method: 'POST',
+      url: '/comfy/machine-monitor/:id/restart',
+      tag: 'ComfyUI',
+      summary: 'Request an idle ComfyUI task restart',
+      role: 'OWNER',
+      params: idParam,
+      body: z.object({ taskId: uuid }).strict(),
+    },
+    ({ ctx, params, body }) => restartMonitoredComfy(ctx, params.id, body.taskId),
+  );
 
   route(
-    { method: 'GET', url: '/comfy/ltx', tag: 'ComfyUI', summary: 'LTX studio: saved graph, machines, draft and jobs', role: 'OWNER' },
+    {
+      method: 'GET',
+      url: '/comfy/ltx',
+      tag: 'ComfyUI',
+      summary: 'LTX studio: saved graph, machines, draft and jobs',
+      role: 'OWNER',
+    },
     ({ ctx }) => getLtxStudio(ctx),
   );
   const qwenForm = z.object({
@@ -68,16 +235,31 @@ export async function comfyRoutes(app: FastifyInstance, deps: AppDeps): Promise<
     audioUploadName: z.string().max(300).nullable(),
     audioUploadWorkerId: uuid.nullable(),
     useBuiltin: z.boolean(),
-    builtinClip: z.enum(['mehakdeepvoice.wav', 'MehakDeep.wav', 'MehakNormal.wav']).default('mehakdeepvoice.wav'),
+    builtinClip: z
+      .enum(['mehakdeepvoice.wav', 'MehakDeep.wav', 'MehakNormal.wav'])
+      .default('mehakdeepvoice.wav'),
     referenceText: z.string(),
     targetText: z.string(),
   });
   route(
-    { method: 'GET', url: '/comfy/audio', tag: 'ComfyUI', summary: 'Voice clone studio: machines, draft and recent jobs', role: 'OWNER' },
+    {
+      method: 'GET',
+      url: '/comfy/audio',
+      tag: 'ComfyUI',
+      summary: 'Voice clone studio: machines, draft and recent jobs',
+      role: 'OWNER',
+    },
     ({ ctx }) => getQwenStudio(ctx),
   );
   route(
-    { method: 'PUT', url: '/comfy/audio/draft', tag: 'ComfyUI', summary: 'Save the voice form without starting a job', role: 'OWNER', body: qwenForm },
+    {
+      method: 'PUT',
+      url: '/comfy/audio/draft',
+      tag: 'ComfyUI',
+      summary: 'Save the voice form without starting a job',
+      role: 'OWNER',
+      body: qwenForm,
+    },
     ({ ctx, body }) => saveQwenDraft(ctx, body),
   );
   route(
@@ -144,11 +326,24 @@ export async function comfyRoutes(app: FastifyInstance, deps: AppDeps): Promise<
     segments: z.array(h3Segment).max(8),
   });
   route(
-    { method: 'GET', url: '/comfy/h3', tag: 'ComfyUI', summary: 'MiniMax H3 studio: machines, draft and recent jobs', role: 'OWNER' },
+    {
+      method: 'GET',
+      url: '/comfy/h3',
+      tag: 'ComfyUI',
+      summary: 'MiniMax H3 studio: machines, draft and recent jobs',
+      role: 'OWNER',
+    },
     ({ ctx }) => getH3Studio(ctx),
   );
   route(
-    { method: 'PUT', url: '/comfy/h3/draft', tag: 'ComfyUI', summary: 'Save the MiniMax form without starting a render', role: 'OWNER', body: h3Form },
+    {
+      method: 'PUT',
+      url: '/comfy/h3/draft',
+      tag: 'ComfyUI',
+      summary: 'Save the MiniMax form without starting a render',
+      role: 'OWNER',
+      body: h3Form,
+    },
     ({ ctx, body }) => saveH3Draft(ctx, body),
   );
   route(
@@ -173,11 +368,25 @@ export async function comfyRoutes(app: FastifyInstance, deps: AppDeps): Promise<
     },
   );
   route(
-    { method: 'PUT', url: '/comfy/ltx/draft', tag: 'ComfyUI', summary: 'Save the LTX form without starting a render', role: 'OWNER', body: form },
+    {
+      method: 'PUT',
+      url: '/comfy/ltx/draft',
+      tag: 'ComfyUI',
+      summary: 'Save the LTX form without starting a render',
+      role: 'OWNER',
+      body: form,
+    },
     ({ ctx, body }) => saveLtxDraft(ctx, body),
   );
   route(
-    { method: 'POST', url: '/comfy/ltx/validate', tag: 'ComfyUI', summary: 'Check the LTX form locally. Does not contact a GPU.', role: 'OWNER', body: form },
+    {
+      method: 'POST',
+      url: '/comfy/ltx/validate',
+      tag: 'ComfyUI',
+      summary: 'Check the LTX form locally. Does not contact a GPU.',
+      role: 'OWNER',
+      body: form,
+    },
     ({ ctx, body }) => validateLtx(ctx, body),
   );
   route(
@@ -218,19 +427,46 @@ export async function comfyRoutes(app: FastifyInstance, deps: AppDeps): Promise<
     ({ ctx, body }) => saveGpuWorker(ctx, body),
   );
   route(
-    { method: 'POST', url: '/comfy/workers/:id/check', tag: 'ComfyUI', summary: 'Ask that ComfyUI for its stats and model list. Does not render.', role: 'OWNER', params: idParam },
+    {
+      method: 'POST',
+      url: '/comfy/workers/:id/check',
+      tag: 'ComfyUI',
+      summary: 'Ask that ComfyUI for its stats and model list. Does not render.',
+      role: 'OWNER',
+      params: idParam,
+    },
     ({ ctx, params }) => checkGpuWorker(ctx, params.id),
   );
   route(
-    { method: 'DELETE', url: '/comfy/workers/:id', tag: 'ComfyUI', summary: 'Remove a ComfyUI machine from the list', role: 'OWNER', params: idParam },
+    {
+      method: 'DELETE',
+      url: '/comfy/workers/:id',
+      tag: 'ComfyUI',
+      summary: 'Remove a ComfyUI machine from the list',
+      role: 'OWNER',
+      params: idParam,
+    },
     ({ ctx, params }) => removeGpuWorker(ctx, params.id),
   );
   route(
-    { method: 'GET', url: '/comfy/workers/:id/loras', tag: 'ComfyUI', summary: 'List LoRA files installed on that PC', role: 'OWNER', params: idParam },
+    {
+      method: 'GET',
+      url: '/comfy/workers/:id/loras',
+      tag: 'ComfyUI',
+      summary: 'List LoRA files installed on that PC',
+      role: 'OWNER',
+      params: idParam,
+    },
     ({ ctx, params }) => listWorkerLoras(ctx, params.id),
   );
   route(
-    { method: 'GET', url: '/comfy/autogen', tag: 'ComfyUI', summary: 'AutoGen runs and the PCs that can render them', role: 'OWNER' },
+    {
+      method: 'GET',
+      url: '/comfy/autogen',
+      tag: 'ComfyUI',
+      summary: 'AutoGen runs and the PCs that can render them',
+      role: 'OWNER',
+    },
     ({ ctx }) => listAutogen(ctx),
   );
   route(
@@ -267,14 +503,23 @@ export async function comfyRoutes(app: FastifyInstance, deps: AppDeps): Promise<
   );
   route(
     {
-      method: 'POST', url: '/comfy/autogen/clips/:id/cancel',
-      tag: 'ComfyUI', summary: 'Cancel exactly one waiting or running AutoGen clip',
-      role: 'OWNER', params: idParam,
+      method: 'POST',
+      url: '/comfy/autogen/clips/:id/cancel',
+      tag: 'ComfyUI',
+      summary: 'Cancel exactly one waiting or running AutoGen clip',
+      role: 'OWNER',
+      params: idParam,
     },
     ({ ctx, params }) => cancelAutogenClip(ctx, params.id),
   );
   route(
-    { method: 'GET', url: '/comfy/windows-tasks', tag: 'ComfyUI', summary: 'Windows scheduled tasks the owner can see and restart', role: 'OWNER' },
+    {
+      method: 'GET',
+      url: '/comfy/windows-tasks',
+      tag: 'ComfyUI',
+      summary: 'Windows scheduled tasks the owner can see and restart',
+      role: 'OWNER',
+    },
     ({ ctx }) => listWindowsTasks(ctx),
   );
   route(
@@ -293,22 +538,47 @@ export async function comfyRoutes(app: FastifyInstance, deps: AppDeps): Promise<
     ({ ctx, body }) => addWindowsTask(ctx, body),
   );
   route(
-    { method: 'DELETE', url: '/comfy/windows-tasks/:id', tag: 'ComfyUI', summary: 'Stop watching a scheduled task', role: 'OWNER', params: idParam },
+    {
+      method: 'DELETE',
+      url: '/comfy/windows-tasks/:id',
+      tag: 'ComfyUI',
+      summary: 'Stop watching a scheduled task',
+      role: 'OWNER',
+      params: idParam,
+    },
     ({ ctx, params }) => removeWindowsTask(ctx, params.id),
   );
   route(
-    { method: 'POST', url: '/comfy/windows-tasks/:id/restart', tag: 'ComfyUI', summary: 'Ask that PC to stop and start this scheduled task', role: 'OWNER', params: idParam },
+    {
+      method: 'POST',
+      url: '/comfy/windows-tasks/:id/restart',
+      tag: 'ComfyUI',
+      summary: 'Ask that PC to stop and start this scheduled task',
+      role: 'OWNER',
+      params: idParam,
+    },
     ({ ctx, params }) => requestWindowsTaskRestart(ctx, params.id),
   );
   route(
-    { method: 'GET', url: '/comfy/workers/:id/queue', tag: 'ComfyUI', summary: 'Whether that PC is rendering right now. Does not start a job.', role: 'OWNER', params: idParam },
+    {
+      method: 'GET',
+      url: '/comfy/workers/:id/queue',
+      tag: 'ComfyUI',
+      summary: 'Whether that PC is rendering right now. Does not start a job.',
+      role: 'OWNER',
+      params: idParam,
+    },
     ({ ctx, params }) => workerQueue(ctx, params.id),
   );
   app.get('/comfy/workers/:id/input', async (req, reply) => {
     if (!req.session) throw unauthorized();
     if (req.session.role !== 'OWNER') throw forbidden();
     const { id } = idParam.parse(req.params);
-    const name = z.string().min(1).max(300).parse((req.query as { name?: string }).name);
+    const name = z
+      .string()
+      .min(1)
+      .max(300)
+      .parse((req.query as { name?: string }).name);
     const { upstream, filename } = await openWorkerInput(ctxFor(deps, req), id, name);
     const type = upstream.headers.get('content-type');
     if (type) reply.header('content-type', type);
@@ -328,7 +598,11 @@ export async function comfyRoutes(app: FastifyInstance, deps: AppDeps): Promise<
     const incoming = await req.file();
     if (!incoming) throw new AppError(400, 'BAD_REQUEST', 'Choose a file to upload.');
     const bytes = await incoming.toBuffer();
-    const saved = await uploadLtxInput(ctxFor(deps, req), id, kind, { bytes, name: incoming.filename, mime: incoming.mimetype });
+    const saved = await uploadLtxInput(ctxFor(deps, req), id, kind, {
+      bytes,
+      name: incoming.filename,
+      mime: incoming.mimetype,
+    });
     return reply.send({ data: saved, meta: { requestId: req.correlationId }, error: null });
   });
 
@@ -336,7 +610,12 @@ export async function comfyRoutes(app: FastifyInstance, deps: AppDeps): Promise<
     if (!req.session) throw unauthorized();
     if (req.session.role !== 'OWNER') throw forbidden();
     const { id } = idParam.parse(req.params);
-    const { bytes, filename } = await openQwenAudio(deps.db, deps.config.env.attachmentsDir, req.session.orgId, id);
+    const { bytes, filename } = await openQwenAudio(
+      deps.db,
+      deps.config.env.attachmentsDir,
+      req.session.orgId,
+      id,
+    );
     const playable = toPlayableAudio(filename, bytes);
     const range = typeof req.headers.range === 'string' ? req.headers.range : undefined;
     const sliced = sliceAudioRange(playable.body, range);

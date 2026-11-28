@@ -1,6 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, describe, expect, it } from 'vitest';
-import { eq, fileInstances, providerConnections, publicationRecords, publishDrafts, socialAccounts } from '@creatoros/db';
+import {
+  eq,
+  fileInstances,
+  providerConnections,
+  publicationRecords,
+  publishDrafts,
+  socialAccounts,
+} from '@creatoros/db';
 import {
   AppError,
   createAsset,
@@ -135,13 +142,24 @@ describe('publishing upload', () => {
       }
       return new Response('unexpected', { status: 500 });
     };
-    const run = { runNow: true as const, fetch: fetchImpl as typeof fetch, loadFile: async () => fileBytes() };
+    const run = {
+      runNow: true as const,
+      fetch: fetchImpl as typeof fetch,
+      loadFile: async () => fileBytes(),
+    };
 
     const requestId = randomUUID();
     await expect(
       requestPublish(
         ctx,
-        { itemId: linked.id, socialAccountId: yt.id, requestId, title: 'Live', privacy: null, contentForm: 'VIDEO' },
+        {
+          itemId: linked.id,
+          socialAccountId: yt.id,
+          requestId,
+          title: 'Live',
+          privacy: null,
+          contentForm: 'VIDEO',
+        },
         run,
       ),
     ).rejects.toBeInstanceOf(AppError);
@@ -196,7 +214,7 @@ describe('publishing upload', () => {
           title: 'Live again',
           privacy: 'PUBLIC',
           contentForm: 'VIDEO',
-        aiUse: 'NO',
+          aiUse: 'NO',
         },
         run,
       ),
@@ -268,7 +286,11 @@ describe('publishing upload', () => {
     ctx.env = { ...ctx.env, appBaseUrl: 'https://os.example' };
     const brand = await createBrand(ctx, { name: 'Mehak' });
     const channel = await createChannel(ctx, { brandId: brand.id, name: 'Mehak' });
-    const ig = await createSocialAccount(ctx, { channelId: channel.id, platform: 'instagram', handle: '@mehakviking' });
+    const ig = await createSocialAccount(ctx, {
+      channelId: channel.id,
+      platform: 'instagram',
+      handle: '@mehakviking',
+    });
     const scope = 'instagram_business_content_publish';
     const [conn] = await h.db
       .insert(providerConnections)
@@ -281,7 +303,10 @@ describe('publishing upload', () => {
         encryptedTokenRef: encryptJson({ accessToken: 'ig', scopes: [scope] }, ctx.env.encryptionKey),
       })
       .returning();
-    await h.db.update(socialAccounts).set({ providerConnectionId: conn!.id }).where(eq(socialAccounts.id, ig.id));
+    await h.db
+      .update(socialAccounts)
+      .set({ providerConnectionId: conn!.id })
+      .where(eq(socialAccounts.id, ig.id));
     const dev = await pairTestDevice(ctx, 'windows', 'GPU-12');
     const root = await makeRoot(ctx, dev.deviceId, 'D:\\Media');
     const [clip] = await h.db
@@ -316,11 +341,24 @@ describe('publishing upload', () => {
       if (parsed.searchParams.get('fields') === 'status_code,status')
         return new Response(JSON.stringify({ status_code: 'FINISHED' }), { status: 200 });
       if (parsed.searchParams.get('fields') === 'permalink')
-        return new Response(JSON.stringify({ permalink: `https://www.instagram.com/reel/${parsed.pathname.split('/').pop()}/` }), { status: 200 });
+        return new Response(
+          JSON.stringify({
+            permalink: `https://www.instagram.com/reel/${parsed.pathname.split('/').pop()}/`,
+          }),
+          { status: 200 },
+        );
       return new Response('unexpected', { status: 500 });
     };
-    const run = { runNow: true as const, fetch: fetchImpl as typeof fetch, loadFile: async () => fileBytes() };
-    const reel = await requestPublish(ctx, { itemId: linked.id, socialAccountId: ig.id, requestId: randomUUID(), caption: 'Power', aiUse: 'YES' }, run);
+    const run = {
+      runNow: true as const,
+      fetch: fetchImpl as typeof fetch,
+      loadFile: async () => fileBytes(),
+    };
+    const reel = await requestPublish(
+      ctx,
+      { itemId: linked.id, socialAccountId: ig.id, requestId: randomUUID(), caption: 'Power', aiUse: 'YES' },
+      run,
+    );
     expect(reel.uploadState).toBe('PUBLISHED');
     expect(trial).toBeNull();
     const title = await getPublishTitle(ctx, variant.id);
@@ -330,7 +368,14 @@ describe('publishing upload', () => {
 
     const again = await requestPublish(
       ctx,
-      { itemId: linked.id, socialAccountId: ig.id, requestId: randomUUID(), caption: 'Power', contentForm: 'TRIAL', aiUse: 'YES' },
+      {
+        itemId: linked.id,
+        socialAccountId: ig.id,
+        requestId: randomUUID(),
+        caption: 'Power',
+        contentForm: 'TRIAL',
+        aiUse: 'YES',
+      },
       run,
     );
     expect(again.uploadState).toBe('PUBLISHED');
@@ -338,18 +383,38 @@ describe('publishing upload', () => {
     expect(posts).toBe(2);
     const [saved] = await h.db.select().from(publishDrafts).where(eq(publishDrafts.itemId, linked.id));
     expect(saved!.sentPosts.map((post) => post.form).sort()).toEqual(['REEL', 'TRIAL']);
-    const recs = await h.db.select().from(publicationRecords).where(eq(publicationRecords.variantId, variant.id));
+    const recs = await h.db
+      .select()
+      .from(publicationRecords)
+      .where(eq(publicationRecords.variantId, variant.id));
     expect(recs).toHaveLength(2);
 
     await expect(
       requestPublish(
         ctx,
-        { itemId: linked.id, socialAccountId: ig.id, requestId: randomUUID(), caption: 'Power', contentForm: 'TRIAL', aiUse: 'YES' },
+        {
+          itemId: linked.id,
+          socialAccountId: ig.id,
+          requestId: randomUUID(),
+          caption: 'Power',
+          contentForm: 'TRIAL',
+          aiUse: 'YES',
+        },
         run,
       ),
     ).rejects.toMatchObject({ code: 'ALREADY_PUBLISHING' });
     await expect(
-      requestPublish(ctx, { itemId: linked.id, socialAccountId: ig.id, requestId: randomUUID(), caption: 'Power', aiUse: 'YES' }, run),
+      requestPublish(
+        ctx,
+        {
+          itemId: linked.id,
+          socialAccountId: ig.id,
+          requestId: randomUUID(),
+          caption: 'Power',
+          aiUse: 'YES',
+        },
+        run,
+      ),
     ).rejects.toMatchObject({ code: 'ALREADY_PUBLISHING' });
     expect(posts).toBe(2);
   });

@@ -10,7 +10,9 @@ const worker = '22222222-2222-4222-8222-222222222222';
 describe('comfy input copies', () => {
   it('keeps a copy under the PC that first received the upload', async () => {
     const dir = await mkdtemp(path.join(tmpdir(), 'cos-input-'));
-    expect(comfyInputCopyRel(org, worker, 'folder/cos_up_photo.png')).toBe(`comfy-inputs/${org}/${worker}/cos_up_photo.png`);
+    expect(comfyInputCopyRel(org, worker, 'folder/cos_up_photo.png')).toBe(
+      `comfy-inputs/${org}/${worker}/cos_up_photo.png`,
+    );
     expect(comfyInputCopyRel('not-an-id', worker, 'photo.png')).toBeNull();
     expect(comfyInputCopyRel(org, worker, '../secret.png')).toBe(`comfy-inputs/${org}/${worker}/secret.png`);
     await keepComfyInputCopy(dir, org, worker, 'cos_up_photo.png', Buffer.from('picture'));

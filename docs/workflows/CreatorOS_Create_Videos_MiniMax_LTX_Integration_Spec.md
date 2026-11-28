@@ -3,14 +3,14 @@
 **Version:** 1.0 — 2026-10-22  
 **Status:** Proposed implementation specification, anchored to the user's uploaded API workflow and Easy-Media documentation. Not a claim that any integration has been deployed or tested.  
 **Companion to:** `CreatorOS_AI_Agent_System_Master_Specification.md`. This is a detailed **video-production module addendum** and takes precedence for video-specific requirements.  
-**Goal:** Create a named video project in CreatorOS, edit a multi-track MiniMax H3 timeline with references, locked audio and per-segment prompts, choose an eligible RTX 3090/3060 workstation, run the *actual version-controlled ComfyUI API workflow*, preview/save/regenerate versions, approve outputs, and hand those exact assets and metadata to CreatorOS Publishing. Add LTX via its own validated workflow adapter.
+**Goal:** Create a named video project in CreatorOS, edit a multi-track MiniMax H3 timeline with references, locked audio and per-segment prompts, choose an eligible RTX 3090/3060 workstation, run the _actual version-controlled ComfyUI API workflow_, preview/save/regenerate versions, approve outputs, and hand those exact assets and metadata to CreatorOS Publishing. Add LTX via its own validated workflow adapter.
 
 ---
 
 ## 0. Instructions for Claude Code/Cursor or any implementation AI
 
 - Read this specification together with the CreatorOS master specification, and inspect the **actual** CreatorOS repository. Do not assume the project's stack or current features. Reuse existing auth, brands, assets, projects, scheduled posts, webhooks, DB, job queue, UI components and backups.
-- Use the uploaded workflow file `MINIMAX H3 Motion Context FINAL (fixed) API.json` as the *source template*. Store a clean copy under a versioned workflow registry. Its input paths, project name, output history and example media are **not** reusable as-is. Never mutate the uploaded original.
+- Use the uploaded workflow file `MINIMAX H3 Motion Context FINAL (fixed) API.json` as the _source template_. Store a clean copy under a versioned workflow registry. Its input paths, project name, output history and example media are **not** reusable as-is. Never mutate the uploaded original.
 - Before implementing a custom-node adapter, query each live worker's `/object_info` (including the classes below), `/system_stats` and `/features`, record node versions/models and validate the workflow on the target. Do not claim RTX 3060 support without an actual successful controlled generation.
 - Deliver a native CreatorOS UI rather than merely an iframe to ComfyUI. It is fine to reuse code/libraries compatible with the Easy-Media track data schema when their licensing and APIs allow; **do not assume the Easy-Media node frontend can be embedded directly**.
 - Build through testable stages and update `docs/ai-agent-system/IMPLEMENTATION_STATUS.md` after each stage. No live publishing or unapproved high-cost generation.
@@ -42,23 +42,23 @@ Mobile/PWA: responsive project list, media upload, project status, preview and a
 
 It is an **API-format graph** with 18 nodes, node ID → `{class_type, inputs, _meta}`:
 
-| Node | Class | Role |
-|---|---|---|
-| `29` | `easy multiTrackEditor` | Stores editor settings and serialized `track_data` (string of JSON) |
-| `15` | `easy multitrackProject` | Performs H3 project generation and segment loops using node 29 |
-| `17` | `easy multitrackProjectVideoCombine` | Combines saved project clips; contains serialized `project_data` snapshot |
-| `25` | `easy saveVideo` | Saves resulting combined video |
-| `10` | `CLIPLoader` | Loads Qwen3-VL MiniMax H3 text/vision encoder model |
-| `11` | `UNETLoader` | Loads MiniMax H3 Ref2V model |
-| `1`, `2` | `VAELoader` | Audio VAE and video VAE |
-| `16` | `easy modelLoaderPack` | Bundles model/CLIP/VAEs |
-| `20`, `24` | `KSamplerSelect` | First and second pass samplers |
-| `22` | `BasicScheduler` | Custom beta scheduler, 8 steps |
-| `33` | `ManualSigmas` | Second-pass sigmas (irrelevant in single mode) |
-| `27` | `MiniMaxH3MemoryEfficientSageAttentionPatch` | Memory-efficiency patch |
-| `36` | `Power Lora Loader (rgthree)` | Two enabled LoRAs; third disabled |
-| `21` | `ModelPreviewOverrideKJ` | Preview configuration |
-| `37`, `38` | `LoadAudioUI`, `SaveAudioAdvanced` | **Separate audio-extraction/save branch**; not the locked audio segments in node 29 |
+| Node       | Class                                        | Role                                                                                |
+| ---------- | -------------------------------------------- | ----------------------------------------------------------------------------------- |
+| `29`       | `easy multiTrackEditor`                      | Stores editor settings and serialized `track_data` (string of JSON)                 |
+| `15`       | `easy multitrackProject`                     | Performs H3 project generation and segment loops using node 29                      |
+| `17`       | `easy multitrackProjectVideoCombine`         | Combines saved project clips; contains serialized `project_data` snapshot           |
+| `25`       | `easy saveVideo`                             | Saves resulting combined video                                                      |
+| `10`       | `CLIPLoader`                                 | Loads Qwen3-VL MiniMax H3 text/vision encoder model                                 |
+| `11`       | `UNETLoader`                                 | Loads MiniMax H3 Ref2V model                                                        |
+| `1`, `2`   | `VAELoader`                                  | Audio VAE and video VAE                                                             |
+| `16`       | `easy modelLoaderPack`                       | Bundles model/CLIP/VAEs                                                             |
+| `20`, `24` | `KSamplerSelect`                             | First and second pass samplers                                                      |
+| `22`       | `BasicScheduler`                             | Custom beta scheduler, 8 steps                                                      |
+| `33`       | `ManualSigmas`                               | Second-pass sigmas (irrelevant in single mode)                                      |
+| `27`       | `MiniMaxH3MemoryEfficientSageAttentionPatch` | Memory-efficiency patch                                                             |
+| `36`       | `Power Lora Loader (rgthree)`                | Two enabled LoRAs; third disabled                                                   |
+| `21`       | `ModelPreviewOverrideKJ`                     | Preview configuration                                                               |
+| `37`, `38` | `LoadAudioUI`, `SaveAudioAdvanced`           | **Separate audio-extraction/save branch**; not the locked audio segments in node 29 |
 
 **Current node 29 track_data:** `frame_rate=24`, `total_length=405` frames = **16.875 seconds**, 9:16 portrait, current image editor output shows 768×1376.
 
@@ -91,6 +91,7 @@ Easy-Media v1.3.x documentation (verify actual installed version):
 - Do not expose every raw ComfyUI parameter initially; keep the graph as a versioned validated preset and expose stable, typed controls.
 
 **Source references:**
+
 - https://github.com/yolain/ComfyUI-Easy-Media
 - https://github.com/Comfy-Org/docs/blob/main/development/comfyui-server/comms_routes.mdx
 

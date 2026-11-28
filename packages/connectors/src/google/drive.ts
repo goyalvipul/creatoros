@@ -25,8 +25,14 @@ export class GoogleDriveConnector extends GatedConnector {
       incrementalSync: false,
       flags: { driveSync: authorized, fileAccess: authorized },
       blockers: [
-        ...(!configured ? ['Set DRIVE_GOOGLE_CLIENT_ID and DRIVE_GOOGLE_REDIRECT_URI (plus DRIVE_GOOGLE_CLIENT_SECRET for a Web OAuth client).'] : []),
-        ...(configured && !authorized ? ['Connect a Google account for Drive Sync using its separate Drive permission.'] : []),
+        ...(!configured
+          ? [
+              'Set DRIVE_GOOGLE_CLIENT_ID and DRIVE_GOOGLE_REDIRECT_URI (plus DRIVE_GOOGLE_CLIENT_SECRET for a Web OAuth client).',
+            ]
+          : []),
+        ...(configured && !authorized
+          ? ['Connect a Google account for Drive Sync using its separate Drive permission.']
+          : []),
       ],
       setupSteps: [
         'Enable the Google Drive API in Google Cloud.',
@@ -47,20 +53,36 @@ export class GoogleDriveConnector extends GatedConnector {
 
   override async health(ctx: ConnectorContext): Promise<HealthResult> {
     const caps = await this.getCapabilities(ctx);
-    if (!caps.read) return { ok: false, state: caps.state, detail: caps.blockers[0] ?? 'Drive is not connected.', checkedAt: new Date(ctx.now()).toISOString() };
+    if (!caps.read)
+      return {
+        ok: false,
+        state: caps.state,
+        detail: caps.blockers[0] ?? 'Drive is not connected.',
+        checkedAt: new Date(ctx.now()).toISOString(),
+      };
     try {
       const token = await ensureFreshToken(ctx, refreshGoogleToken);
-      const response = await ctx.fetch('https://www.googleapis.com/drive/v3/files?pageSize=1&fields=files(id)', {
-        headers: { authorization: `Bearer ${token}` },
-      });
+      const response = await ctx.fetch(
+        'https://www.googleapis.com/drive/v3/files?pageSize=1&fields=files(id)',
+        {
+          headers: { authorization: `Bearer ${token}` },
+        },
+      );
       return {
         ok: response.ok,
         state: response.ok ? 'ACTIVE' : response.status === 401 ? 'AUTH_EXPIRED' : 'ERROR',
-        detail: response.ok ? 'Google Drive API connected; Gmail and YouTube accounts are unchanged.' : `Drive API returned HTTP ${response.status}`,
+        detail: response.ok
+          ? 'Google Drive API connected; Gmail and YouTube accounts are unchanged.'
+          : `Drive API returned HTTP ${response.status}`,
         checkedAt: new Date(ctx.now()).toISOString(),
       };
     } catch (error) {
-      return { ok: false, state: 'ERROR', detail: error instanceof Error ? error.message : 'Drive API unreachable.', checkedAt: new Date(ctx.now()).toISOString() };
+      return {
+        ok: false,
+        state: 'ERROR',
+        detail: error instanceof Error ? error.message : 'Drive API unreachable.',
+        checkedAt: new Date(ctx.now()).toISOString(),
+      };
     }
   }
 }

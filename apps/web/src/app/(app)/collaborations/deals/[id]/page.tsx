@@ -177,7 +177,8 @@ export default function DealPage() {
                               key={p.id}
                               className="inline-flex items-center gap-1 rounded-full border border-border px-2 py-0.5"
                             >
-                              <PlatformLogo platform={p.platform} className="size-4" /> {p.handle} <StateBadge state={p.state} />
+                              <PlatformLogo platform={p.platform} className="size-4" /> {p.handle}{' '}
+                              <StateBadge state={p.state} />
                               {p.url && (
                                 <a className="text-accent" href={p.url} target="_blank" rel="noreferrer">
                                   open ↗

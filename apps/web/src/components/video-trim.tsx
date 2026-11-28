@@ -107,7 +107,11 @@ export function VideoTrim({
 
   function onLoaded(video: HTMLVideoElement) {
     if (video.videoWidth > 0 && video.videoHeight > 0) {
-      setPicture({ width: video.videoWidth, height: video.videoHeight, duration: Number.isFinite(video.duration) ? video.duration : 0 });
+      setPicture({
+        width: video.videoWidth,
+        height: video.videoHeight,
+        duration: Number.isFinite(video.duration) ? video.duration : 0,
+      });
     }
     if (!duration && video.duration && Number.isFinite(video.duration)) {
       setDuration(video.duration);
@@ -198,18 +202,21 @@ export function VideoTrim({
     setBusy(true);
     setError(null);
     try {
-      const saved = await post<{ id: string; status: string; fileName: string; deviceName: string; deviceState: string }>(
-        `/files/${fileId}/trims`,
-        {
-          startMs: Math.round(start * 1000),
-          endMs: Math.round(end * 1000),
-          mode,
-          fileName: replaceFile ? meta?.name ?? clipName.trim() : clipName.trim() || null,
-          replaceOriginal: replaceFile,
-          projectId: projectId ?? null,
-          variantId: variantId ?? null,
-        },
-      );
+      const saved = await post<{
+        id: string;
+        status: string;
+        fileName: string;
+        deviceName: string;
+        deviceState: string;
+      }>(`/files/${fileId}/trims`, {
+        startMs: Math.round(start * 1000),
+        endMs: Math.round(end * 1000),
+        mode,
+        fileName: replaceFile ? (meta?.name ?? clipName.trim()) : clipName.trim() || null,
+        replaceOriginal: replaceFile,
+        projectId: projectId ?? null,
+        variantId: variantId ?? null,
+      });
       setEdit({
         id: saved.id,
         status: saved.status,
@@ -222,7 +229,9 @@ export function VideoTrim({
         outputName: saved.fileName,
       });
       if (saved.deviceState && saved.deviceState !== 'ONLINE') {
-        setError(`${saved.deviceName} is off. The trim stays queued until that PC is on. The original was not changed.`);
+        setError(
+          `${saved.deviceName} is off. The trim stays queued until that PC is on. The original was not changed.`,
+        );
       }
     } catch (e) {
       setError(e instanceof ApiError ? e.message : 'The trim could not be saved.');
@@ -254,13 +263,27 @@ export function VideoTrim({
       title={meta?.name ? `Edit ${meta.name}` : 'Edit video'}
       footer={
         <>
-          <Button onClick={() => { setStart(0); setEnd(duration); setSelectionOnly(false); }}>Reset trim</Button>
+          <Button
+            onClick={() => {
+              setStart(0);
+              setEnd(duration);
+              setSelectionOnly(false);
+            }}
+          >
+            Reset trim
+          </Button>
           <Button
             variant="primary"
             busy={busy}
             disabled={!ready || !clipName.trim() || edit?.status === 'PENDING' || edit?.status === 'RUNNING'}
             onClick={() => {
-              if (replaceFile && !window.confirm('Replace the original file with this cut? The current file is removed after the new one is saved.')) return;
+              if (
+                replaceFile &&
+                !window.confirm(
+                  'Replace the original file with this cut? The current file is removed after the new one is saved.',
+                )
+              )
+                return;
               void save();
             }}
           >
@@ -314,12 +337,14 @@ export function VideoTrim({
           }}
         >
           <div className="flex h-full">
-            {frames.length
-              ? frames.map((src, i) => (
-                  // Filmstrip stills are generated in this browser from the stream. They are not stored.
-                  <img key={i} alt="" src={src} className="h-full flex-1 object-cover" draggable={false} />
-                ))
-              : <div className="grid w-full place-items-center text-xs text-white/70">Reading frames…</div>}
+            {frames.length ? (
+              frames.map((src, i) => (
+                // Filmstrip stills are generated in this browser from the stream. They are not stored.
+                <img key={i} alt="" src={src} className="h-full flex-1 object-cover" draggable={false} />
+              ))
+            ) : (
+              <div className="grid w-full place-items-center text-xs text-white/70">Reading frames…</div>
+            )}
           </div>
           {duration > 0 ? (
             <>
@@ -370,7 +395,9 @@ export function VideoTrim({
               max={duration}
               step={1 / fps}
               value={Number(end.toFixed(3))}
-              onChange={(e) => setEnd(Math.max(start + 1 / fps, Math.min(duration, Number(e.target.value) || 0)))}
+              onChange={(e) =>
+                setEnd(Math.max(start + 1 / fps, Math.min(duration, Number(e.target.value) || 0)))
+              }
             />
           </label>
           <div className="pb-1 text-xs text-muted">
@@ -378,8 +405,12 @@ export function VideoTrim({
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <Button size="sm" onClick={togglePlay}>{playing ? 'Pause' : 'Play'}</Button>
-          <Button size="sm" onClick={playSelection}>Play selection</Button>
+          <Button size="sm" onClick={togglePlay}>
+            {playing ? 'Pause' : 'Play'}
+          </Button>
+          <Button size="sm" onClick={playSelection}>
+            Play selection
+          </Button>
           <label className="flex items-center gap-2 text-xs text-muted">
             Cut
             <select
@@ -412,7 +443,11 @@ export function VideoTrim({
         </label>
         <p className="text-xs text-muted">
           {[
-            meta?.probe.width && meta.probe.height ? `${meta.probe.width}×${meta.probe.height}` : picture ? `${picture.width}×${picture.height}` : null,
+            meta?.probe.width && meta.probe.height
+              ? `${meta.probe.width}×${meta.probe.height}`
+              : picture
+                ? `${picture.width}×${picture.height}`
+                : null,
             meta?.probe.fps ? `${Math.round(meta.probe.fps)} fps` : null,
             meta?.probe.codec,
             meta?.probe.hasAudio === false ? 'No audio' : meta?.probe.audioCodec,

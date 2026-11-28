@@ -44,7 +44,13 @@ export class SnapchatConnector implements Connector<NormalizedPost, never> {
     const stories = publicProfile && access.stories === true;
     return {
       provider: 'snapchat',
-      state: !hasClient ? 'NOT_CONFIGURED' : !connected ? 'NOT_CONFIGURED' : publicProfile ? 'ACTIVE' : 'PARTIAL_SYNC',
+      state: !hasClient
+        ? 'NOT_CONFIGURED'
+        : !connected
+          ? 'NOT_CONFIGURED'
+          : publicProfile
+            ? 'ACTIVE'
+            : 'PARTIAL_SYNC',
       read: stories,
       write: false,
       incrementalSync: false,
@@ -79,7 +85,9 @@ export class SnapchatConnector implements Connector<NormalizedPost, never> {
     if (!scopes.includes(SCOPE))
       return {
         status: 'NOT_CONFIGURED',
-        steps: ['Check Public Profile to continue. Kemokem does not open Snapchat without it, and it does not ask for any other permission.'],
+        steps: [
+          'Check Public Profile to continue. Kemokem does not open Snapchat without it, and it does not ask for any other permission.',
+        ],
       };
     const u = new URL(AUTH);
     u.searchParams.set('client_id', ctx.config.clientId);
@@ -106,12 +114,14 @@ export class SnapchatConnector implements Connector<NormalizedPost, never> {
       },
       maxAttempts: 1,
     });
-    if (!data?.access_token) throw new ConnectorError('BAD_REQUEST', snapError(data) || 'Snapchat did not return a token.');
+    if (!data?.access_token)
+      throw new ConnectorError('BAD_REQUEST', snapError(data) || 'Snapchat did not return a token.');
     return tokenCreds(ctx, data);
   }
 
   async refreshCredentials(ctx: ConnectorContext): Promise<Credentials> {
-    if (!ctx.credentials.refreshToken) throw new ConnectorError('AUTH_EXPIRED', 'No Snapchat refresh token; reconnect.');
+    if (!ctx.credentials.refreshToken)
+      throw new ConnectorError('AUTH_EXPIRED', 'No Snapchat refresh token; reconnect.');
     const { data } = await http<any>(ctx, TOKEN, {
       method: 'POST',
       form: {
@@ -123,8 +133,13 @@ export class SnapchatConnector implements Connector<NormalizedPost, never> {
       maxAttempts: 2,
       idempotent: true,
     });
-    if (!data?.access_token) throw new ConnectorError('AUTH_EXPIRED', snapError(data) || 'Snapchat did not refresh the login.');
-    return { ...ctx.credentials, ...tokenCreds(ctx, data), refreshToken: data.refresh_token ?? ctx.credentials.refreshToken };
+    if (!data?.access_token)
+      throw new ConnectorError('AUTH_EXPIRED', snapError(data) || 'Snapchat did not refresh the login.');
+    return {
+      ...ctx.credentials,
+      ...tokenCreds(ctx, data),
+      refreshToken: data.refresh_token ?? ctx.credentials.refreshToken,
+    };
   }
 
   async profile(ctx: ConnectorContext): Promise<SnapchatProfile> {
@@ -142,7 +157,9 @@ export class SnapchatConnector implements Connector<NormalizedPost, never> {
       throw e;
     }
     if (data?.request_status && data.request_status !== 'SUCCESS') {
-      const message = String(data.display_message || data.debug_message || 'Snapchat did not return the profile.');
+      const message = String(
+        data.display_message || data.debug_message || 'Snapchat did not return the profile.',
+      );
       if (/allowlist|not authorized|permission|forbidden/i.test(message))
         throw new ConnectorError('PERMISSION_DENIED', SNAPCHAT_ALLOWLIST, { status: 403 });
       throw new ConnectorError('BAD_REQUEST', message);
@@ -176,11 +193,15 @@ export class SnapchatConnector implements Connector<NormalizedPost, never> {
       let stories = false;
       if (profile.id) {
         try {
-          await http(authed, `https://businessapi.snapchat.com/v1/public_profiles/${encodeURIComponent(profile.id)}/stories`, {
-            headers: { authorization: `Bearer ${token}` },
-            query: { limit: 1 },
-            maxAttempts: 1,
-          });
+          await http(
+            authed,
+            `https://businessapi.snapchat.com/v1/public_profiles/${encodeURIComponent(profile.id)}/stories`,
+            {
+              headers: { authorization: `Bearer ${token}` },
+              query: { limit: 1 },
+              maxAttempts: 1,
+            },
+          );
           stories = true;
         } catch (e) {
           if (!(e instanceof ConnectorError) || e.kind !== 'PERMISSION_DENIED') stories = false;
@@ -214,7 +235,12 @@ export class SnapchatConnector implements Connector<NormalizedPost, never> {
       const err = e as ConnectorError;
       return {
         ok: false,
-        state: err.kind === 'NOT_CONFIGURED' ? 'NOT_CONFIGURED' : err.kind === 'AUTH_EXPIRED' ? 'AUTH_EXPIRED' : 'ERROR',
+        state:
+          err.kind === 'NOT_CONFIGURED'
+            ? 'NOT_CONFIGURED'
+            : err.kind === 'AUTH_EXPIRED'
+              ? 'AUTH_EXPIRED'
+              : 'ERROR',
         detail: err.message,
         checkedAt: iso(ctx),
       };
@@ -226,7 +252,10 @@ export class SnapchatConnector implements Connector<NormalizedPost, never> {
   }
 
   normalize(): NormalizedPost {
-    throw new ConnectorError('UNSUPPORTED', 'Snapchat stories are not imported. The API does not return a public link.');
+    throw new ConnectorError(
+      'UNSUPPORTED',
+      'Snapchat stories are not imported. The API does not return a public link.',
+    );
   }
 
   async getExternalRecord(): Promise<NormalizedPost | null> {
@@ -243,7 +272,8 @@ export class SnapchatConnector implements Connector<NormalizedPost, never> {
 
   private async token(ctx: ConnectorContext): Promise<string> {
     const c = ctx.credentials;
-    if (!c.accessToken && !c.refreshToken) throw new ConnectorError('NOT_CONFIGURED', 'Snapchat account not connected.');
+    if (!c.accessToken && !c.refreshToken)
+      throw new ConnectorError('NOT_CONFIGURED', 'Snapchat account not connected.');
     if (c.accessToken && (!c.expiresAt || c.expiresAt - 120_000 > ctx.now())) return c.accessToken;
     const next = await this.refreshCredentials(ctx);
     ctx.credentials = next;

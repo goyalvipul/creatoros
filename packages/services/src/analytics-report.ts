@@ -25,7 +25,11 @@ function numberMap(value: unknown): Record<string, number> {
   return out;
 }
 
-function stateOf(value: number | null, supported: boolean, recorded: boolean): { state: MetricState; value: number | null } {
+function stateOf(
+  value: number | null,
+  supported: boolean,
+  recorded: boolean,
+): { state: MetricState; value: number | null } {
   if (!supported) return { state: 'UNAVAILABLE', value: null };
   if (!recorded) return { state: 'UNKNOWN', value: null };
   return classifyMetric(value, true);
@@ -45,7 +49,10 @@ export async function analyticsDetail(ctx: Ctx, q: AnalyticsFilters, tz: string)
   if (q.platform) where.push(sql`sa.platform = ${q.platform.toLowerCase()}::platform`);
   if (q.brandId) where.push(sql`c.brand_id = ${q.brandId}`);
   if (q.song) where.push(sql`(r.title ilike ${'%' + q.song + '%'} or p.title ilike ${'%' + q.song + '%'})`);
-  if (q.contentType) where.push(sql`coalesce(r.provider_meta->>'mediaType', r.provider_meta->>'media_type', '') = ${q.contentType}`);
+  if (q.contentType)
+    where.push(
+      sql`coalesce(r.provider_meta->>'mediaType', r.provider_meta->>'media_type', '') = ${q.contentType}`,
+    );
   if (q.campaignId)
     where.push(
       sql`exists (select 1 from deal_deliverables d where d.publication_id = r.id and d.deal_id = ${q.campaignId})`,
@@ -142,7 +149,10 @@ export async function analyticsDetail(ctx: Ctx, q: AnalyticsFilters, tz: string)
   }));
 
   const content = posts.map((p) => {
-    const caps = connectorCapabilities(p.platform, accounts.find((a) => a.platform.toLowerCase() === p.platform.toLowerCase())?.scopes);
+    const caps = connectorCapabilities(
+      p.platform,
+      accounts.find((a) => a.platform.toLowerCase() === p.platform.toLowerCase())?.scopes,
+    );
     const supported = (metric: string) => caps.find((c) => c.metric === metric)?.status === 'AVAILABLE';
     const recorded = (value: number | null) => value !== null && value !== undefined;
     return {
@@ -154,8 +164,16 @@ export async function analyticsDetail(ctx: Ctx, q: AnalyticsFilters, tz: string)
         shares: stateOf(p.shares, supported('shares') || recorded(p.shares), recorded(p.shares)),
         reach: stateOf(p.reach, supported('reach') || recorded(p.reach), recorded(p.reach)),
         saves: stateOf(p.saves, supported('saves') || recorded(p.saves), recorded(p.saves)),
-        watchTime: stateOf(p.watchTimeSeconds, supported('watch_time') || recorded(p.watchTimeSeconds), recorded(p.watchTimeSeconds)),
-        avgView: stateOf(p.avgViewPct, supported('avg_view') || recorded(p.avgViewPct), recorded(p.avgViewPct)),
+        watchTime: stateOf(
+          p.watchTimeSeconds,
+          supported('watch_time') || recorded(p.watchTimeSeconds),
+          recorded(p.watchTimeSeconds),
+        ),
+        avgView: stateOf(
+          p.avgViewPct,
+          supported('avg_view') || recorded(p.avgViewPct),
+          recorded(p.avgViewPct),
+        ),
       },
       details: numberMap(p.extra),
       provenance: p.provenance ?? 'UNKNOWN',
@@ -164,9 +182,12 @@ export async function analyticsDetail(ctx: Ctx, q: AnalyticsFilters, tz: string)
 
   const byDay: Record<string, { posts: number; views: number | null }> = {};
   for (const p of content) {
-    const day = new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(
-      new Date(p.publishedAt ?? from.toISOString()),
-    );
+    const day = new Intl.DateTimeFormat('en-CA', {
+      timeZone: tz,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(new Date(p.publishedAt ?? from.toISOString()));
     const slot = (byDay[day] ??= { posts: 0, views: null });
     slot.posts += 1;
     if (p.metrics.views.value != null) slot.views = (slot.views ?? 0) + p.metrics.views.value;

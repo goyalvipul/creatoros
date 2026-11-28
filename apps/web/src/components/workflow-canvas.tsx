@@ -97,7 +97,8 @@ export function conditionFor(kind: string, prev: Record<string, unknown>): Recor
   if (kind === 'emoji_none') return { type: 'emoji', mode: 'none' };
   if (kind === 'first') return { type: 'is_new_conversation', value: true };
   if (kind === 'media') return { type: 'has_media', value: true };
-  if (kind === 'hours') return { type: 'within_hours', startHour: 9, endHour: 17, days: [1, 2, 3, 4, 5], inside: false };
+  if (kind === 'hours')
+    return { type: 'within_hours', startHour: 9, endHour: 17, days: [1, 2, 3, 4, 5], inside: false };
   if (kind === 'category') return { type: 'category_is', categories: ['COLLABORATION'], minConfidence: 0.5 };
   if (kind === 'regex') return { type: 'regex', pattern: 'collab' };
   return { type: 'sender_in', senderIds: ['sender-id'], allow: true };
@@ -149,13 +150,16 @@ export function WorkflowCanvas({ def, onChange }: { def: WfDef; onChange: (next:
   return (
     <div className="space-y-3">
       <p className="text-xs text-muted">
-        Steps run from top to bottom. If a condition does not match, the workflow stops and nothing after it runs. Drag a card, or use Move up and Move down.
+        Steps run from top to bottom. If a condition does not match, the workflow stops and nothing after it
+        runs. Drag a card, or use Move up and Move down.
       </p>
       <Field label="Starts when">
         <Select
           aria-label="Starts when"
           value={def.trigger.event}
-          onChange={(e) => onChange({ ...def, trigger: { event: e.target.value as WfDef['trigger']['event'] } })}
+          onChange={(e) =>
+            onChange({ ...def, trigger: { event: e.target.value as WfDef['trigger']['event'] } })
+          }
         >
           <option value="MESSAGE_RECEIVED">A direct message arrives</option>
           <option value="COMMENT_RECEIVED">A comment arrives</option>
@@ -175,7 +179,13 @@ export function WorkflowCanvas({ def, onChange }: { def: WfDef; onChange: (next:
               <span className="cursor-grab text-xs text-muted" aria-hidden>
                 ⠿ {i + 1}. {step.kind === 'condition' ? 'If' : 'Then'}
               </span>
-              <Button size="sm" type="button" aria-label={`Move step ${i + 1} up`} disabled={i === 0} onClick={() => move(i, i - 1)}>
+              <Button
+                size="sm"
+                type="button"
+                aria-label={`Move step ${i + 1} up`}
+                disabled={i === 0}
+                onClick={() => move(i, i - 1)}
+              >
                 Move up
               </Button>
               <Button
@@ -209,7 +219,10 @@ export function WorkflowCanvas({ def, onChange }: { def: WfDef; onChange: (next:
         <Button
           type="button"
           onClick={() =>
-            setSteps([...steps, { kind: 'condition', id: nid('c'), condition: { type: 'keyword_any', keywords: ['hello'] } }])
+            setSteps([
+              ...steps,
+              { kind: 'condition', id: nid('c'), condition: { type: 'keyword_any', keywords: ['hello'] } },
+            ])
           }
         >
           Add condition
@@ -217,7 +230,14 @@ export function WorkflowCanvas({ def, onChange }: { def: WfDef; onChange: (next:
         <Button
           type="button"
           onClick={() =>
-            setSteps([...steps, { kind: 'action', id: nid('a'), action: { type: 'draft_reply', template: 'Hi {{sender.display_name}}, ' } }])
+            setSteps([
+              ...steps,
+              {
+                kind: 'action',
+                id: nid('a'),
+                action: { type: 'draft_reply', template: 'Hi {{sender.display_name}}, ' },
+              },
+            ])
           }
         >
           Add action
@@ -241,7 +261,12 @@ function EmojiPicker({ chosen, onChange }: { chosen: string[]; onChange: (emojis
     <div>
       <p className="mb-1 text-xs text-muted">The message matches if it contains one of the chosen emoji.</p>
       <Field label="Search emoji">
-        <Input aria-label="Search emoji" value={query} placeholder="love, fire, music..." onChange={(e) => setQuery(e.target.value)} />
+        <Input
+          aria-label="Search emoji"
+          value={query}
+          placeholder="love, fire, music..."
+          onChange={(e) => setQuery(e.target.value)}
+        />
       </Field>
       <div className="mb-2 flex flex-wrap gap-1">
         {Object.keys(EMOJI_SETS).map((name) => (
@@ -272,14 +297,30 @@ function EmojiPicker({ chosen, onChange }: { chosen: string[]; onChange: (emojis
         ))}
       </div>
       <div className="mb-2 flex gap-2">
-        <Input aria-label="Paste emoji" value={paste} placeholder="Paste any emoji" onChange={(e) => setPaste(e.target.value)} />
-        <Button type="button" onClick={() => { add(paste); setPaste(''); }}>
+        <Input
+          aria-label="Paste emoji"
+          value={paste}
+          placeholder="Paste any emoji"
+          onChange={(e) => setPaste(e.target.value)}
+        />
+        <Button
+          type="button"
+          onClick={() => {
+            add(paste);
+            setPaste('');
+          }}
+        >
           Add emoji
         </Button>
       </div>
       <div className="flex flex-wrap gap-1">
         {chosen.map((emoji) => (
-          <button key={emoji} type="button" className="min-h-8 rounded-full border border-border px-2 text-sm" onClick={() => onChange(chosen.filter((e) => e !== emoji))}>
+          <button
+            key={emoji}
+            type="button"
+            className="min-h-8 rounded-full border border-border px-2 text-sm"
+            onClick={() => onChange(chosen.filter((e) => e !== emoji))}
+          >
             {emoji} ×
           </button>
         ))}
@@ -312,7 +353,11 @@ export function ConditionFields({
         <WordList
           label="Words"
           aria="Words"
-          hint={kind === 'word' ? '“art” matches “I love art”, and does not match “partnership”.' : 'A sentence that contains the words will match. Separate words with commas.'}
+          hint={
+            kind === 'word'
+              ? '“art” matches “I love art”, and does not match “partnership”.'
+              : 'A sentence that contains the words will match. Separate words with commas.'
+          }
           value={Array.isArray(c.keywords) ? (c.keywords as string[]) : []}
           fallback={['hello']}
           onCommit={(keywords) => onChange({ ...c, keywords })}
@@ -378,7 +423,11 @@ export function ConditionFields({
       )}
       {kind === 'regex' && (
         <Field label="Pattern" hint="Short patterns only. Nested repeats are refused.">
-          <Input aria-label="Pattern" value={String(c.pattern ?? '')} onChange={(e) => onChange({ ...c, pattern: e.target.value })} />
+          <Input
+            aria-label="Pattern"
+            value={String(c.pattern ?? '')}
+            onChange={(e) => onChange({ ...c, pattern: e.target.value })}
+          />
         </Field>
       )}
       {kind === 'sender' && (
@@ -392,7 +441,11 @@ export function ConditionFields({
             onCommit={(senderIds) => onChange({ ...c, senderIds })}
           />
           <label className="mt-1 flex items-center gap-2 text-sm">
-            <input type="checkbox" checked={c.allow !== false} onChange={(e) => onChange({ ...c, allow: e.target.checked })} />
+            <input
+              type="checkbox"
+              checked={c.allow !== false}
+              onChange={(e) => onChange({ ...c, allow: e.target.checked })}
+            />
             Only these senders. Clear this to match everyone except them.
           </label>
         </div>
@@ -452,12 +505,21 @@ export function ActionFields({
       </Field>
       {(type === 'draft_reply' || type === 'queue_approval' || type === 'send_reply') && (
         <Field label="Reply" hint="You can use {{sender.display_name}} and {{account.username}}.">
-          <Textarea aria-label="Reply" rows={3} value={String(a.template ?? '')} onChange={(e) => onChange({ ...a, template: e.target.value })} />
+          <Textarea
+            aria-label="Reply"
+            rows={3}
+            value={String(a.template ?? '')}
+            onChange={(e) => onChange({ ...a, template: e.target.value })}
+          />
         </Field>
       )}
       {(type === 'create_task' || type === 'notify') && (
         <Field label="Title">
-          <Input aria-label="Title" value={String(a.title ?? '')} onChange={(e) => onChange({ ...a, title: e.target.value })} />
+          <Input
+            aria-label="Title"
+            value={String(a.title ?? '')}
+            onChange={(e) => onChange({ ...a, title: e.target.value })}
+          />
         </Field>
       )}
       {type === 'create_task' && (
@@ -473,12 +535,20 @@ export function ActionFields({
       )}
       {type === 'add_label' && (
         <Field label="Label">
-          <Input aria-label="Label" value={String(a.label ?? '')} onChange={(e) => onChange({ ...a, label: e.target.value })} />
+          <Input
+            aria-label="Label"
+            value={String(a.label ?? '')}
+            onChange={(e) => onChange({ ...a, label: e.target.value })}
+          />
         </Field>
       )}
       {type === 'set_priority' && (
         <Field label="Priority">
-          <Select aria-label="Priority" value={String(a.priority ?? 'NORMAL')} onChange={(e) => onChange({ ...a, priority: e.target.value })}>
+          <Select
+            aria-label="Priority"
+            value={String(a.priority ?? 'NORMAL')}
+            onChange={(e) => onChange({ ...a, priority: e.target.value })}
+          >
             <option value="LOW">Low</option>
             <option value="NORMAL">Normal</option>
             <option value="HIGH">High</option>
@@ -487,7 +557,11 @@ export function ActionFields({
       )}
       {(type === 'queue_approval' || type === 'mark_human_review') && (
         <Field label="Why">
-          <Input aria-label="Why" value={String(a.reason ?? '')} onChange={(e) => onChange({ ...a, reason: e.target.value })} />
+          <Input
+            aria-label="Why"
+            value={String(a.reason ?? '')}
+            onChange={(e) => onChange({ ...a, reason: e.target.value })}
+          />
         </Field>
       )}
     </div>

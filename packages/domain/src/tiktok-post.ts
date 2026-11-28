@@ -16,7 +16,11 @@ export function tiktokCaption(caption: string | null | undefined, hashtags: stri
   return [caption?.trim(), tags.join(' ')].filter(Boolean).join('\n');
 }
 
-export function tiktokPostError(input: { caption?: string | null; hashtags?: string[]; privacy?: string | null }): string | null {
+export function tiktokPostError(input: {
+  caption?: string | null;
+  hashtags?: string[];
+  privacy?: string | null;
+}): string | null {
   if (!tiktokPrivacy(input.privacy)) return 'Choose who can watch this TikTok.';
   if (tiktokCaption(input.caption, input.hashtags ?? []).length > 2200)
     return 'A TikTok caption can be at most 2200 characters, including hashtags.';
@@ -24,12 +28,18 @@ export function tiktokPostError(input: { caption?: string | null; hashtags?: str
 }
 
 /** A blank or YouTube form means comments, duet, and stitch stay on until the owner turns one off. */
-export function tiktokInteractions(contentForm: string | null | undefined): { comments: boolean; duet: boolean; stitch: boolean } {
+export function tiktokInteractions(contentForm: string | null | undefined): {
+  comments: boolean;
+  duet: boolean;
+  stitch: boolean;
+} {
   const raw = (contentForm ?? '').trim();
   if (!raw || raw === 'VIDEO' || raw === 'SHORT') return { comments: true, duet: true, stitch: true };
   return { comments: raw.includes('comments'), duet: raw.includes('duet'), stitch: raw.includes('stitch') };
 }
 
 export function tiktokInteractionForm(flags: { comments: boolean; duet: boolean; stitch: boolean }): string {
-  return [flags.comments && 'comments', flags.duet && 'duet', flags.stitch && 'stitch'].filter(Boolean).join(',');
+  return [flags.comments && 'comments', flags.duet && 'duet', flags.stitch && 'stitch']
+    .filter(Boolean)
+    .join(',');
 }

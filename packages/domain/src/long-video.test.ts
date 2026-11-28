@@ -1,5 +1,25 @@
 import { describe, expect, it } from 'vitest';
-import { clipPlanCard, clipTitle, clipVideoFit, generationSeconds, h3RequestSeconds, isDefaultClipTitle, longVideoOutputFolder, matchMotionFile, motionVideoRange, orderByPlanName, parseClipPlan, planGenerationGroups, planScenes, resizeSceneSpan, songSpansForClips, spansCover, spansFromClipSeconds, type GenerationScene, type MotionTrackPlan } from './long-video';
+import {
+  clipPlanCard,
+  clipTitle,
+  clipVideoFit,
+  generationSeconds,
+  h3RequestSeconds,
+  isDefaultClipTitle,
+  longVideoOutputFolder,
+  matchMotionFile,
+  motionVideoRange,
+  orderByPlanName,
+  parseClipPlan,
+  planGenerationGroups,
+  planScenes,
+  resizeSceneSpan,
+  songSpansForClips,
+  spansCover,
+  spansFromClipSeconds,
+  type GenerationScene,
+  type MotionTrackPlan,
+} from './long-video';
 
 describe('long video scenes', () => {
   it('reads a clip plan and shares only pictures used on every clip', () => {
@@ -30,7 +50,10 @@ describe('long video scenes', () => {
     expect(parsed.plan.clips[1]?.vocal).toBe(false);
     expect(parsed.plan.globalImages).toEqual(['Face.png']);
     expect(parsed.plan.clips[1]?.images).toEqual(['face.png', 'street.png']);
-    const laid = spansFromClipSeconds(16_000, parsed.plan.clips.map((clip) => clip.durationSec));
+    const laid = spansFromClipSeconds(
+      16_000,
+      parsed.plan.clips.map((clip) => clip.durationSec),
+    );
     if ('error' in laid) throw new Error(laid.error);
     expect(laid.spans).toEqual([
       { startMs: 0, endMs: 8_000 },
@@ -39,7 +62,9 @@ describe('long video scenes', () => {
     expect(laid.songDifferenceMs).toBe(-2_000);
     expect('error' in spansFromClipSeconds(16_000, [10, 8])).toBe(false);
     expect('error' in spansFromClipSeconds(16_000, [10, 10])).toBe(false);
-    expect(spansFromClipSeconds(16_000, [20, 12])).toEqual({ error: 'The clips run 16.0 seconds past the song. They can run up to 15 seconds past it.' });
+    expect(spansFromClipSeconds(16_000, [20, 12])).toEqual({
+      error: 'The clips run 16.0 seconds past the song. They can run up to 15 seconds past it.',
+    });
     const ordered = orderByPlanName(
       [
         { id: 'street', name: 'street.png' },
@@ -81,7 +106,10 @@ describe('long video scenes', () => {
       { id: 's4', continuity: 'shot', status: 'DRAFT' },
       { id: 's5', continuity: 'context', status: 'DRAFT' },
     ];
-    expect(planGenerationGroups(scenes, 'all')).toEqual([['s1', 's2', 's3'], ['s4', 's5']]);
+    expect(planGenerationGroups(scenes, 'all')).toEqual([
+      ['s1', 's2', 's3'],
+      ['s4', 's5'],
+    ]);
     expect(planGenerationGroups(scenes, 'one', 's4')).toEqual([['s4']]);
     expect(planGenerationGroups(scenes, 'one', 's5')).toEqual([['s4', 's5']]);
     expect(planGenerationGroups(scenes, 'one', 's3')).toEqual([['s1', 's2', 's3']]);
@@ -91,7 +119,11 @@ describe('long video scenes', () => {
   it('leaves a finished scene out and caps a group at 8', () => {
     const scenes: GenerationScene[] = [
       { id: 's1', continuity: 'shot', status: 'READY' },
-      ...Array.from({ length: 9 }, (_, i) => ({ id: `c${i}`, continuity: 'context' as const, status: 'DRAFT' })),
+      ...Array.from({ length: 9 }, (_, i) => ({
+        id: `c${i}`,
+        continuity: 'context' as const,
+        status: 'DRAFT',
+      })),
     ];
     expect(planGenerationGroups(scenes, 'all')).toEqual([
       ['c0', 'c1', 'c2', 'c3', 'c4', 'c5', 'c6', 'c7'],
@@ -174,7 +206,8 @@ describe('long video scenes', () => {
       tradedWithPrevious: false,
     });
     expect(resizeSceneSpan(song, 0, 19_400)).toEqual({
-      error: 'That would leave the next section under 1 second. Lengthen this section enough to take the whole next section, or stop 1 second short of it.',
+      error:
+        'That would leave the next section under 1 second. Lengthen this section enough to take the whole next section, or stop 1 second short of it.',
     });
     const consumed = resizeSceneSpan(song, 0, 20_000);
     if (!('spans' in consumed)) throw new Error('expected spans');
@@ -184,8 +217,26 @@ describe('long video scenes', () => {
   it('uses the song time in the plan and ignores a longer clip_duration', () => {
     const parsed = parseClipPlan({
       clips: [
-        { clip_name: 'A', images_attached: ['a.png'], clip_duration: 10.5, vocal: 'yes', prompt: 'a', song_details: 'Song time: 0-8.2 seconds', image_details: '', context: false },
-        { clip_name: 'B', images_attached: ['a.png'], clip_duration: 9.2, vocal: 'yes', prompt: 'b', song_details: 'Song time: 8.200–16.000s', image_details: '', context: true },
+        {
+          clip_name: 'A',
+          images_attached: ['a.png'],
+          clip_duration: 10.5,
+          vocal: 'yes',
+          prompt: 'a',
+          song_details: 'Song time: 0-8.2 seconds',
+          image_details: '',
+          context: false,
+        },
+        {
+          clip_name: 'B',
+          images_attached: ['a.png'],
+          clip_duration: 9.2,
+          vocal: 'yes',
+          prompt: 'b',
+          song_details: 'Song time: 8.200–16.000s',
+          image_details: '',
+          context: true,
+        },
       ],
     });
     if ('error' in parsed) throw new Error(parsed.error);
@@ -209,8 +260,11 @@ describe('long video scenes', () => {
     expect(zayaLaid.spans[0]).toEqual({ startMs: 0, endMs: 8_000 });
     expect(zayaLaid.spans[1]?.endMs).toBe(149_232);
     expect(zaya.reduce((sum, clip) => sum + clip.durationSec, 0)).toBe(17);
-    expect(songSpansForClips(149_232, [{ durationSec: 164.068, songStartMs: 0, songEndMs: 164_068 }])).toEqual({
-      error: 'The song ranges end at 164.068s and the uploaded song is 149.232s. They must match within 0.5 seconds. clip_duration is the render length, not the song time.',
+    expect(
+      songSpansForClips(149_232, [{ durationSec: 164.068, songStartMs: 0, songEndMs: 164_068 }]),
+    ).toEqual({
+      error:
+        'The song ranges end at 164.068s and the uploaded song is 149.232s. They must match within 0.5 seconds. clip_duration is the render length, not the song time.',
     });
     const audio = h3RequestSeconds(8_200, 10_500);
     expect(audio.audioSec).toBeCloseTo(8.2);
@@ -281,8 +335,14 @@ describe('long video scenes', () => {
       { startMs: 9_000, endMs: 18_000 },
     ]);
     expect(parsed.plan.clips[0]?.videoStartMs).toBeNull();
-    expect(parsed.plan.clips[1]).toMatchObject({ videoName: 'dance_full.mp4', videoStartMs: 12_000, videoEndMs: 21_000 });
-    expect(matchMotionFile([{ name: 'reference videi.mp4', durationMs: 138_000 }], 'reference videi(1).mp4')?.name).toBe('reference videi.mp4');
+    expect(parsed.plan.clips[1]).toMatchObject({
+      videoName: 'dance_full.mp4',
+      videoStartMs: 12_000,
+      videoEndMs: 21_000,
+    });
+    expect(
+      matchMotionFile([{ name: 'reference videi.mp4', durationMs: 138_000 }], 'reference videi(1).mp4')?.name,
+    ).toBe('reference videi.mp4');
     expect(clipVideoFit(52_100, 55_100, { durationMs: 138_000 })).toBe('ready');
   });
 

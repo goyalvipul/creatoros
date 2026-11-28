@@ -23,7 +23,12 @@ export function pushPublicKey(env: ServiceEnv) {
 
 export async function savePushSubscription(
   ctx: Ctx,
-  input: { endpoint: string; keys: { p256dh: string; auth: string }; userAgent?: string | null; label?: string | null },
+  input: {
+    endpoint: string;
+    keys: { p256dh: string; auth: string };
+    userAgent?: string | null;
+    label?: string | null;
+  },
 ) {
   let url: URL;
   try {
@@ -31,10 +36,14 @@ export async function savePushSubscription(
   } catch {
     throw badRequest('That push address is not a URL');
   }
-  if (url.protocol !== 'https:' || input.endpoint.length > 2000) throw badRequest('Push only uses an https address');
+  if (url.protocol !== 'https:' || input.endpoint.length > 2000)
+    throw badRequest('Push only uses an https address');
   if (!input.keys?.p256dh || !input.keys?.auth) throw badRequest('This browser did not send push keys');
   const hash = sha256Hex(input.endpoint);
-  const secret = encryptJson({ endpoint: input.endpoint, keys: input.keys } satisfies StoredSub, ctx.env.encryptionKey);
+  const secret = encryptJson(
+    { endpoint: input.endpoint, keys: input.keys } satisfies StoredSub,
+    ctx.env.encryptionKey,
+  );
   const label = (input.label?.trim() || input.userAgent || 'This browser').slice(0, 200);
   await ctx.db.execute(sql`
     insert into push_subscriptions (org_id, user_id, endpoint_hash, secret_ref, user_agent, revoked_at, updated_at)
@@ -122,7 +131,10 @@ export async function sendTestNotification(ctx: Ctx) {
  * Hands queued rows to the browser push service.
  * `sent` means the service accepted the message. It does not mean the person opened it.
  */
-export async function deliverQueuedPushes(db: Db, env: ServiceEnv): Promise<{ sent: number; failed: number; skipped?: string }> {
+export async function deliverQueuedPushes(
+  db: Db,
+  env: ServiceEnv,
+): Promise<{ sent: number; failed: number; skipped?: string }> {
   await db.execute(sql`
     update notification_deliveries
     set state = 'RETRY'
@@ -195,16 +207,20 @@ export async function deliverQueuedPushes(db: Db, env: ServiceEnv): Promise<{ se
       from notification_deliveries d
       join notifications n on n.id = d.notification_id
       join push_subscriptions s on s.id = d.subscription_id
-      where d.id in (${sql.join(ids.map((id) => sql`${id}::uuid`), sql`, `)})
+      where d.id in (${sql.join(
+        ids.map((id) => sql`${id}::uuid`),
+        sql`, `,
+      )})
     `),
   );
   let sent = 0;
   let failed = 0;
   const badges = new Map<string, number>();
   for (const row of full) {
-    let approvalTtl:number|undefined;
-    if(row.type==='gateway.approval'){
-      const [live]=rowsOf<{ttl:number}>(await db.execute(sql`
+    let approvalTtl: number | undefined;
+    if (row.type === 'gateway.approval') {
+      const [live] = rowsOf<{ ttl: number }>(
+        await db.execute(sql`
         select floor(extract(epoch from q.expires_at-now()))::int as ttl
         from notification_deliveries d join notifications n on n.id=d.notification_id
         join ai_gateway_requests q on q.id=n.source_id and q.org_id=n.org_id
@@ -215,21 +231,28 @@ export async function deliverQueuedPushes(db: Db, env: ServiceEnv): Promise<{ se
           and sub.revoked_at is null and m.role='OWNER' and m.status='ACTIVE'
           and g.enabled and g.mode=q.mode and q.credential_hash=case when q.mode='hosted' then g.hosted_hash else g.local_hash end
           and q.scope=any(case when q.mode='hosted' then g.hosted_scopes else g.local_scopes end)
-      `));
-      if(!live||live.ttl<=0){await db.execute(sql`update notification_deliveries set state='DEAD',last_error='Approval no longer pending' where id=${row.id}`);continue;}
-      approvalTtl=live.ttl;
+      `),
+      );
+      if (!live || live.ttl <= 0) {
+        await db.execute(
+          sql`update notification_deliveries set state='DEAD',last_error='Approval no longer pending' where id=${row.id}`,
+        );
+        continue;
+      }
+      approvalTtl = live.ttl;
     }
     const important = row.priority === 'high' || row.priority === 'urgent' || row.type === 'system.test';
     if (!important) {
-      const routine = rowsOf<{ n: number }>(
-        await db.execute(sql`
+      const routine =
+        rowsOf<{ n: number }>(
+          await db.execute(sql`
           select count(*)::int as n from notification_deliveries d
           join notifications n on n.id = d.notification_id
           join push_subscriptions s on s.id = d.subscription_id
           where s.user_id = ${row.userId}::uuid and d.sent_at > now() - interval '1 day'
             and n.priority = 'normal' and n.type <> 'system.test'
         `),
-      )[0]?.n ?? 0;
+        )[0]?.n ?? 0;
       if (routine >= 12) {
         await db.execute(sql`
           update notification_deliveries
@@ -239,13 +262,14 @@ export async function deliverQueuedPushes(db: Db, env: ServiceEnv): Promise<{ se
         continue;
       }
     }
-    const recent = rowsOf<{ n: number }>(
-      await db.execute(sql`
+    const recent =
+      rowsOf<{ n: number }>(
+        await db.execute(sql`
         select count(*)::int as n from notification_deliveries d
         join push_subscriptions s on s.id = d.subscription_id
         where s.user_id = ${row.userId}::uuid and d.sent_at > now() - interval '1 hour'
       `),
-    )[0]?.n ?? 0;
+      )[0]?.n ?? 0;
     if (recent >= 30) {
       await db.execute(sql`
         update notification_deliveries
@@ -270,16 +294,15 @@ export async function deliverQueuedPushes(db: Db, env: ServiceEnv): Promise<{ se
       title: row.title.slice(0, 120),
       body: lockScreenText(row.type),
       url: safeNotificationPath(row.deepLink),
-      tag: row.type==='gateway.approval' ? 'gateway.approval' : row.type,
+      tag: row.type === 'gateway.approval' ? 'gateway.approval' : row.type,
       badge: badges.get(row.userId) ?? 0,
       id: row.id,
     });
     try {
-      await webpush.sendNotification(
-        { endpoint: sub.endpoint, keys: sub.keys },
-        payload,
-        { TTL: approvalTtl ?? (urgent ? 60 * 60 * 4 : 60 * 60 * 12), urgency: urgent ? 'high' : 'normal' },
-      );
+      await webpush.sendNotification({ endpoint: sub.endpoint, keys: sub.keys }, payload, {
+        TTL: approvalTtl ?? (urgent ? 60 * 60 * 4 : 60 * 60 * 12),
+        urgency: urgent ? 'high' : 'normal',
+      });
       await db.execute(sql`
         update notification_deliveries set state = 'SENT', sent_at = now(), last_error = null where id = ${row.id}::uuid
       `);

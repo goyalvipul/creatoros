@@ -63,7 +63,11 @@ export function registerGatewayEvents(
   invoke: AgentInvoke,
 ) {
   const route = makeRouter(app, deps);
-  async function authorize(request: FastifyRequest, action: string, required: readonly string[] = [DIAGNOSTIC_SUBSCRIBE, DIAGNOSTIC_RESULT]) {
+  async function authorize(
+    request: FastifyRequest,
+    action: string,
+    required: readonly string[] = [DIAGNOSTIC_SUBSCRIBE, DIAGNOSTIC_RESULT],
+  ) {
     const key = deps.config.env.processEnv?.KEMOKEM_MCP_EVENTS_KEY;
     const timestamp = request.headers['x-kemokem-event-time'];
     const nonce = request.headers['x-kemokem-event-nonce'];
@@ -86,10 +90,7 @@ export function registerGatewayEvents(
       throw forbidden('Verified Site event identity is required.');
 
     const auth = await authenticate(request);
-    if (
-      auth.mode !== 'hosted' ||
-      required.some(scope => !auth.scopes.includes(scope))
-    )
+    if (auth.mode !== 'hosted' || required.some((scope) => !auth.scopes.includes(scope)))
       throw forbidden('Hosted event permissions are required.');
     const claimed = rows(
       await auth.ctx.db.execute(sql`

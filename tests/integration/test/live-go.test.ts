@@ -34,7 +34,11 @@ function youtubeMock() {
     const part = u.searchParams.get('part');
     const body = init?.body && typeof init.body === 'string' ? JSON.parse(init.body) : null;
     calls.push({ method, path: u.pathname, part, body });
-    if (u.pathname.endsWith('/liveBroadcasts') && method === 'GET' && u.searchParams.get('broadcastStatus') === 'upcoming') {
+    if (
+      u.pathname.endsWith('/liveBroadcasts') &&
+      method === 'GET' &&
+      u.searchParams.get('broadcastStatus') === 'upcoming'
+    ) {
       if (u.searchParams.has('mine')) return json({ error: { errors: [{ reason: 'invalidFilters' }] } }, 400);
       return json({
         items: offerUpcoming
@@ -53,8 +57,12 @@ function youtubeMock() {
       return json({ id: 'bcast1', status: { lifeCycleStatus: 'created' } });
     }
     if (u.pathname.endsWith('/liveBroadcasts') && method === 'PUT') {
-      if (part !== 'monetizationDetails') return json({ error: { errors: [{ reason: 'unexpectedPart' }] } }, 400);
-      if (body?.monetizationDetails?.adsMonetizationStatus === 'off' && body?.monetizationDetails?.cuepointSchedule) {
+      if (part !== 'monetizationDetails')
+        return json({ error: { errors: [{ reason: 'unexpectedPart' }] } }, 400);
+      if (
+        body?.monetizationDetails?.adsMonetizationStatus === 'off' &&
+        body?.monetizationDetails?.cuepointSchedule
+      ) {
         return json({ error: { errors: [{ reason: 'invalidCuepointSchedule' }] } }, 400);
       }
       return json({ id: 'bcast1', monetizationDetails: body.monetizationDetails });
@@ -90,7 +98,12 @@ function youtubeMock() {
       }
       return json({
         id: 'stream1',
-        cdn: { ingestionInfo: { ingestionAddress: 'rtmps://a.rtmps.youtube.com/live2', streamName: 'stream-key-1' } },
+        cdn: {
+          ingestionInfo: {
+            ingestionAddress: 'rtmps://a.rtmps.youtube.com/live2',
+            streamName: 'stream-key-1',
+          },
+        },
       });
     }
     if (u.pathname.endsWith('/liveStreams') && method === 'GET') {
@@ -98,7 +111,13 @@ function youtubeMock() {
     }
     if (u.pathname.endsWith('/videos') && method === 'GET') {
       return json({
-        items: [{ id: 'bcast1', snippet: { title: 'Mehak Live', categoryId: '10' }, status: { privacyStatus: 'public' } }],
+        items: [
+          {
+            id: 'bcast1',
+            snippet: { title: 'Mehak Live', categoryId: '10' },
+            status: { privacyStatus: 'public' },
+          },
+        ],
       });
     }
     if (u.pathname.endsWith('/videos') && method === 'PUT') return json({ id: 'bcast1' });
@@ -135,7 +154,11 @@ describe('Go live dispatch', () => {
       .where(eq(streamMachines.id, machine.id));
     const brand = await createBrand(org.ctx, { name: 'Mehak' });
     const channel = await createChannel(org.ctx, { brandId: brand.id, name: 'Mehak' });
-    const account = await createSocialAccount(org.ctx, { channelId: channel.id, platform: 'youtube', handle: '@mehak' });
+    const account = await createSocialAccount(org.ctx, {
+      channelId: channel.id,
+      platform: 'youtube',
+      handle: '@mehak',
+    });
     const [conn] = await h.db
       .insert(providerConnections)
       .values({
@@ -151,7 +174,10 @@ describe('Go live dispatch', () => {
         ),
       })
       .returning();
-    await h.db.update(socialAccounts).set({ providerConnectionId: conn!.id }).where(eq(socialAccounts.id, account.id));
+    await h.db
+      .update(socialAccounts)
+      .set({ providerConnectionId: conn!.id })
+      .where(eq(socialAccounts.id, account.id));
 
     const created = await createLiveSession(org.ctx, {
       machineId: machine.id,
@@ -162,28 +188,57 @@ describe('Go live dispatch', () => {
     const preparingJob = await agentJob(h.db, org.env, machine.token);
     expect(preparingJob).toMatchObject({ phase: 'prepare', sessionId: created.id });
     const [preparing] = await h.db.select().from(liveSessions).where(eq(liveSessions.id, created.id));
-    await applyLiveEvent(h.db, org.env, preparing!, { event: 'master_ready', savedPath: 'C:\\MehakLive\\stream\\live.mp4' });
+    await applyLiveEvent(h.db, org.env, preparing!, {
+      event: 'master_ready',
+      savedPath: 'C:\\MehakLive\\stream\\live.mp4',
+    });
     const before = await agentJob(h.db, org.env, machine.token);
-    expect(before).toMatchObject({ phase: 'hold', sessionId: created.id, masterPath: 'C:\\MehakLive\\stream\\live.mp4' });
+    expect(before).toMatchObject({
+      phase: 'hold',
+      sessionId: created.id,
+      masterPath: 'C:\\MehakLive\\stream\\live.mp4',
+    });
 
     const yt = youtubeMock();
     const started = await startLiveSession(
       org.ctx,
       created.id,
-      { socialAccountId: account.id, title: 'Mehak Live', settings: { resolution: '1080p', loop: true, mode: 'youtube' } },
+      {
+        socialAccountId: account.id,
+        title: 'Mehak Live',
+        settings: { resolution: '1080p', loop: true, mode: 'youtube' },
+      },
       yt.fetchImpl,
     );
     expect(started.status).toBe('CONNECTING');
     expect(yt.creates()).toBe(1);
     expect(started.youtubeBroadcastId).toBe('bcast1');
     expect(yt.calls.some((c) => c.path.endsWith('/liveBroadcasts/bind'))).toBe(true);
-    expect(yt.calls.some((c) => c.method === 'POST' && c.path.endsWith('/liveStreams') &&
-      c.part === 'snippet,cdn,contentDetails' && c.body?.contentDetails?.isReusable === false)).toBe(true);
+    expect(
+      yt.calls.some(
+        (c) =>
+          c.method === 'POST' &&
+          c.path.endsWith('/liveStreams') &&
+          c.part === 'snippet,cdn,contentDetails' &&
+          c.body?.contentDetails?.isReusable === false,
+      ),
+    ).toBe(true);
     // Monetization defaults to ON for new YouTube sessions unless the user selected OFF.
-    expect(yt.calls.some((c) => c.method === 'PUT' && c.path.endsWith('/liveBroadcasts') &&
-      c.part === 'monetizationDetails' && c.body?.monetizationDetails?.adsMonetizationStatus === 'on' &&
-      c.body?.monetizationDetails?.cuepointSchedule?.enabled === true)).toBe(true);
-    expect(yt.calls.some((c) => c.path.endsWith('/liveBroadcasts') && c.method === 'GET' && c.part?.includes('id'))).toBe(true);
+    expect(
+      yt.calls.some(
+        (c) =>
+          c.method === 'PUT' &&
+          c.path.endsWith('/liveBroadcasts') &&
+          c.part === 'monetizationDetails' &&
+          c.body?.monetizationDetails?.adsMonetizationStatus === 'on' &&
+          c.body?.monetizationDetails?.cuepointSchedule?.enabled === true,
+      ),
+    ).toBe(true);
+    expect(
+      yt.calls.some(
+        (c) => c.path.endsWith('/liveBroadcasts') && c.method === 'GET' && c.part?.includes('id'),
+      ),
+    ).toBe(true);
 
     const job = await agentJob(h.db, org.env, machine.token);
     expect(job).toMatchObject({
@@ -194,7 +249,10 @@ describe('Go live dispatch', () => {
       ingest: { address: 'rtmps://a.rtmps.youtube.com/live2', name: 'stream-key-1' },
     });
 
-    await h.db.update(streamMachines).set({ currentSessionId: null }).where(eq(streamMachines.id, machine.id));
+    await h.db
+      .update(streamMachines)
+      .set({ currentSessionId: null })
+      .where(eq(streamMachines.id, machine.id));
     const recovered = await agentJob(h.db, org.env, machine.token);
     expect(recovered).toMatchObject({ phase: 'stream', sessionId: created.id });
     const [pinned] = await h.db.select().from(streamMachines).where(eq(streamMachines.id, machine.id));
@@ -204,7 +262,11 @@ describe('Go live dispatch', () => {
     await startLiveSession(
       org.ctx,
       created.id,
-      { socialAccountId: account.id, title: 'Mehak Live', settings: { resolution: '1080p', loop: true, mode: 'youtube' } },
+      {
+        socialAccountId: account.id,
+        title: 'Mehak Live',
+        settings: { resolution: '1080p', loop: true, mode: 'youtube' },
+      },
       yt.fetchImpl,
     );
     expect(yt.creates()).toBe(1);
@@ -214,13 +276,23 @@ describe('Go live dispatch', () => {
 
     await h.db
       .update(liveSessions)
-      .set({ status: 'READY', youtubeBroadcastId: null, youtubeStreamId: null, youtubeBound: false, ingestSecret: null })
+      .set({
+        status: 'READY',
+        youtubeBroadcastId: null,
+        youtubeStreamId: null,
+        youtubeBound: false,
+        ingestSecret: null,
+      })
       .where(eq(liveSessions.id, created.id));
     yt.offerUpcoming();
     const reused = await startLiveSession(
       org.ctx,
       created.id,
-      { socialAccountId: account.id, title: 'Mehak Live', settings: { resolution: '1080p', loop: true, mode: 'youtube' } },
+      {
+        socialAccountId: account.id,
+        title: 'Mehak Live',
+        settings: { resolution: '1080p', loop: true, mode: 'youtube' },
+      },
       yt.fetchImpl,
     );
     expect(yt.creates()).toBe(1);
@@ -259,7 +331,11 @@ describe('Go live dispatch', () => {
       .where(eq(streamMachines.id, machine.id));
     const brand = await createBrand(org.ctx, { name: 'Mehak' });
     const channel = await createChannel(org.ctx, { brandId: brand.id, name: 'Mehak' });
-    const account = await createSocialAccount(org.ctx, { channelId: channel.id, platform: 'youtube', handle: '@mehak' });
+    const account = await createSocialAccount(org.ctx, {
+      channelId: channel.id,
+      platform: 'youtube',
+      handle: '@mehak',
+    });
     const [conn] = await h.db
       .insert(providerConnections)
       .values({
@@ -275,7 +351,10 @@ describe('Go live dispatch', () => {
         ),
       })
       .returning();
-    await h.db.update(socialAccounts).set({ providerConnectionId: conn!.id }).where(eq(socialAccounts.id, account.id));
+    await h.db
+      .update(socialAccounts)
+      .set({ providerConnectionId: conn!.id })
+      .where(eq(socialAccounts.id, account.id));
     const session = await createLiveSession(org.ctx, {
       machineId: machine.id,
       title: 'Mehak Live',
@@ -284,19 +363,30 @@ describe('Go live dispatch', () => {
       settings: { resolution: '1080p', loop: true, mode: 'youtube' },
     });
     expect(session.status).toBe('READY');
-    expect(session.progress).toMatchObject({ masterReady: true, savedPath: 'C:\\MehakLive\\stream\\live.mp4' });
+    expect(session.progress).toMatchObject({
+      masterReady: true,
+      savedPath: 'C:\\MehakLive\\stream\\live.mp4',
+    });
     const waiting = await agentJob(h.db, org.env, machine.token);
     expect(waiting).toMatchObject({ phase: 'hold', masterPath: 'C:\\MehakLive\\stream\\live.mp4' });
     const yt = youtubeMock();
     const started = await startLiveSession(
       org.ctx,
       session.id,
-      { socialAccountId: account.id, title: 'Mehak Live', settings: { resolution: '1080p', loop: true, mode: 'youtube' } },
+      {
+        socialAccountId: account.id,
+        title: 'Mehak Live',
+        settings: { resolution: '1080p', loop: true, mode: 'youtube' },
+      },
       yt.fetchImpl,
     );
     expect(started.status).toBe('CONNECTING');
     const streaming = await agentJob(h.db, org.env, machine.token);
-    expect(streaming).toMatchObject({ phase: 'stream', masterPath: 'C:\\MehakLive\\stream\\live.mp4', sessionId: session.id });
+    expect(streaming).toMatchObject({
+      phase: 'stream',
+      masterPath: 'C:\\MehakLive\\stream\\live.mp4',
+      sessionId: session.id,
+    });
     await stopLiveSession(org.ctx, session.id, false);
     const stopping = await agentJob(h.db, org.env, machine.token);
     expect(stopping).toMatchObject({ phase: 'stop', force: false, sessionId: session.id });
@@ -323,13 +413,24 @@ describe('Go live dispatch', () => {
     await startLiveSession(
       org.ctx,
       again.id,
-      { socialAccountId: account.id, title: 'Mehak Live', settings: { resolution: '1080p', loop: true, mode: 'youtube', ads: 'off' } },
+      {
+        socialAccountId: account.id,
+        title: 'Mehak Live',
+        settings: { resolution: '1080p', loop: true, mode: 'youtube', ads: 'off' },
+      },
       yt.fetchImpl,
     );
     const secondStream = await agentJob(h.db, org.env, machine.token);
     expect(secondStream).toMatchObject({ phase: 'stream', masterPath: 'C:\\MehakLive\\stream\\live.mp4' });
-    expect(yt.calls.some((c) => c.method === 'PUT' && c.path.endsWith('/liveBroadcasts') &&
-      c.part === 'monetizationDetails' && c.body?.monetizationDetails?.adsMonetizationStatus === 'off' &&
-      !('cuepointSchedule' in c.body.monetizationDetails))).toBe(true);
+    expect(
+      yt.calls.some(
+        (c) =>
+          c.method === 'PUT' &&
+          c.path.endsWith('/liveBroadcasts') &&
+          c.part === 'monetizationDetails' &&
+          c.body?.monetizationDetails?.adsMonetizationStatus === 'off' &&
+          !('cuepointSchedule' in c.body.monetizationDetails),
+      ),
+    ).toBe(true);
   });
 });

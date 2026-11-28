@@ -3,7 +3,15 @@ import { Queue, Worker, type Job } from 'bullmq';
 import { Redis } from 'ioredis';
 import { createDb, sql } from '@creatoros/db';
 import { loadConfig } from '@creatoros/services';
-import { JOB_TABLE, jobBackup, jobPublish, jobRestoreTest, jobSync, type JobName, type WorkerDeps } from './jobs';
+import {
+  JOB_TABLE,
+  jobBackup,
+  jobPublish,
+  jobRestoreTest,
+  jobSync,
+  type JobName,
+  type WorkerDeps,
+} from './jobs';
 
 /**
  * Scheduler + processor. Repeatable jobs are registered with deterministic scheduler ids, so restarting the worker

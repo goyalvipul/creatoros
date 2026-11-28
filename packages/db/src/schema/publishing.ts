@@ -209,7 +209,9 @@ export const publishDrafts = pgTable(
   },
   (t) => [
     uniqueIndex('publish_drafts_item_account_uq').on(t.itemId, t.socialAccountId),
-    uniqueIndex('publish_drafts_request_uq').on(t.orgId, t.requestId).where(sql`${t.requestId} is not null`),
+    uniqueIndex('publish_drafts_request_uq')
+      .on(t.orgId, t.requestId)
+      .where(sql`${t.requestId} is not null`),
     index('publish_drafts_state_idx').on(t.orgId, t.uploadState),
   ],
 );

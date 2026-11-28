@@ -7,6 +7,11 @@ const file = path.join(process.cwd(), 'public/tiktok0UrAw5La8GcDJDrdA5wk8dSnwzey
 describe('TikTok URL prefix file', () => {
   it('matches the file TikTok supplied, with no extra bytes', () => {
     const bytes = readFileSync(file);
-    expect(Buffer.compare(bytes, Buffer.from('tiktok-developers-site-verification=0UrAw5La8GcDJDrdA5wk8dSnwzey02mT'))).toBe(0);
+    expect(
+      Buffer.compare(
+        bytes,
+        Buffer.from('tiktok-developers-site-verification=0UrAw5La8GcDJDrdA5wk8dSnwzey02mT'),
+      ),
+    ).toBe(0);
   });
 });

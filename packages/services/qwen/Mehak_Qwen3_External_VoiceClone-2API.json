@@ -21,10 +21,7 @@
       "seed": 275227765,
       "max_new_tokens": 2048,
       "filename_prefix": "qwen3_tts/mehak",
-      "reference_audio": [
-        "1",
-        0
-      ]
+      "reference_audio": ["1", 0]
     },
     "class_type": "Qwen3ExternalVoiceClone",
     "_meta": {
@@ -33,10 +30,7 @@
   },
   "3": {
     "inputs": {
-      "audio": [
-        "2",
-        0
-      ]
+      "audio": ["2", 0]
     },
     "class_type": "PreviewAudio",
     "_meta": {

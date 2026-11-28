@@ -81,14 +81,27 @@ export const videoAnalysisSchema = z.object({
   mood: z.string().max(200),
   language: z.string().max(80),
   audioSummary: z.string().max(1500),
-  transcript: z.array(z.object({ timestamp: z.string().max(20), text: z.string().max(1000) })).max(120).optional(),
+  transcript: z
+    .array(z.object({ timestamp: z.string().max(20), text: z.string().max(1000) }))
+    .max(120)
+    .optional(),
   openingHook: z.string().max(800),
-  keyMoments: z.array(z.object({ timestamp: z.string().max(20), description: z.string().max(400), reason: z.string().max(300) })).max(12),
+  keyMoments: z
+    .array(
+      z.object({
+        timestamp: z.string().max(20),
+        description: z.string().max(400),
+        reason: z.string().max(300),
+      }),
+    )
+    .max(12),
   sceneSummaries: z.array(z.string().max(400)).max(12),
   strongPoints: z.array(z.string().max(300)).max(8),
   weakPoints: z.array(z.string().max(300)).max(8),
   suggestedImprovements: z.array(z.string().max(300)).max(8),
-  thumbnailCandidates: z.array(z.object({ timestamp: z.string().max(20), concept: z.string().max(300) })).max(6),
+  thumbnailCandidates: z
+    .array(z.object({ timestamp: z.string().max(20), concept: z.string().max(300) }))
+    .max(6),
   warnings: z.array(z.string().max(300)).max(8),
   confidenceNotes: z.string().max(800),
 });
@@ -148,7 +161,10 @@ export function joinTags(tags: string[], max = 500) {
 
 /** Removes a key if a provider error message echoes the request URL. */
 export function redactSecrets(message: string) {
-  return message.replace(/key=[^&\s]+/gi, 'key=redacted').replace(/sk-[a-zA-Z0-9_-]{8,}/g, 'sk-redacted').slice(0, 500);
+  return message
+    .replace(/key=[^&\s]+/gi, 'key=redacted')
+    .replace(/sk-[a-zA-Z0-9_-]{8,}/g, 'sk-redacted')
+    .slice(0, 500);
 }
 
 export function parseScenePrompt(value: unknown): ScenePrompt {
@@ -167,10 +183,16 @@ export function parseMetadataDraft(value: unknown): MetadataDraft {
   const parsed = metadataDraftSchema.safeParse(value);
   if (!parsed.success) throw new Error('The publishing suggestions were incomplete. They were not saved.');
   const draft = parsed.data;
-  return { ...draft, recommendedTitle: clampYouTubeTitle(draft.recommendedTitle), titles: draft.titles.map(clampYouTubeTitle).filter(Boolean).slice(0, 5), tags: joinTags(draft.tags) };
+  return {
+    ...draft,
+    recommendedTitle: clampYouTubeTitle(draft.recommendedTitle),
+    titles: draft.titles.map(clampYouTubeTitle).filter(Boolean).slice(0, 5),
+    tags: joinTags(draft.tags),
+  };
 }
 
-export const BILLING_NOTE = 'Cost estimate unavailable — this operation may be billable. A connection test does not prove that image or video quota is available.';
+export const BILLING_NOTE =
+  'Cost estimate unavailable — this operation may be billable. A connection test does not prove that image or video quota is available.';
 
 /**
  * Kemokem is a private invitation-only app served on the public internet.

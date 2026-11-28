@@ -17,7 +17,8 @@ const env = {
 describe('Drive OAuth credentials stay separate from Gmail and YouTube', () => {
   it('uses dedicated Drive credentials and redirect without modifying the existing clients', () => {
     expect(readGoogleClientConfig(env, 'google')).toEqual({
-      clientId: 'separate-drive-client', clientSecret: 'drive-secret',
+      clientId: 'separate-drive-client',
+      clientSecret: 'drive-secret',
       redirectUri: 'https://drive.test/api/v1/integrations/oauth/callback',
     });
     expect(readGoogleClientConfig(env, 'gmail')?.clientId).toBe('existing-gmail');
@@ -36,7 +37,8 @@ describe('Drive OAuth credentials stay separate from Gmail and YouTube', () => {
       fetch: vi.fn(async () => new Response(JSON.stringify({ files: [] }), { status: 200 })),
       now: () => Date.now(),
       credentials: {
-        accessToken: 'drive-token', expiresAt: Date.now() + 600000,
+        accessToken: 'drive-token',
+        expiresAt: Date.now() + 600000,
         scopes: [...GOOGLE_SCOPES.driveFile],
       },
       config,
@@ -46,8 +48,13 @@ describe('Drive OAuth credentials stay separate from Gmail and YouTube', () => {
     expect(capabilities.flags.driveSync).toBe(true);
     expect((await connector.health(context)).ok).toBe(true);
     expect(context.fetch).toHaveBeenCalledOnce();
-    expect((await connector.getCapabilities({
-      ...context, credentials: { ...context.credentials, scopes: ['https://www.googleapis.com/auth/gmail.readonly'] },
-    })).read).toBe(false);
+    expect(
+      (
+        await connector.getCapabilities({
+          ...context,
+          credentials: { ...context.credentials, scopes: ['https://www.googleapis.com/auth/gmail.readonly'] },
+        })
+      ).read,
+    ).toBe(false);
   });
 });

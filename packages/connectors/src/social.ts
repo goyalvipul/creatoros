@@ -325,7 +325,13 @@ export class TikTokConnector implements Connector<NormalizedPost, TikTokVideo> {
       read: list,
       write: false,
       incrementalSync: list,
-      flags: { appConfigured: hasClient, listVideos: list, directPost: publish, inboxUpload: inbox, readDirectMessages: false },
+      flags: {
+        appConfigured: hasClient,
+        listVideos: list,
+        directPost: publish,
+        inboxUpload: inbox,
+        readDirectMessages: false,
+      },
       blockers: [
         'TikTok only puts a permission on this login when Connect asks for it. A product enabled in the portal does not appear until you reconnect and check it.',
         'Direct messages cannot be read through a public API.',
@@ -343,7 +349,9 @@ export class TikTokConnector implements Connector<NormalizedPost, TikTokVideo> {
       return { status: 'NOT_CONFIGURED', steps: (await this.getCapabilities(ctx)).setupSteps };
     const pkce = generatePkce();
     const state = randomState();
-    const scopes = Array.isArray(input.scopes) ? oauthScopes('tiktok', input.scopes as string[]) : ['user.info.basic', 'video.list'];
+    const scopes = Array.isArray(input.scopes)
+      ? oauthScopes('tiktok', input.scopes as string[])
+      : ['user.info.basic', 'video.list'];
     const u = new URL('https://www.tiktok.com/v2/auth/authorize/');
     u.searchParams.set('client_key', ctx.config.clientKey);
     u.searchParams.set('scope', scopes.join(','));
@@ -382,7 +390,9 @@ export class TikTokConnector implements Connector<NormalizedPost, TikTokVideo> {
     };
   }
   async disconnect() {}
-  async profile(ctx: ConnectorContext): Promise<{ openId: string | null; displayName: string | null; avatarUrl: string | null }> {
+  async profile(
+    ctx: ConnectorContext,
+  ): Promise<{ openId: string | null; displayName: string | null; avatarUrl: string | null }> {
     const token = ctx.credentials.accessToken;
     if (!token) throw new ConnectorError('NOT_CONFIGURED', 'TikTok account not connected.');
     const { data } = await http<any>(ctx, 'https://open.tiktokapis.com/v2/user/info/', {

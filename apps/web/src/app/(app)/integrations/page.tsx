@@ -96,7 +96,10 @@ export default function IntegrationsPage() {
   useEffect(() => {
     setOrigin(window.location.origin);
     const q = new URLSearchParams(window.location.search);
-    const names = (q.get('focus') ?? '').split(',').map((name) => name.trim()).filter(Boolean);
+    const names = (q.get('focus') ?? '')
+      .split(',')
+      .map((name) => name.trim())
+      .filter(Boolean);
     setFocus(names);
     if (q.get('error'))
       setResult({ ok: false, text: `${q.get('error')}${q.get('detail') ? `: ${q.get('detail')}` : ''}` });
@@ -149,8 +152,7 @@ export default function IntegrationsPage() {
                 .map((p) => {
                   const caps = p.capabilities;
                   const conn = p.connection;
-                  const connected =
-                    summaryState(p) === 'ACTIVE' || summaryState(p) === 'PARTIAL_SYNC';
+                  const connected = summaryState(p) === 'ACTIVE' || summaryState(p) === 'PARTIAL_SYNC';
                   const cell = `min-w-0 ${focus.includes(p.provider) ? 'rounded-xl ring-2 ring-accent' : ''}`;
                   if (p.provider === 'snapchat')
                     return (
@@ -194,8 +196,8 @@ export default function IntegrationsPage() {
                         </div>
                         {p.provider === 'google' && (
                           <p className="mt-1 text-sm text-muted">
-                            Dedicated Google Drive account for Production → Assets → Drive Sync.
-                            Uses DRIVE_GOOGLE_* credentials, separate from Gmail and YouTube.
+                            Dedicated Google Drive account for Production → Assets → Drive Sync. Uses
+                            DRIVE_GOOGLE_* credentials, separate from Gmail and YouTube.
                           </p>
                         )}
                         {conn?.principalHint && (
@@ -353,8 +355,8 @@ export default function IntegrationsPage() {
                           )}
                           {p.provider === 'todo' && origin && (
                             <p className="mt-2 break-all text-xs text-muted">
-                              Webhook address to paste into Workspace OS:{' '}
-                              {origin}/api/v1/integrations/workspace-os/webhook
+                              Webhook address to paste into Workspace OS: {origin}
+                              /api/v1/integrations/workspace-os/webhook
                             </p>
                           )}
                           {KEYED[p.provider] && (
@@ -405,7 +407,9 @@ export default function IntegrationsPage() {
                           {p.provider === 'youtube' &&
                             conn &&
                             connected &&
-                            !(conn.scopes ?? []).includes('https://www.googleapis.com/auth/youtube.upload') && (
+                            !(conn.scopes ?? []).includes(
+                              'https://www.googleapis.com/auth/youtube.upload',
+                            ) && (
                               <ActionButton
                                 variant="primary"
                                 onAction={async () => {
@@ -536,15 +540,7 @@ const TOKEN_TONE: Record<string, 'ok' | 'warn' | 'bad' | 'neutral'> = {
 };
 
 /** Snapchat Public Profile API. The client secret stays on the server. Connect opens Snapchat. */
-function SnapchatCard({
-  row,
-  reload,
-  origin,
-}: {
-  row: any;
-  reload: () => unknown;
-  origin: string;
-}) {
+function SnapchatCard({ row, reload, origin }: { row: any; reload: () => unknown; origin: string }) {
   const caps = row.capabilities ?? {};
   const ready = Boolean(caps.flags?.appConfigured);
   const accounts: any[] = row.connections ?? [];
@@ -561,13 +557,16 @@ function SnapchatCard({
         <StateBadge state={summaryState(row)} />
       </div>
       <p className="mt-1 text-sm text-muted">
-        Connect opens the Public Profile login only for the box you check. Posting and analytics stay off until a Snapchat
-        call for that capability succeeds. You can still paste a Snapchat link as a manual post.
+        Connect opens the Public Profile login only for the box you check. Posting and analytics stay off
+        until a Snapchat call for that capability succeeds. You can still paste a Snapchat link as a manual
+        post.
       </p>
       <dl className="mt-3 space-y-2 text-sm">
         <div>
           <dt className="text-muted">Redirect URL, for the Snapchat portal</dt>
-          <dd className="break-all">{loginRedirect || 'Open this page in the browser to see the address.'}</dd>
+          <dd className="break-all">
+            {loginRedirect || 'Open this page in the browser to see the address.'}
+          </dd>
         </div>
       </dl>
       {accounts.length === 0 && caps.blockers?.length > 0 && (
@@ -596,7 +595,11 @@ function SnapchatCard({
           {accounts.map((c) => (
             <li key={c.id} className="rounded-lg border border-border p-3 text-sm">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="font-medium">{c.config?.username ? `@${String(c.config.username).replace(/^@/, '')}` : c.label || 'Snapchat profile'}</span>
+                <span className="font-medium">
+                  {c.config?.username
+                    ? `@${String(c.config.username).replace(/^@/, '')}`
+                    : c.label || 'Snapchat profile'}
+                </span>
                 <StateBadge state={c.state} />
               </div>
               {c.lastError && <p className="mt-1 text-bad">{c.lastError}</p>}
@@ -607,8 +610,12 @@ function SnapchatCard({
                     {scope}
                   </Badge>
                 ))}
-                <Badge tone={caps.flags?.publicProfile ? 'ok' : 'neutral'}>Profile {caps.flags?.publicProfile ? 'allowed' : 'not confirmed'}</Badge>
-                <Badge tone={caps.flags?.stories ? 'ok' : 'neutral'}>Stories {caps.flags?.stories ? 'allowed' : 'not confirmed'}</Badge>
+                <Badge tone={caps.flags?.publicProfile ? 'ok' : 'neutral'}>
+                  Profile {caps.flags?.publicProfile ? 'allowed' : 'not confirmed'}
+                </Badge>
+                <Badge tone={caps.flags?.stories ? 'ok' : 'neutral'}>
+                  Stories {caps.flags?.stories ? 'allowed' : 'not confirmed'}
+                </Badge>
                 <Badge tone="neutral">Posting off</Badge>
                 <Badge tone="neutral">Analytics off</Badge>
               </div>
@@ -641,7 +648,13 @@ function SnapchatCard({
       {accounts.length === 0 && (
         <div className="mt-3">
           {ready ? (
-            <PermissionConnect provider="snapchat" granted={[]} extra={['snapchat-profile-api']} label="Connect Snapchat" variant="primary" />
+            <PermissionConnect
+              provider="snapchat"
+              granted={[]}
+              extra={['snapchat-profile-api']}
+              label="Connect Snapchat"
+              variant="primary"
+            />
           ) : (
             <p className="text-sm text-muted">
               Connect appears after the server has SNAPCHAT_CLIENT_ID and SNAPCHAT_CLIENT_SECRET.
@@ -654,15 +667,7 @@ function SnapchatCard({
 }
 
 /** TikTok Login Kit. The client secret stays on the server. Connect opens TikTok; there is no token to paste. */
-function TikTokCard({
-  row,
-  reload,
-  origin,
-}: {
-  row: any;
-  reload: () => unknown;
-  origin: string;
-}) {
+function TikTokCard({ row, reload, origin }: { row: any; reload: () => unknown; origin: string }) {
   const caps = row.capabilities ?? {};
   const ready = Boolean(caps.flags?.appConfigured);
   const accounts: any[] = row.connections ?? [];
@@ -671,12 +676,15 @@ function TikTokCard({
   return (
     <Card className="h-full min-w-0">
       <div className="flex items-start gap-2">
-        <h2 className="flex flex-1 items-center gap-2 font-semibold"><PlatformLogo platform="tiktok" />TikTok</h2>
+        <h2 className="flex flex-1 items-center gap-2 font-semibold">
+          <PlatformLogo platform="tiktok" />
+          TikTok
+        </h2>
         <StateBadge state={summaryState(row)} />
       </div>
       <p className="mt-1 text-sm text-muted">
-        Connect asks only for the permissions you check. A permission turned on in the TikTok portal is not on this
-        login until you reconnect and check it. Direct messages are not available.
+        Connect asks only for the permissions you check. A permission turned on in the TikTok portal is not on
+        this login until you reconnect and check it. Direct messages are not available.
       </p>
       {caps.blockers?.length > 0 && (
         <ul className="mt-2 list-disc space-y-0.5 pl-5 text-sm text-muted">
@@ -688,7 +696,9 @@ function TikTokCard({
       <dl className="mt-3 space-y-2 text-sm">
         <div>
           <dt className="text-muted">Login redirect, for the TikTok portal</dt>
-          <dd className="break-all">{loginRedirect || 'Open this page in the browser to see the address.'}</dd>
+          <dd className="break-all">
+            {loginRedirect || 'Open this page in the browser to see the address.'}
+          </dd>
         </div>
         <div>
           <dt className="text-muted">Webhook</dt>
@@ -784,13 +794,16 @@ function ThreadsCard({
   return (
     <Card className="h-full min-w-0">
       <div className="flex items-start gap-2">
-        <h2 className="flex flex-1 items-center gap-2 font-semibold"><PlatformLogo platform="threads" />Threads</h2>
+        <h2 className="flex flex-1 items-center gap-2 font-semibold">
+          <PlatformLogo platform="threads" />
+          Threads
+        </h2>
         <StateBadge state={summaryState(row)} />
       </div>
       <p className="mt-1 break-words text-sm text-muted">
-        Threads login on the Meta app. The Facebook Page connection does not grant this. Connect asks for profile,
-        posts, insights, replies, mentions, discovery, publish, delete, and share to Instagram. A post is sent only
-        when you confirm it.
+        Threads login on the Meta app. The Facebook Page connection does not grant this. Connect asks for
+        profile, posts, insights, replies, mentions, discovery, publish, delete, and share to Instagram. A
+        post is sent only when you confirm it.
       </p>
       {redirect && (
         <div className="mt-2 space-y-1 break-all text-xs text-muted">
@@ -802,7 +815,9 @@ function ThreadsCard({
       {accounts.length === 0 && caps.blockers?.length > 0 && (
         <ul className="mt-2 list-disc space-y-0.5 pl-5 text-sm text-muted">
           {caps.blockers.map((b: string) => (
-            <li key={b} className="break-words">{b}</li>
+            <li key={b} className="break-words">
+              {b}
+            </li>
           ))}
         </ul>
       )}
@@ -811,7 +826,9 @@ function ThreadsCard({
           <summary className="cursor-pointer text-accent">How to set this up</summary>
           <ol className="mt-1 list-decimal space-y-1 pl-5 text-muted">
             {caps.setupSteps.map((s: string) => (
-              <li key={s} className="break-words">{s}</li>
+              <li key={s} className="break-words">
+                {s}
+              </li>
             ))}
           </ol>
         </details>
@@ -822,17 +839,28 @@ function ThreadsCard({
           return (
             <li key={c.id} className="rounded-lg border border-border p-3">
               <div className="flex items-center gap-2">
-                <p className="min-w-0 flex-1 truncate font-medium">{a.username ? `@${a.username}` : c.label}</p>
+                <p className="min-w-0 flex-1 truncate font-medium">
+                  {a.username ? `@${a.username}` : c.label}
+                </p>
                 <StateBadge state={c.state} />
               </div>
-              <p className="mt-1 break-words text-xs text-muted">Granted: {a.grantedPermissions?.join(', ') || 'none recorded'}</p>
+              <p className="mt-1 break-words text-xs text-muted">
+                Granted: {a.grantedPermissions?.join(', ') || 'none recorded'}
+              </p>
               {a.missingPermissions?.length > 0 && (
-                <p className="mt-1 break-words text-xs text-muted">Not granted: {a.missingPermissions.join(', ')}. Reconnect to add them.</p>
+                <p className="mt-1 break-words text-xs text-muted">
+                  Not granted: {a.missingPermissions.join(', ')}. Reconnect to add them.
+                </p>
               )}
               {c.lastError && <p className="mt-1 break-words text-sm text-bad">{c.lastError}</p>}
               <IdentityLink connectionId={c.id} identity={c.identity} />
               <div className="mt-2 flex flex-wrap gap-2">
-                <PermissionConnect provider="threads" granted={a.grantedPermissions ?? c.scopes ?? []} label="Reconnect" size="sm" />
+                <PermissionConnect
+                  provider="threads"
+                  granted={a.grantedPermissions ?? c.scopes ?? []}
+                  label="Reconnect"
+                  size="sm"
+                />
                 <ActionButton
                   size="sm"
                   onAction={async () => {
@@ -877,7 +905,10 @@ function InstagramCard({
   return (
     <Card className="h-full min-w-0">
       <div className="flex items-start gap-2">
-        <h2 className="flex flex-1 items-center gap-2 font-semibold"><PlatformLogo platform="instagram" />Instagram</h2>
+        <h2 className="flex flex-1 items-center gap-2 font-semibold">
+          <PlatformLogo platform="instagram" />
+          Instagram
+        </h2>
         <StateBadge state={summaryState(row)} />
       </div>
       <p className="mt-1 text-sm text-muted">
@@ -938,7 +969,9 @@ function InstagramCard({
                   </Badge>
                 ))}
               </div>
-              <p className="mt-2 break-words text-xs text-muted">Granted: {a.grantedPermissions.join(', ') || 'none'}</p>
+              <p className="mt-2 break-words text-xs text-muted">
+                Granted: {a.grantedPermissions.join(', ') || 'none'}
+              </p>
               {a.missingPermissions.length > 0 && (
                 <p className="mt-1 break-words text-xs text-muted">
                   Missing: {a.missingPermissions.join(', ')}. Reconnect to grant them; for accounts that are
@@ -966,7 +999,11 @@ function InstagramCard({
                 >
                   Test
                 </ActionButton>
-                <PermissionConnect provider="instagram" granted={a.grantedPermissions ?? c.scopes ?? []} label="Reconnect" />
+                <PermissionConnect
+                  provider="instagram"
+                  granted={a.grantedPermissions ?? c.scopes ?? []}
+                  label="Reconnect"
+                />
                 <ActionButton
                   variant="danger"
                   confirm="Disconnect this Instagram account and delete the stored token? Imported posts stay."
@@ -1009,7 +1046,10 @@ function FacebookCard({
   return (
     <Card className="h-full min-w-0">
       <div className="flex items-start gap-2">
-        <h2 className="flex flex-1 items-center gap-2 font-semibold"><PlatformLogo platform="facebook" />Facebook Pages</h2>
+        <h2 className="flex flex-1 items-center gap-2 font-semibold">
+          <PlatformLogo platform="facebook" />
+          Facebook Pages
+        </h2>
         <StateBadge state={summaryState(row)} />
       </div>
       <p className="mt-1 text-sm text-muted">
@@ -1052,7 +1092,9 @@ function FacebookCard({
               </div>
               {c.lastError && <p className="mt-2 text-sm text-bad">{c.lastError}</p>}
               <IdentityLink connectionId={c.id} identity={c.identity} />
-              <p className="mt-2 break-words text-xs text-muted">Granted: {(c.scopes ?? []).join(', ') || 'none'}</p>
+              <p className="mt-2 break-words text-xs text-muted">
+                Granted: {(c.scopes ?? []).join(', ') || 'none'}
+              </p>
               {cfg.declinedPermissions?.length > 0 && (
                 <p className="mt-1 text-xs text-muted">
                   Not granted: {cfg.declinedPermissions.join(', ')}. Reconnect and allow them.

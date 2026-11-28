@@ -674,11 +674,15 @@ export async function fetchInstagramMediaInsights(
   version = DEFAULT_GRAPH_VERSION,
 ): Promise<Record<string, number | null>> {
   const metric = 'views,reach,saved,shares';
-  const { data } = await http<any>(ctx, `${INSTAGRAM_GRAPH}/${version}/${encodeURIComponent(mediaId)}/insights`, {
-    headers: bearer(ctx),
-    query: { metric },
-    maxAttempts: 3,
-  });
+  const { data } = await http<any>(
+    ctx,
+    `${INSTAGRAM_GRAPH}/${version}/${encodeURIComponent(mediaId)}/insights`,
+    {
+      headers: bearer(ctx),
+      query: { metric },
+      maxAttempts: 3,
+    },
+  );
   return parseInsightValues(data);
 }
 
@@ -699,11 +703,15 @@ async function instagramInsightCall(
   version: string,
   attempts: number,
 ): Promise<Record<string, number | null>> {
-  const { data } = await http<any>(ctx, `${INSTAGRAM_GRAPH}/${version}/${encodeURIComponent(mediaId)}/insights`, {
-    headers: bearer(ctx),
-    query: { metric: metrics.join(',') },
-    maxAttempts: attempts,
-  });
+  const { data } = await http<any>(
+    ctx,
+    `${INSTAGRAM_GRAPH}/${version}/${encodeURIComponent(mediaId)}/insights`,
+    {
+      headers: bearer(ctx),
+      query: { metric: metrics.join(',') },
+      maxAttempts: attempts,
+    },
+  );
   return parseInsightValues(data);
 }
 
@@ -831,8 +839,14 @@ export async function fetchInstagramFollowerSeries(
 
 /** One breakdown from follower_demographics. An empty list means Meta returned no rows, not a zero audience. */
 export function parseInstagramDemographicPayload(data: unknown, dimension: string): DemographicSlice[] {
-  const rows = (data as { data?: { total_value?: { breakdowns?: { results?: { dimension_values?: string[]; value?: number }[] }[] } }[] })
-    ?.data ?? [];
+  const rows =
+    (
+      data as {
+        data?: {
+          total_value?: { breakdowns?: { results?: { dimension_values?: string[]; value?: number }[] }[] };
+        }[];
+      }
+    )?.data ?? [];
   const out: DemographicSlice[] = [];
   for (const row of rows) {
     for (const breakdown of row?.total_value?.breakdowns ?? []) {

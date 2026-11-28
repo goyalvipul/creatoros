@@ -7,7 +7,7 @@ Status: native Agent Studio release candidate. Keep schedules disabled until mat
 Reuse the existing private Site and MCP protocol 2026-07-28. Preserve `kemokem.diagnostic.requested` and its existing handlers. Add a second webhook-only event `kemokem.task.requested`, with empty subscription arguments and a strict payload:
 
 ```json
-{"requestId":"<uuid>","taskType":"IMAGE_GENERATION","schemaVersion":1}
+{ "requestId": "<uuid>", "taskType": "IMAGE_GENERATION", "schemaVersion": 1 }
 ```
 
 Supported version-1 taskType enum: CONTENT_STRATEGY, SCRIPT_GENERATION, IMAGE_GENERATION. Version 2 adds RESEARCH, PRODUCTION_PLANNING, VIDEO_REVIEW and SEO_GENERATION. Keep the old three types at schemaVersion:1; use 2 for the four new types. agent.capabilities returns supportedSchemaVersions:[1,2].
@@ -18,18 +18,18 @@ Forward production subscribe and unsubscribe to POST /api/v1/ai-gateway/agent-ev
 
 These are special signed Site routes, like the existing diagnostic result endpoint, rather than generic /ai-gateway/invoke operations. Do not register fake gateway operations or send them to /invoke. The authoritative application input/result definitions live in packages/services/src/agent-task-contract.ts and apps/api/src/routes/ai-gateway-agent-events.ts. The backend prepends no prefix to its JSON body; the Site injects verified principal.
 
-| Logical MCP operation | POST suffix | Model inputs (principal added by Site) |
-|---|---|---|
-| agent.capabilities | capabilities | {} |
-| agent.task.claim | claim | requestId UUID, claimToken 64 lowercase hex |
-| agent.task.get | get | requestId, claimToken |
-| agent.task.progress | progress | requestId, claimToken, detail 1–2000 chars |
-| agent.task.heartbeat | heartbeat | requestId, claimToken |
-| agent.task.complete | complete | requestId, claimToken, typed result |
-| agent.task.fail | fail | requestId, claimToken, code, detail |
-| agent.task.status | status | requestId |
-| agent.task.reference | reference | requestId, claimToken, fileId UUID |
-| agent.task.frames | frames | requestId, claimToken |
+| Logical MCP operation   | POST suffix   | Model inputs (principal added by Site)                     |
+| ----------------------- | ------------- | ---------------------------------------------------------- |
+| agent.capabilities      | capabilities  | {}                                                         |
+| agent.task.claim        | claim         | requestId UUID, claimToken 64 lowercase hex                |
+| agent.task.get          | get           | requestId, claimToken                                      |
+| agent.task.progress     | progress      | requestId, claimToken, detail 1–2000 chars                 |
+| agent.task.heartbeat    | heartbeat     | requestId, claimToken                                      |
+| agent.task.complete     | complete      | requestId, claimToken, typed result                        |
+| agent.task.fail         | fail          | requestId, claimToken, code, detail                        |
+| agent.task.status       | status        | requestId                                                  |
+| agent.task.reference    | reference     | requestId, claimToken, fileId UUID                         |
+| agent.task.frames       | frames        | requestId, claimToken                                      |
 | agent.task.prepareImage | prepare-image | requestId, claimToken, image (existing binaryUploadSchema) |
 
 Tool names can use existing normalized kemokem_agent_task_* convention. Each result envelope is {data,meta,error}. Transport errors must not be hidden. Claim token is an opaque per-execution correlation value, not the gateway credential: generate a fresh random 32-byte token per execution, retain it for this task, reuse for identical claim retry, and do not expose it in user-visible text. If the host cannot supply a stable token across calls, do not enable autonomous use. Another execution must never reuse the same claim token. A duplicate claim returns claimed:false unless it is the same claim token with a valid active lease. The backend rejects late mutations. No continuous heartbeat or polling is required; issue one before a long operation if possible. Lease is 15 minutes, capped by the 30-minute task deadline. Expired claims are terminal and never silently replayed.

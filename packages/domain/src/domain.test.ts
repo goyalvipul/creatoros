@@ -382,14 +382,26 @@ describe('templates and agent contract', () => {
     const { batch, dropped } = acceptIngestBatch({
       ...base,
       observations: [
-        { eventId: 'r:1', seq: 1, kind: 'file', path: '/Users/a/Documents/notes.final-version-for-the-client', ext: 'final-version-for-the-client', mtimeMs: -20_000 },
+        {
+          eventId: 'r:1',
+          seq: 1,
+          kind: 'file',
+          path: '/Users/a/Documents/notes.final-version-for-the-client',
+          ext: 'final-version-for-the-client',
+          mtimeMs: -20_000,
+        },
         { eventId: 'r:2', seq: 2, kind: 'nope', path: '/Users/a/Documents/bad' },
       ],
     });
     expect(batch.observations).toHaveLength(1);
     expect(batch.observations[0]?.ext).toBe('final-version-for-the-client');
     expect(batch.observations[0]?.mtimeMs).toBe(-20_000);
-    expect(dropped).toEqual([{ path: '/Users/a/Documents/bad', issue: 'kind: Invalid option: expected one of "file"|"hash"|"probe"|"error"' }]);
+    expect(dropped).toEqual([
+      {
+        path: '/Users/a/Documents/bad',
+        issue: 'kind: Invalid option: expected one of "file"|"hash"|"probe"|"error"',
+      },
+    ]);
   });
 });
 
@@ -449,12 +461,12 @@ describe('file operations', () => {
     });
     expect(uploaded.displayPath).toBe('D:\\ComfyUI\\output\\ayi ayi final.mp4');
     expect(uploaded.canonicalPath).toBe('d:\\comfyui\\output\\ayi ayi final.mp4');
-    expect(() => planPublishUpload({ fileName: '../secret.mp4', rootDisplayPath: 'D:\\ComfyUI\\output', os: 'windows' })).toThrow(
-      /cannot contain/,
-    );
-    expect(() => planPublishUpload({ fileName: 'notes.txt', rootDisplayPath: 'D:\\ComfyUI\\output', os: 'windows' })).toThrow(
-      /mp4/,
-    );
+    expect(() =>
+      planPublishUpload({ fileName: '../secret.mp4', rootDisplayPath: 'D:\\ComfyUI\\output', os: 'windows' }),
+    ).toThrow(/cannot contain/);
+    expect(() =>
+      planPublishUpload({ fileName: 'notes.txt', rootDisplayPath: 'D:\\ComfyUI\\output', os: 'windows' }),
+    ).toThrow(/mp4/);
 
     const planned = planFileOperation({ kind: 'DELETE', displayPath: from, os: 'windows', roots });
     expect(planned.fromPath).toBe(from);
@@ -465,7 +477,9 @@ describe('file operations', () => {
     const planned = planFolderDelete({ displayPath: 'D:/ComfyUI/output/Upscale/', os: 'windows', roots });
     expect(planned.fromPath).toBe('D:\\ComfyUI\\output\\Upscale');
     expect(planned.toPath).toBeNull();
-    expect(() => planFolderDelete({ displayPath: 'D:\\ComfyUI\\output', os: 'windows', roots })).toThrow(/inside it/);
+    expect(() => planFolderDelete({ displayPath: 'D:\\ComfyUI\\output', os: 'windows', roots })).toThrow(
+      /inside it/,
+    );
     expect(() => planFolderDelete({ displayPath: 'E:\\Other', os: 'windows', roots })).toThrow(/outside/);
   });
 });

@@ -55,11 +55,14 @@ export default function WorkflowPage() {
     ? { data: local ?? undefined, error: undefined, isLoading: false, mutate: () => undefined }
     : res;
   const activeVersion =
-    w?.versions?.find((v: { id?: string; version: number }) => v.id && v.id === w.activeVersionId)?.version ?? null;
+    w?.versions?.find((v: { id?: string; version: number }) => v.id && v.id === w.activeVersionId)?.version ??
+    null;
   return (
     <div>
       {phone && !local ? (
-        <p className="text-sm text-muted">This workflow was saved to Creator OS. Open Workflows if this page stays here.</p>
+        <p className="text-sm text-muted">
+          This workflow was saved to Creator OS. Open Workflows if this page stays here.
+        </p>
       ) : null}
       <Async res={shown}>
         {(wf) =>
@@ -67,7 +70,8 @@ export default function WorkflowPage() {
             <>
               {wf.pendingSync ? (
                 <Notice tone="warn" dismissible={false} title="On this phone">
-                  This workflow is not in Creator OS yet. Keep editing. It will sync when you are back online. Turning it on waits until then.
+                  This workflow is not in Creator OS yet. Keep editing. It will sync when you are back online.
+                  Turning it on waits until then.
                 </Notice>
               ) : null}
               <WorkflowStudio

@@ -53,11 +53,11 @@ Where: each Long Video scene, **Generate image**. The project header has **Gener
 
 The worker sends the image prompt plus the scene’s reference pictures and any library pictures named on the creator profile. If there are more pictures than that model allows here, the request stops and lists the count. Pictures are not dropped to make the call fit.
 
-| Model | Reference pictures kept |
-| --- | --- |
-| gemini-3.1-flash-lite-image | 1 |
-| gemini-2.5-flash-image | 3 |
-| gemini-nano-banana-2.1, gemini-3.1-flash-image, gemini-3-pro-image | 8 |
+| Model                                                              | Reference pictures kept |
+| ------------------------------------------------------------------ | ----------------------- |
+| gemini-3.1-flash-lite-image                                        | 1                       |
+| gemini-2.5-flash-image                                             | 3                       |
+| gemini-nano-banana-2.1, gemini-3.1-flash-image, gemini-3-pro-image | 8                       |
 
 Aspect choices: 16:9, 9:16, 1:1, 4:5, 3:2, 4:3, 21:9. Sizes: 1K and 2K. 4K is not offered.
 

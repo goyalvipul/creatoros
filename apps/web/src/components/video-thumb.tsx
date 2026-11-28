@@ -150,7 +150,11 @@ export function ImageThumb({
     return <p className="grid h-28 place-items-center px-3 text-center text-xs text-muted">That PC is off</p>;
   }
   if (failed) {
-    return <p className="grid h-28 place-items-center px-3 text-center text-xs text-muted">This image cannot be shown here.</p>;
+    return (
+      <p className="grid h-28 place-items-center px-3 text-center text-xs text-muted">
+        This image cannot be shown here.
+      </p>
+    );
   }
   return (
     <img
@@ -360,7 +364,9 @@ export function VideoThumb({
           }}
         >
           <span className="absolute inset-0 grid place-items-center">
-            <span className="grid size-11 place-items-center rounded-full bg-black/55 text-lg text-white">▶</span>
+            <span className="grid size-11 place-items-center rounded-full bg-black/55 text-lg text-white">
+              ▶
+            </span>
           </span>
         </button>
       )}

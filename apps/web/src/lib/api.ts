@@ -57,11 +57,17 @@ export interface CallOpts {
 
 function rememberOffline(method: string, path: string, body: unknown): never {
   if (!queueable(method, path)) {
-    throw new ApiError(0, 'NETWORK', 'Cannot reach the server. Check that Creator OS is running and you are online.');
+    throw new ApiError(
+      0,
+      'NETWORK',
+      'Cannot reach the server. Check that Creator OS is running and you are online.',
+    );
   }
   try {
     const localId = enqueue(method as 'POST' | 'PATCH' | 'PUT', path, body);
-    throw new ApiError(0, 'OFFLINE_QUEUED', 'Saved on this phone. It will sync when you are back online.', { localId });
+    throw new ApiError(0, 'OFFLINE_QUEUED', 'Saved on this phone. It will sync when you are back online.', {
+      localId,
+    });
   } catch (e) {
     if (e instanceof ApiError) throw e;
     throw new ApiError(0, 'NETWORK', e instanceof Error ? e.message : 'Cannot reach the server.');

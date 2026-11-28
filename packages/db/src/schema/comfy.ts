@@ -1,4 +1,14 @@
-import { boolean, doublePrecision, index, integer, jsonb, pgTable, text, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
+import {
+  boolean,
+  doublePrecision,
+  index,
+  integer,
+  jsonb,
+  pgTable,
+  text,
+  uniqueIndex,
+  uuid,
+} from 'drizzle-orm/pg-core';
 import { createdAt, pk, ts, updatedAt } from './columns';
 import { orgRef, users } from './identity';
 import { creativeProjects, generationJobs } from './production';
@@ -24,7 +34,10 @@ export const gpuWorkers = pgTable(
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
-  (t) => [uniqueIndex('gpu_workers_org_url_uq').on(t.orgId, t.baseUrl), index('gpu_workers_org_idx').on(t.orgId)],
+  (t) => [
+    uniqueIndex('gpu_workers_org_url_uq').on(t.orgId, t.baseUrl),
+    index('gpu_workers_org_idx').on(t.orgId),
+  ],
 );
 
 /** The one LTX form the owner is filling in. Saving it does not start a render. */
@@ -50,9 +63,13 @@ export const ltxDrafts = pgTable(
     upscaleHeight: integer('upscale_height').notNull().default(2048),
     wantUpscale: boolean('want_upscale').notNull().default(true),
     imageUploadName: text('image_upload_name'),
-    imageUploadWorkerId: uuid('image_upload_worker_id').references(() => gpuWorkers.id, { onDelete: 'set null' }),
+    imageUploadWorkerId: uuid('image_upload_worker_id').references(() => gpuWorkers.id, {
+      onDelete: 'set null',
+    }),
     audioUploadName: text('audio_upload_name'),
-    audioUploadWorkerId: uuid('audio_upload_worker_id').references(() => gpuWorkers.id, { onDelete: 'set null' }),
+    audioUploadWorkerId: uuid('audio_upload_worker_id').references(() => gpuWorkers.id, {
+      onDelete: 'set null',
+    }),
     updatedBy: uuid('updated_by').references(() => users.id, { onDelete: 'set null' }),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
@@ -70,7 +87,9 @@ export const qwenDrafts = pgTable(
     workerId: uuid('worker_id').references(() => gpuWorkers.id, { onDelete: 'set null' }),
     audioFileId: uuid('audio_file_id').references(() => fileInstances.id, { onDelete: 'set null' }),
     audioUploadName: text('audio_upload_name'),
-    audioUploadWorkerId: uuid('audio_upload_worker_id').references(() => gpuWorkers.id, { onDelete: 'set null' }),
+    audioUploadWorkerId: uuid('audio_upload_worker_id').references(() => gpuWorkers.id, {
+      onDelete: 'set null',
+    }),
     useBuiltin: boolean('use_builtin').notNull().default(true),
     builtinClip: text('builtin_clip').notNull().default('mehakdeepvoice.wav'),
     referenceText: text('reference_text').notNull().default(''),
@@ -131,7 +150,9 @@ export const h3Drafts = pgTable(
     workerId: uuid('worker_id').references(() => gpuWorkers.id, { onDelete: 'set null' }),
     imageFileId: uuid('image_file_id').references(() => fileInstances.id, { onDelete: 'set null' }),
     imageUploadName: text('image_upload_name'),
-    imageUploadWorkerId: uuid('image_upload_worker_id').references(() => gpuWorkers.id, { onDelete: 'set null' }),
+    imageUploadWorkerId: uuid('image_upload_worker_id').references(() => gpuWorkers.id, {
+      onDelete: 'set null',
+    }),
     prompt: text('prompt').notNull().default(''),
     aspectRatio: text('aspect_ratio').notNull().default('9:16 (Portrait Widescreen)'),
     megapixels: doublePrecision('megapixels').notNull().default(1),
@@ -164,7 +185,10 @@ export const windowsTasks = pgTable(
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
-  (t) => [uniqueIndex('windows_tasks_device_name_uq').on(t.deviceId, t.taskName), index('windows_tasks_org_idx').on(t.orgId)],
+  (t) => [
+    uniqueIndex('windows_tasks_device_name_uq').on(t.deviceId, t.taskName),
+    index('windows_tasks_org_idx').on(t.orgId),
+  ],
 );
 
 /** One owner request to stop and start a saved scheduled task. */
@@ -202,9 +226,13 @@ export const autogenRuns = pgTable(
     audioFileId: uuid('audio_file_id').references(() => fileInstances.id, { onDelete: 'set null' }),
     imageFileId: uuid('image_file_id').references(() => fileInstances.id, { onDelete: 'set null' }),
     audioUploadName: text('audio_upload_name'),
-    audioUploadWorkerId: uuid('audio_upload_worker_id').references(() => gpuWorkers.id, { onDelete: 'set null' }),
+    audioUploadWorkerId: uuid('audio_upload_worker_id').references(() => gpuWorkers.id, {
+      onDelete: 'set null',
+    }),
     imageUploadName: text('image_upload_name'),
-    imageUploadWorkerId: uuid('image_upload_worker_id').references(() => gpuWorkers.id, { onDelete: 'set null' }),
+    imageUploadWorkerId: uuid('image_upload_worker_id').references(() => gpuWorkers.id, {
+      onDelete: 'set null',
+    }),
     audioLengthSec: doublePrecision('audio_length_sec'),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
@@ -234,5 +262,8 @@ export const autogenClips = pgTable(
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
-  (t) => [index('autogen_clips_run_idx').on(t.runId, t.ordinal), index('autogen_clips_status_idx').on(t.status)],
+  (t) => [
+    index('autogen_clips_run_idx').on(t.runId, t.ordinal),
+    index('autogen_clips_status_idx').on(t.status),
+  ],
 );

@@ -19,10 +19,16 @@ import {
 import { h3AspectRatio } from '@creatoros/domain';
 import { openAgentFile } from './agent-file';
 import { audit } from './audit';
-import { fileForWorker, linkRecentGeneratedOutputs, machineQueue, readComfyInputCopy, readWorkerQueue } from './comfy';
+import {
+  fileForWorker,
+  linkRecentGeneratedOutputs,
+  machineQueue,
+  readComfyInputCopy,
+  readWorkerQueue,
+} from './comfy';
 import { notifyGenerationReady } from './notifications';
 import { requestH3OutputScan } from './h3-output-scan';
-import { assertRunSubmission,runEvent,setAutomatedProjectStage } from './production-run';
+import { assertRunSubmission, runEvent, setAutomatedProjectStage } from './production-run';
 import { AppError, badRequest, notFound, type Ctx, type ServiceEnv } from './types';
 
 const PROVIDER = 'comfyui-h3';
@@ -94,7 +100,13 @@ export function h3Workflow() {
   if (!cached || cached.path !== path || cached.mtimeMs !== mtimeMs) {
     const bytes = readFileSync(path);
     const graph = JSON.parse(bytes.toString('utf8')) as Graph;
-    cached = { path, mtimeMs, sha256: createHash('sha256').update(bytes).digest('hex'), graph, prompt: defaultPrompt(graph) };
+    cached = {
+      path,
+      mtimeMs,
+      sha256: createHash('sha256').update(bytes).digest('hex'),
+      graph,
+      prompt: defaultPrompt(graph),
+    };
   }
   return cached;
 }
@@ -103,7 +115,9 @@ function defaultPrompt(graph: Graph): string {
   const raw = graph['29']?.inputs?.track_data;
   if (typeof raw !== 'string') return '';
   try {
-    const data = JSON.parse(raw) as { tracks?: { type?: string; segments?: { content?: { user_prompt?: string } }[] }[] };
+    const data = JSON.parse(raw) as {
+      tracks?: { type?: string; segments?: { content?: { user_prompt?: string } }[] }[];
+    };
     const task = data.tracks?.find((t) => t.type === 'task');
     return task?.segments?.[0]?.content?.user_prompt ?? '';
   } catch {
@@ -168,25 +182,27 @@ export function buildH3Prompt(
   const audioItems = input.segments.flatMap((segment, i) => {
     if (!segment.audioName) return [];
     const span = h3AudioFrames(frames[i]!, segment.audioSpanSec ?? null);
-    return [{
-      locked: segment.audioLocked ?? input.audioLocked,
-      clip: {
-        id: randomUUID(),
-        start_frame: ranges[i]!.start,
-        end_frame: ranges[i]!.start + span,
-        color: 'var(--highlight)',
-        content: {
-          media_type: 'audio',
-          source_type: 'input',
-          file_path: segment.audioName,
-          file_name: segment.audioName,
-          muted: false,
-          volume_db: 0,
-          duration: span / FPS,
-          shared_reference: false,
+    return [
+      {
+        locked: segment.audioLocked ?? input.audioLocked,
+        clip: {
+          id: randomUUID(),
+          start_frame: ranges[i]!.start,
+          end_frame: ranges[i]!.start + span,
+          color: 'var(--highlight)',
+          content: {
+            media_type: 'audio',
+            source_type: 'input',
+            file_path: segment.audioName,
+            file_name: segment.audioName,
+            muted: false,
+            volume_db: 0,
+            duration: span / FPS,
+            shared_reference: false,
+          },
         },
       },
-    }];
+    ];
   });
   const lockedAudioSegments = audioItems.filter((item) => item.locked).map((item) => item.clip);
   const referenceAudioSegments = audioItems.filter((item) => !item.locked).map((item) => item.clip);
@@ -194,27 +210,39 @@ export function buildH3Prompt(
   const videoSegments = input.segments.flatMap((segment, i) => {
     if (!segment.videoName) return [];
     const span = h3AudioFrames(frames[i]!, segment.videoSpanSec ?? null);
-    return [{
-      id: randomUUID(),
-      start_frame: ranges[i]!.start,
-      end_frame: ranges[i]!.start + span,
-      color: 'var(--primary)',
-      content: {
-        media_type: 'video',
-        source_type: 'input',
-        file_path: segment.videoName,
-        file_name: segment.videoName,
-        muted: false,
-        volume_db: 0,
-        duration: span / FPS,
-        shared_reference: false,
+    return [
+      {
+        id: randomUUID(),
+        start_frame: ranges[i]!.start,
+        end_frame: ranges[i]!.start + span,
+        color: 'var(--primary)',
+        content: {
+          media_type: 'video',
+          source_type: 'input',
+          file_path: segment.videoName,
+          file_name: segment.videoName,
+          muted: false,
+          volume_db: 0,
+          duration: span / FPS,
+          shared_reference: false,
+        },
       },
-    }];
+    ];
   });
   const videoLocked = input.videoLocked === true && input.segments.every((segment) => !!segment.videoName);
   const editor = copy['29'];
   const previous = JSON.parse(String(editor?.inputs?.track_data ?? '{}')) as {
-    tracks?: { id?: string; name?: string; type?: string; color?: string; muted?: boolean; solo?: boolean; volume_db?: number; locked?: boolean; audio_locked?: boolean }[];
+    tracks?: {
+      id?: string;
+      name?: string;
+      type?: string;
+      color?: string;
+      muted?: boolean;
+      solo?: boolean;
+      volume_db?: number;
+      locked?: boolean;
+      audio_locked?: boolean;
+    }[];
   };
   const audioTemplate = (previous.tracks ?? []).find((track) => track.type === 'audio');
   const tracks = (previous.tracks ?? []).map((track) => {
@@ -276,24 +304,48 @@ export function buildH3Prompt(
 
 export async function getH3Studio(ctx: Ctx) {
   const workflow = h3Workflow();
-  const listed = rowsOf<{ id: string; label: string; baseUrl: string; role: string; expectedVramGb: number | null; enabled: boolean }>(
+  const listed = rowsOf<{
+    id: string;
+    label: string;
+    baseUrl: string;
+    role: string;
+    expectedVramGb: number | null;
+    enabled: boolean;
+  }>(
     await ctx.db.execute(sql`
       select id, label, base_url as "baseUrl", role, expected_vram_gb as "expectedVramGb", enabled
       from gpu_workers where org_id = ${ctx.orgId} and enabled
       order by case when role = 'primary' then 0 else 1 end, label`),
   );
-  const workers = await Promise.all(listed.map(async (worker) => ({ ...worker, queue: await machineQueue(ctx.db, ctx.orgId, worker) })));
-  const [draft] = await ctx.db.select().from(h3Drafts).where(sql`${h3Drafts.orgId} = ${ctx.orgId}`).limit(1);
+  const workers = await Promise.all(
+    listed.map(async (worker) => ({ ...worker, queue: await machineQueue(ctx.db, ctx.orgId, worker) })),
+  );
+  const [draft] = await ctx.db
+    .select()
+    .from(h3Drafts)
+    .where(sql`${h3Drafts.orgId} = ${ctx.orgId}`)
+    .limit(1);
   const imageName = draft?.imageFileId
-    ? rowsOf<{ fileName: string }>(
-        await ctx.db.execute(sql`select file_name as "fileName" from file_instances where id = ${draft.imageFileId} and org_id = ${ctx.orgId}`),
-      )[0]?.fileName ?? null
+    ? (rowsOf<{ fileName: string }>(
+        await ctx.db.execute(
+          sql`select file_name as "fileName" from file_instances where id = ${draft.imageFileId} and org_id = ${ctx.orgId}`,
+        ),
+      )[0]?.fileName ?? null)
     : null;
   const jobs = await listH3Jobs(ctx.db, ctx.orgId);
-  const fallbackImage: H3ImageDraft | null = draft?.imageFileId || draft?.imageUploadName
-    ? { fileId: draft.imageFileId, uploadName: draft.imageUploadName, uploadWorkerId: draft.imageUploadWorkerId, shared: false }
-    : null;
-  const segments = await labelSegments(ctx, normalizeSegments(draft?.segments, draft?.prompt ?? '', fallbackImage));
+  const fallbackImage: H3ImageDraft | null =
+    draft?.imageFileId || draft?.imageUploadName
+      ? {
+          fileId: draft.imageFileId,
+          uploadName: draft.imageUploadName,
+          uploadWorkerId: draft.imageUploadWorkerId,
+          shared: false,
+        }
+      : null;
+  const segments = await labelSegments(
+    ctx,
+    normalizeSegments(draft?.segments, draft?.prompt ?? '', fallbackImage),
+  );
   return {
     ready: workflow != null,
     blockReason: workflow ? null : MISSING,
@@ -305,12 +357,21 @@ export async function getH3Studio(ctx: Ctx) {
 }
 
 async function labelSegments(ctx: Ctx, segments: H3SegmentDraft[]) {
-  const ids = [...new Set(segments.flatMap((s) => [s.audioFileId, s.videoFileId, ...s.images.map((image) => image.fileId)]).filter((id): id is string => !!id))];
+  const ids = [
+    ...new Set(
+      segments
+        .flatMap((s) => [s.audioFileId, s.videoFileId, ...s.images.map((image) => image.fileId)])
+        .filter((id): id is string => !!id),
+    ),
+  ];
   const rows = ids.length
     ? rowsOf<{ id: string; fileName: string }>(
         await ctx.db.execute(sql`
           select id, file_name as "fileName" from file_instances
-          where org_id = ${ctx.orgId} and id in (${sql.join(ids.map((id) => sql`${id}::uuid`), sql`, `)})`),
+          where org_id = ${ctx.orgId} and id in (${sql.join(
+            ids.map((id) => sql`${id}::uuid`),
+            sql`, `,
+          )})`),
       )
     : [];
   const byId = new Map(rows.map((row) => [row.id, row.fileName]));
@@ -352,7 +413,10 @@ async function listH3Jobs(db: Db, orgId: string) {
           select o.job_id as "jobId", o.file_instance_id as "fileId", o.expected_path as "expectedPath", f.file_name as "fileName"
           from generation_outputs o
           left join file_instances f on f.id = o.file_instance_id
-          where o.org_id = ${orgId} and o.job_id in (${sql.join(jobs.map((j) => sql`${j.id}::uuid`), sql`, `)})`),
+          where o.org_id = ${orgId} and o.job_id in (${sql.join(
+            jobs.map((j) => sql`${j.id}::uuid`),
+            sql`, `,
+          )})`),
       )
     : [];
   return jobs.map((j) => ({ ...j, files: outputs.filter((o) => o.jobId === j.id) }));
@@ -389,15 +453,25 @@ export async function saveH3Draft(ctx: Ctx, form: H3Form) {
 const CONTINUITY = new Set<H3Continuity>(['shot', 'context', 'context_swap']);
 const TASK_MODE = new Set<H3TaskMode>(['i2v', 'ref', 'v2v', 'l2v']);
 
-function normalizeSegments(raw: unknown, fallbackPrompt: string, fallbackImage: H3ImageDraft | null): H3SegmentDraft[] {
+function normalizeSegments(
+  raw: unknown,
+  fallbackPrompt: string,
+  fallbackImage: H3ImageDraft | null,
+): H3SegmentDraft[] {
   if (!Array.isArray(raw)) return [];
   return raw.map((item, i) => {
     const row = (item ?? {}) as Partial<H3SegmentDraft>;
-    const images = (Array.isArray(row.images) && row.images.length ? row.images : fallbackImage ? [fallbackImage] : []).map((image) => ({
+    const images = (
+      Array.isArray(row.images) && row.images.length ? row.images : fallbackImage ? [fallbackImage] : []
+    ).map((image) => ({
       ...image,
       shared: image.shared === true,
     }));
-    const continuity = CONTINUITY.has(row.continuity as H3Continuity) ? (row.continuity as H3Continuity) : i === 0 ? 'shot' : 'context';
+    const continuity = CONTINUITY.has(row.continuity as H3Continuity)
+      ? (row.continuity as H3Continuity)
+      : i === 0
+        ? 'shot'
+        : 'context';
     const taskMode = TASK_MODE.has(row.taskMode as H3TaskMode) ? (row.taskMode as H3TaskMode) : 'ref';
     return {
       continuity: i === 0 ? 'shot' : continuity,
@@ -434,66 +508,137 @@ function checkForm(form: H3Form) {
   applyAspect(form);
   if (![0.5, 1, 1.5].includes(form.megapixels)) throw badRequest('Choose 0.5, 1, or 1.5 megapixels.');
   if (!form.segments.length) throw badRequest('Add a segment.');
-  if (form.segments.length > MAX_SEGMENTS) throw badRequest(`The timeline can take at most ${MAX_SEGMENTS} segments.`);
+  if (form.segments.length > MAX_SEGMENTS)
+    throw badRequest(`The timeline can take at most ${MAX_SEGMENTS} segments.`);
   form.segments.forEach((segment, i) => {
     if (!segment.prompt.trim()) throw badRequest(`Write the prompt for segment ${i + 1}.`);
-    if (!segment.images.some((image) => image.fileId || image.uploadName)) throw badRequest(`Add a picture on segment ${i + 1}.`);
+    if (!segment.images.some((image) => image.fileId || image.uploadName))
+      throw badRequest(`Add a picture on segment ${i + 1}.`);
     if (!TASK_MODE.has(segment.taskMode)) throw badRequest(`Segment ${i + 1} has an unknown mode.`);
     if (!CONTINUITY.has(segment.continuity)) throw badRequest(`Segment ${i + 1} has an unknown join.`);
     if (segment.durationSec != null && (segment.durationSec <= 0 || segment.durationSec > MAX_SECONDS)) {
       throw badRequest(`Segment ${i + 1} must be between 0 and ${MAX_SECONDS} seconds.`);
     }
     if (segment.audioTrim) {
-      if (!segment.audioFileId && !segment.audioUploadName) throw badRequest(`Choose audio before trimming segment ${i + 1}.`);
+      if (!segment.audioFileId && !segment.audioUploadName)
+        throw badRequest(`Choose audio before trimming segment ${i + 1}.`);
       const start = segment.audioStartSec ?? -1;
       const use = segment.audioUseSec ?? 0;
       if (start < 0 || start > 3600) throw badRequest(`Segment ${i + 1} trim must start at zero or later.`);
-      if (use <= 0 || use > MAX_SECONDS) throw badRequest(`Segment ${i + 1} trim must be between 0 and ${MAX_SECONDS} seconds.`);
+      if (use <= 0 || use > MAX_SECONDS)
+        throw badRequest(`Segment ${i + 1} trim must be between 0 and ${MAX_SECONDS} seconds.`);
     }
     if (segment.videoTrim) {
-      if (!segment.videoFileId && !segment.videoUploadName) throw badRequest(`Choose a video before trimming segment ${i + 1}.`);
+      if (!segment.videoFileId && !segment.videoUploadName)
+        throw badRequest(`Choose a video before trimming segment ${i + 1}.`);
       const start = segment.videoStartSec ?? -1;
       const use = segment.videoUseSec ?? 0;
-      if (start < 0 || start > 3600) throw badRequest(`Segment ${i + 1} video trim must start at zero or later.`);
-      if (use <= 0 || use > MAX_SECONDS) throw badRequest(`Segment ${i + 1} video trim must be between 0 and ${MAX_SECONDS} seconds.`);
+      if (start < 0 || start > 3600)
+        throw badRequest(`Segment ${i + 1} video trim must start at zero or later.`);
+      if (use <= 0 || use > MAX_SECONDS)
+        throw badRequest(`Segment ${i + 1} video trim must be between 0 and ${MAX_SECONDS} seconds.`);
     }
   });
 }
 
-type H3Options={skipDraft?:boolean;serialDispatch?:boolean;runId?:string;sourceEvidence?:string;productionPlanId?:string;productionAttempt?:number;retryOf?:string};
-export async function generateH3(ctx:Ctx,form:H3Form,options:H3Options={}):Promise<{job:{id:string;status:string}}> {
-  if(options.runId){
-    if(!form.projectId||!options.sourceEvidence?.trim())throw badRequest('Run submission needs project and source-footage evidence.');
-    return ctx.db.transaction(async tx=>{
-      const scoped={...ctx,db:tx};
-      const existing=await assertRunSubmission(scoped,options.runId!,form.projectId!);
-      if(!options.productionPlanId&&!existing&&rowsOf(await tx.execute(sql`select id from production_plans where org_id=${ctx.orgId} and run_id=${options.runId} and project_id=${form.projectId}`)).length)throw badRequest('This project is reserved for an executable production plan.');
-      if(options.productionPlanId){
-        const [plan]=rowsOf<{state:string;attempt:number;jobId:string|null}>(await tx.execute(sql`select state,attempt,job_id as "jobId" from production_plans where id=${options.productionPlanId} and org_id=${ctx.orgId} and run_id=${options.runId} and project_id=${form.projectId} for update`));
-        if(!plan||!['QUEUE_VIDEO','REGENERATE'].includes(plan.state)||!options.productionAttempt||options.productionAttempt!==plan.attempt+1)throw badRequest('Production plan is not ready to queue this attempt.');
-        if(existing){
-          const [previous]=rowsOf<{settings:Record<string,unknown>}>(await tx.execute(sql`select settings from generation_jobs where id=${existing.id} and org_id=${ctx.orgId}`));
-          if(previous?.settings.productionPlanId!==options.productionPlanId)throw badRequest('This project already has an unrelated H3 job in the run.');
-          if(previous.settings.productionAttempt===options.productionAttempt)return {job:existing};
-          if(plan.state!=='REGENERATE'||options.retryOf!==existing.id||plan.jobId!==existing.id||existing.status!=='SUCCEEDED'||previous.settings.productionQualityPassed===true||previous.settings.productionAttempt!==plan.attempt)throw badRequest('Only a verified rejected render can be replaced.');
-          await tx.execute(sql`update generation_jobs set settings=settings||'{"productionSuperseded":true,"postProduction":{"phase":"STOPPED","detail":"Rejected quality attempt; original output retained."}}'::jsonb,updated_at=now() where id=${existing.id} and org_id=${ctx.orgId}`);
-        }else if(options.retryOf)throw badRequest('Previous render no longer matches the production run.');
-      }else if(existing)return {job:existing};
-      await tx.execute(sql`update creative_projects set content_format=case when content_format='OTHER' then 'SHORTS'::content_format else content_format end,type=case when type='OTHER' then 'SHORT_FORM'::project_type else type end,updated_at=now() where id=${form.projectId} and org_id=${ctx.orgId}`);
-      const result=await generateH3Internal(scoped,form,{...options,skipDraft:true});
-      await setAutomatedProjectStage(tx,ctx.orgId,form.projectId,'IN_PROGRESS','H3 production job queued.');
-      await runEvent(tx,ctx.orgId,options.runId,'QUEUED','Detailed H3 plan and source evidence saved; waiting for GPU.',result.job.id);
+type H3Options = {
+  skipDraft?: boolean;
+  serialDispatch?: boolean;
+  runId?: string;
+  sourceEvidence?: string;
+  productionPlanId?: string;
+  productionAttempt?: number;
+  retryOf?: string;
+};
+export async function generateH3(
+  ctx: Ctx,
+  form: H3Form,
+  options: H3Options = {},
+): Promise<{ job: { id: string; status: string } }> {
+  if (options.runId) {
+    if (!form.projectId || !options.sourceEvidence?.trim())
+      throw badRequest('Run submission needs project and source-footage evidence.');
+    return ctx.db.transaction(async (tx) => {
+      const scoped = { ...ctx, db: tx };
+      const existing = await assertRunSubmission(scoped, options.runId!, form.projectId!);
+      if (
+        !options.productionPlanId &&
+        !existing &&
+        rowsOf(
+          await tx.execute(
+            sql`select id from production_plans where org_id=${ctx.orgId} and run_id=${options.runId} and project_id=${form.projectId}`,
+          ),
+        ).length
+      )
+        throw badRequest('This project is reserved for an executable production plan.');
+      if (options.productionPlanId) {
+        const [plan] = rowsOf<{ state: string; attempt: number; jobId: string | null }>(
+          await tx.execute(
+            sql`select state,attempt,job_id as "jobId" from production_plans where id=${options.productionPlanId} and org_id=${ctx.orgId} and run_id=${options.runId} and project_id=${form.projectId} for update`,
+          ),
+        );
+        if (
+          !plan ||
+          !['QUEUE_VIDEO', 'REGENERATE'].includes(plan.state) ||
+          !options.productionAttempt ||
+          options.productionAttempt !== plan.attempt + 1
+        )
+          throw badRequest('Production plan is not ready to queue this attempt.');
+        if (existing) {
+          const [previous] = rowsOf<{ settings: Record<string, unknown> }>(
+            await tx.execute(
+              sql`select settings from generation_jobs where id=${existing.id} and org_id=${ctx.orgId}`,
+            ),
+          );
+          if (previous?.settings.productionPlanId !== options.productionPlanId)
+            throw badRequest('This project already has an unrelated H3 job in the run.');
+          if (previous.settings.productionAttempt === options.productionAttempt) return { job: existing };
+          if (
+            plan.state !== 'REGENERATE' ||
+            options.retryOf !== existing.id ||
+            plan.jobId !== existing.id ||
+            existing.status !== 'SUCCEEDED' ||
+            previous.settings.productionQualityPassed === true ||
+            previous.settings.productionAttempt !== plan.attempt
+          )
+            throw badRequest('Only a verified rejected render can be replaced.');
+          await tx.execute(
+            sql`update generation_jobs set settings=settings||'{"productionSuperseded":true,"postProduction":{"phase":"STOPPED","detail":"Rejected quality attempt; original output retained."}}'::jsonb,updated_at=now() where id=${existing.id} and org_id=${ctx.orgId}`,
+          );
+        } else if (options.retryOf) throw badRequest('Previous render no longer matches the production run.');
+      } else if (existing) return { job: existing };
+      await tx.execute(
+        sql`update creative_projects set content_format=case when content_format='OTHER' then 'SHORTS'::content_format else content_format end,type=case when type='OTHER' then 'SHORT_FORM'::project_type else type end,updated_at=now() where id=${form.projectId} and org_id=${ctx.orgId}`,
+      );
+      const result = await generateH3Internal(scoped, form, { ...options, skipDraft: true });
+      await setAutomatedProjectStage(
+        tx,
+        ctx.orgId,
+        form.projectId,
+        'IN_PROGRESS',
+        'H3 production job queued.',
+      );
+      await runEvent(
+        tx,
+        ctx.orgId,
+        options.runId,
+        'QUEUED',
+        'Detailed H3 plan and source evidence saved; waiting for GPU.',
+        result.job.id,
+      );
       return result;
     });
   }
-  return generateH3Internal(ctx,form,options);
+  return generateH3Internal(ctx, form, options);
 }
-async function generateH3Internal(ctx: Ctx, form: H3Form, options:H3Options) {
+async function generateH3Internal(ctx: Ctx, form: H3Form, options: H3Options) {
   if (!h3Workflow()) throw badRequest(MISSING);
   checkForm(form);
   if (form.projectId) {
     const found = rowsOf<{ id: string }>(
-      await ctx.db.execute(sql`select id from creative_projects where id = ${form.projectId} and org_id = ${ctx.orgId} and deleted_at is null`),
+      await ctx.db.execute(
+        sql`select id from creative_projects where id = ${form.projectId} and org_id = ${ctx.orgId} and deleted_at is null`,
+      ),
     )[0];
     if (!found) throw badRequest('That project is not in this workspace.');
   }
@@ -515,9 +660,23 @@ async function generateH3Internal(ctx: Ctx, form: H3Form, options:H3Options) {
         workerId: worker.id,
         workerLabel: worker.label,
         serialDispatch: options.serialDispatch === true,
-        ...(options.runId?{productionRunId:options.runId,sourceEvidence:options.sourceEvidence,postProduction:{phase:'WAIT_INDEX',attempt:1}}:{}),
-        ...(options.serialDispatch?{creativeOwner:'chatgpt',postProduction:{phase:'WAIT_INDEX',attempt:1}}:{}),
-        ...(options.productionPlanId?{productionPlanId:options.productionPlanId,productionAttempt:options.productionAttempt,productionQualityPassed:false}:{}),
+        ...(options.runId
+          ? {
+              productionRunId: options.runId,
+              sourceEvidence: options.sourceEvidence,
+              postProduction: { phase: 'WAIT_INDEX', attempt: 1 },
+            }
+          : {}),
+        ...(options.serialDispatch
+          ? { creativeOwner: 'chatgpt', postProduction: { phase: 'WAIT_INDEX', attempt: 1 } }
+          : {}),
+        ...(options.productionPlanId
+          ? {
+              productionPlanId: options.productionPlanId,
+              productionAttempt: options.productionAttempt,
+              productionQualityPassed: false,
+            }
+          : {}),
         progress: { phase: 'waiting', detail: 'Waiting for the selected GPU.' },
         imageFileId: form.imageFileId,
         imageUploadName: form.imageUploadName,
@@ -531,8 +690,17 @@ async function generateH3Internal(ctx: Ctx, form: H3Form, options:H3Options) {
       workflow: { format: 'api', source: WORKFLOW, sha256: h3Workflow()!.sha256 },
     })
     .returning();
-  if(options.serialDispatch&&form.projectId)await setAutomatedProjectStage(ctx.db,ctx.orgId,form.projectId,'IN_PROGRESS','H3 production job queued.');
-  await audit(ctx, 'comfy.h3.generate', { type: 'generation_job', id: job!.id }, undefined, { workerLabel: worker.label });
+  if (options.serialDispatch && form.projectId)
+    await setAutomatedProjectStage(
+      ctx.db,
+      ctx.orgId,
+      form.projectId,
+      'IN_PROGRESS',
+      'H3 production job queued.',
+    );
+  await audit(ctx, 'comfy.h3.generate', { type: 'generation_job', id: job!.id }, undefined, {
+    workerLabel: worker.label,
+  });
   return { job: { id: job!.id, status: 'QUEUED' as const } };
 }
 
@@ -541,14 +709,25 @@ async function uploadBytes(origin: string, file: { bytes: Buffer; name: string; 
   form.append('image', new Blob([Uint8Array.from(file.bytes)], { type: file.mime }), file.name);
   form.append('overwrite', 'true');
   form.append('type', 'input');
-  const res = await fetch(new URL('/upload/image', origin), { method: 'POST', body: form, signal: AbortSignal.timeout(120_000) });
+  const res = await fetch(new URL('/upload/image', origin), {
+    method: 'POST',
+    body: form,
+    signal: AbortSignal.timeout(120_000),
+  });
   if (!res.ok) throw badRequest(`ComfyUI refused the file (${res.status}).`);
   const body = (await res.json()) as { name?: string; subfolder?: string };
   if (!body.name) throw badRequest('ComfyUI did not accept the file.');
   return body.subfolder ? `${body.subfolder}/${body.name}` : body.name;
 }
 
-async function readStream(body: ReadableStream<Uint8Array>, name: string, mime: string, jobId: string, label: string, maxBytes = 80 * 1024 * 1024) {
+async function readStream(
+  body: ReadableStream<Uint8Array>,
+  name: string,
+  mime: string,
+  jobId: string,
+  label: string,
+  maxBytes = 80 * 1024 * 1024,
+) {
   const reader = body.getReader();
   const chunks: Uint8Array[] = [];
   let total = 0;
@@ -556,11 +735,16 @@ async function readStream(body: ReadableStream<Uint8Array>, name: string, mime: 
     const next = await reader.read();
     if (next.done) break;
     total += next.value.byteLength;
-    if (total > maxBytes) throw badRequest(`${label} is over ${Math.round(maxBytes / (1024 * 1024))} MB, so it was not sent.`);
+    if (total > maxBytes)
+      throw badRequest(`${label} is over ${Math.round(maxBytes / (1024 * 1024))} MB, so it was not sent.`);
     chunks.push(next.value);
   }
   const base = (name.split(/[/\\]/).pop() || 'file').replace(/[^A-Za-z0-9._-]+/g, '_');
-  return { bytes: Buffer.concat(chunks), name: `cos_${jobId.slice(0, 8)}_${base}`, mime: mime || 'application/octet-stream' };
+  return {
+    bytes: Buffer.concat(chunks),
+    name: `cos_${jobId.slice(0, 8)}_${base}`,
+    mime: mime || 'application/octet-stream',
+  };
 }
 
 async function loadMediaBytes(
@@ -577,12 +761,17 @@ async function loadMediaBytes(
     return readStream(opened.body, opened.name, opened.mime, `${orgId}-${file.fileId}`, label, maxBytes);
   }
   const name = file.uploadName;
-  if (!name || name.includes('..') || name.includes('\\') || name.startsWith('/')) throw badRequest(`${label} is not on the PC.`);
+  if (!name || name.includes('..') || name.includes('\\') || name.startsWith('/'))
+    throw badRequest(`${label} is not on the PC.`);
   if (file.uploadWorkerId) {
     const copy = await readComfyInputCopy(env.attachmentsDir, orgId, file.uploadWorkerId, name);
     if (copy) {
       const slash = name.lastIndexOf('/');
-      return { bytes: copy, name: slash >= 0 ? name.slice(slash + 1) : name, mime: 'application/octet-stream' };
+      return {
+        bytes: copy,
+        name: slash >= 0 ? name.slice(slash + 1) : name,
+        mime: 'application/octet-stream',
+      };
     }
   }
   const slash = name.lastIndexOf('/');
@@ -594,7 +783,14 @@ async function loadMediaBytes(
   if (subfolder) url.searchParams.set('subfolder', subfolder);
   const res = await fetch(url, { signal: AbortSignal.timeout(120_000) });
   if (!res.ok || !res.body) throw badRequest(`${label} could not be read back from the PC.`);
-  return readStream(res.body, filename, res.headers.get('content-type') || 'application/octet-stream', name, label, maxBytes);
+  return readStream(
+    res.body,
+    filename,
+    res.headers.get('content-type') || 'application/octet-stream',
+    name,
+    label,
+    maxBytes,
+  );
 }
 
 async function loadAudioBytes(
@@ -610,7 +806,11 @@ async function loadAudioBytes(
     env,
     orgId,
     baseUrl,
-    { fileId: segment.audioFileId, uploadName: segment.audioUploadName, uploadWorkerId: segment.audioUploadWorkerId },
+    {
+      fileId: segment.audioFileId,
+      uploadName: segment.audioUploadName,
+      uploadWorkerId: segment.audioUploadWorkerId,
+    },
     label,
   );
 }
@@ -623,9 +823,13 @@ async function cutAudio(bytes: Buffer, name: string, start: number, use: number)
   try {
     await writeFile(src, bytes);
     const err = await new Promise<string>((resolve) => {
-      const child = spawn('ffmpeg', ['-y', '-v', 'error', '-i', src, '-ss', String(start), '-t', String(use), '-vn', '-c:a', 'flac', out], {
-        stdio: ['ignore', 'ignore', 'pipe'],
-      });
+      const child = spawn(
+        'ffmpeg',
+        ['-y', '-v', 'error', '-i', src, '-ss', String(start), '-t', String(use), '-vn', '-c:a', 'flac', out],
+        {
+          stdio: ['ignore', 'ignore', 'pipe'],
+        },
+      );
       let text = '';
       let settled = false;
       const finish = (value: string) => {
@@ -641,9 +845,17 @@ async function cutAudio(bytes: Buffer, name: string, start: number, use: number)
       );
       child.on('close', (code) => finish(code === 0 ? '' : text.trim().split('\n').pop() || 'ffmpeg failed'));
     });
-    if (err) throw badRequest(`The audio trim failed. The original file was not changed. ${err.trim().split('\n').pop() ?? ''}`.slice(0, 300));
+    if (err)
+      throw badRequest(
+        `The audio trim failed. The original file was not changed. ${err.trim().split('\n').pop() ?? ''}`.slice(
+          0,
+          300,
+        ),
+      );
     const cut = await readFile(out);
-    const base = (name.split(/[/\\]/).pop() || 'audio').replace(/\.[^.]+$/, '').replace(/[^A-Za-z0-9._-]+/g, '_');
+    const base = (name.split(/[/\\]/).pop() || 'audio')
+      .replace(/\.[^.]+$/, '')
+      .replace(/[^A-Za-z0-9._-]+/g, '_');
     return { bytes: cut, name: `${base}_${start.toFixed(1)}s.flac`, mime: 'audio/flac' };
   } finally {
     await rm(dir, { recursive: true, force: true });
@@ -660,7 +872,23 @@ async function cutVideo(bytes: Buffer, name: string, start: number, use: number)
     const err = await new Promise<string>((resolve) => {
       const child = spawn(
         'ffmpeg',
-        ['-y', '-v', 'error', '-i', src, '-ss', String(start), '-t', String(use), '-an', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', out],
+        [
+          '-y',
+          '-v',
+          'error',
+          '-i',
+          src,
+          '-ss',
+          String(start),
+          '-t',
+          String(use),
+          '-an',
+          '-c:v',
+          'libx264',
+          '-pix_fmt',
+          'yuv420p',
+          out,
+        ],
         { stdio: ['ignore', 'ignore', 'pipe'] },
       );
       let text = '';
@@ -678,9 +906,17 @@ async function cutVideo(bytes: Buffer, name: string, start: number, use: number)
       );
       child.on('close', (code) => finish(code === 0 ? '' : text.trim().split('\n').pop() || 'ffmpeg failed'));
     });
-    if (err) throw badRequest(`The video trim failed. The original file was not changed. ${err.trim().split('\n').pop() ?? ''}`.slice(0, 300));
+    if (err)
+      throw badRequest(
+        `The video trim failed. The original file was not changed. ${err.trim().split('\n').pop() ?? ''}`.slice(
+          0,
+          300,
+        ),
+      );
     const cut = await readFile(out);
-    const base = (name.split(/[/\\]/).pop() || 'video').replace(/\.[^.]+$/, '').replace(/[^A-Za-z0-9._-]+/g, '_');
+    const base = (name.split(/[/\\]/).pop() || 'video')
+      .replace(/\.[^.]+$/, '')
+      .replace(/[^A-Za-z0-9._-]+/g, '_');
     return { bytes: cut, name: `${base}_${start.toFixed(1)}s.mp4`, mime: 'video/mp4' };
   } finally {
     await rm(dir, { recursive: true, force: true });
@@ -731,48 +967,71 @@ async function failJob(db: import('@creatoros/db').Executor, id: string, message
 }
 
 export async function submitH3Job(db: Db, env: ServiceEnv, jobId: string) {
-  const claimed = await db.transaction(async tx => {
-    const candidate = rowsOf<{orgId:string;workerId:string|null;status:string}>(await tx.execute(sql`
+  const claimed = await db.transaction(async (tx) => {
+    const candidate = rowsOf<{ orgId: string; workerId: string | null; status: string }>(
+      await tx.execute(sql`
       select org_id as "orgId",settings->>'workerId' as "workerId",status
-      from generation_jobs where id=${jobId} and provider=${PROVIDER}`))[0];
+      from generation_jobs where id=${jobId} and provider=${PROVIDER}`),
+    )[0];
     if (!candidate || candidate.status !== 'QUEUED') return null;
-    const [blocked]=rowsOf<{id:string}>(await tx.execute(sql`select j.id from generation_jobs j join production_runs r on r.id::text=j.settings->>'productionRunId' and r.org_id=j.org_id join organizations o on o.id=r.org_id where j.id=${jobId} and (r.state<>'ACTIVE' or o.settings->'productionAutomation'->(r.brand_id::text)->>'paused'='true')`));
-    if(blocked)return null;
+    const [blocked] = rowsOf<{ id: string }>(
+      await tx.execute(
+        sql`select j.id from generation_jobs j join production_runs r on r.id::text=j.settings->>'productionRunId' and r.org_id=j.org_id join organizations o on o.id=r.org_id where j.id=${jobId} and (r.state<>'ACTIVE' or o.settings->'productionAutomation'->(r.brand_id::text)->>'paused'='true')`,
+      ),
+    );
+    if (blocked) return null;
     // All H3 dispatch paths (periodic and on-demand) take the same worker lock.
-    const worker = rowsOf<{id:string;baseUrl:string;enabled:boolean}>(await tx.execute(sql`
+    const worker = rowsOf<{ id: string; baseUrl: string; enabled: boolean }>(
+      await tx.execute(sql`
       select id,base_url as "baseUrl",enabled from gpu_workers
-      where org_id=${candidate.orgId} and id::text=${candidate.workerId} for update`))[0];
+      where org_id=${candidate.orgId} and id::text=${candidate.workerId} for update`),
+    )[0];
     if (!worker?.enabled) {
-      await failJob(tx,jobId,'The selected GPU is disabled or removed.');
+      await failJob(tx, jobId, 'The selected GPU is disabled or removed.');
       return null;
     }
-    const queued = rowsOf<{id:string;settings:Record<string,unknown>}>(await tx.execute(sql`
+    const queued = rowsOf<{ id: string; settings: Record<string, unknown> }>(
+      await tx.execute(sql`
       select id,settings from generation_jobs where org_id=${candidate.orgId} and provider=${PROVIDER}
         and settings->>'workerId'=${worker.id} and status='QUEUED'
         and coalesce(settings->>'dispatchPaused','false')<>'true'
         and not exists(select 1 from production_runs r join organizations o on o.id=r.org_id where r.id::text=generation_jobs.settings->>'productionRunId' and r.org_id=generation_jobs.org_id and (r.state<>'ACTIVE' or o.settings->'productionAutomation'->(r.brand_id::text)->>'paused'='true'))
-      order by created_at,id limit 1`))[0];
-    if (queued?.id!==jobId) return null;
-    const running=rowsOf<{id:string}>(await tx.execute(sql`
+      order by created_at,id limit 1`),
+    )[0];
+    if (queued?.id !== jobId) return null;
+    const running = rowsOf<{ id: string }>(
+      await tx.execute(sql`
       select id from generation_jobs where org_id=${candidate.orgId}
-        and settings->>'workerId'=${worker.id} and status='RUNNING' union all select id from local_image_jobs where org_id=${candidate.orgId} and worker_id=${worker.id} and state in ('SUBMITTING','RENDERING') limit 1`))[0];
-    const queue=running?'busy':await readWorkerQueue(worker.baseUrl);
-    if(queue!=='free'){
-      await tx.execute(sql`update generation_jobs set settings=settings||${JSON.stringify({progress:{phase:'waiting',detail:queue==='offline'?'Waiting for ComfyUI to reconnect.':'Waiting for the selected GPU to finish existing work.'}})}::jsonb,updated_at=now()
+        and settings->>'workerId'=${worker.id} and status='RUNNING' union all select id from local_image_jobs where org_id=${candidate.orgId} and worker_id=${worker.id} and state in ('SUBMITTING','RENDERING') limit 1`),
+    )[0];
+    const queue = running ? 'busy' : await readWorkerQueue(worker.baseUrl);
+    if (queue !== 'free') {
+      await tx.execute(sql`update generation_jobs set settings=settings||${JSON.stringify({ progress: { phase: 'waiting', detail: queue === 'offline' ? 'Waiting for ComfyUI to reconnect.' : 'Waiting for the selected GPU to finish existing work.' } })}::jsonb,updated_at=now()
         where id=${jobId} and status='QUEUED'`);
       return null;
     }
-    return rowsOf<H3Job>(await tx.execute(sql`
+    return (
+      rowsOf<H3Job>(
+        await tx.execute(sql`
       update generation_jobs
       set status='RUNNING',started_at=now(),updated_at=now(),error=null,
-        settings=settings||${JSON.stringify({progress:{phase:'sending',detail:'Transferring reference media to the selected GPU.'}})}::jsonb
+        settings=settings||${JSON.stringify({ progress: { phase: 'sending', detail: 'Transferring reference media to the selected GPU.' } })}::jsonb
       where id=${jobId} and provider=${PROVIDER} and status='QUEUED'
         and coalesce(settings->>'dispatchPaused','false')<>'true'
-      returning id,org_id as "orgId",prompt_id as "promptId",settings,started_at as "startedAt"`))[0]??null;
+      returning id,org_id as "orgId",prompt_id as "promptId",settings,started_at as "startedAt"`),
+      )[0] ?? null
+    );
   });
   if (!claimed) return { skipped: true };
   try {
-    await runEvent(db,claimed.orgId,claimed.settings?.productionRunId,'RENDERING','Reference transfer started.',claimed.id);
+    await runEvent(
+      db,
+      claimed.orgId,
+      claimed.settings?.productionRunId,
+      'RENDERING',
+      'Reference transfer started.',
+      claimed.id,
+    );
     const workflow = h3Workflow();
     if (!workflow) throw badRequest(MISSING);
     const settings = claimed.settings ?? {};
@@ -790,16 +1049,26 @@ export async function submitH3Job(db: Db, env: ServiceEnv, jobId: string) {
       uploadWorkerId: string | null | undefined,
       label: string,
     ) => {
-      const key = fileId ? `file:${fileId}` : uploadName ? `upload:${uploadWorkerId ?? ''}:${uploadName}` : '';
+      const key = fileId
+        ? `file:${fileId}`
+        : uploadName
+          ? `upload:${uploadWorkerId ?? ''}:${uploadName}`
+          : '';
       if (!key) return null;
       const cached = names.get(key);
       if (cached) return cached;
       let stored = uploadName ?? null;
       if (fileId) {
         const opened = await openAgentFile(db, env, claimed.orgId, fileId);
-        stored = await uploadBytes(worker.baseUrl, await readStream(opened.body, opened.name, opened.mime, `${claimed.id}-${names.size}`, label));
+        stored = await uploadBytes(
+          worker.baseUrl,
+          await readStream(opened.body, opened.name, opened.mime, `${claimed.id}-${names.size}`, label),
+        );
       } else if (uploadName) {
-        stored = await fileForWorker(env.attachmentsDir, claimed.orgId, worker, { name: uploadName, workerId: uploadWorkerId });
+        stored = await fileForWorker(env.attachmentsDir, claimed.orgId, worker, {
+          name: uploadName,
+          workerId: uploadWorkerId,
+        });
       }
       if (stored) names.set(key, stored);
       return stored;
@@ -809,7 +1078,12 @@ export async function submitH3Job(db: Db, env: ServiceEnv, jobId: string) {
       const segment = segments[i]!;
       const imageNames: { name: string; shared: boolean }[] = [];
       for (const image of segment.images ?? []) {
-        const name = await place(image.fileId, image.uploadName, image.uploadWorkerId, `Segment ${i + 1} picture`);
+        const name = await place(
+          image.fileId,
+          image.uploadName,
+          image.uploadWorkerId,
+          `Segment ${i + 1} picture`,
+        );
         if (name) imageNames.push({ name, shared: image.shared === true });
       }
       if (!imageNames.length) throw badRequest(`Segment ${i + 1} has no picture.`);
@@ -818,12 +1092,24 @@ export async function submitH3Job(db: Db, env: ServiceEnv, jobId: string) {
       if (segment.audioTrim && (segment.audioFileId || segment.audioUploadName)) {
         const start = segment.audioStartSec ?? 0;
         const use = segment.audioUseSec ?? 0;
-        const raw = await loadAudioBytes(db, env, claimed.orgId, worker.baseUrl, segment, `Segment ${i + 1} audio`);
+        const raw = await loadAudioBytes(
+          db,
+          env,
+          claimed.orgId,
+          worker.baseUrl,
+          segment,
+          `Segment ${i + 1} audio`,
+        );
         const cut = await cutAudio(raw.bytes, raw.name, start, use);
         audioName = await uploadBytes(worker.baseUrl, cut);
         audioSpanSec = use;
       } else {
-        audioName = await place(segment.audioFileId, segment.audioUploadName, segment.audioUploadWorkerId, `Segment ${i + 1} audio`);
+        audioName = await place(
+          segment.audioFileId,
+          segment.audioUploadName,
+          segment.audioUploadWorkerId,
+          `Segment ${i + 1} audio`,
+        );
       }
       let videoName: string | null = null;
       let videoSpanSec: number | null = null;
@@ -835,7 +1121,11 @@ export async function submitH3Job(db: Db, env: ServiceEnv, jobId: string) {
           env,
           claimed.orgId,
           worker.baseUrl,
-          { fileId: segment.videoFileId, uploadName: segment.videoUploadName, uploadWorkerId: segment.videoUploadWorkerId },
+          {
+            fileId: segment.videoFileId,
+            uploadName: segment.videoUploadName,
+            uploadWorkerId: segment.videoUploadWorkerId,
+          },
           `Segment ${i + 1} video`,
           200 * 1024 * 1024,
         );
@@ -843,11 +1133,18 @@ export async function submitH3Job(db: Db, env: ServiceEnv, jobId: string) {
         videoName = await uploadBytes(worker.baseUrl, cut);
         videoSpanSec = use;
       } else {
-        videoName = await place(segment.videoFileId, segment.videoUploadName, segment.videoUploadWorkerId, `Segment ${i + 1} video`);
+        videoName = await place(
+          segment.videoFileId,
+          segment.videoUploadName,
+          segment.videoUploadWorkerId,
+          `Segment ${i + 1} video`,
+        );
       }
       const durationSec = await durationOf(db, claimed.orgId, segment.audioFileId, segment.durationSec);
-      if (durationSec == null) throw badRequest(`Enter how many seconds segment ${i + 1} is. Its length was not scanned.`);
-      if (durationSec > MAX_SECONDS) throw badRequest(`Segment ${i + 1} is longer than ${MAX_SECONDS} seconds.`);
+      if (durationSec == null)
+        throw badRequest(`Enter how many seconds segment ${i + 1} is. Its length was not scanned.`);
+      if (durationSec > MAX_SECONDS)
+        throw badRequest(`Segment ${i + 1} is longer than ${MAX_SECONDS} seconds.`);
       built.push({
         continuity: segment.continuity,
         taskMode: segment.taskMode,
@@ -855,7 +1152,7 @@ export async function submitH3Job(db: Db, env: ServiceEnv, jobId: string) {
         prompt: segment.prompt,
         images: imageNames,
         audioName,
-        audioLocked: segment.audioLocked ?? (settings.audioLocked !== false),
+        audioLocked: segment.audioLocked ?? settings.audioLocked !== false,
         durationSec,
         audioSpanSec,
         videoName,
@@ -874,7 +1171,9 @@ export async function submitH3Job(db: Db, env: ServiceEnv, jobId: string) {
       audioLocked: settings.audioLocked !== false,
       videoLocked: settings.videoLocked === true,
     });
-    const live = rowsOf<{ status: string }>(await db.execute(sql`select status from generation_jobs where id = ${claimed.id}`))[0];
+    const live = rowsOf<{ status: string }>(
+      await db.execute(sql`select status from generation_jobs where id = ${claimed.id}`),
+    )[0];
     if (live?.status !== 'RUNNING') return { skipped: true };
     const res = await fetch(new URL('/prompt', worker.baseUrl), {
       method: 'POST',
@@ -891,7 +1190,8 @@ export async function submitH3Job(db: Db, env: ServiceEnv, jobId: string) {
     const rejected = nodeError
       ? `ComfyUI rejected node ${nodeError[0]}. ${JSON.stringify(nodeError[1]).slice(0, 500)}`
       : body.error?.message;
-    if (!res.ok || rejected || !body.prompt_id) throw badRequest(rejected || `ComfyUI did not start the video (${res.status}).`);
+    if (!res.ok || rejected || !body.prompt_id)
+      throw badRequest(rejected || `ComfyUI did not start the video (${res.status}).`);
     const posted = rowsOf<{ id: string }>(
       await db.execute(sql`
         update generation_jobs
@@ -912,7 +1212,8 @@ export async function submitH3Job(db: Db, env: ServiceEnv, jobId: string) {
     }
     return { promptId: body.prompt_id };
   } catch (e) {
-    const message = e instanceof AppError ? e.message : e instanceof Error ? e.message : 'The video did not start.';
+    const message =
+      e instanceof AppError ? e.message : e instanceof Error ? e.message : 'The video did not start.';
     await failJob(db, claimed.id, message);
     return { failed: message };
   }
@@ -929,7 +1230,7 @@ export async function submitQueuedH3(db: Db, env: ServiceEnv) {
   );
   const out = [];
   for (const job of waiting) {
-    const result=await submitH3Job(db,env,job.id);
+    const result = await submitH3Job(db, env, job.id);
     out.push(result);
     // Limit one actual transfer/submission per worker tick; blocked queues do not starve other workers.
     if (!('skipped' in result)) break;
@@ -943,9 +1244,9 @@ type HistoryEntry = {
 };
 
 function videosFromHistory(entry: HistoryEntry) {
-  const message = (entry.status?.messages ?? []).find((m) => Array.isArray(m) && m[0] === 'execution_error') as
-    | [string, { exception_message?: string }]
-    | undefined;
+  const message = (entry.status?.messages ?? []).find(
+    (m) => Array.isArray(m) && m[0] === 'execution_error',
+  ) as [string, { exception_message?: string }] | undefined;
   const outputs: NonNullable<H3Job['settings']['outputs']> = [];
   for (const [node, out] of Object.entries(entry.outputs ?? {})) {
     for (const value of Object.values(out ?? {})) {
@@ -953,18 +1254,26 @@ function videosFromHistory(entry: HistoryEntry) {
       for (const file of files) {
         const row = file as { filename?: string; subfolder?: string; type?: string };
         if (!row.filename || !/\.(mp4|webm|mkv|mov)$/i.test(row.filename)) continue;
-        outputs.push({ node, filename: row.filename, subfolder: row.subfolder ?? '', type: row.type ?? 'output' });
+        outputs.push({
+          node,
+          filename: row.filename,
+          subfolder: row.subfolder ?? '',
+          type: row.type ?? 'output',
+        });
       }
     }
   }
   const status = entry.status?.status_str;
-  const completed = entry.status?.completed === true || status === 'success' || (outputs.length > 0 && status !== 'error');
+  const completed =
+    entry.status?.completed === true || status === 'success' || (outputs.length > 0 && status !== 'error');
   return { outputs, error: message?.[1]?.exception_message, status, completed };
 }
 
 async function loadHistory(baseUrl: string, promptId: string) {
   try {
-    const res = await fetch(new URL(`/history/${promptId}`, baseUrl), { signal: AbortSignal.timeout(15_000) });
+    const res = await fetch(new URL(`/history/${promptId}`, baseUrl), {
+      signal: AbortSignal.timeout(15_000),
+    });
     if (res.ok) {
       const body = (await res.json()) as Record<string, HistoryEntry>;
       if (body[promptId]) return videosFromHistory(body[promptId]);
@@ -988,7 +1297,7 @@ async function stillQueued(baseUrl: string, promptId: string) {
     const res = await fetch(new URL('/queue', baseUrl), { signal: AbortSignal.timeout(8_000) });
     if (!res.ok) return true;
     const body = (await res.json()) as { queue_running?: unknown; queue_pending?: unknown };
-    if(!Array.isArray(body.queue_running)||!Array.isArray(body.queue_pending))return true;
+    if (!Array.isArray(body.queue_running) || !Array.isArray(body.queue_pending)) return true;
     const text = JSON.stringify(body.queue_running ?? []) + JSON.stringify(body.queue_pending ?? []);
     return text.includes(promptId);
   } catch {
@@ -1033,9 +1342,19 @@ export async function pollRunningH3(db: Db, env: ServiceEnv) {
     if (!entry) {
       const queued = await stillQueued(worker.baseUrl, job.promptId);
       if (job.settings?.cancelRequested && !queued) {
-        await db.execute(sql`update generation_jobs set status='CANCELLED',error='Owner requested render interruption; prompt no longer in queue.',finished_at=now(),updated_at=now() where id=${job.id} and status='RUNNING'`);
-        await runEvent(db,job.orgId,job.settings.productionRunId,'CANCELLED','Interrupted prompt left the verified queue.',job.id);
-      } else if (age > 3 * 60 * 60_000) await failJob(db, job.id, 'This video has been running for over three hours.');
+        await db.execute(
+          sql`update generation_jobs set status='CANCELLED',error='Owner requested render interruption; prompt no longer in queue.',finished_at=now(),updated_at=now() where id=${job.id} and status='RUNNING'`,
+        );
+        await runEvent(
+          db,
+          job.orgId,
+          job.settings.productionRunId,
+          'CANCELLED',
+          'Interrupted prompt left the verified queue.',
+          job.id,
+        );
+      } else if (age > 3 * 60 * 60_000)
+        await failJob(db, job.id, 'This video has been running for over three hours.');
       else
         await db.execute(sql`
           update generation_jobs
@@ -1045,7 +1364,10 @@ export async function pollRunningH3(db: Db, env: ServiceEnv) {
       continue;
     }
     if (entry.status === 'error' || (entry.completed && entry.error && !entry.outputs.length)) {
-      if(job.settings?.cancelRequested)await db.execute(sql`update generation_jobs set status='CANCELLED',error='Owner interrupted render.',finished_at=now(),updated_at=now() where id=${job.id} and status='RUNNING'`);
+      if (job.settings?.cancelRequested)
+        await db.execute(
+          sql`update generation_jobs set status='CANCELLED',error='Owner interrupted render.',finished_at=now(),updated_at=now() where id=${job.id} and status='RUNNING'`,
+        );
       else await failJob(db, job.id, entry.error || 'ComfyUI stopped this video.');
       updated += 1;
       continue;
@@ -1056,38 +1378,55 @@ export async function pollRunningH3(db: Db, env: ServiceEnv) {
       continue;
     }
     if (!entry.completed || !entry.outputs.length) continue;
-    const completed = await db.transaction(async tx=>{
-    const saved = rowsOf<{ id: string }>(
-      await tx.execute(sql`
+    const completed = await db.transaction(async (tx) => {
+      const saved = rowsOf<{ id: string }>(
+        await tx.execute(sql`
         update generation_jobs
         set status = 'SUCCEEDED', finished_at = now(), updated_at = now(), error = null,
             settings = settings || ${JSON.stringify({ outputs: entry.outputs, progress: { phase: 'done', detail: 'Video is ready.' } })}::jsonb
         where id = ${job.id} and status = 'RUNNING'
         returning id`),
-    );
-    if (!saved.length) return false;
-    await tx.execute(sql`delete from generation_outputs where job_id = ${job.id}`);
-    const ordered = [
-      ...entry.outputs.filter((o) => o.node === '25'),
-      ...entry.outputs.filter((o) => o.node !== '25'),
-    ];
-    for (const output of ordered) {
-      await tx.insert(generationOutputs).values({
-        orgId: job.orgId,
-        jobId: job.id,
-        node: output.node,
-        outputRole: output.node === '25' ? 'final' : 'segment',
-        expectedPath: output.subfolder ? `${output.subfolder}/${output.filename}` : output.filename,
-      });
-    }
-    await runEvent(tx,job.orgId,job.settings?.productionRunId,'RENDERED','Render complete; awaiting output indexing and analysis.',job.id);
-    return true;
+      );
+      if (!saved.length) return false;
+      await tx.execute(sql`delete from generation_outputs where job_id = ${job.id}`);
+      const ordered = [
+        ...entry.outputs.filter((o) => o.node === '25'),
+        ...entry.outputs.filter((o) => o.node !== '25'),
+      ];
+      for (const output of ordered) {
+        await tx.insert(generationOutputs).values({
+          orgId: job.orgId,
+          jobId: job.id,
+          node: output.node,
+          outputRole: output.node === '25' ? 'final' : 'segment',
+          expectedPath: output.subfolder ? `${output.subfolder}/${output.filename}` : output.filename,
+        });
+      }
+      await runEvent(
+        tx,
+        job.orgId,
+        job.settings?.productionRunId,
+        'RENDERED',
+        'Render complete; awaiting output indexing and analysis.',
+        job.id,
+      );
+      return true;
     });
-    if(!completed)continue;
-    if(!job.settings?.productionRunId)await notifyGenerationReady(db,{id:job.id,orgId:job.orgId,provider:PROVIDER,settings:job.settings}).catch(()=>undefined);
+    if (!completed) continue;
+    if (!job.settings?.productionRunId)
+      await notifyGenerationReady(db, {
+        id: job.id,
+        orgId: job.orgId,
+        provider: PROVIDER,
+        settings: job.settings,
+      }).catch(() => undefined);
     updated += 1;
   }
-  await requestH3OutputScan(db).catch(error=>console.warn('H3 output scan request failed',String(error)));
-  await linkRecentGeneratedOutputs(db).catch(error=>console.warn('H3 output linking failed',String(error)));
+  await requestH3OutputScan(db).catch((error) =>
+    console.warn('H3 output scan request failed', String(error)),
+  );
+  await linkRecentGeneratedOutputs(db).catch((error) =>
+    console.warn('H3 output linking failed', String(error)),
+  );
   return { checked: running.length, updated };
 }

@@ -84,7 +84,9 @@ export default function NotificationsPage() {
         res={notes}
         empty={
           <p className="text-sm text-muted">
-            {filter === 'all' ? 'No notifications yet. New ones appear here when Kemokem has something to show.' : 'Nothing in this filter.'}
+            {filter === 'all'
+              ? 'No notifications yet. New ones appear here when Kemokem has something to show.'
+              : 'Nothing in this filter.'}
           </p>
         }
       >
@@ -99,7 +101,9 @@ export default function NotificationsPage() {
                 const group = CATEGORY[n.category ?? ''] ?? 'System';
                 return (
                   <li key={n.id} className={clsx('px-3 py-3 text-sm', n.readAt && 'text-muted')}>
-                    {showDay && <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted">{day}</p>}
+                    {showDay && (
+                      <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted">{day}</p>
+                    )}
                     <p className="text-xs text-muted">{group}</p>
                     <div className="font-medium">
                       {n.deepLink ? (
@@ -131,7 +135,10 @@ export default function NotificationsPage() {
                       <button
                         className="text-accent"
                         onClick={async () => {
-                          await post('/notifications/archive', { ids: [n.id], archived: filter !== 'archived' });
+                          await post('/notifications/archive', {
+                            ids: [n.id],
+                            archived: filter !== 'archived',
+                          });
                           await reload();
                         }}
                       >

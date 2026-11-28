@@ -196,7 +196,13 @@ export function QuickAdd({ open, onClose, role }: { open: boolean; onClose: () =
   };
 
   return (
-    <FormDialog open={open} onClose={onClose} title={uxV5() ? 'What do you want to start?' : 'Quick add'} submitLabel="Add" onSubmit={submit}>
+    <FormDialog
+      open={open}
+      onClose={onClose}
+      title={uxV5() ? 'What do you want to start?' : 'Quick add'}
+      submitLabel="Add"
+      onSubmit={submit}
+    >
       {uxV5() && (
         <div className="grid grid-cols-2 gap-2">
           {[
@@ -209,10 +215,15 @@ export function QuickAdd({ open, onClose, role }: { open: boolean; onClose: () =
           ]
             .filter(([href]) => canOpen(role, href))
             .map(([href, label]) => (
-            <Link key={href} href={href} onClick={onClose} className="rounded-[11px] border border-border px-3 py-3 text-sm font-semibold hover:bg-panel2">
-              {label}
-            </Link>
-          ))}
+              <Link
+                key={href}
+                href={href}
+                onClick={onClose}
+                className="rounded-[11px] border border-border px-3 py-3 text-sm font-semibold hover:bg-panel2"
+              >
+                {label}
+              </Link>
+            ))}
         </div>
       )}
       <Field label="What are you adding?">

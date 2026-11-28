@@ -436,9 +436,9 @@ describe('YouTube helpers', () => {
     expect(youtubeMinutesWatched([])).toBeNull();
     expect(youtubeMinutesWatched([{ estimatedMinutesWatched: 12 }, { estimatedMinutesWatched: 3 }])).toBe(15);
     expect(youtubeMinutesByVideo([{ video: 'abc', estimatedMinutesWatched: 4 }]).get('abc')).toBe(4);
-    expect(youtubeDemographicSlices([{ ageGroup: 'age18-24', gender: 'female', viewerPercentage: 22 }])).toEqual([
-      { dimension: 'age_gender', label: 'age18-24 · female', value: 22 },
-    ]);
+    expect(
+      youtubeDemographicSlices([{ ageGroup: 'age18-24', gender: 'female', viewerPercentage: 22 }]),
+    ).toEqual([{ dimension: 'age_gender', label: 'age18-24 · female', value: 22 }]);
     expect(youtubeDemographicSlices([{}])).toEqual([]);
   });
 
@@ -571,7 +571,9 @@ describe('social connectors never claim more than they can verify', () => {
     const u = new URL(res.authorizeUrl!);
     expect(u.origin + u.pathname).toBe('https://accounts.snapchat.com/login/oauth2/authorize');
     expect(u.searchParams.get('client_id')).toBe('snap-id');
-    expect(u.searchParams.get('redirect_uri')).toBe('https://os.example/api/v1/integrations/snapchat/callback');
+    expect(u.searchParams.get('redirect_uri')).toBe(
+      'https://os.example/api/v1/integrations/snapchat/callback',
+    );
     expect(u.searchParams.get('scope')).toBe('snapchat-profile-api');
     expect(u.searchParams.get('response_type')).toBe('code');
     expect(u.searchParams.has('code_challenge')).toBe(false);

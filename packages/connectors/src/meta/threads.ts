@@ -61,7 +61,11 @@ export function readThreadsClientConfig(
   };
 }
 
-export function buildThreadsAuthUrl(args: { client: ThreadsClientConfig; scopes: string[]; state: string }): string {
+export function buildThreadsAuthUrl(args: {
+  client: ThreadsClientConfig;
+  scopes: string[];
+  state: string;
+}): string {
   const u = new URL(THREADS_AUTH_URL);
   u.searchParams.set('client_id', args.client.appId);
   u.searchParams.set('redirect_uri', args.client.redirectUri);
@@ -86,7 +90,10 @@ export function parseThreadsSignedRequest(signedRequest: string, secret: string)
   const expected = createHmac('sha256', secret).update(payload).digest();
   if (sig.length !== expected.length || !timingSafeEqual(sig, expected)) return null;
   try {
-    const data = JSON.parse(b64url(payload).toString('utf8')) as { algorithm?: string; user_id?: string | number };
+    const data = JSON.parse(b64url(payload).toString('utf8')) as {
+      algorithm?: string;
+      user_id?: string | number;
+    };
     if (data.algorithm !== 'HMAC-SHA256' || data.user_id == null || String(data.user_id) === '') return null;
     return { userId: String(data.user_id) };
   } catch {
@@ -94,7 +101,9 @@ export function parseThreadsSignedRequest(signedRequest: string, secret: string)
   }
 }
 
-export function threadsCallbackUrls(redirectUri: string): { deauthorize: string; dataDeletion: string } | null {
+export function threadsCallbackUrls(
+  redirectUri: string,
+): { deauthorize: string; dataDeletion: string } | null {
   try {
     const origin = new URL(redirectUri).origin;
     return {
@@ -136,11 +145,16 @@ const asScopes = (p: unknown): string[] =>
   Array.isArray(p)
     ? p.map(String)
     : typeof p === 'string'
-      ? p.split(/[,\s]+/).map((s) => s.trim()).filter(Boolean)
+      ? p
+          .split(/[,\s]+/)
+          .map((s) => s.trim())
+          .filter(Boolean)
       : [];
 
 function stripSecret(message: string) {
-  return message.replace(/client_secret=[^&\s]+/gi, 'client_secret=redacted').replace(/access_token=[^&\s]+/gi, 'access_token=redacted');
+  return message
+    .replace(/client_secret=[^&\s]+/gi, 'client_secret=redacted')
+    .replace(/access_token=[^&\s]+/gi, 'access_token=redacted');
 }
 
 const bearer = (token: string | undefined) => {
@@ -170,7 +184,8 @@ export async function exchangeThreadsCode(
     });
     data = res.data;
   } catch (e) {
-    if (e instanceof ConnectorError) throw new ConnectorError(e.kind, stripSecret(e.message), { status: e.status });
+    if (e instanceof ConnectorError)
+      throw new ConnectorError(e.kind, stripSecret(e.message), { status: e.status });
     throw e;
   }
   if (!data?.access_token)
@@ -181,7 +196,12 @@ export async function exchangeThreadsCode(
     scopes: asScopes(data.permissions ?? data.scope),
   };
   const long = await exchangeThreadsLongLived(ctx, client, short.accessToken!);
-  return { ...short, ...long, scopes: short.scopes?.length ? short.scopes : (long.scopes ?? []), principal: short.principal };
+  return {
+    ...short,
+    ...long,
+    scopes: short.scopes?.length ? short.scopes : (long.scopes ?? []),
+    principal: short.principal,
+  };
 }
 
 export async function exchangeThreadsLongLived(
@@ -194,7 +214,8 @@ export async function exchangeThreadsLongLived(
       query: { grant_type: 'th_exchange_token', client_secret: client.appSecret, access_token: shortToken },
       maxAttempts: 2,
     });
-    if (!data?.access_token) throw new ConnectorError('BAD_REQUEST', 'Threads did not return a long-lived token.');
+    if (!data?.access_token)
+      throw new ConnectorError('BAD_REQUEST', 'Threads did not return a long-lived token.');
     return {
       accessToken: String(data.access_token),
       expiresAt: ctx.now() + Number(data.expires_in ?? 5_184_000) * 1000,
@@ -202,7 +223,8 @@ export async function exchangeThreadsLongLived(
       scopes: asScopes(data.scope),
     };
   } catch (e) {
-    if (e instanceof ConnectorError) throw new ConnectorError(e.kind, stripSecret(e.message), { status: e.status });
+    if (e instanceof ConnectorError)
+      throw new ConnectorError(e.kind, stripSecret(e.message), { status: e.status });
     throw e;
   }
 }
@@ -215,7 +237,8 @@ export async function refreshThreadsToken(ctx: ConnectorContext): Promise<Creden
       query: { grant_type: 'th_refresh_token', access_token: token },
       maxAttempts: 2,
     });
-    if (!data?.access_token) throw new ConnectorError('AUTH_EXPIRED', 'Threads did not refresh the token. Reconnect the account.');
+    if (!data?.access_token)
+      throw new ConnectorError('AUTH_EXPIRED', 'Threads did not refresh the token. Reconnect the account.');
     return {
       ...ctx.credentials,
       accessToken: String(data.access_token),
@@ -223,12 +246,17 @@ export async function refreshThreadsToken(ctx: ConnectorContext): Promise<Creden
     };
   } catch (e) {
     if (e instanceof ConnectorError && (e.kind === 'BAD_REQUEST' || e.kind === 'AUTH_EXPIRED'))
-      throw new ConnectorError('AUTH_EXPIRED', 'The Threads login expired. Reconnect the account.', { status: e.status });
+      throw new ConnectorError('AUTH_EXPIRED', 'The Threads login expired. Reconnect the account.', {
+        status: e.status,
+      });
     throw e;
   }
 }
 
-export async function fetchThreadsProfile(ctx: ConnectorContext, version = THREADS_VERSION): Promise<ThreadsProfile> {
+export async function fetchThreadsProfile(
+  ctx: ConnectorContext,
+  version = THREADS_VERSION,
+): Promise<ThreadsProfile> {
   const { data } = await http<any>(ctx, `${THREADS_GRAPH}/${version}/me`, {
     headers: bearer(ctx.credentials.accessToken),
     query: { fields: 'id,username,name,threads_profile_picture_url,threads_biography' },
@@ -289,7 +317,10 @@ export async function fetchThreadsMediaInsights(
 }
 
 /** Current follower total. Null when Threads omits the metric. */
-export async function fetchThreadsFollowers(ctx: ConnectorContext, version = THREADS_VERSION): Promise<number | null> {
+export async function fetchThreadsFollowers(
+  ctx: ConnectorContext,
+  version = THREADS_VERSION,
+): Promise<number | null> {
   const values = await insightCall(ctx, 'me/threads_insights', 'followers_count', version);
   return values.followers_count ?? null;
 }
@@ -328,8 +359,12 @@ export class ThreadsConnector implements Connector<NormalizedPost, ThreadsMedia>
     const granted = ctx.credentials.scopes ?? [];
     const { flags, missing } = threadsCapabilityMatrix(connected ? granted : []);
     const blockers: string[] = [];
-    if (!client) blockers.push('Threads is not configured. Set FACEBOOK_APP_ID and FACEBOOK_APP_SECRET, or THREADS_APP_ID and THREADS_APP_SECRET.');
-    if (connected && missing.length) blockers.push(`Not granted: ${missing.join(', ')}. Reconnect and approve them.`);
+    if (!client)
+      blockers.push(
+        'Threads is not configured. Set FACEBOOK_APP_ID and FACEBOOK_APP_SECRET, or THREADS_APP_ID and THREADS_APP_SECRET.',
+      );
+    if (connected && missing.length)
+      blockers.push(`Not granted: ${missing.join(', ')}. Reconnect and approve them.`);
     blockers.push('A post, reply, or delete is sent only after you confirm that one action.');
     const callbacks = client ? threadsCallbackUrls(client.redirectUri) : null;
     return {
@@ -361,7 +396,9 @@ export class ThreadsConnector implements Connector<NormalizedPost, ThreadsMedia>
   async connect(ctx: ConnectorContext, input: Record<string, unknown> = {}): Promise<ConnectResult> {
     const client = this.client(ctx);
     if (!client) return { status: 'NOT_CONFIGURED', steps: (await this.getCapabilities(ctx)).setupSteps };
-    const scopes = Array.isArray(input.scopes) ? oauthScopes('threads', input.scopes) : [...THREADS_ALL_SCOPES];
+    const scopes = Array.isArray(input.scopes)
+      ? oauthScopes('threads', input.scopes)
+      : [...THREADS_ALL_SCOPES];
     const state = randomState();
     return {
       status: 'REDIRECT',
@@ -379,14 +416,20 @@ export class ThreadsConnector implements Connector<NormalizedPost, ThreadsMedia>
   async health(ctx: ConnectorContext): Promise<HealthResult> {
     const checkedAt = new Date(ctx.now()).toISOString();
     try {
-      if (!ctx.credentials.accessToken) throw new ConnectorError('NOT_CONFIGURED', 'Threads is not connected');
+      if (!ctx.credentials.accessToken)
+        throw new ConnectorError('NOT_CONFIGURED', 'Threads is not connected');
       await fetchThreadsProfile(ctx);
       return { ok: true, state: 'ACTIVE', checkedAt };
     } catch (e) {
       const err = e as ConnectorError;
       return {
         ok: false,
-        state: err.kind === 'NOT_CONFIGURED' ? 'NOT_CONFIGURED' : err.kind === 'AUTH_EXPIRED' || err.kind === 'AUTH_REVOKED' ? 'AUTH_EXPIRED' : 'ERROR',
+        state:
+          err.kind === 'NOT_CONFIGURED'
+            ? 'NOT_CONFIGURED'
+            : err.kind === 'AUTH_EXPIRED' || err.kind === 'AUTH_REVOKED'
+              ? 'AUTH_EXPIRED'
+              : 'ERROR',
         detail: stripSecret(err.message ?? 'Threads check failed'),
         checkedAt,
       };
@@ -419,10 +462,16 @@ export class ThreadsConnector implements Connector<NormalizedPost, ThreadsMedia>
 
   async getExternalRecord(ctx: ConnectorContext, id: string): Promise<NormalizedPost | null> {
     try {
-      const { data } = await http<ThreadsMedia>(ctx, `${THREADS_GRAPH}/${THREADS_VERSION}/${encodeURIComponent(id)}`, {
-        headers: bearer(ctx.credentials.accessToken),
-        query: { fields: 'id,text,permalink,timestamp,media_type,media_product_type,thumbnail_url,shortcode' },
-      });
+      const { data } = await http<ThreadsMedia>(
+        ctx,
+        `${THREADS_GRAPH}/${THREADS_VERSION}/${encodeURIComponent(id)}`,
+        {
+          headers: bearer(ctx.credentials.accessToken),
+          query: {
+            fields: 'id,text,permalink,timestamp,media_type,media_product_type,thumbnail_url,shortcode',
+          },
+        },
+      );
       return this.normalize(data);
     } catch (e) {
       if (e instanceof ConnectorError && e.kind === 'NOT_FOUND') return null;

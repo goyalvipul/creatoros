@@ -98,7 +98,9 @@ function workflowView(body: Record<string, unknown>, id: string, at: string): Wo
     description: typeof body.description === 'string' ? body.description : null,
     mode,
     status: 'DRAFT',
-    connectionIds: Array.isArray(body.connectionIds) ? body.connectionIds.filter((x) => typeof x === 'string') : [],
+    connectionIds: Array.isArray(body.connectionIds)
+      ? body.connectionIds.filter((x) => typeof x === 'string')
+      : [],
     latestVersion: 1,
     testedVersion: null,
     pendingSync: true,
@@ -117,7 +119,12 @@ function patchView(view: WorkflowView, body: unknown, at: string): WorkflowView 
   return {
     ...view,
     name: typeof patch.name === 'string' && patch.name.trim() ? patch.name : view.name,
-    description: patch.description === undefined ? view.description : typeof patch.description === 'string' ? patch.description : null,
+    description:
+      patch.description === undefined
+        ? view.description
+        : typeof patch.description === 'string'
+          ? patch.description
+          : null,
     mode,
     connectionIds: Array.isArray(patch.connectionIds)
       ? patch.connectionIds.filter((x) => typeof x === 'string')
@@ -139,7 +146,9 @@ export function applyQueue(items: OutboxItem[], req: QueueRequest, inFlight: str
   const touched =
     local && (req.method === 'PATCH' || req.method === 'PUT')
       ? items.map((item) =>
-          item.localId === local && item.view ? { ...item, view: patchView(item.view, req.body, req.now), error: undefined } : item,
+          item.localId === local && item.view
+            ? { ...item, view: patchView(item.view, req.body, req.now), error: undefined }
+            : item,
         )
       : items;
   const same = touched.findIndex((item) => item.method === req.method && item.path === req.path);
@@ -240,9 +249,13 @@ export function outboxStatus() {
 /** Stores a create or edit. Returns the phone-only id when this call created a new record. */
 export function enqueue(method: 'POST' | 'PATCH' | 'PUT', path: string, body: unknown): string | undefined {
   const now = new Date().toISOString();
-  const localId = method === 'POST' && !path.split('?')[0]?.includes('/local-') && path.split('/').filter(Boolean).length <= 2 && !path.includes('/local-')
-    ? assignLocal(path)
-    : undefined;
+  const localId =
+    method === 'POST' &&
+    !path.split('?')[0]?.includes('/local-') &&
+    path.split('/').filter(Boolean).length <= 2 &&
+    !path.includes('/local-')
+      ? assignLocal(path)
+      : undefined;
   const req: QueueRequest = {
     method,
     path,
@@ -354,13 +367,19 @@ async function flushOnce(force: boolean) {
       if (item.localId) {
         const serverId = data?.id;
         if (!serverId) {
-          write(read().map((row) => (row.id === item.id ? { ...row, error: 'The server did not return the new record.' } : row)));
+          write(
+            read().map((row) =>
+              row.id === item.id ? { ...row, error: 'The server did not return the new record.' } : row,
+            ),
+          );
           setStatus({ note: 'The server did not return the new record.' });
           return;
         }
         writeMap({ ...readMap(), [item.localId]: serverId });
         if (typeof window !== 'undefined') {
-          window.dispatchEvent(new CustomEvent('cos-outbox-synced', { detail: { localId: item.localId, serverId } }));
+          window.dispatchEvent(
+            new CustomEvent('cos-outbox-synced', { detail: { localId: item.localId, serverId } }),
+          );
         }
       }
       write(read().filter((row) => row.id !== item.id));

@@ -208,7 +208,8 @@ export async function ingestMessage(ctx: Ctx, input: MessageInput) {
         });
       if (thread!.opportunityId || thread!.dealId)
         await emit(tx, ctx.orgId, 'deal.reply_required', { threadId: thread!.id, dealId: thread!.dealId });
-      if (input.source !== 'MANUAL') await noteCollaboration(tx, ctx, thread!, msg.id, classification, input.subject);
+      if (input.source !== 'MANUAL')
+        await noteCollaboration(tx, ctx, thread!, msg.id, classification, input.subject);
     }
     return { threadId: thread!.id, messageId: msg.id, duplicate: false, classification };
   });
@@ -458,7 +459,11 @@ async function noteCollaboration(
         type: 'OTHER',
         brief: who ? `Collaboration email from ${who}.` : 'Opened from a collaboration email.',
         reason: 'collaboration email',
-        metadata: { threadId: thread.id, opportunityId: opened.opportunity.id, source: 'collaboration-email' },
+        metadata: {
+          threadId: thread.id,
+          opportunityId: opened.opportunity.id,
+          source: 'collaboration-email',
+        },
       });
       projectId = project.id;
     }
@@ -1768,13 +1773,16 @@ export async function createExpense(
   const scope = input.scope === 'PERSONAL' ? 'PERSONAL' : 'BUSINESS';
   const description = input.description.trim();
   if (!description) throw badRequest('Say what this expense was.');
-  if (!Number.isInteger(input.amountMinor) || input.amountMinor <= 0) throw badRequest('Enter an amount greater than zero.');
+  if (!Number.isInteger(input.amountMinor) || input.amountMinor <= 0)
+    throw badRequest('Enter an amount greater than zero.');
   const category =
     scope === 'BUSINESS' && input.category && (EXPENSE_CATEGORY as readonly string[]).includes(input.category)
       ? input.category
       : 'OTHER';
   const taxCategory =
-    scope === 'PERSONAL' && input.taxCategory && (TAX_CATEGORIES as readonly string[]).includes(input.taxCategory)
+    scope === 'PERSONAL' &&
+    input.taxCategory &&
+    (TAX_CATEGORIES as readonly string[]).includes(input.taxCategory)
       ? input.taxCategory
       : scope === 'PERSONAL'
         ? 'OTHER'
@@ -1814,7 +1822,10 @@ export async function createExpense(
     await mkdir(path.dirname(abs), { recursive: true });
     await writeFile(abs, receipt.bytes);
   }
-  await audit(ctx, 'expense.create', { type: 'expense', id }, undefined, { scope, amountMinor: input.amountMinor });
+  await audit(ctx, 'expense.create', { type: 'expense', id }, undefined, {
+    scope,
+    amountMinor: input.amountMinor,
+  });
   return row!;
 }
 
@@ -1841,7 +1852,8 @@ export async function updateExpense(
   if (!existing) throw notFound('Expense');
   const description = input.description.trim();
   if (!description) throw badRequest('Say what this expense was.');
-  if (!Number.isInteger(input.amountMinor) || input.amountMinor <= 0) throw badRequest('Enter an amount greater than zero.');
+  if (!Number.isInteger(input.amountMinor) || input.amountMinor <= 0)
+    throw badRequest('Enter an amount greater than zero.');
   const personal = existing.scope === 'PERSONAL';
   const category =
     !personal && input.category && (EXPENSE_CATEGORY as readonly string[]).includes(input.category)

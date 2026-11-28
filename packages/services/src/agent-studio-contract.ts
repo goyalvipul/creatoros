@@ -48,6 +48,8 @@ export const agentConfigSchema = z
     workflow: agentWorkflow,
     schedule: scheduleSchema,
     graph: z.array(graphNode).min(1).max(12).optional(),
+    parallelCreative: z.boolean().optional().default(false),
+    skipOptionalAnalytics: z.boolean().optional().default(false),
     sharedSkills: z
       .array(z.object({ skillId: uuid, version: z.number().int().positive() }).strict())
       .max(5)
@@ -145,6 +147,10 @@ export const agentConfigSchema = z
       new Set(c.learningIds).size !== c.learningIds.length
     )
       ctx.addIssue({ code: 'custom', message: 'Duplicate skill or learning selection.' });
+    if (c.parallelCreative && !c.graph)
+      ctx.addIssue({ code: 'custom', message: 'Parallel creative tasks require explicit dependencies.' });
+    if (c.skipOptionalAnalytics && (c.workflow === 'ANALYTICS' || !c.graph?.some((n) => n.stage === 'ANALYTICS_REVIEW')))
+      ctx.addIssue({ code: 'custom', message: 'Only an optional analytics stage may be skipped.' });
     if (c.graph) {
       try {
         validateWorkflowGraph(c);
@@ -275,6 +281,18 @@ export function validateWorkflowGraph(c: AgentConfig): WorkflowStage[] {
 }
 export function workflowStages(config: AgentConfig): WorkflowStage[] {
   return validateWorkflowGraph(config);
+}
+/** Only adjacent independent read/creative stages may share the active task budget.
+ * Render, upload, review and finalization remain protected serial operations. */
+export function parallelCreativeNeighbor(c: AgentConfig, index: number): WorkflowStage | undefined {
+  if (!c.parallelCreative || !c.graph) return;
+  const order = workflowStages(c);
+  const first = order[index];
+  const second = order[index + 1];
+  const safe: WorkflowStage[] = ['CONTENT_STRATEGY', 'ANALYTICS_REVIEW'];
+  if (!first || !second || !safe.includes(first) || !safe.includes(second)) return;
+  const node = c.graph.find((n) => n.stage === second);
+  if (node?.dependsOn.every((dep) => order.indexOf(dep) < index)) return second;
 }
 export function taskInstructions(config: AgentConfig, prior: unknown, stage?: WorkflowStage) {
   const skill = config.skills.map((s) => s.name + ': ' + s.instructions).join('\n');

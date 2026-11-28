@@ -8,6 +8,7 @@ export type WorkflowStage =
   | 'CONTENT_STRATEGY'
   | 'SCRIPT_GENERATION'
   | 'IMAGE_GENERATION'
+  | 'AUDIO_PREPARATION'
   | 'PRODUCTION_PLANNING'
   | 'ASSET_PLANNING'
   | 'RENDER'
@@ -17,7 +18,12 @@ export type WorkflowStage =
   | 'FINALIZE'
   | 'ANALYTICS_REVIEW';
 export type WorkflowNode = { stage: WorkflowStage; dependsOn: WorkflowStage[]; instructions?: string };
-export function defaultStages(workflow: string, research: string, assetQuality: boolean): WorkflowStage[] {
+export function defaultStages(
+  workflow: string,
+  research: string,
+  assetQuality: boolean,
+  h3Audio = false,
+): WorkflowStage[] {
   const stages: WorkflowStage[] =
     workflow === 'STRATEGY'
       ? ['CONTENT_STRATEGY']
@@ -38,6 +44,7 @@ export function defaultStages(workflow: string, research: string, assetQuality: 
               ];
   if (assetQuality && ['H3_SHORT', 'LTX_SHORT'].includes(workflow))
     stages.splice(stages.indexOf('IMAGE_GENERATION'), 0, 'ASSET_PLANNING');
+  if (h3Audio && workflow === 'H3_SHORT') stages.splice(stages.indexOf('RENDER'), 0, 'AUDIO_PREPARATION');
   return research === 'VIDIQ' ? ['RESEARCH', ...stages] : stages;
 }
 function chain(stages: WorkflowStage[]): WorkflowNode[] {

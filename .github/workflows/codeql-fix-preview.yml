@@ -1,0 +1,80 @@
+name: Security fix validation preview
+on:
+  push:
+    branches: ['quality-preview/codeql-fixes']
+    paths: ['.github/workflows/codeql-fix-preview.yml']
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Format candidate source
+        run: |
+          pnpm exec prettier --write '.github/workflows/ci.yml' 'apps/web/src/app/(app)/comfy/page.tsx' 'apps/web/src/app/(app)/workflows/page.tsx' 'apps/web/src/lib/safe-media-url.test.ts' 'apps/web/src/lib/safe-media-url.ts' 'packages/connectors/src/google/gmail.ts' 'packages/connectors/src/pkce.ts' 'packages/connectors/src/social.ts' 'packages/connectors/src/todo.ts' 'packages/domain/src/classify.ts' 'packages/domain/src/file-ops.ts' 'packages/domain/src/index.ts' 'packages/domain/src/live-studio.ts' 'packages/domain/src/long-video.test.ts' 'packages/domain/src/long-video.ts' 'packages/domain/src/paths.ts' 'packages/domain/src/rich-html.test.ts' 'packages/domain/src/rich-html.ts' 'packages/domain/src/string-safety.test.ts' 'packages/domain/src/string-safety.ts' 'packages/domain/src/video-trim.ts' 'packages/services/src/crypto.ts' 'packages/services/src/library.ts' 'packages/services/src/mail.ts' 'packages/services/src/youtube-playlists.ts'
+          node --input-type=module <<'NODE'
+          import { readFileSync } from 'node:fs';
+          import { execFileSync } from 'node:child_process';
+          const allowed = new Set([".github/workflows/ci.yml","apps/web/src/app/(app)/comfy/page.tsx","apps/web/src/app/(app)/workflows/page.tsx","apps/web/src/lib/safe-media-url.test.ts","apps/web/src/lib/safe-media-url.ts","packages/connectors/src/google/gmail.ts","packages/connectors/src/pkce.ts","packages/connectors/src/social.ts","packages/connectors/src/todo.ts","packages/domain/src/classify.ts","packages/domain/src/file-ops.ts","packages/domain/src/index.ts","packages/domain/src/live-studio.ts","packages/domain/src/long-video.test.ts","packages/domain/src/long-video.ts","packages/domain/src/paths.ts","packages/domain/src/rich-html.test.ts","packages/domain/src/rich-html.ts","packages/domain/src/string-safety.test.ts","packages/domain/src/string-safety.ts","packages/domain/src/video-trim.ts","packages/services/src/crypto.ts","packages/services/src/library.ts","packages/services/src/mail.ts","packages/services/src/youtube-playlists.ts"]);
+          const changed = execFileSync('git', ['diff','--name-only','-z'], {encoding:'utf8'}).split('\0').filter(x=>allowed.has(x));
+          for (const path of changed) {
+            const chunks = readFileSync(path,'utf8').match(/[\s\S]{1,1200}/gu) ?? [];
+            for (let index=0;index<chunks.length;index++) console.log('CODEFMT '+JSON.stringify({path,index,total:chunks.length,content:chunks[index]}));
+          }
+          console.log('CODEFMT_DONE '+JSON.stringify(changed));
+          NODE
+      - run: pnpm format:check
+      - run: pnpm lint
+      - run: pnpm test:quality
+      - run: pnpm typecheck
+      - run: pnpm test:unit
+  scan:
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [javascript-typescript, go, actions]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: github/codeql-action/init@v4
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: ${{ matrix.language == 'go' && 'autobuild' || 'none' }}
+      - uses: actions/setup-go@v5
+        if: matrix.language == 'go'
+        with:
+          go-version-file: apps/scanner-agent/go.mod
+          cache-dependency-path: apps/scanner-agent/go.sum
+      - uses: github/codeql-action/autobuild@v4
+        if: matrix.language == 'go'
+      - uses: github/codeql-action/analyze@v4
+        with:
+          upload: never
+          output: ${{ runner.temp }}/diagnostic-sarif
+      - name: Print rule identifiers and repository locations only
+        run: |
+          python3 - <<'PY'
+          import json, pathlib, os
+          for f in pathlib.Path(os.environ['RUNNER_TEMP'], 'diagnostic-sarif').glob('*.sarif'):
+              for run in json.loads(f.read_text())['runs']:
+                  for r in run.get('results', []):
+                      locs = []
+                      for loc in r.get('locations', []):
+                          p = loc.get('physicalLocation', {})
+                          locs.append([p.get('artifactLocation', {}).get('uri'), p.get('region', {}).get('startLine')])
+                      print('CODEQL_RESULT '+json.dumps({'rule':r.get('ruleId'),'locations':locs}))
+                  print('CODEQL_COUNT '+str(len(run.get('results', []))))
+          PY

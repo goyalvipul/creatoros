@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { sql, publishDrafts, type Db } from '@creatoros/db';
 import { agentConfigSchema, scheduleDue, taskInstructions, workflowStages, type AgentConfig } from './agent-studio-contract';
 import { agentTaskInput, agentTaskResult, AGENT_EXECUTE, AGENT_SUBSCRIBE, type AgentTaskInput, type AgentTaskResult } from './agent-task-contract';
-import { createAgentTask } from './mcp-agent-tasks';
+import { createAgentTask, agentLimit } from './mcp-agent-tasks';
 import { createDraftProject } from './projects';
 import { productionPlanInputSchema, submitProductionPlan } from './production-plan';
 import { generateLtx, ltxApiWorkflow } from './comfy';
@@ -64,7 +64,7 @@ async function verifyLtxAudio(ctx:Ctx,c:AgentConfig){
 }
 async function reserveRender(ctx:Ctx,count:number){
  const raw=ctx.env.processEnv.AI_GATEWAY_DAILY_GENERATION_LIMIT;
- const limit=raw&&/^\d+$/.test(raw)?Math.min(100,Number(raw)):2;
+ const limit=agentLimit(raw,2);
  const [quota]=rows<{n:number}>(await ctx.db.execute(sql`
   select (coalesce((select sum(1+coalesce((payload->>'maxRegenerations')::int,0)) from production_plans
     where org_id=${ctx.orgId} and created_at>=date_trunc('day',now() at time zone 'America/Vancouver') at time zone 'America/Vancouver'),0)

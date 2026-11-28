@@ -5,6 +5,12 @@ import { decrypt } from './crypto';
 import { sendMcpWebhook } from './mcp-event-webhook';
 import { AGENT_SUBSCRIBE, AGENT_EXECUTE, agentTaskInput, agentEventPayload, agentTaskSchemaVersion, validateAgentResult, type AgentTaskInput, type AgentTaskResult } from './agent-task-contract';
 
+export function agentLimit(value:string|undefined, fallback:number):number {
+  if(value===undefined||value==='')return fallback;
+  const n=Number(value);
+  if(!/^\d+$/.test(value)||!Number.isSafeInteger(n)||n<0)throw badRequest('Invalid configured agent resource limit.');
+  return n;
+}
 const rows = <T>(result: unknown) => (result as { rows: T[] }).rows;
 const hash = (value: string) => createHash('sha256').update(value).digest('hex');
 export type AgentAuth = { ctx: Ctx; hash: string; mode: 'hosted' | 'local'; scopes: string[] };
@@ -71,7 +77,7 @@ export async function createAgentTask(ctx: Ctx, subscriptionId: string, requestI
     if(input.taskType==='RESEARCH'){
       if(!binding)throw badRequest('vidIQ research requires an owner-configured native agent run.');
       const rawLimit=ctx.env.processEnv.AI_GATEWAY_AGENT_VIDIQ_DAILY_LIMIT;
-      const limit=rawLimit!==undefined&&/^\d+$/.test(rawLimit)?Math.min(100,Number(rawLimit)):20;
+      const limit=agentLimit(rawLimit,20);
       const [credits]=rows<{global:number;agent:number}>(await tx.execute(sql`
         select coalesce(sum((t.input->>'reservedCredits')::int),0)::int as global,
          coalesce(sum((t.input->>'reservedCredits')::int) filter(where r.agent_id=(select agent_id from agent_runs where id=${binding.runId})),0)::int as agent
@@ -131,8 +137,8 @@ export async function createAgentTask(ctx: Ctx, subscriptionId: string, requestI
       count(*) filter(where state in ('QUEUED','DISPATCHED','DELIVERED','CLAIMED','RUNNING'))::int as active
       from agent_tasks where org_id=${ctx.orgId}
     `));
-    if ((count?.daily ?? 0)>=12) throw conflict('Daily agent task safety limit reached.',undefined,'AGENT_DAILY_LIMIT');
-    if ((count?.active ?? 0)>=2) throw conflict('Active agent task capacity is temporarily full.',undefined,'AGENT_ACTIVE_CAPACITY');
+    if ((count?.daily ?? 0)>=agentLimit(ctx.env.processEnv.AI_GATEWAY_AGENT_DAILY_TASK_LIMIT,12)) throw conflict('Daily agent task safety limit reached.',undefined,'AGENT_DAILY_LIMIT');
+    if ((count?.active ?? 0)>=agentLimit(ctx.env.processEnv.AI_GATEWAY_AGENT_ACTIVE_TASK_LIMIT,2)) throw conflict('Active agent task capacity is temporarily full.',undefined,'AGENT_ACTIVE_CAPACITY');
     const [inserted] = rows<{ id: string }>(await tx.execute(sql`
       insert into agent_tasks(id,org_id,owner_id,subscription_id,credential_hash,principal,brand_id,project_id,task_type,input,creator_context,upload_root_id,upload_request_id,agent_run_id,stage_key)
       values(${requestId},${ctx.orgId},${ctx.userId},${subscriptionId},${sub.credential_hash},${sub.principal},

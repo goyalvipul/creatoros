@@ -5,7 +5,7 @@ import { post,useApi } from '@/lib/api';
 const path='/integrations/ai-gateway/agent-studio';
 type Config={name:string;brandId:string;subscriptionId:string;workflow:'STRATEGY'|'SCRIPT'|'IMAGE'|'H3_SHORT'|'LTX_SHORT';schedule:{kind:'MANUAL'|'DAILY';time:string};
  instructions:string;skills:{name:string;instructions:string}[];memory:{key:string;value:string}[];projectId:string|null;workerId:string|null;
- aspect:'9:16'|'16:9'|'1:1';durationSec:number;research:'NONE'|'VIDIQ';researchQuery?:string;vidiqWatch?:boolean;acceptHostCreditRisk?:boolean;dailyTasks:number;dailyImages:number;vidiqCredits:number;maxRegenerations?:0|1;ltx?:{audioFileId:string;audioStartSec:number;loraName:string;loraStrength:number}};
+ aspect:'9:16'|'16:9'|'1:1';durationSec:number;research:'NONE'|'VIDIQ';researchQuery?:string;vidiqWatch?:boolean;acceptHostCreditRisk?:boolean;dailyTasks:number;dailyImages:number;vidiqCredits:number;maxRegenerations?:number;ltx?:{audioFileId:string;audioStartSec:number;loraName:string;loraStrength:number}};
 type Agent={id:string;name:string;enabled:boolean;revision:number;config:Config;lastError?:string|null};
 type Run={id:string;agentId:string;slot:string;revision:number;state:string;stage:number;detail:string|null;projectId:string|null;jobId:string|null;fileId:string|null};
 type Board={exclusive:boolean;agents:Agent[];runs:Run[];usage:{agentId:string;tasks:number;images:number;vidiqReserved:number}[];
@@ -63,9 +63,9 @@ export function AgentStudioCard(){
      {['H3_SHORT','LTX_SHORT'].includes(config.workflow)?<label className="text-sm">GPU worker<select className={field} value={config.workerId??''} onChange={e=>patch('workerId',e.target.value||null)}><option value="">Select worker</option>{data.workers.map(w=><option key={w.id} value={w.id}>{w.name}</option>)}</select></label>:<label className="text-sm">Draft project<select className={field} value={config.projectId??''} onChange={e=>patch('projectId',e.target.value||null)}><option value="">None</option>{data.projects.filter(p=>p.brandId===config.brandId).map(p=><option key={p.id} value={p.id}>{p.title}</option>)}</select></label>}
      <label className="text-sm">Aspect<select className={field} value={config.aspect} onChange={e=>patch('aspect',e.target.value as Config['aspect'])}>{['9:16','16:9','1:1'].map(a=><option key={a}>{a}</option>)}</select></label>
      <label className="text-sm">Duration (seconds)<input className={field} type="number" min={3} max={30} value={config.durationSec} onChange={e=>patch('durationSec',Number(e.target.value))}/></label>
-     <label className="text-sm">Daily task limit<input className={field} type="number" min={1} max={12} value={config.dailyTasks} onChange={e=>patch('dailyTasks',Number(e.target.value))}/></label>
-     <label className="text-sm">Daily image limit<input className={field} type="number" min={0} max={6} value={config.dailyImages} onChange={e=>patch('dailyImages',Number(e.target.value))}/></label>
-     {config.workflow==='H3_SHORT'&&<label className="text-sm">Reserved corrective renders<select className={field} value={config.maxRegenerations??0} onChange={e=>patch('maxRegenerations',Number(e.target.value) as 0|1)}><option value="0">None</option><option value="1">One confirmed visual correction</option></select></label>}
+     <label className="text-sm">Daily task limit<input className={field} type="number" min={1} value={config.dailyTasks} onChange={e=>patch('dailyTasks',Number(e.target.value))}/></label>
+     <label className="text-sm">Daily image limit<input className={field} type="number" min={0} value={config.dailyImages} onChange={e=>patch('dailyImages',Number(e.target.value))}/></label>
+     {config.workflow==='H3_SHORT'&&<label className="text-sm">Reserved corrective renders<select className={field} value={config.maxRegenerations??0} onChange={e=>patch('maxRegenerations',Number(e.target.value))}><option value="0">None</option><option value="1">One confirmed visual correction</option><option value="2">Two confirmed visual corrections</option></select></label>}
      {config.workflow==='LTX_SHORT'&&config.ltx&&<>
       <label className="text-sm">Approved audio file UUID<input className={field} value={config.ltx.audioFileId} onChange={e=>patch('ltx',{...config.ltx!,audioFileId:e.target.value})}/></label>
       <label className="text-sm">Audio start (seconds)<input className={field} type="number" min={0} value={config.ltx.audioStartSec} onChange={e=>patch('ltx',{...config.ltx!,audioStartSec:Number(e.target.value)})}/></label>
@@ -84,7 +84,7 @@ export function AgentStudioCard(){
     {config.research==='VIDIQ'&&<div className="space-y-2 rounded border border-border p-3">
       <label className="block text-sm">Research query<input className={field} maxLength={500} value={config.researchQuery??''} onChange={e=>patch('researchQuery',e.target.value)}/></label>
       <label className="flex gap-2 text-sm"><input type="checkbox" checked={config.vidiqWatch??false} onChange={e=>setConfig(c=>({...c,vidiqWatch:e.target.checked,vidiqCredits:e.target.checked?15:5}))}/>Analyze one selected short (15 total reserved credits)</label>
-      <label className="block text-sm">Daily vidIQ reservation limit<input className={field} type="number" min={5} max={100} value={config.vidiqCredits} onChange={e=>patch('vidiqCredits',Number(e.target.value))}/></label>
+      <label className="block text-sm">Daily vidIQ reservation limit<input className={field} type="number" min={5} value={config.vidiqCredits} onChange={e=>patch('vidiqCredits',Number(e.target.value))}/></label>
       <label className="flex gap-2 text-sm"><input type="checkbox" checked={config.acceptHostCreditRisk??false} onChange={e=>patch('acceptHostCreditRisk',e.target.checked)}/>I approve these host-provider calls and understand that Kemokem cannot prevent external calls or independently verify the provider ledger.</label>
     </div>}
     <p className="text-xs text-muted">All updates create a new immutable revision. Research is never enabled implicitly.</p>

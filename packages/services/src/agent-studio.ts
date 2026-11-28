@@ -15,7 +15,9 @@ import {
   type AgentTaskInput,
   type AgentTaskResult,
 } from './agent-task-contract';
-import { createAgentTask, agentLimit } from './mcp-agent-tasks';
+import { createAgentTask } from './mcp-agent-tasks';
+import { approvedAgentAssets, imageFingerprint, isApprovedAgentAsset, isRunImage, missingAgentCapabilities, reserveAgentRun, releaseAgentReservation, spendAgentReservation } from './agent-p0';
+import { notify } from './notifications';
 import { createDraftProject } from './projects';
 import { productionPlanInputSchema, submitProductionPlan } from './production-plan';
 import { generateLtx, ltxApiWorkflow } from './comfy';
@@ -59,7 +61,8 @@ type Run = {
   job_id: string | null;
   file_id: string | null;
 };
-type TaskRow = { id: string; state: string; result: unknown; error_code: string | null };
+type TaskRow = { id: string; state: string; result: unknown; error_code: string | null; reviewed_image_fingerprint: string | null };
+type PreparedAssets = { sceneFiles: string[][]; primary: string; all: string[] };
 const active = ['QUEUED', 'DISPATCHED', 'DELIVERED', 'CLAIMED', 'RUNNING'];
 const isVideo = (c: AgentConfig) => c.workflow === 'H3_SHORT' || c.workflow === 'LTX_SHORT';
 function ownerCtx(db: Db, env: ServiceEnv, r: { org_id: string; owner_id: string }): Ctx {
@@ -145,18 +148,6 @@ async function verifyLtxAudio(ctx: Ctx, c: AgentConfig) {
     throw badRequest('Choose verified creator audio with sufficient measured duration.');
   return a;
 }
-async function reserveRender(ctx: Ctx, count: number) {
-  const raw = ctx.env.processEnv.AI_GATEWAY_DAILY_GENERATION_LIMIT;
-  const limit = agentLimit(raw, 2);
-  const [quota] = rows<{ n: number }>(
-    await ctx.db.execute(sql`
-  select (coalesce((select sum(1+coalesce((payload->>'maxRegenerations')::int,0)) from production_plans
-    where org_id=${ctx.orgId} and created_at>=date_trunc('day',now() at time zone 'America/Vancouver') at time zone 'America/Vancouver'),0)
-   +(select count(*) from generation_jobs where org_id=${ctx.orgId} and provider in ('comfyui-h3','comfyui-ltx')
-    and settings->>'productionPlanId' is null and created_at>=date_trunc('day',now() at time zone 'America/Vancouver') at time zone 'America/Vancouver'))::int as n`),
-  );
-  if ((quota?.n ?? 0) + count > limit) throw conflict('Daily native GPU render reservation exhausted.');
-}
 export async function saveAgentDefinition(ctx: Ctx, raw: AgentConfig, id?: string) {
   const c = agentConfigSchema.parse(raw);
   return ctx.db.transaction(async (tx) => {
@@ -211,6 +202,8 @@ export async function enableAgentDefinition(ctx: Ctx, id: string, enabled: boole
       if (!(await isolated(scoped, c.subscriptionId)))
         throw conflict('A verified production subscription and exclusive execution mode are required.');
       if (c.schedule.kind === 'DAILY') {
+        const missing = await missingAgentCapabilities(scoped, c);
+        if (missing.length) throw conflict('Unverified or stale provider capabilities: ' + missing.join(', '));
         // Scheduled activation requires successful live execution of this exact revision and subscription.
         if (
           !rows(
@@ -266,6 +259,10 @@ export async function startAgentRun(ctx: Ctx, id: string, scheduled = false) {
     if (!(await isolated(scoped, c.subscriptionId)))
       throw conflict('Production subscription or exclusive execution mode is unavailable.');
     await verifyConfig(scoped, c);
+    if (scheduled) {
+      const missing = await missingAgentCapabilities(scoped, c);
+      if (missing.length) throw conflict('Unverified or stale provider capabilities: ' + missing.join(', '));
+    }
     if ((await runPrefs(scoped))[c.brandId]?.paused) throw conflict('Creator production is paused.');
     const [profile] = rows<{ reference_file_ids: string[] }>(
       await tx.execute(
@@ -304,8 +301,9 @@ export async function startAgentRun(ctx: Ctx, id: string, scheduled = false) {
       await tx.execute(sql`insert into agent_runs(agent_id,org_id,owner_id,brand_id,slot,revision,snapshot,project_id,production_run_id,plan_id)
    values(${id},${ctx.orgId},${ctx.userId},${c.brandId},${slot},${a.revision},${JSON.stringify(snapshot)}::jsonb,${projectId},${productionRunId},${planId}) returning *`),
     );
+    await reserveAgentRun(scoped, run!.id, c);
     await tx.execute(
-      sql`insert into agent_run_events(run_id,state,stage,detail) values(${run!.id},'ACTIVE',0,'Run admitted.')`,
+      sql`insert into agent_run_events(run_id,state,stage,detail) values(${run!.id},'ACTIVE',0,'Run admitted; complete-run capacity reserved.')`,
     );
     await audit(scoped, 'agent.run.start', { type: 'agent_run', id: run!.id }, undefined, {
       agentId: id,
@@ -322,7 +320,10 @@ function stageKey(r: Run, key: string) {
 async function getTask(ctx: Ctx, r: Run, key: string) {
   return rows<TaskRow>(
     await ctx.db.execute(
-      sql`select id,state,result,error_code from agent_tasks where agent_run_id=${r.id} and stage_key=${stageKey(r, key)}`,
+      sql`select t.id,t.state,t.result,t.error_code,t.reviewed_image_fingerprint from agent_tasks t
+        where t.agent_run_id=${r.id} and (t.stage_key=${stageKey(r,key)} or starts_with(t.stage_key,${stageKey(r,key)+':retry:'}))
+        and not exists(select 1 from agent_task_retries retry where retry.old_task_id=t.id)
+        order by t.created_at desc limit 1`,
     ),
   )[0];
 }
@@ -357,6 +358,18 @@ async function updateRun(
     );
     if (p?.state === 'ACTIVE') await controlProductionRun(ctx, r.production_run_id, 'pause');
   }
+  if (patch.state === 'COMPLETED') await releaseAgentReservation(ctx.db, r.id);
+  if (patch.state === 'BLOCKED' || patch.state === 'COMPLETED') {
+    await notify(ctx.db, {
+      orgId: ctx.orgId, userId: r.owner_id,
+      type: patch.state === 'BLOCKED' ? 'workflow.failed' : 'workflow.completed',
+      dedupeKey: 'agent:' + r.id + ':' + patch.state + ':' + r.stage,
+      title: patch.state === 'BLOCKED' ? 'Agent production blocked' : 'Agent production completed',
+      body: detail.slice(0, 1000),
+      severity: patch.state === 'BLOCKED' ? 'WARNING' : 'INFO',
+      deepLink: '/agents', sourceType: 'agent_run', sourceId: r.id,
+    });
+  }
 }
 async function queueStage(ctx: Ctx, r: Run, key: string, input: AgentTaskInput) {
   const c = r.snapshot.config;
@@ -387,6 +400,98 @@ async function queueStage(ctx: Ctx, r: Run, key: string, input: AgentTaskInput) 
   }
   await updateRun(ctx, r, key + ' queued');
   return false;
+}
+/** Resolve all assigned images; render callers cannot create or skip review tasks. */
+async function sceneAssets(ctx: Ctx, r: Run, prepare: boolean): Promise<PreparedAssets | null> {
+  const c = agentConfigSchema.parse(r.snapshot.config);
+  const plan = await resultFor(ctx, r, 'PRODUCTION_PLANNING');
+  const assetPlan = await resultFor(ctx, r, 'ASSET_PLANNING');
+  if (plan.taskType !== 'PRODUCTION_PLANNING' || assetPlan.taskType !== 'ASSET_PLANNING')
+    throw conflict('Missing scene asset plan.');
+  const sceneFiles = plan.segments.map(() => [] as string[]);
+  const refs = r.snapshot.referenceFileIds;
+  const all: string[] = [];
+  let primary: string | undefined;
+  const ordered = assetPlan.assets.map((asset, index) => ({ asset, index })).sort((a, b) =>
+    ['SCENE','WARDROBE','LOCATION','EQUIPMENT'].indexOf(a.asset.role) -
+    ['SCENE','WARDROBE','LOCATION','EQUIPMENT'].indexOf(b.asset.role));
+  for (const { asset, index } of ordered) {
+    let correction = '';
+    let approved: string | undefined;
+    for (let attempt = 0; attempt <= c.imageCorrections; attempt++) {
+      const imageKey = 'SCENE_IMAGE:' + index + ':' + attempt;
+      const reviewKey = 'SCENE_REVIEW:' + index + ':' + attempt;
+      const existingReview = await getTask(ctx, r, reviewKey);
+      const imageTask = await getTask(ctx, r, imageKey);
+      const canReuse = attempt === 0 && asset.reuseFileId &&
+        !refs.includes(asset.reuseFileId) && await isApprovedAgentAsset(ctx, r.brand_id, asset.reuseFileId);
+      let fileId: string;
+      if (canReuse && !imageTask) {
+        fileId = asset.reuseFileId!;
+      } else {
+        // A previously reviewed reused file that changed must never be silently replaced.
+        if (existingReview && !imageTask) throw conflict('Approved reused asset changed or is unavailable.');
+        const prompt = [
+          taskInstructions(c, null),
+          'Asset role: ' + asset.role,
+          'Required for scene(s): ' + asset.segmentIndexes.map((i) => i + 1).join(', '),
+          'Exact visual requirement: ' + asset.requirement,
+          correction && 'Repair only the observed defect: ' + correction,
+        ].filter(Boolean).join('\n\n');
+        if (prompt.length > 20000) throw conflict('Scene instructions exceed the task schema; reduce configuration or asset requirement.');
+        if (prepare && !(await queueStage(ctx, r, imageKey, {
+          brandId: r.brand_id, projectId: r.project_id!, taskType: 'IMAGE_GENERATION',
+          referenceFileIds: refs, aspect: c.aspect, instructions: prompt,
+        }))) return null;
+        const image = await resultFor(ctx, r, imageKey);
+        if (image.taskType !== 'IMAGE_GENERATION' ||
+            !(await isRunImage(ctx, r.id, r.project_id!, image.fileId)))
+          throw conflict('Scene image is not a current verified run asset.');
+        fileId = image.fileId;
+      }
+      if (prepare && !(await queueStage(ctx, r, reviewKey, {
+        brandId: r.brand_id, projectId: r.project_id!, taskType: 'IMAGE_REVIEW',
+        fileId, referenceFileIds: refs, requirements: asset.requirement,
+        instructions: taskInstructions(c, { role: asset.role, requirement: asset.requirement }),
+      }))) return null;
+      const review = await resultFor(ctx, r, reviewKey);
+      const record = await getTask(ctx, r, reviewKey);
+      if (review.taskType !== 'IMAGE_REVIEW' || review.fileId !== fileId ||
+          record?.reviewed_image_fingerprint !== await imageFingerprint(ctx.db, ctx.orgId, fileId))
+        throw conflict('Reviewed image changed. Do not render.');
+      const failed = review.checks.some((ch) => ch.status === 'FAIL');
+      const uncertain = review.checks.some((ch) => ch.status === 'UNCERTAIN');
+      const mandatory = asset.role === 'SCENE' || asset.role === 'WARDROBE'
+        ? ['identity','anatomy','artifacts'] : ['artifacts'];
+      if (!failed && !uncertain && mandatory.every((criterion) =>
+        review.checks.some((ch) => ch.criterion === criterion && ch.status === 'PASS'))) {
+        approved = fileId;
+        break;
+      }
+      if (!failed || attempt >= c.imageCorrections || !review.correction) {
+        throw conflict('Scene asset ' + (index + 1) + ' did not pass review. Owner review is required.');
+      }
+      correction = review.correction;
+    }
+    if (!approved) throw conflict('Scene asset did not pass review.');
+    if (!primary && asset.role === 'SCENE' && asset.segmentIndexes.includes(0)) primary = approved;
+    all.push(approved);
+    for (const i of asset.segmentIndexes) sceneFiles[i]!.push(approved);
+  }
+  if (!primary || sceneFiles.some((s) => !s.length)) throw conflict('Missing approved scene reference.');
+  return { sceneFiles, primary, all: [...new Set(all)] };
+}
+async function renderAssets(ctx: Ctx, r: Run): Promise<PreparedAssets> {
+  if (r.snapshot.config.assetQuality) {
+    const prepared = await sceneAssets(ctx, r, false);
+    if (!prepared) throw conflict('Scene reference review is incomplete.');
+    return prepared;
+  }
+  const image = await resultFor(ctx, r, 'IMAGE_GENERATION');
+  const plan = await resultFor(ctx, r, 'PRODUCTION_PLANNING');
+  if (image.taskType !== 'IMAGE_GENERATION' || plan.taskType !== 'PRODUCTION_PLANNING')
+    throw conflict('Missing verified render inputs.');
+  return { primary: image.fileId, all: [image.fileId], sceneFiles: plan.segments.map(() => [image.fileId]) };
 }
 async function advance(ctx: Ctx, r: Run) {
   const c = agentConfigSchema.parse(r.snapshot.config),
@@ -445,7 +550,23 @@ async function advance(ctx: Ctx, r: Run) {
       await next();
     return;
   }
+  if (key === 'ASSET_PLANNING') {
+    const plan = await resultFor(ctx, r, 'PRODUCTION_PLANNING');
+    if (plan.taskType !== 'PRODUCTION_PLANNING') throw conflict('Invalid production plan.');
+    const candidates = (await approvedAgentAssets(ctx, r.brand_id)).filter((a) => !refs.includes(a.fileId));
+    if (await queueStage(ctx, r, key, {
+      ...common, projectId: r.project_id!, taskType: 'ASSET_PLANNING',
+      segmentCount: plan.segments.length, maxAssets: c.maxSceneAssets,
+      sceneRequirements: plan.segments.map((s) => s.prompt), candidates,
+      instructions: taskInstructions(c, { brief: plan.brief, imagePrompt: plan.imagePrompt }),
+    })) await next();
+    return;
+  }
   if (key === 'IMAGE_GENERATION') {
+    if (c.assetQuality) {
+      if (await sceneAssets(ctx, r, true)) await next();
+      return;
+    }
     let instructions = common.instructions;
     if (isVideo(c)) {
       const plan = await resultFor(ctx, r, 'PRODUCTION_PLANNING');
@@ -466,16 +587,22 @@ async function advance(ctx: Ctx, r: Run) {
     return;
   }
   if (key === 'RENDER') {
-    const plan = await resultFor(ctx, r, 'PRODUCTION_PLANNING'),
-      image = await resultFor(ctx, r, 'IMAGE_GENERATION');
-    if (plan.taskType !== 'PRODUCTION_PLANNING' || image.taskType !== 'IMAGE_GENERATION')
-      throw conflict('Missing verified render inputs.');
+    const plan = await resultFor(ctx, r, 'PRODUCTION_PLANNING');
+    if (plan.taskType !== 'PRODUCTION_PLANNING') throw conflict('Missing verified render inputs.');
+    const images = await renderAssets(ctx, r);
+    // Offline workers are not a reason to create duplicate generation jobs.
+    if (!r.job_id && !rows(await ctx.db.execute(sql`
+      select id from gpu_workers where id=${c.workerId} and org_id=${r.org_id} and enabled and last_ok is distinct from false
+    `)).length) {
+      await updateRun(ctx, r, 'Assigned GPU worker is offline; waiting for its health check.');
+      return;
+    }
     if (c.workflow === 'LTX_SHORT') {
       if (!r.job_id) {
         const audio = await verifyLtxAudio(ctx, c);
         const workflow = ltxApiWorkflow();
         if (!workflow) throw badRequest('LTX workflow is not installed.');
-        await reserveRender(ctx, 1);
+        await spendAgentReservation(ctx, r.id, { renders: 1 });
         const [width, height] =
           c.aspect === '9:16' ? [576, 1024] : c.aspect === '16:9' ? [1024, 576] : [768, 768];
         await ctx.db.execute(
@@ -486,7 +613,7 @@ async function advance(ctx: Ctx, r: Run) {
           {
             projectId: r.project_id,
             workerId: c.workerId,
-            imageFileId: image.fileId,
+            imageFileId: images.primary,
             audioFileId: audio.audioFileId,
             audioStartSec: audio.audioStartSec,
             durationSec: c.durationSec,
@@ -551,13 +678,7 @@ async function advance(ctx: Ctx, r: Run) {
       await ctx.db.execute(
         sql`update creative_projects set title=${plan.title},brief=${plan.brief},updated_at=now() where id=${r.project_id} and org_id=${r.org_id} and stage='DRAFT'`,
       );
-      await reserveRender(ctx, 1 + c.maxRegenerations);
-      const images = [...refs, image.fileId].map((fileId) => ({
-        fileId,
-        uploadName: null,
-        uploadWorkerId: null,
-        shared: true,
-      }));
+      await spendAgentReservation(ctx, r.id, { renders: 1 + c.maxRegenerations });
       const form = {
         projectId: r.project_id,
         workerId: c.workerId,
@@ -571,14 +692,16 @@ async function advance(ctx: Ctx, r: Run) {
         shareAudio: false,
         videoLocked: true,
         shareVideo: false,
-        segments: plan.segments.map((s) => ({
+        segments: plan.segments.map((s, index) => ({
           ...s,
           taskMode: 'ref',
           refImageSize: 'max',
           audioFileId: null,
           audioUploadName: null,
           audioUploadWorkerId: null,
-          images,
+          images: [...new Set([...refs, ...images.sceneFiles[index]!])].map((fileId) => ({
+            fileId, uploadName: null, uploadWorkerId: null, shared: refs.includes(fileId),
+          })),
         })),
       };
       await submitProductionPlan(
@@ -646,7 +769,7 @@ async function advance(ctx: Ctx, r: Run) {
       taskType: key,
       jobId: r.job_id!,
       fileId: r.file_id!,
-      referenceFileIds: refs,
+      referenceFileIds: [...new Set([...refs, ...(await renderAssets(ctx, r)).all])],
       frameSeconds: seconds,
       instructions: taskInstructions(c, await resultFor(ctx, r, 'PRODUCTION_PLANNING')),
     });
@@ -719,16 +842,16 @@ async function advance(ctx: Ctx, r: Run) {
     return;
   }
   if (key === 'THUMBNAIL') {
-    const seo = await resultFor(ctx, r, 'SEO_GENERATION'),
-      image = await resultFor(ctx, r, 'IMAGE_GENERATION');
-    if (seo.taskType !== 'SEO_GENERATION' || image.taskType !== 'IMAGE_GENERATION')
+    const seo = await resultFor(ctx, r, 'SEO_GENERATION');
+    const image = await renderAssets(ctx, r);
+    if (seo.taskType !== 'SEO_GENERATION')
       throw conflict('Missing publishing package inputs.');
     if (
       await queueStage(ctx, r, key, {
         ...common,
         projectId: r.project_id!,
         taskType: 'IMAGE_GENERATION',
-        referenceFileIds: [...new Set([...refs, image.fileId])],
+        referenceFileIds: [...new Set([...refs, image.primary])],
         aspect: c.aspect,
         instructions: taskInstructions(c, { thumbnailPrompt: seo.thumbnailPrompt }),
       })
@@ -843,9 +966,15 @@ export async function runDueAgentStudio(db: Db, env: ServiceEnv) {
       );
     } catch (e) {
       const message = e instanceof AppError ? e.message : 'Scheduled admission failed; inspect worker logs.';
-      await db.execute(
-        sql`update agent_definitions set last_error=${message.slice(0, 1000)} where id=${a.id}`,
-      );
+      const changed = rows(await db.execute(
+        sql`update agent_definitions set last_error=${message.slice(0, 1000)} where id=${a.id} and last_error is distinct from ${message.slice(0, 1000)} returning id`,
+      ));
+      if (changed.length) await notify(db, {
+        orgId: a.org_id, userId: a.owner_id, type: 'workflow.failed',
+        dedupeKey: 'agent-admission:' + a.id + ':' + (await localClock(ownerCtx(db,env,a))).day + ':' + message.slice(0,100),
+        title: 'Agent schedule could not start', body: message.slice(0,1000),
+        severity: 'WARNING', deepLink: '/agents', sourceType: 'agent', sourceId: a.id,
+      });
     }
   }
   const pending = rows<Run>(
@@ -953,6 +1082,7 @@ export async function controlAgentRun(ctx: Ctx, id: string, action: 'pause' | 'r
     await tx.execute(
       sql`update agent_runs set state=${state},detail=${'Owner ' + action},updated_at=now() where id=${id}`,
     );
+    if (action === 'stop') await releaseAgentReservation(tx, id);
     if (action === 'stop')
       await tx.execute(
         sql`update agent_tasks set state='CANCELLED',terminal_at=now(),lease_until=null,error_code='run_stopped' where agent_run_id=${id} and state in ('QUEUED','DISPATCHED','DELIVERED','CLAIMED','RUNNING')`,

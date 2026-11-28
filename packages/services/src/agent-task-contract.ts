@@ -231,7 +231,8 @@ const seoResult = z
 const assetPlanResult = z.object({
   taskType: z.literal('ASSET_PLANNING'),
   assets: z.array(z.object({
-    requirement: z.string().trim().min(1).max(6000),
+    role: z.enum(['SCENE', 'WARDROBE', 'LOCATION', 'EQUIPMENT']),
+    requirement: z.string().trim().min(1).max(4000),
     segmentIndexes: z.array(z.number().int().min(0).max(7)).min(1).max(8),
     reuseFileId: uuid.nullable(),
   }).strict()).min(1).max(3),
@@ -244,7 +245,7 @@ const imageReviewResult = z.object({
     status: z.enum(['PASS', 'FAIL', 'UNCERTAIN', 'NOT_APPLICABLE']),
     evidence: z.string().trim().min(1).max(2000),
   }).strict()).length(6),
-  correction: z.string().trim().max(4000),
+  correction: z.string().trim().max(2000),
 }).strict();
 export const agentTaskResult = z.discriminatedUnion('taskType', [
   strategyResult,
@@ -282,9 +283,11 @@ export function validateAgentResult(input: AgentTaskInput, result: unknown): Age
   const parsed = agentTaskResult.parse(result);
   if (parsed.taskType !== input.taskType) throw new Error('agent_result_type_mismatch');
   if (input.taskType === 'ASSET_PLANNING' && parsed.taskType === 'ASSET_PLANNING') {
-    const indexes = parsed.assets.flatMap((a) => a.segmentIndexes).sort((a, b) => a - b);
+    const indexes = parsed.assets.filter((a) => a.role === 'SCENE').flatMap((a) => a.segmentIndexes).sort((a, b) => a - b);
     if (parsed.assets.length > input.maxAssets ||
         JSON.stringify(indexes) !== JSON.stringify(Array.from({ length: input.segmentCount }, (_, i) => i)))
+      throw new Error('agent_asset_scene_mismatch');
+    if (parsed.assets.some((a) => new Set(a.segmentIndexes).size !== a.segmentIndexes.length || a.segmentIndexes.some((i) => i >= input.segmentCount)))
       throw new Error('agent_asset_scene_mismatch');
     if (parsed.assets.some((a) => a.reuseFileId && !input.candidates.some((c) => c.fileId === a.reuseFileId)))
       throw new Error('agent_unapproved_reuse');

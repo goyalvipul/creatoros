@@ -52,6 +52,10 @@ export type Config = {
     sourceAgentId?: string;
   };
   graph?: WorkflowNode[];
+  parallelCreative?: boolean;
+  skipOptionalAnalytics?: boolean;
+  imageReviewInstructions?: string;
+  h3Audio?: { audioFileId: string; audioStartSec: number; rightsConfirmed: true };
   sharedSkills?: SkillRef[];
   learningIds?: string[];
   analyticsDays?: number;
@@ -286,7 +290,7 @@ export function AgentStudioCard() {
     : config.workflow === 'SCRIPT'
       ? 2
       : 1;
-  const required = defaultStages(config.workflow, config.research, config.assetQuality ?? false);
+  const required = defaultStages(config.workflow, config.research, config.assetQuality ?? false, !!config.h3Audio);
   const extra = config.graph?.filter((n) => !required.includes(n.stage)).length ?? 0;
   const neededTasks =
     count * (baseTasks + extra + (config.research === 'VIDIQ' ? 1 : 0)) + (config.retrySlots ?? 0);
@@ -425,7 +429,7 @@ export function AgentStudioCard() {
           );
           const stages =
             a.config.graph?.map((n) => n.stage) ??
-            defaultStages(a.config.workflow, a.config.research, a.config.assetQuality ?? false);
+            defaultStages(a.config.workflow, a.config.research, a.config.assetQuality ?? false, !!a.config.h3Audio);
           return (
             <article
               key={a.id}
@@ -1572,6 +1576,7 @@ export function AgentStudioCard() {
                       flowAgent.config.workflow,
                       flowAgent.config.research,
                       flowAgent.config.assetQuality ?? false,
+                      !!flowAgent.config.h3Audio,
                     ).map((stage, i, all) => ({ stage, dependsOn: i ? [all[i - 1]!] : [], instructions: '' }))
                   ).map((n, i) => (
                     <div key={n.stage}>

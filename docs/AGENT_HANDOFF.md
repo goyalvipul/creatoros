@@ -37,6 +37,10 @@ The preview worktree and port 8444 are gone. This folder on `main` is the live s
 - P0 whole-run reservations account for all videos, tasks, image attempts, corrective renders, optional research and owner retry slots before admission. Atomic debits, unused capacity released on completion/stop, no refund of admitted attempts. Current-day reservation expires at the Vancouver day boundary. Defaults: 12 admitted tasks/day, 2 active tasks, 24 image uploads/day, 2 render reservations/day, 20 vidIQ credits/day; configurable where supported. These are local controls, not provider-side or hardware-wide guarantees.
 - P0 stage recovery reconciles verified completed uploads or retries an eligible terminal task using reserved capacity without erasing history. Uncertain scanner writes, paid research, failed GPU renders and unknown side effects are not blindly replayed. Offline workers wait rather than duplicate jobs. Persistent capability evidence is per subscription and expires after seven days; scheduled runs require fresh required evidence and a completed manual run of the same revision/subscription. Existing notification delivery settings govern deduplicated blocked, completed and schedule-admission notices.
 
+### Agent JSON import/export
+
+Use the Agent Studio header to download a template or import a version-1 JSON configuration. Export JSON from an agent card. Optional creator/worker names resolve only to a unique current workspace record; other references require real IDs. The owner-only `POST /integrations/ai-gateway/agent-studio/agents/import-preview` route validates without persisting. The existing Review and Save path creates a disabled agent with an immutable workflow revision. No migration, credential import, execution, schedule activation or publishing occurs during import. Integration and browser tests cover malformed files, invalid dependencies, preview without writes, disabled creation and export.
+
 ### Source map
 
 - **Agent configuration, stage registry and budgets:** `packages/services/src/agent-studio-contract.ts`.

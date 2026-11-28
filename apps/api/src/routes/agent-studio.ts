@@ -10,6 +10,9 @@ import {
   previewComposedWorkflow,
   saveComposedWorkflow,
   composedExecutor,
+  workflowBundleInput,
+  previewWorkflowBundle,
+  saveWorkflowBundle,
   saveAgentDefinition,
   previewAgentDefinition,
   badRequest,
@@ -328,6 +331,28 @@ export function registerAgentStudio(app: FastifyInstance, deps: AppDeps) {
       body: reusableAgentEnvelope,
     },
     async ({ ctx, body, params }) => saveReusableAgent(ctx, body.agent, params.id),
+  );
+  route(
+    {
+      method: 'POST',
+      url: base + '/workflow-bundles/import-preview',
+      tag: 'AI Gateway',
+      summary: 'Validate workflow and reusable agent bundle without writes',
+      role: 'OWNER',
+      body: workflowBundleInput,
+    },
+    async ({ ctx, body }) => previewWorkflowBundle(ctx, body),
+  );
+  route(
+    {
+      method: 'POST',
+      url: base + '/workflow-bundles',
+      tag: 'AI Gateway',
+      summary: 'Create workflow and reusable agents atomically',
+      role: 'OWNER',
+      body: workflowBundleInput,
+    },
+    async ({ ctx, body }) => saveWorkflowBundle(ctx, body),
   );
   route(
     {

@@ -59,6 +59,7 @@ type Snapshot = {
   referenceFileIds: string[];
   referenceFingerprints?: Record<string, string>;
   videoIndex?: number;
+  trigger?: {runId:string;state:string;detail:string|null};
 };
 type Run = {
   id: string;
@@ -280,25 +281,27 @@ export async function startAgentRun(ctx: Ctx, id: string, scheduled = false) {
     const rawConfig = agentConfigSchema.parse(a.config);
     const clock = await localClock(scoped);
     let triggerRunId: string|null = null;
+    let trigger: Snapshot['trigger'];
     if (scheduled && rawConfig.schedule.kind.startsWith('ON_')) {
-      const [trigger] = rows<{id:string}>(await tx.execute(sql`
-        select r.id from agent_runs r join agent_run_events e on e.run_id=r.id
+      const [source] = rows<{id:string;state:string;detail:string|null}>(await tx.execute(sql`
+        select r.id,r.state,r.detail from agent_runs r join agent_run_events e on e.run_id=r.id
         where r.agent_id=${rawConfig.schedule.sourceAgentId} and r.org_id=${ctx.orgId}
         and r.owner_id=${ctx.userId} and r.brand_id=${a.brand_id} and r.agent_id<>${id}
         and r.state=${rawConfig.schedule.kind==='ON_RUN_COMPLETED'?'COMPLETED':'BLOCKED'} and e.state=r.state
         and e.created_at>=date_trunc('day',now() at time zone 'America/Vancouver') at time zone 'America/Vancouver'
         order by e.id desc limit 1
       `));
-      triggerRunId=trigger?.id??null;
+      triggerRunId=source?.id??null;
+      if(source) trigger={runId:source.id,state:source.state,detail:source.detail};
     }
     if (scheduled && (!a.enabled || !scheduleDue(rawConfig,clock.time,clock.weekday,!!triggerRunId))) return null;
-    const c = await resolveAgentContext(scoped,rawConfig);
     // One logical daily run per creator agent. Manual activation uses the same slot to prevent overlap.
     const slot = clock.day;
     const [existing] = rows<Run>(
       await tx.execute(sql`select * from agent_runs where agent_id=${id} and slot=${slot}`),
     );
     if (existing) return existing;
+    const c = await resolveAgentContext(scoped,rawConfig);
     if (
       rows(
         await tx.execute(
@@ -382,7 +385,7 @@ export async function startAgentRun(ctx: Ctx, id: string, scheduled = false) {
       projectId = project.id;
       await runEvent(tx, ctx.orgId, pr.id, 'RESEARCHING', 'Native agent owns this production run.');
     }
-    const snapshot: Snapshot = { config: c, referenceFileIds: refs, referenceFingerprints, videoIndex: 1 };
+    const snapshot: Snapshot = { config: c, referenceFileIds: refs, referenceFingerprints, videoIndex: 1,trigger };
     const [run] = rows<Run>(
       await tx.execute(sql`insert into agent_runs(agent_id,org_id,owner_id,brand_id,slot,revision,snapshot,project_id,production_run_id,plan_id,trigger_run_id)
    values(${id},${ctx.orgId},${ctx.userId},${c.brandId},${slot},${a.revision},${JSON.stringify(snapshot)}::jsonb,${projectId},${productionRunId},${planId},${triggerRunId}) returning *`),
@@ -533,7 +536,7 @@ async function sceneAssets(ctx: Ctx, r: Run, prepare: boolean): Promise<Prepared
         // A previously reviewed reused file that changed must never be silently replaced.
         if (existingReview && !imageTask) throw conflict('Approved reused asset changed or is unavailable.');
         const prompt = [
-          taskInstructions(c, null),
+          taskInstructions(c, null,'IMAGE_GENERATION'),
           'Asset role: ' + asset.role,
           'Required for scene(s): ' + asset.segmentIndexes.map((i) => i + 1).join(', '),
           'Exact visual requirement: ' + asset.requirement,
@@ -628,10 +631,15 @@ async function advance(ctx: Ctx, r: Run) {
     return;
   }
   const research = c.research === 'VIDIQ' && key !== 'RESEARCH' ? await resultFor(ctx, r, 'RESEARCH') : null;
+  const dependencies: Record<string,unknown>={};
+  for(const dep of c.graph?.find(n=>n.stage===key)?.dependsOn??[]) {
+    if (['RESEARCH','CONTENT_STRATEGY','SCRIPT_GENERATION','ANALYTICS_REVIEW','PRODUCTION_PLANNING','ASSET_PLANNING','SEO_GENERATION','THUMBNAIL'].includes(dep)) dependencies[dep]=await resultFor(ctx,r,dep);
+  }
+  const instructions=(prior:unknown)=>taskInstructions(c,c.graph||r.snapshot.trigger?{trigger:r.snapshot.trigger,dependencies,prior}:prior,key);
   const common = {
     brandId: r.brand_id,
     projectId: r.project_id,
-    instructions: taskInstructions(c, research, key),
+    instructions: instructions(research),
   };
   const next = async () => updateRun(ctx, r, key + ' completed.', { stage: r.stage + 1 });
   if (r.production_run_id)
@@ -670,12 +678,12 @@ async function advance(ctx: Ctx, r: Run) {
   }
   if (key === 'CONTENT_STRATEGY') {
     const insights = stages.indexOf('ANALYTICS_REVIEW')>=0 && stages.indexOf('ANALYTICS_REVIEW')<r.stage ? await resultFor(ctx,r,'ANALYTICS_REVIEW') : null;
-    if (await queueStage(ctx, r, key, { ...common, taskType: key, instructions:taskInstructions(c,{research,insights},key) })) await next();
+    if (await queueStage(ctx, r, key, { ...common, taskType: key, instructions:instructions({research,insights}) })) await next();
     return;
   }
   if (key === 'SCRIPT_GENERATION') {
     const prior = await resultFor(ctx, r, 'CONTENT_STRATEGY');
-    if (await queueStage(ctx, r, key, { ...common, taskType: key, instructions: taskInstructions(c, prior,key) }))
+    if (await queueStage(ctx, r, key, { ...common, taskType: key, instructions: instructions(prior) }))
       await next();
     return;
   }
@@ -687,12 +695,12 @@ async function advance(ctx: Ctx, r: Run) {
         taskType: key,
         durationSec: c.durationSec,
         aspect: c.aspect,
-        instructions: taskInstructions(c,{
+        instructions: instructions({
           research,
           strategy: stages.indexOf('CONTENT_STRATEGY')>=0 && stages.indexOf('CONTENT_STRATEGY')<r.stage ? await resultFor(ctx,r,'CONTENT_STRATEGY') : null,
           script: stages.indexOf('SCRIPT_GENERATION')>=0 && stages.indexOf('SCRIPT_GENERATION')<r.stage ? await resultFor(ctx,r,'SCRIPT_GENERATION') : null,
           insights: stages.indexOf('ANALYTICS_REVIEW')>=0 && stages.indexOf('ANALYTICS_REVIEW')<r.stage ? await resultFor(ctx,r,'ANALYTICS_REVIEW') : null,
-        },key),
+        }),
       })
     )
       await next();
@@ -711,7 +719,7 @@ async function advance(ctx: Ctx, r: Run) {
         maxAssets: c.maxSceneAssets,
         sceneRequirements: plan.segments.map((s) => s.prompt),
         candidates,
-        instructions: taskInstructions(c, { brief: plan.brief, imagePrompt: plan.imagePrompt },key),
+        instructions: instructions({ brief: plan.brief, imagePrompt: plan.imagePrompt }),
       })
     )
       await next();
@@ -722,11 +730,11 @@ async function advance(ctx: Ctx, r: Run) {
       if (await sceneAssets(ctx, r, true)) await next();
       return;
     }
-    let instructions = common.instructions;
+    let imageInstructions = common.instructions;
     if (isVideo(c)) {
       const plan = await resultFor(ctx, r, 'PRODUCTION_PLANNING');
       if (plan.taskType !== 'PRODUCTION_PLANNING') throw conflict('Invalid plan.');
-      instructions = taskInstructions(c, { imagePrompt: plan.imagePrompt, brief: plan.brief },key);
+      imageInstructions = instructions({ imagePrompt: plan.imagePrompt, brief: plan.brief });
     }
     if (
       await queueStage(ctx, r, key, {
@@ -735,7 +743,7 @@ async function advance(ctx: Ctx, r: Run) {
         taskType: 'IMAGE_GENERATION',
         referenceFileIds: refs,
         aspect: c.aspect,
-        instructions,
+        instructions: imageInstructions,
       })
     )
       await next();
@@ -944,7 +952,7 @@ async function advance(ctx: Ctx, r: Run) {
       fileId: r.file_id!,
       referenceFileIds: [...new Set([...refs, ...(await renderAssets(ctx, r)).all])],
       frameSeconds: seconds,
-      instructions: taskInstructions(c, await resultFor(ctx, r, 'PRODUCTION_PLANNING'),key),
+      instructions: instructions(await resultFor(ctx, r, 'PRODUCTION_PLANNING')),
     });
     if (!ready) return;
     const report = await resultFor(ctx, r, reviewKey);
@@ -1008,7 +1016,7 @@ async function advance(ctx: Ctx, r: Run) {
         jobId: r.job_id!,
         fileId: r.file_id!,
         accounts,
-        instructions: taskInstructions(c, await resultFor(ctx, r, 'PRODUCTION_PLANNING'),key),
+        instructions: instructions(await resultFor(ctx, r, 'PRODUCTION_PLANNING')),
       })
     )
       await next();
@@ -1025,7 +1033,7 @@ async function advance(ctx: Ctx, r: Run) {
         taskType: 'IMAGE_GENERATION',
         referenceFileIds: [...new Set([...refs, image.primary])],
         aspect: c.aspect,
-        instructions: taskInstructions(c, { thumbnailPrompt: seo.thumbnailPrompt },key),
+        instructions: instructions({ thumbnailPrompt: seo.thumbnailPrompt }),
       })
     )
       await next();

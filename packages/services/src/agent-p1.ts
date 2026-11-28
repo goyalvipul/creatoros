@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { sql } from '@creatoros/db';
 import { z } from 'zod';
 import { agentConfigSchema, type AgentConfig } from './agent-studio-contract';
-import { analyticsObservation } from './agent-task-contract';
+import { analyticsObservation, agentTaskInput, validateAgentResult } from './agent-task-contract';
 import { audit } from './audit';
 import { badRequest, conflict, notFound, type Ctx } from './types';
 
@@ -102,7 +102,7 @@ export async function verifiedAnalytics(ctx:Ctx,brandId:string,days:number) {
     join lateral (select * from publication_metrics_snapshots m where m.publication_id=p.id and m.org_id=p.org_id
       and m.provenance::text='VERIFIED_PLATFORM' order by m.snapshot_at desc limit 1) m on true
     where p.org_id=${ctx.orgId} and c.brand_id=${brandId} and c.deleted_at is null and a.deleted_at is null
-      and not p.is_demo and p.state_provenance::text='VERIFIED_PLATFORM' and p.external_post_id is not null
+      and not p.is_demo and p.state::text='PUBLISHED_VERIFIED' and p.state_provenance::text='VERIFIED_PLATFORM' and p.external_post_id is not null
       and p.published_at>=now()-make_interval(days=>${days}::int) and p.published_at<=now()
       and m.snapshot_at>=p.published_at and m.snapshot_at<=now()
     order by p.published_at desc,p.id limit 30
@@ -117,7 +117,6 @@ export async function persistAnalyticsLearning(ctx:Ctx,runId:string,taskId:strin
       and t.org_id=r.org_id and t.state='COMPLETED' and t.task_type='ANALYTICS_REVIEW'
   `));
   if(!task) throw conflict('Completed analytics task not found.');
-  const {agentTaskInput,validateAgentResult}=await import('./agent-task-contract');
   const input=agentTaskInput.parse(task.input);
   const result=validateAgentResult(input,task.result);
   if(input.taskType!=='ANALYTICS_REVIEW'||result.taskType!=='ANALYTICS_REVIEW') throw conflict('Invalid analytics evidence.');

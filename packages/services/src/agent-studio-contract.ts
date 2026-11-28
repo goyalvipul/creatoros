@@ -196,6 +196,7 @@ export function validateWorkflowGraph(c: AgentConfig): WorkflowStage[] {
   if (nodes.some(n=>!required.includes(n.stage) && !extras.includes(n.stage)))
     throw new Error('Stage is incompatible with this production workflow.');
   for (const n of nodes) {
+    if (['RENDER','FINALIZE'].includes(n.stage) && n.instructions) throw new Error('Native render and finalization are not AI prompt stages.');
     if (new Set(n.dependsOn).size !== n.dependsOn.length || n.dependsOn.some(d=>!byStage.has(d)||d===n.stage))
       throw new Error('Invalid workflow dependency.');
   }

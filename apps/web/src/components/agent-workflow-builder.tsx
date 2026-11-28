@@ -40,7 +40,7 @@ export function AgentWorkflowBuilder({required,graph,onChange}:{required:Workflo
       {nodes.filter(x=>x.stage!==n.stage).map(d=><label key={d.stage} className="flex gap-2 text-xs">
         <input type="checkbox" checked={n.dependsOn.includes(d.stage)} onChange={e=>update(n.stage,{dependsOn:e.target.checked?[...n.dependsOn,d.stage]:n.dependsOn.filter(s=>s!==d.stage)})}/>{d.stage}
       </label>)}
-      <label className="mt-2 block text-xs">Stage instructions<textarea className={field} rows={2} maxLength={2000} value={n.instructions??''} onChange={e=>update(n.stage,{instructions:e.target.value})}/></label>
+      <label className="mt-2 block text-xs">Stage instructions<textarea disabled={n.stage==='RENDER'||n.stage==='FINALIZE'} className={field} rows={2} maxLength={2000} value={n.instructions??''} onChange={e=>update(n.stage,{instructions:e.target.value})}/></label>
     </div>)}
   </details>;
 }

@@ -71,12 +71,8 @@ it('validates JSON without writes and saves only a disabled revision on explicit
   expect((await get()).runs).toHaveLength(before.runs.length);
   expect((await preview({ ...envelope, schemaVersion: 2 })).status).toBe(400);
   expect((await preview({ ...envelope, creatorName: 'Nonexistent creator' })).status).toBe(400);
-  expect(
-    (await preview({ ...envelope, config: { ...config, brandId: randomUUID() } })).status,
-  ).toBe(400);
-  expect(
-    (await preview({ ...envelope, config: { ...config, graph: [config.graph[1]] } })).status,
-  ).toBe(400);
+  expect((await preview({ ...envelope, config: { ...config, brandId: randomUUID() } })).status).toBe(400);
+  expect((await preview({ ...envelope, config: { ...config, graph: [config.graph[1]] } })).status).toBe(400);
   expect((await preview({ ...envelope, config: { ...config, dailyTasks: 1 } })).status).toBe(400);
   const saved = await api.call('POST', base + '/agents', { cookie, body: result.body.data });
   expect(saved.status).toBe(200);

@@ -1,3 +1,5 @@
+> Architecture correction: [independent workflow UX and execution](REUSABLE_AGENT_WORKFLOWS.md) adds reusable roles in Agents and independently executable workflows in Workflows. Legacy agent-owned workflows remain optional and can be adopted. Workflows pin role versions. New independent workflow and bundle formats are separate from the legacy agent JSON format.
+
 # Agent Studio UX (P1.5)
 
 The owner approved the horizontal-navigation design with nine top-level sections. Use the main Kemokem navigation, not another side rail. Real data only; no example agents, stock portraits or fictitious analytics in the application.

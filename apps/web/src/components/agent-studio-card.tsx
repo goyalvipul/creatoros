@@ -27,6 +27,12 @@ import { Badge, Button } from '@/components/ui';
 import { ApiError, post, useApi } from '@/lib/api';
 import { AgentAssetCatalogue } from '@/components/agent-asset-catalogue';
 import {
+  IndependentWorkflows,
+  ReusableAgentLibrary,
+  type ComposedWorkflow,
+  type ReusableRole,
+} from '@/components/independent-agent-workflows';
+import {
   AgentKnowledge,
   AgentContextFields,
   type SkillVersion,
@@ -34,7 +40,7 @@ import {
 } from '@/components/agent-knowledge';
 import { AgentWorkflowBuilder, defaultStages, type WorkflowNode } from '@/components/agent-workflow-builder';
 const path = '/integrations/ai-gateway/agent-studio';
-type Config = {
+export type Config = {
   name: string;
   brandId: string;
   subscriptionId: string;
@@ -96,6 +102,8 @@ type Board = {
   exclusive: boolean;
   parallelReads: boolean;
   skills: SkillVersion[];
+  reusableAgents: ReusableRole[];
+  composedWorkflows: ComposedWorkflow[];
   agents: Agent[];
   runs: Run[];
   usage: { agentId: string; tasks: number; images: number; vidiqReserved: number }[];
@@ -394,14 +402,16 @@ export function AgentStudioCard() {
         )}
       </div>
     );
-  const visibleAgents = data.agents.filter((a) =>
+  const workflowExecutors = new Set(data.composedWorkflows.map((w) => w.executorId));
+  const legacyAgents = data.agents.filter((a) => !workflowExecutors.has(a.id));
+  const visibleAgents = legacyAgents.filter((a) =>
     (a.name + ' ' + (data.brands.find((b) => b.id === a.config.brandId)?.name ?? ''))
       .toLowerCase()
       .includes(filter.toLowerCase()),
   );
   const visibleRuns = data.runs.filter((r) => !selectedWorkflow || r.agentId === selectedWorkflow);
   const run = visibleRuns.find((r) => r.id === selectedRun) ?? visibleRuns[0];
-  const flowAgent = data.agents.find((a) => a.id === selectedWorkflow) ?? data.agents[0];
+  const flowAgent = legacyAgents.find((a) => a.id === selectedWorkflow) ?? legacyAgents[0];
   const live = (a: Agent) => data.subscriptions.some((s) => s.id === a.config.subscriptionId);
   const cards = (agents: Agent[]) =>
     agents.length ? (
@@ -1481,8 +1491,9 @@ export function AgentStudioCard() {
           )}
           {tab === 'Agents' && (
             <>
+              <ReusableAgentLibrary roles={data.reusableAgents} onSaved={mutate} />
               <div className="flex flex-wrap items-center justify-between gap-3">
-                <h2 className="text-lg font-semibold">Agents</h2>
+                <h2 className="text-lg font-semibold">Legacy agent-owned workflows</h2>
                 <input
                   className="rounded-lg border border-border bg-panel px-3 py-2 text-sm"
                   aria-label="Search agents"
@@ -1493,6 +1504,24 @@ export function AgentStudioCard() {
               </div>
               {cards(visibleAgents)}
             </>
+          )}
+          {tab === 'Workflows' && (
+            <IndependentWorkflows
+              roles={data.reusableAgents}
+              workflows={data.composedWorkflows}
+              legacy={legacyAgents}
+              blank={blank}
+              brands={data.brands}
+              workers={data.workers}
+              subscriptions={data.subscriptions}
+              exclusive={data.exclusive}
+              onSaved={mutate}
+              onHistory={(executorId) => {
+                setSelectedWorkflow(executorId);
+                setSelectedRun('');
+                setTab('Runs');
+              }}
+            />
           )}
           {tab === 'Workflows' &&
             (flowAgent ? (
@@ -1510,13 +1539,16 @@ export function AgentStudioCard() {
                     value={flowAgent.id}
                     onChange={(e) => setSelectedWorkflow(e.target.value)}
                   >
-                    {data.agents.map((a) => (
+                    {legacyAgents.map((a) => (
                       <option key={a.id} value={a.id}>
                         {a.name}
                       </option>
                     ))}
                   </select>
                 </label>
+                <p className="text-xs text-muted">
+                  Legacy agent-owned workflow. Create an independent workflow above to bind reusable agents.
+                </p>
                 <div className="space-y-2">
                   {(
                     flowAgent.config.graph ??
@@ -1559,7 +1591,7 @@ export function AgentStudioCard() {
             ) : (
               <Empty
                 title="Create your first workflow"
-                description="A workflow is saved as part of an agent revision."
+                description="Legacy configurations are optional. Create an independent workflow above."
                 action={<Button onClick={reset}>Create agent</Button>}
               />
             ))}

@@ -4,6 +4,7 @@ import {
   agentTaskInput,
   agentTaskResult,
   validateAgentResult,
+  imageReviewAccepted,
 } from './agent-task-contract';
 const id = 'c17b22af-4153-4a42-abf6-f8a5934cf933';
 const other = 'c17b22af-4153-4a42-abf6-f8a5934cf934';
@@ -172,5 +173,52 @@ describe('Agent task version 2', () => {
     expect(() =>
       validateAgentResult(input, { ...result, drafts: [{ ...result.drafts[0], accountId: other }] }),
     ).toThrow('agent_account_mismatch');
+  });
+});
+
+describe('Agent task version 3 scene asset review', () => {
+  const common = { brandId: id, projectId: other, instructions: 'Prepare exact references' };
+  const candidate = 'c17b22af-4153-4a42-abf6-f8a5934cf935';
+  const plan = agentTaskInput.parse({
+    ...common, taskType: 'ASSET_PLANNING', segmentCount: 2, maxAssets: 2,
+    sceneRequirements: ['Holding dumbbells', 'Performing a controlled lift'],
+    candidates: [{ fileId: candidate, description: 'Approved dumbbells' }],
+  });
+  const scene = {
+    role: 'SCENE', requirement: 'Correct identity, clothes, dumbbells and room',
+    requiredChecks: ['identity','anatomy','setting','artifacts','equipment'],
+    segmentIndexes: [0,1], reuseFileId: null,
+  };
+  const equipment = {
+    role: 'EQUIPMENT', requirement: 'Pair of dumbbells', requiredChecks: ['equipment','artifacts'],
+    segmentIndexes: [0,1], reuseFileId: candidate,
+  };
+  it('accepts complete scene coverage and overlapping approved equipment but no arbitrary file IDs', () => {
+    const valid = { taskType: 'ASSET_PLANNING', assets: [scene,equipment] };
+    expect(agentEventPayload(id,'ASSET_PLANNING',new Date(0)).data.schemaVersion).toBe(3);
+    expect(validateAgentResult(plan,valid).taskType).toBe('ASSET_PLANNING');
+    expect(() => validateAgentResult(plan,{...valid,assets:[{...scene,segmentIndexes:[0]},equipment]})).toThrow('agent_asset_scene_mismatch');
+    expect(() => validateAgentResult(plan,{...valid,assets:[scene,{...equipment,reuseFileId:other}]})).toThrow('agent_unapproved_reuse');
+    expect(() => validateAgentResult(plan,{...valid,assets:[{...scene,requiredChecks:['artifacts']},equipment]})).toThrow('agent_required_asset_checks_missing');
+  });
+  it('rejects a different image, duplicate checks, missing equipment and uncertain review', () => {
+    const input = agentTaskInput.parse({
+      ...common, taskType:'IMAGE_REVIEW', fileId:candidate, referenceFileIds:[id],
+      role:'SCENE', requirements:scene.requirement, requiredChecks:scene.requiredChecks,
+    });
+    if (input.taskType !== 'IMAGE_REVIEW') throw Error('Wrong fixture');
+    const checks = ['identity','wardrobe','equipment','setting','anatomy','artifacts'].map((criterion) => ({criterion,status:'PASS',evidence:'Fixture observation'}));
+    const review = {taskType:'IMAGE_REVIEW',fileId:candidate,checks,correction:''};
+    const valid = validateAgentResult(input,review);
+    if(valid.taskType !== 'IMAGE_REVIEW') throw Error('Wrong fixture');
+    expect(imageReviewAccepted(input,valid)).toBe(true);
+    expect(() => validateAgentResult(input,{...review,fileId:other})).toThrow('agent_image_review_mismatch');
+    expect(() => validateAgentResult(input,{...review,checks:[checks[0],...checks.slice(0,5)]})).toThrow('agent_image_review_mismatch');
+    for(const status of ['NOT_APPLICABLE','FAIL','UNCERTAIN']) {
+      const rejected = validateAgentResult(input,{...review,correction:'Correct the dumbbells',
+        checks:checks.map((c)=>c.criterion==='equipment'?{...c,status}:c)});
+      if(rejected.taskType !== 'IMAGE_REVIEW') throw Error('Wrong fixture');
+      expect(imageReviewAccepted(input,rejected)).toBe(false);
+    }
   });
 });

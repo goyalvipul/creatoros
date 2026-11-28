@@ -136,6 +136,9 @@ export function registerAgentEvents(
       await tx.execute(sql`update mcp_agent_subscriptions set revoked_at=now(),callback_enc=null,secret_enc=null
         where org_id=${a.ctx.orgId} and owner_id=${a.ctx.userId} and credential_hash=${a.hash}
         and principal=${input.principal} and callback_hash=${digest(validatedUrl(input.url))} and revoked_at is null`);
+      await tx.execute(sql`delete from agent_capability_evidence e using mcp_agent_subscriptions s
+        where s.id=e.subscription_id and s.org_id=${a.ctx.orgId} and s.owner_id=${a.ctx.userId}
+        and s.credential_hash=${a.hash} and s.revoked_at is not null`);
       await tx.execute(sql`update agent_tasks t set state='BLOCKED',terminal_at=now(),error_code='subscription_revoked',lease_until=null
         from mcp_agent_subscriptions s where s.id=t.subscription_id and s.org_id=${a.ctx.orgId}
         and s.owner_id=${a.ctx.userId} and s.credential_hash=${a.hash} and s.revoked_at is not null
@@ -147,8 +150,8 @@ export function registerAgentEvents(
   app.post(prefix + 'capabilities', options, async (req) => {
     const a = await auth(req, 'capabilities');
     const p = z.object({ principal }).strict().parse(req.body);
-    const evidence = rows<{ capability: string; status: string; observedAt: string }>(await a.ctx.db.execute(sql`
-      select e.capability,e.status,e.observed_at as "observedAt" from agent_capability_evidence e
+    const evidence = rows<{ subscriptionId: string; capability: string; status: string; observedAt: string }>(await a.ctx.db.execute(sql`
+      select s.id as "subscriptionId",e.capability,e.status,e.observed_at as "observedAt" from agent_capability_evidence e
       join mcp_agent_subscriptions s on s.id=e.subscription_id where s.org_id=${a.ctx.orgId}
       and s.owner_id=${a.ctx.userId} and s.credential_hash=${a.hash} and s.principal=${p.principal}
       and s.revoked_at is null and s.expires_at>now() and e.observed_at>=now()-interval '7 days'
@@ -161,7 +164,7 @@ export function registerAgentEvents(
         a.scopes.includes('media.upload.image') &&
         a.scopes.includes('references.read') &&
         (await isDedicatedUploadRoot(a.ctx, a.ctx.env.processEnv?.AI_GATEWAY_CHATGPT_UPLOAD_ROOT_ID)),
-      hostCapabilitiesVerified: [...agentTaskTypes, 'REFERENCE_IMAGES'].every((cap) => evidence.some((e) => e.capability === cap && e.status === 'VERIFIED')),
+      hostCapabilitiesVerified: [...new Set(evidence.map((e) => e.subscriptionId))].some((id) => [...agentTaskTypes, 'REFERENCE_IMAGES'].every((cap) => evidence.some((e) => e.subscriptionId === id && e.capability === cap && e.status === 'VERIFIED'))),
       capabilityEvidence: evidence,
       publishingAllowed: false,
     });

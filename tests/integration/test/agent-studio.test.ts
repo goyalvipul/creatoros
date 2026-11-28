@@ -186,3 +186,74 @@ it('runs the persisted two-stage workflow, deduplicates ticks and prevents broad
   expect((await get()).runs.find((r: { id: string }) => r.id === run).revision).toBe(1);
   expect((await post('/exclusive', { enabled: false })).status).toBe(200);
 });
+
+it('reserves the entire run, preserves failed task history and recovers only the failed stage', async () => {
+  await settings([AGENT_SUBSCRIBE, AGENT_EXECUTE]);
+  callbacks.verify.mockResolvedValue(undefined);
+  callbacks.send.mockResolvedValue({ status: 202, body: '' });
+  subscriptionId = (await subscribe()).body.data.id;
+  const base = admin + '/agent-studio';
+  const post = (path: string, body: object = {}) => api.call('POST', base + path, { cookie, body });
+  const get = async () => (await api.call('GET', base, { cookie })).body.data;
+  const config = {
+    name: 'Recovery test', brandId, subscriptionId, workflow: 'SCRIPT', schedule: {kind:'MANUAL',time:'00:00'},
+    instructions: 'Write original scripts.', skills: [], memory: [], projectId: null, workerId: null,
+    aspect:'9:16',durationSec:12,research:'NONE',dailyTasks:3,dailyImages:0,vidiqCredits:0,retrySlots:1,
+  };
+  const created = await post('/agents', config);
+  expect(created.status).toBe(200);
+  const agent = created.body.data.id;
+  expect((await post('/exclusive',{enabled:true})).status).toBe(200);
+  const env = api.config.env.processEnv;
+  const oldLimit = env.AI_GATEWAY_AGENT_DAILY_TASK_LIMIT;
+  const [{ n }] = (await fresh.handle.db.execute(sql`select count(*)::int as n from agent_tasks`)).rows as {n:number}[];
+  try {
+    env.AI_GATEWAY_AGENT_DAILY_TASK_LIMIT = String(n!+2);
+    expect((await post('/agents/'+agent+'/run')).status).toBe(409);
+    env.AI_GATEWAY_AGENT_DAILY_TASK_LIMIT = String(n!+3);
+    const started = await post('/agents/'+agent+'/run');
+    expect(started.status).toBe(200);
+    const run = started.body.data.id;
+    let board = await get();
+    expect(board.reservations.find((b:{runId:string})=>b.runId===run).tasksLeft).toBe(3);
+    expect(board.budgetHeadroom.tasks).toBe(0);
+    const manual = await api.call('POST',admin+'/agent-tasks',{cookie,body:{
+      subscriptionId,requestId:randomUUID(),input:{taskType:'SCRIPT_GENERATION',brandId,projectId:null,instructions:'Unreserved'},
+    }});
+    expect(manual.status).toBe(409);
+    const tick=()=>runDueAgentStudio(fresh.handle.db,api.config.env);
+    await tick();
+    board=await get();
+    const first=board.tasks.find((t:{runId:string})=>t.runId===run).id;
+    expect(board.reservations.find((b:{runId:string})=>b.runId===run).tasksLeft).toBe(2);
+    await dispatch();
+    expect((await sendSite('claim',bound(first))).body.data.claimed).toBe(true);
+    expect((await sendSite('fail',bound(first,{code:'PROVIDER_ERROR',detail:'Fixture provider failure'}))).status).toBe(200);
+    await tick();
+    expect((await get()).runs.find((r:{id:string})=>r.id===run).state).toBe('BLOCKED');
+    const retry=await post('/runs/'+run+'/recover',{taskId:first});
+    expect(retry.status).toBe(200);
+    expect(retry.body.data.requestId).not.toBe(first);
+    const second=retry.body.data.requestId;
+    expect((await post('/runs/'+run+'/recover',{taskId:first})).status).toBe(409);
+    await dispatch();
+    expect((await sendSite('claim',bound(second))).body.data.claimed).toBe(true);
+    expect((await sendSite('complete',bound(second,{result:{taskType:'CONTENT_STRATEGY',concepts:[{title:'Original',rationale:'Reason',brief:'Brief'}],limitations:[]}}))).status).toBe(200);
+    await tick();await tick();
+    board=await get();
+    const final=board.tasks.find((t:{runId:string;stageKey:string})=>t.runId===run&&t.stageKey==='SCRIPT_GENERATION').id;
+    await dispatch();
+    expect((await sendSite('claim',bound(final))).body.data.claimed).toBe(true);
+    expect((await sendSite('complete',bound(final,{result:script}))).status).toBe(200);
+    await tick();await tick();
+    board=await get();
+    expect(board.runs.find((r:{id:string})=>r.id===run).state).toBe('COMPLETED');
+    expect(board.tasks.find((t:{id:string})=>t.id===first).state).toBe('FAILED');
+    expect(board.reservations.find((b:{runId:string})=>b.runId===run).tasksLeft).toBe(0);
+    expect(board.capabilityEvidence.some((e:{capability:string;status:string})=>e.capability==='SCRIPT_GENERATION'&&e.status==='VERIFIED')).toBe(true);
+    expect((await post('/exclusive',{enabled:false})).status).toBe(200);
+  } finally {
+    if(oldLimit===undefined)delete env.AI_GATEWAY_AGENT_DAILY_TASK_LIMIT;
+    else env.AI_GATEWAY_AGENT_DAILY_TASK_LIMIT=oldLimit;
+  }
+});

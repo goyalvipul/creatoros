@@ -10,6 +10,7 @@ import {
 import {
   agentTaskInput,
   agentTaskResult,
+  imageReviewAccepted,
   AGENT_EXECUTE,
   AGENT_SUBSCRIBE,
   type AgentTaskInput,
@@ -451,7 +452,7 @@ async function sceneAssets(ctx: Ctx, r: Run, prepare: boolean): Promise<Prepared
       }
       if (prepare && !(await queueStage(ctx, r, reviewKey, {
         brandId: r.brand_id, projectId: r.project_id!, taskType: 'IMAGE_REVIEW',
-        fileId, referenceFileIds: refs, role: asset.role, requirements: asset.requirement,
+        fileId, referenceFileIds: refs, role: asset.role, requirements: asset.requirement, requiredChecks: asset.requiredChecks,
         instructions: taskInstructions(c, { role: asset.role, requirement: asset.requirement }),
       }))) return null;
       const review = await resultFor(ctx, r, reviewKey);
@@ -460,12 +461,7 @@ async function sceneAssets(ctx: Ctx, r: Run, prepare: boolean): Promise<Prepared
           record?.reviewed_image_fingerprint !== await imageFingerprint(ctx.db, ctx.orgId, fileId))
         throw conflict('Reviewed image changed. Do not render.');
       const failed = review.checks.some((ch) => ch.status === 'FAIL');
-      const uncertain = review.checks.some((ch) => ch.status === 'UNCERTAIN');
-      const mandatory = asset.role === 'SCENE' ? ['identity','anatomy','artifacts','setting']
-        : asset.role === 'WARDROBE' ? ['identity','anatomy','wardrobe','artifacts']
-          : asset.role === 'LOCATION' ? ['setting','artifacts'] : ['equipment','artifacts'];
-      if (!failed && !uncertain && mandatory.every((criterion) =>
-        review.checks.some((ch) => ch.criterion === criterion && ch.status === 'PASS'))) {
+      if (imageReviewAccepted(asset, review)) {
         approved = fileId;
         break;
       }

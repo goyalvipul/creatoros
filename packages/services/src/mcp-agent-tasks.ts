@@ -405,6 +405,9 @@ export async function finishAgentTask(
     if (result.taskType === 'VIDEO_REVIEW' && !task.frames_retrieved)
       throw conflict('Retrieve assigned render frames before reporting review.');
     if (result.taskType === 'IMAGE_GENERATION') {
+      if (task.input.taskType === 'IMAGE_GENERATION' && task.run_state &&
+          task.input.referenceFileIds.some((id) => !task.retrieved_image_ids.includes(id)))
+        throw conflict('Retrieve the assigned reference images before completing generation.');
       if (result.uploadRequestId !== task.upload_request_id)
         throw badRequest('Use the task-bound upload session.');
       // The existing binary importer validates the bytes, MIME, exact length, SHA-256

@@ -1,0 +1,46 @@
+name: CodeQL diagnostic preview
+on:
+  push:
+    branches: ['quality-preview/codeql-agent-studio']
+permissions:
+  contents: read
+jobs:
+  scan:
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [javascript-typescript, go, actions]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: github/codeql-action/init@v4
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+      - uses: github/codeql-action/analyze@v4
+        with:
+          upload: never
+          output: ${{ runner.temp }}/diagnostic-sarif
+      - name: Print rule identifiers and repository locations only
+        run: |
+          python3 - <<'PY'
+          import json, pathlib, os
+          for f in pathlib.Path(os.environ['RUNNER_TEMP'], 'diagnostic-sarif').glob('*.sarif'):
+              for run in json.loads(f.read_text())['runs']:
+                  for r in run.get('results', []):
+                      locs = []
+                      for loc in r.get('locations', []):
+                          p = loc.get('physicalLocation', {})
+                          locs.append([p.get('artifactLocation', {}).get('uri'), p.get('region', {}).get('startLine')])
+                      flow = []
+                      for cf in r.get('codeFlows', []):
+                          for tf in cf.get('threadFlows', []):
+                              for item in tf.get('locations', []):
+                                  p = item.get('location', {}).get('physicalLocation', {})
+                                  flow.append([p.get('artifactLocation', {}).get('uri'), p.get('region', {}).get('startLine')])
+                      print('CODEQL_RESULT '+json.dumps({'rule':r.get('ruleId'),'locations':locs,'flow':flow}))
+                  print('CODEQL_COUNT '+str(len(run.get('results', []))))
+          PY

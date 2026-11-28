@@ -1,4 +1,4 @@
-name: P1 temporary formatter and engineering checks
+name: P1 temporary formatter and engineering checks (corrected source)
 on:
   push:
     branches: ['quality-preview/agent-studio-p1']

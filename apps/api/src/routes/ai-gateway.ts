@@ -307,7 +307,7 @@ export function aiGatewayRoutes(app: FastifyInstance, deps: AppDeps) {
     },
   );
   async function authenticate(req: FastifyRequest, required?: string): Promise<GatewayAuth> {
-    const match = /^*** ?? '');
+    const match = /^Bearer (kk_(local|hosted)_[a-f0-9]{64})$/.exec(req.headers.authorization ?? '');
     if (!match) throw unauthorized();
     const hash = digest(match[1]!);
     const selected = mode.parse(match[2]);

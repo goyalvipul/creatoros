@@ -478,15 +478,13 @@ it('uses verified creator publication snapshots, persists proposals and never au
       snapshotAt: new Date(Date.now() - 3000),
     })
     .returning();
-  await db
-    .insert(publicationMetricsSnapshots)
-    .values({
-      orgId: org!.org_id,
-      publicationId: publication!.id,
-      provenance: 'USER_ENTERED',
-      views: 999999,
-      snapshotAt: new Date(Date.now() - 1000),
-    });
+  await db.insert(publicationMetricsSnapshots).values({
+    orgId: org!.org_id,
+    publicationId: publication!.id,
+    provenance: 'USER_ENTERED',
+    views: 999999,
+    snapshotAt: new Date(Date.now() - 1000),
+  });
   const config = {
     name: 'Analytics test',
     brandId,

@@ -348,7 +348,7 @@ export function aiGatewayRoutes(app: FastifyInstance, deps: AppDeps) {
       method: req.method,
       path: req.url.split('?')[0],
     });
-    const readScopes = new Set(
+    const readScopes = new Set<string>(
       Object.values(operations)
         .filter((op) => !op.write)
         .map((op) => op.scope),

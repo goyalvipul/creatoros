@@ -698,7 +698,7 @@ async function queueParallelCreativeNeighbor(ctx: Ctx, r: Run, c: AgentConfig) {
   for (const dep of c.graph?.find((n) => n.stage === key)?.dependsOn ?? []) {
     if (dep === 'ANALYTICS_REVIEW') dependencies[dep] = await optionalAnalyticsResult(ctx, r);
     else if (['RESEARCH', 'CONTENT_STRATEGY', 'SCRIPT_GENERATION', 'PRODUCTION_PLANNING', 'ASSET_PLANNING'].includes(dep))
-      dependencies[dep] = dep === 'ANALYTICS_REVIEW' ? await optionalAnalyticsResult(ctx, r) : await resultFor(ctx, r, dep);
+      dependencies[dep] = await resultFor(ctx, r, dep);
   }
   const instructions = (prior: unknown) =>
     taskInstructions(c, { trigger: r.snapshot.trigger, dependencies, prior }, key);
@@ -747,7 +747,8 @@ async function advance(ctx: Ctx, r: Run) {
         'THUMBNAIL',
       ].includes(dep)
     )
-      dependencies[dep] = await resultFor(ctx, r, dep);
+      dependencies[dep] =
+        dep === 'ANALYTICS_REVIEW' ? await optionalAnalyticsResult(ctx, r) : await resultFor(ctx, r, dep);
   }
   const instructions = (prior: unknown) =>
     taskInstructions(

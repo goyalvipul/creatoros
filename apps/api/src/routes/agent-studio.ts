@@ -2,6 +2,14 @@ import type { FastifyInstance } from 'fastify';
 import { sql } from '@creatoros/db';
 import {
   agentConfigSchema,
+  reusableAgentEnvelope,
+  composedWorkflowInput,
+  listReusableAgents,
+  saveReusableAgent,
+  listComposedWorkflows,
+  previewComposedWorkflow,
+  saveComposedWorkflow,
+  composedExecutor,
   saveAgentDefinition,
   previewAgentDefinition,
   badRequest,
@@ -47,6 +55,8 @@ export function registerAgentStudio(app: FastifyInstance, deps: AppDeps) {
         exclusive: connection?.exclusive === true,
         parallelReads: connection?.parallelReads === true,
         skills: await listAgentSkills(ctx),
+        reusableAgents: await listReusableAgents(ctx),
+        composedWorkflows: await listComposedWorkflows(ctx),
         agents: rows(
           await ctx.db
             .execute(sql`select id,name,brand_id as "brandId",enabled,revision,config,last_error as "lastError",updated_at as "updatedAt" from agent_definitions
@@ -295,6 +305,87 @@ export function registerAgentStudio(app: FastifyInstance, deps: AppDeps) {
       body: z.object({ decision: z.enum(['APPROVED', 'REJECTED', 'REVOKED']) }).strict(),
     },
     async ({ ctx, params, body }) => reviewAgentLearning(ctx, params.id, body.decision),
+  );
+  route(
+    {
+      method: 'POST',
+      url: base + '/reusable-agents',
+      tag: 'AI Gateway',
+      summary: 'Create reusable agent role',
+      role: 'OWNER',
+      body: reusableAgentEnvelope,
+    },
+    async ({ ctx, body }) => saveReusableAgent(ctx, body.agent),
+  );
+  route(
+    {
+      method: 'POST',
+      url: base + '/reusable-agents/:id',
+      tag: 'AI Gateway',
+      summary: 'Save reusable agent revision',
+      role: 'OWNER',
+      params,
+      body: reusableAgentEnvelope,
+    },
+    async ({ ctx, body, params }) => saveReusableAgent(ctx, body.agent, params.id),
+  );
+  route(
+    {
+      method: 'POST',
+      url: base + '/workflows/import-preview',
+      tag: 'AI Gateway',
+      summary: 'Validate independent workflow and pinned agents',
+      role: 'OWNER',
+      body: composedWorkflowInput,
+    },
+    async ({ ctx, body }) => previewComposedWorkflow(ctx, body),
+  );
+  route(
+    {
+      method: 'POST',
+      url: base + '/workflows',
+      tag: 'AI Gateway',
+      summary: 'Create independent workflow',
+      role: 'OWNER',
+      body: composedWorkflowInput,
+    },
+    async ({ ctx, body }) => saveComposedWorkflow(ctx, body),
+  );
+  route(
+    {
+      method: 'POST',
+      url: base + '/workflows/:id',
+      tag: 'AI Gateway',
+      summary: 'Save independent workflow revision',
+      role: 'OWNER',
+      params,
+      body: composedWorkflowInput,
+    },
+    async ({ ctx, body, params }) => saveComposedWorkflow(ctx, body, params.id),
+  );
+  route(
+    {
+      method: 'POST',
+      url: base + '/workflows/:id/run',
+      tag: 'AI Gateway',
+      summary: 'Run independent workflow',
+      role: 'OWNER',
+      params,
+    },
+    async ({ ctx, params }) => startAgentRun(ctx, (await composedExecutor(ctx, params.id)).executor_id),
+  );
+  route(
+    {
+      method: 'POST',
+      url: base + '/workflows/:id/enable',
+      tag: 'AI Gateway',
+      summary: 'Enable independent workflow schedule',
+      role: 'OWNER',
+      params,
+      body: z.object({ enabled: z.boolean() }).strict(),
+    },
+    async ({ ctx, params, body }) =>
+      enableAgentDefinition(ctx, (await composedExecutor(ctx, params.id)).executor_id, body.enabled),
   );
   route(
     {

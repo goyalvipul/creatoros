@@ -172,7 +172,7 @@ export async function capabilityEvidence(
 export function requiredAgentCapabilities(c: AgentConfig): string[] {
   const stages = workflowStages(c);
   const required: string[] = stages.filter((s)=>!['RENDER','THUMBNAIL','FINALIZE'].includes(s));
-  if (stages.includes('RENDER') || stages.includes('IMAGE_GENERATION')) required.push('REFERENCE_IMAGES');
+  if (stages.includes('RENDER')) required.push('REFERENCE_IMAGES');
   if (c.assetQuality) required.push('IMAGE_REVIEW');
   return [...new Set(required)];
 }

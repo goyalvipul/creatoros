@@ -217,6 +217,8 @@ export function validateWorkflowGraph(c: AgentConfig): WorkflowStage[] {
   };
   for(let i=1;i<required.length;i++) if(!ancestors(required[i]!,required[i-1]!))
     throw new Error('Required production stages must retain their dependency chain.');
+  if (c.research==='VIDIQ' && nodes.some(n=>n.stage!=='RESEARCH'&&!ancestors(n.stage,'RESEARCH')))
+    throw new Error('Research must precede all creative stages.');
   if (byStage.has('SCRIPT_GENERATION') && (!byStage.has('CONTENT_STRATEGY') || !ancestors('SCRIPT_GENERATION','CONTENT_STRATEGY')))
     throw new Error('Script generation requires content strategy.');
   if (byStage.has('FINALIZE') && nodes.some(n=>n.stage!=='FINALIZE'&&!ancestors('FINALIZE',n.stage)))

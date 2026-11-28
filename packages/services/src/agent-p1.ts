@@ -75,7 +75,7 @@ export async function resolveAgentContext(ctx:Ctx,c:AgentConfig):Promise<AgentCo
       where s.id=${ref.skillId} and v.version=${ref.version} and s.org_id=${ctx.orgId} and s.owner_id=${ctx.userId}
     `));
     if(!skill) throw notFound('Pinned skill version');
-    skills.push({name:skill.name+' v'+ref.version,instructions:skill.instructions});
+    skills.push({name:skill.name,instructions:skill.instructions});
   }
   for(const id of c.learningIds) {
     const [lesson]=rows<{key:string;value:string}>(await ctx.db.execute(sql`

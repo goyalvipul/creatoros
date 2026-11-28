@@ -54,7 +54,7 @@ type State = {
   hosted_seen: string | null;
   production_policy: unknown;
 };
-type GatewayAuth = { ctx: Ctx; mode: Mode; hash: string; scopes: string[]; exclusive?: boolean };
+type GatewayAuth = { ctx: Ctx; mode: Mode; hash: string; scopes: string[]; exclusive?: boolean; readOnly?: boolean };
 type RequestRow = {
   id: string;
   mode: Mode;
@@ -154,7 +154,7 @@ export function aiGatewayRoutes(app: FastifyInstance, deps: AppDeps) {
         const hosted =
           body.hostedScopes ?? (body.mode === 'hosted' ? body.scopes : undefined) ?? current.hosted_scopes;
         await tx.execute(
-          sql`update ai_gateway_connections set enabled=${body.enabled},mode=${body.mode},local_scopes=ARRAY[${sql.join(
+          sql`update ai_gateway_connections set enabled=${body.enabled},mode=${body.mode},agent_parallel_reads=false,local_scopes=ARRAY[${sql.join(
             [...new Set(local)].map((s) => sql`${s}`),
             sql`,`,
           )}]::text[],hosted_scopes=ARRAY[${sql.join(
@@ -271,11 +271,11 @@ export function aiGatewayRoutes(app: FastifyInstance, deps: AppDeps) {
         );
         if (body.mode === 'local')
           await tx.execute(
-            sql`update ai_gateway_connections set local_hash=${hash},local_owner=${token ? ctx.userId : null},local_seen=null where org_id=${ctx.orgId}`,
+            sql`update ai_gateway_connections set agent_parallel_reads=false,local_hash=${hash},local_owner=${token ? ctx.userId : null},local_seen=null where org_id=${ctx.orgId}`,
           );
         else
           await tx.execute(
-            sql`update ai_gateway_connections set hosted_hash=${hash},hosted_owner=${token ? ctx.userId : null},hosted_seen=null,production_policy=null where org_id=${ctx.orgId}`,
+            sql`update ai_gateway_connections set agent_parallel_reads=false,hosted_hash=${hash},hosted_owner=${token ? ctx.userId : null},hosted_seen=null,production_policy=null where org_id=${ctx.orgId}`,
           );
         if (body.mode === 'hosted') {
           await tx.execute(
@@ -305,9 +305,9 @@ export function aiGatewayRoutes(app: FastifyInstance, deps: AppDeps) {
     const hash = digest(match[1]!);
     const selected = mode.parse(match[2]);
     const local = selected === 'local';
-    const [r] = rows<{ org_id: string; user_id: string; scopes: string[]; agent_exclusive: boolean }>(
+    const [r] = rows<{ org_id: string; user_id: string; scopes: string[]; agent_exclusive: boolean; parallel_read: boolean }>(
       await deps.db.execute(
-        sql`select g.org_id,m.user_id,g.agent_exclusive,case when ${local} then g.local_scopes else g.hosted_scopes end as scopes from ai_gateway_connections g join organization_memberships m on m.org_id=g.org_id and m.user_id=case when ${local} then g.local_owner else g.hosted_owner end join users u on u.id=m.user_id where g.enabled and g.mode=${selected} and (case when ${local} then g.local_hash else g.hosted_hash end)=${hash} and m.role='OWNER' and m.status='ACTIVE' and u.status='ACTIVE'`,
+        sql`select g.org_id,m.user_id,g.agent_exclusive,(${local} and g.mode='hosted') as parallel_read,case when ${local} then g.local_scopes else g.hosted_scopes end as scopes from ai_gateway_connections g join organization_memberships m on m.org_id=g.org_id and m.user_id=case when ${local} then g.local_owner else g.hosted_owner end join users u on u.id=m.user_id where g.enabled and (g.mode=${selected} or (${local} and g.mode='hosted' and g.agent_exclusive and g.agent_parallel_reads and g.local_owner=g.hosted_owner)) and (case when ${local} then g.local_hash else g.hosted_hash end)=${hash} and m.role='OWNER' and m.status='ACTIVE' and u.status='ACTIVE'`,
       ),
     );
     if (!r) throw unauthorized();
@@ -335,7 +335,9 @@ export function aiGatewayRoutes(app: FastifyInstance, deps: AppDeps) {
       method: req.method,
       path: req.url.split('?')[0],
     });
-    return { ctx, mode: selected, hash, scopes: r.scopes, exclusive: !local && r.agent_exclusive };
+    const readScopes=new Set(Object.values(operations).filter(op=>!op.write).map(op=>op.scope));
+    const allowed=r.parallel_read?r.scopes.filter(scope=>readScopes.has(scope)):r.scopes;
+    return { ctx, mode: selected, hash, scopes: allowed, exclusive: !local && r.agent_exclusive,readOnly:r.parallel_read };
   }
   const envelope = (req: FastifyRequest, data: unknown) => ({
     data,
@@ -350,6 +352,7 @@ export function aiGatewayRoutes(app: FastifyInstance, deps: AppDeps) {
     if (auth.exclusive && !binding)
       throw forbidden('Interactive gateway operations are disabled during exclusive agent execution.');
     const operation = lookup(body.operation);
+    if (auth.readOnly && operation.write) throw forbidden('Parallel local access is read-only.');
     if (!auth.scopes.includes(operation.scope)) throw forbidden('Gateway permission not enabled.');
     const input = operation.schema.parse(body.input);
     if (!operation.write) return operation.run(auth.ctx, input, 'read-only');
@@ -575,14 +578,14 @@ export function aiGatewayRoutes(app: FastifyInstance, deps: AppDeps) {
   });
   app.get('/ai-gateway/status', async (req) => {
     const a = await authenticate(req);
-    return envelope(req, { mode: a.mode, scopes: a.scopes, exclusive: a.exclusive });
+    return envelope(req, { mode: a.mode, scopes: a.scopes, exclusive: a.exclusive,readOnly:a.readOnly===true });
   });
   app.get('/ai-gateway/tools', async (req) => {
     const a = await authenticate(req);
     return envelope(
       req,
       Object.entries(operations)
-        .filter(([, op]) => !a.exclusive && a.scopes.includes(op.scope))
+        .filter(([, op]) => !a.exclusive && (!a.readOnly || !op.write) && a.scopes.includes(op.scope))
         .map(([name, op]) => ({
           name,
           scope: op.scope,
@@ -609,7 +612,7 @@ export function aiGatewayRoutes(app: FastifyInstance, deps: AppDeps) {
   );
   app.get('/ai-gateway/requests/:id', async (req) => {
     const a = await authenticate(req);
-    if (a.exclusive) throw forbidden('Use task-scoped status in exclusive mode.');
+    if (a.exclusive || a.readOnly) throw forbidden('Use task-scoped status in exclusive mode.');
     const { id } = z.object({ id: z.uuid() }).parse(req.params);
     const [r] = rows<RequestRow>(
       await a.ctx.db.execute(

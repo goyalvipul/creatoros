@@ -11,6 +11,13 @@ import {
   approvedAgentAssets,
   agentAssetLibrary,
   resourceHeadroom,
+  listAgentSkills,
+  saveAgentSkill,
+  skillInput,
+  feedbackInput,
+  submitAgentFeedback,
+  listAgentLearning,
+  reviewAgentLearning,
   conflict,
   notFound,
   audit,
@@ -27,13 +34,15 @@ export function registerAgentStudio(app: FastifyInstance, deps: AppDeps) {
     { method: 'GET', url: base, tag: 'AI Gateway', summary: 'Agent Studio dashboard', role: 'OWNER' },
     async ({ ctx, reply }) => {
       reply.header('cache-control', 'no-store');
-      const [connection] = rows<{ exclusive: boolean }>(
+      const [connection] = rows<{ exclusive: boolean; parallelReads: boolean }>(
         await ctx.db.execute(
-          sql`select agent_exclusive as exclusive from ai_gateway_connections where org_id=${ctx.orgId}`,
+          sql`select agent_exclusive as exclusive,agent_parallel_reads as "parallelReads" from ai_gateway_connections where org_id=${ctx.orgId}`,
         ),
       );
       return {
         exclusive: connection?.exclusive === true,
+        parallelReads: connection?.parallelReads===true,
+        skills: await listAgentSkills(ctx),
         agents: rows(
           await ctx.db
             .execute(sql`select id,name,brand_id as "brandId",enabled,revision,config,last_error as "lastError",updated_at as "updatedAt" from agent_definitions
@@ -41,7 +50,7 @@ export function registerAgentStudio(app: FastifyInstance, deps: AppDeps) {
         ),
         runs: rows(
           await ctx.db
-            .execute(sql`select id,agent_id as "agentId",slot,revision,state,stage,detail,project_id as "projectId",
+            .execute(sql`select id,agent_id as "agentId",slot,revision,state,stage,detail,trigger_run_id as "triggerRunId",project_id as "projectId",
     production_run_id as "productionRunId",plan_id as "planId",job_id as "jobId",file_id as "fileId",updated_at as "updatedAt"
     from agent_runs where org_id=${ctx.orgId} and owner_id=${ctx.userId} order by created_at desc limit 100`),
         ),
@@ -175,7 +184,7 @@ export function registerAgentStudio(app: FastifyInstance, deps: AppDeps) {
           );
         }
         await tx.execute(
-          sql`update ai_gateway_connections set agent_exclusive=${body.enabled} where org_id=${ctx.orgId}`,
+          sql`update ai_gateway_connections set agent_exclusive=${body.enabled},agent_parallel_reads=false where org_id=${ctx.orgId}`,
         );
         await audit(
           { ...ctx, db: tx },
@@ -187,6 +196,34 @@ export function registerAgentStudio(app: FastifyInstance, deps: AppDeps) {
         return { exclusive: body.enabled };
       }),
   );
+  route(
+    {
+      method:'POST',url:base+'/parallel-reads',tag:'AI Gateway',summary:'Allow separately scoped local read-only access in exclusive mode',role:'OWNER',
+      body:z.object({enabled:z.boolean()}).strict(),
+    },
+    async ({ctx,body})=>ctx.db.transaction(async tx=>{
+      await tx.execute(sql`select id from organizations where id=${ctx.orgId} for update`);
+      const found=rows(await tx.execute(sql`
+        update ai_gateway_connections set agent_parallel_reads=${body.enabled} where org_id=${ctx.orgId}
+        and hosted_owner=${ctx.userId} and (not ${body.enabled} or (agent_exclusive and enabled and mode='hosted'
+          and local_hash is not null and local_owner=${ctx.userId})) returning org_id
+      `));
+      if(!found.length) throw conflict('Exclusive hosted execution and a separately configured local credential owned by you are required.');
+      await audit({...ctx,db:tx},'agent.parallel_reads',{type:'organization',id:ctx.orgId},undefined,body);
+      return body;
+    }),
+  );
+  route({method:'POST',url:base+'/skills',tag:'AI Gateway',summary:'Create shared skill',role:'OWNER',body:skillInput},
+    async ({ctx,body})=>saveAgentSkill(ctx,body));
+  route({method:'POST',url:base+'/skills/:id',tag:'AI Gateway',summary:'Create immutable skill version',role:'OWNER',params,body:skillInput},
+    async ({ctx,params,body})=>saveAgentSkill(ctx,body,params.id));
+  route({method:'GET',url:base+'/learning/:id',tag:'AI Gateway',summary:'Creator learning records',role:'OWNER',params},
+    async ({ctx,params})=>listAgentLearning(ctx,params.id));
+  route({method:'POST',url:base+'/feedback',tag:'AI Gateway',summary:'Propose a lesson from an existing run',role:'OWNER',body:feedbackInput},
+    async ({ctx,body})=>submitAgentFeedback(ctx,body));
+  route({method:'POST',url:base+'/learning/:id/review',tag:'AI Gateway',summary:'Approve, reject or revoke a lesson',role:'OWNER',params,
+    body:z.object({decision:z.enum(['APPROVED','REJECTED','REVOKED'])}).strict()},
+    async ({ctx,params,body})=>reviewAgentLearning(ctx,params.id,body.decision));
   route(
     {
       method: 'POST',

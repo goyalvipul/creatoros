@@ -37,6 +37,11 @@ export const agentConfigSchema = z
       .strict()
       .optional(),
     maxRegenerations: z.number().int().min(0).max(2).optional().default(0),
+    // Old definitions retain their stage indexes. Explicitly opt a new revision into P0.
+    assetQuality: z.boolean().optional().default(false),
+    maxSceneAssets: z.number().int().min(1).max(3).optional().default(1),
+    imageCorrections: z.number().int().min(0).max(1).optional().default(1),
+    retrySlots: z.number().int().min(0).max(3).optional().default(0),
     dailyTasks: z.number().int().positive(),
     dailyImages: z.number().int().nonnegative(),
     // This is a hard Kemokem reservation cap, not a provider-side credit cap.
@@ -87,13 +92,38 @@ export const agentConfigSchema = z
     const video = c.workflow === 'H3_SHORT' || c.workflow === 'LTX_SHORT';
     if (!video && c.videosPerRun !== 1)
       ctx.addIssue({ code: 'custom', message: 'Video count applies only to video workflows.' });
-    const baseTasks = c.workflow === 'SCRIPT' ? 2 : video ? (5 + c.maxRegenerations) * c.videosPerRun : 1;
-    if (c.dailyTasks < baseTasks + (c.research === 'VIDIQ' ? c.videosPerRun : 0))
-      ctx.addIssue({ code: 'custom', message: 'Reserve enough daily tasks for all workflow stages.' });
-    if ((c.workflow === 'H3_SHORT' || c.workflow === 'LTX_SHORT') && c.dailyImages < 2 * c.videosPerRun)
-      ctx.addIssue({ code: 'custom', message: 'Reserve two image slots per video.' });
+    if (c.assetQuality && !video)
+      ctx.addIssue({ code: 'custom', message: 'Scene asset review applies to video workflows.' });
+    if (c.assetQuality && c.workflow === 'LTX_SHORT' && c.maxSceneAssets !== 1)
+      ctx.addIssue({ code: 'custom', message: 'LTX uses one approved starting image.' });
+    const need = plannedResources(c);
+    if (c.dailyTasks < need.tasks || c.dailyImages < need.images || c.vidiqCredits < need.credits)
+      ctx.addIssue({
+        code: 'custom',
+        message: 'Reserve the entire run: ' + need.tasks + ' tasks, ' + need.images + ' images, ' + need.credits + ' vidIQ credits.',
+      });
   });
 export type AgentConfig = z.infer<typeof agentConfigSchema>;
+export type AgentResources = { tasks: number; images: number; renders: number; credits: number };
+
+/** Worst-case local admissions; reuse saves capacity but is never assumed. */
+export function plannedResources(c: AgentConfig): AgentResources {
+  const video = c.workflow === 'H3_SHORT' || c.workflow === 'LTX_SHORT';
+  const n = video ? c.videosPerRun : 1;
+  const assets = c.assetQuality ? c.maxSceneAssets * (1 + c.imageCorrections) : 1;
+  const creative = video
+    ? c.assetQuality
+      ? 4 + 2 * assets + c.maxRegenerations
+      : 5 + c.maxRegenerations
+    : c.workflow === 'SCRIPT' ? 2 : 1;
+  const images = video ? assets + 1 : c.workflow === 'IMAGE' ? 1 : 0;
+  return {
+    tasks: n * (creative + (c.research === 'VIDIQ' ? 1 : 0)) + c.retrySlots,
+    images: n * images + (images ? c.retrySlots : 0),
+    renders: video ? n * (1 + c.maxRegenerations) : 0,
+    credits: c.research === 'VIDIQ' ? n * (c.vidiqWatch ? 15 : 5) : 0,
+  };
+}
 export function scheduleDue(config: AgentConfig, localTime: string) {
   return config.schedule.kind === 'DAILY' && localTime >= config.schedule.time;
 }
@@ -103,6 +133,7 @@ export type WorkflowStage =
   | 'SCRIPT_GENERATION'
   | 'IMAGE_GENERATION'
   | 'PRODUCTION_PLANNING'
+  | 'ASSET_PLANNING'
   | 'RENDER'
   | 'VIDEO_REVIEW'
   | 'SEO_GENERATION'
@@ -125,6 +156,7 @@ export function workflowStages(config: AgentConfig): WorkflowStage[] {
               'THUMBNAIL',
               'FINALIZE',
             ];
+  if (config.assetQuality) stages.splice(stages.indexOf('IMAGE_GENERATION'), 0, 'ASSET_PLANNING');
   return config.research === 'VIDIQ' ? ['RESEARCH', ...stages] : stages;
 }
 export function taskInstructions(config: AgentConfig, prior: unknown) {

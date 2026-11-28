@@ -4,8 +4,9 @@ import { qualityReportSchema } from './production-quality';
 export const AGENT_EVENT = 'kemokem.task.requested';
 export const AGENT_SUBSCRIBE = 'agents.subscribe';
 export const AGENT_EXECUTE = 'agents.execute';
-export const AGENT_SCHEMA_VERSION = 2 as const;
-export function agentTaskSchemaVersion(type: string): 1 | 2 {
+export const AGENT_SCHEMA_VERSION = 3 as const;
+export function agentTaskSchemaVersion(type: string): 1 | 2 | 3 {
+  if (['ASSET_PLANNING', 'IMAGE_REVIEW'].includes(type)) return 3;
   return ['CONTENT_STRATEGY', 'SCRIPT_GENERATION', 'IMAGE_GENERATION'].includes(type) ? 1 : 2;
 }
 
@@ -19,6 +20,8 @@ export const agentTaskTypes = [
   'PRODUCTION_PLANNING',
   'VIDEO_REVIEW',
   'SEO_GENERATION',
+  'ASSET_PLANNING',
+  'IMAGE_REVIEW',
 ] as const;
 const uuid = z.uuid();
 const instructions = z.string().trim().min(1).max(20000);
@@ -76,6 +79,21 @@ const seo = base
     accounts: z.array(account).min(1).max(20),
   })
   .strict();
+const assetPlanning = base.extend({
+  taskType: z.literal('ASSET_PLANNING'),
+  projectId: uuid,
+  segmentCount: z.number().int().min(1).max(8),
+  maxAssets: z.number().int().min(1).max(3),
+  sceneRequirements: z.array(z.string().trim().min(1).max(6000)).min(1).max(8),
+  candidates: z.array(z.object({ fileId: uuid, description: z.string().max(1000) }).strict()).max(40),
+}).strict().refine((v) => v.sceneRequirements.length === v.segmentCount, 'Scene count mismatch');
+const imageReview = base.extend({
+  taskType: z.literal('IMAGE_REVIEW'),
+  projectId: uuid,
+  fileId: uuid,
+  referenceFileIds: refs,
+  requirements: z.string().trim().min(1).max(6000),
+}).strict().refine((v) => !v.referenceFileIds.includes(v.fileId), 'Candidate must differ from references');
 export const agentTaskInput = z.discriminatedUnion('taskType', [
   strategy,
   script,
@@ -84,6 +102,8 @@ export const agentTaskInput = z.discriminatedUnion('taskType', [
   planning,
   video,
   seo,
+  assetPlanning,
+  imageReview,
 ]);
 export type AgentTaskInput = z.infer<typeof agentTaskInput>;
 
@@ -208,6 +228,24 @@ const seoResult = z
     thumbnailPrompt: z.string().trim().min(1).max(4000),
   })
   .strict();
+const assetPlanResult = z.object({
+  taskType: z.literal('ASSET_PLANNING'),
+  assets: z.array(z.object({
+    requirement: z.string().trim().min(1).max(6000),
+    segmentIndexes: z.array(z.number().int().min(0).max(7)).min(1).max(8),
+    reuseFileId: uuid.nullable(),
+  }).strict()).min(1).max(3),
+}).strict();
+const imageReviewResult = z.object({
+  taskType: z.literal('IMAGE_REVIEW'),
+  fileId: uuid,
+  checks: z.array(z.object({
+    criterion: z.enum(['identity', 'wardrobe', 'equipment', 'setting', 'anatomy', 'artifacts']),
+    status: z.enum(['PASS', 'FAIL', 'UNCERTAIN', 'NOT_APPLICABLE']),
+    evidence: z.string().trim().min(1).max(2000),
+  }).strict()).length(6),
+  correction: z.string().trim().max(4000),
+}).strict();
 export const agentTaskResult = z.discriminatedUnion('taskType', [
   strategyResult,
   scriptResult,
@@ -216,6 +254,8 @@ export const agentTaskResult = z.discriminatedUnion('taskType', [
   planResult,
   videoResult,
   seoResult,
+  assetPlanResult,
+  imageReviewResult,
 ]);
 export type AgentTaskResult = z.infer<typeof agentTaskResult>;
 export const agentTaskClaim = z
@@ -241,6 +281,22 @@ export const agentTaskFail = agentTaskClaim
 export function validateAgentResult(input: AgentTaskInput, result: unknown): AgentTaskResult {
   const parsed = agentTaskResult.parse(result);
   if (parsed.taskType !== input.taskType) throw new Error('agent_result_type_mismatch');
+  if (input.taskType === 'ASSET_PLANNING' && parsed.taskType === 'ASSET_PLANNING') {
+    const indexes = parsed.assets.flatMap((a) => a.segmentIndexes).sort((a, b) => a - b);
+    if (parsed.assets.length > input.maxAssets ||
+        JSON.stringify(indexes) !== JSON.stringify(Array.from({ length: input.segmentCount }, (_, i) => i)))
+      throw new Error('agent_asset_scene_mismatch');
+    if (parsed.assets.some((a) => a.reuseFileId && !input.candidates.some((c) => c.fileId === a.reuseFileId)))
+      throw new Error('agent_unapproved_reuse');
+  }
+  if (input.taskType === 'IMAGE_REVIEW' && parsed.taskType === 'IMAGE_REVIEW') {
+    if (input.fileId !== parsed.fileId || new Set(parsed.checks.map((c) => c.criterion)).size !== 6)
+      throw new Error('agent_image_review_mismatch');
+    if (parsed.checks.some((c) => c.status === 'FAIL') && !parsed.correction)
+      throw new Error('agent_image_correction_missing');
+    if (input.referenceFileIds.length && parsed.checks.some((c) => c.criterion === 'identity' && c.status === 'NOT_APPLICABLE'))
+      throw new Error('agent_identity_review_required');
+  }
   if (
     input.taskType === 'PRODUCTION_PLANNING' &&
     parsed.taskType === 'PRODUCTION_PLANNING' &&

@@ -30,7 +30,12 @@
     "diagnostics": "node infra/scripts/diagnostics.mjs",
     "restart-test": "node infra/scripts/restart-test.mjs",
     "tailscale": "node infra/scripts/tailscale-serve.mjs",
-    "check": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm test:unit"
+    "check": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm test:unit",
+    "lint:fix": "eslint . --fix",
+    "quality:staged": "node infra/scripts/quality-staged.mjs --check",
+    "quality:staged:fix": "node infra/scripts/quality-staged.mjs --fix",
+    "hooks:install": "node infra/scripts/install-git-hooks.mjs",
+    "test:quality": "node --test infra/scripts/quality-staged.test.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.0",

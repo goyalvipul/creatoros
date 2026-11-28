@@ -14,6 +14,8 @@ export const reusableStage = z.enum([
   'PRODUCTION_PLANNING',
   'ASSET_PLANNING',
   'IMAGE_GENERATION',
+  'IMAGE_REVIEW',
+  'AUDIO_PREPARATION',
   'RENDER',
   'VIDEO_REVIEW',
   'SEO_GENERATION',
@@ -29,7 +31,7 @@ export const reusableAgentInput = z
   })
   .strict()
   .superRefine((v, ctx) => {
-    if (['RENDER', 'FINALIZE'].includes(v.stage) && v.instructions)
+    if (['RENDER', 'FINALIZE', 'AUDIO_PREPARATION'].includes(v.stage) && v.instructions)
       ctx.addIssue({ code: 'custom', message: 'Native operations do not accept AI instructions.' });
   });
 export const reusableAgentEnvelope = z
@@ -51,7 +53,7 @@ export const composedWorkflowInput = z
           .strict(),
       )
       .min(1)
-      .max(12),
+      .max(14),
   })
   .strict();
 export type ComposedWorkflow = z.infer<typeof composedWorkflowInput>;
@@ -146,19 +148,27 @@ export function compileComposedWorkflow(input: ComposedWorkflow, roles: RoleVers
       dependsOn: i ? [all[i - 1]!] : [],
       instructions: '',
     }));
-  if (w.bindings.length !== graph.length || new Set(w.bindings.map((b) => b.stage)).size !== graph.length)
-    throw badRequest('Bind exactly one reusable agent revision to every workflow stage.');
-  const compiled = graph.map((node) => {
-    const binding = w.bindings.find((b) => b.stage === node.stage);
+  const count = graph.length + (w.config.assetQuality ? 1 : 0);
+  if (w.bindings.length !== count || new Set(w.bindings.map((b) => b.stage)).size !== count)
+    throw badRequest('Bind exactly one reusable agent revision to every workflow stage and required review.');
+  const boundRole = (stage: z.infer<typeof reusableStage>) => {
+    const binding = w.bindings.find((b) => b.stage === stage);
     const role = roles.find((a) => a.id === binding?.agentId && a.revision === binding?.revision);
-    if (!binding || !role || role.stage !== node.stage)
-      throw badRequest('Missing or incompatible reusable agent for ' + node.stage + '.');
+    if (!binding || !role || role.stage !== stage)
+      throw badRequest('Missing or incompatible reusable agent for ' + stage + '.');
+    return role;
+  };
+  const compiled = graph.map((node) => {
+    const role = boundRole(node.stage);
     return {
       ...node,
       instructions: [role.instructions, node.instructions].filter(Boolean).join('\n\n'),
     };
   });
-  return agentConfigSchema.parse({ ...w.config, graph: compiled });
+  const imageReviewInstructions = w.config.assetQuality
+    ? [boundRole('IMAGE_REVIEW').instructions, w.config.imageReviewInstructions].filter(Boolean).join('\n\n')
+    : undefined;
+  return agentConfigSchema.parse({ ...w.config, graph: compiled, imageReviewInstructions });
 }
 
 export async function previewComposedWorkflow(ctx: Ctx, input: ComposedWorkflow) {
@@ -221,9 +231,9 @@ export const workflowBundleInput = z
   .object({
     schemaVersion: z.literal(1),
     kind: z.literal('workflow-bundle'),
-    agents: z.array(bundleRole).max(12),
+    agents: z.array(bundleRole).max(14),
     workflow: z
-      .object({ config: agentConfigSchema, bindings: z.array(bundleBinding).min(1).max(12) })
+      .object({ config: agentConfigSchema, bindings: z.array(bundleBinding).min(1).max(14) })
       .strict(),
   })
   .strict();

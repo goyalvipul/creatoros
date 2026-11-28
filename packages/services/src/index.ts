@@ -88,3 +88,5 @@ export * from './agent-studio';
 export * from './agent-p0';
 
 export * from './agent-p1';
+
+export * from './composed-agent-workflows';

@@ -39,20 +39,18 @@ The preview worktree and port 8444 are gone. This folder on `main` is the live s
 
 ### Source map
 
-| Area | Files |
-| --- | --- |
-| Agent configuration, stage registry and budgets | `packages/services/src/agent-studio-contract.ts` |
-| Scheduler, durable run orchestration, stage recovery | `packages/services/src/agent-studio.ts` |
-| P0 resource reservations, asset catalogue, capability evidence | `packages/services/src/agent-p0.ts` |
-| Typed v1/v2/v3 tasks | `packages/services/src/agent-task-contract.ts` |
-| Task claims, delivery, authorization and completion | `packages/services/src/mcp-agent-tasks.ts` |
-| Owner dashboard API | `apps/api/src/routes/agent-studio.ts` |
-| Signed MCP task routes and native uploads | `apps/api/src/routes/ai-gateway-agent-events.ts`, `ai-gateway-binary.ts`, `ai-gateway.ts` (same directory) |
-| Owner UI | `apps/web/src/components/agent-studio-card.tsx`, `agent-asset-catalogue.tsx`, `agent-tasks-card.tsx` (same directory) |
-| H3/LTX and READY finalization | `packages/services/src/production-plan.ts`, `production-external.ts`, `production-quality.ts` (same directory) |
-| Notifications | `packages/domain/src/notification-events.ts`, `packages/services/src/notifications.ts` |
-| Migrations | `packages/db/drizzle/0062_agent_tasks.sql`, `0063_agent_studio.sql`, `0064_agent_quality.sql` (same directory) |
-| Regression coverage | `packages/services/src/agent-studio-contract.test.ts`, `agent-task-contract.test.ts` (same directory); `tests/integration/test/agent-studio.test.ts`, `mcp-agent-tasks.test.ts` (same directory) |
+- **Agent configuration, stage registry and budgets:** `packages/services/src/agent-studio-contract.ts`.
+- **Scheduler, durable run orchestration, stage recovery:** `packages/services/src/agent-studio.ts`.
+- **P0 resource reservations, asset catalogue, capability evidence:** `packages/services/src/agent-p0.ts`.
+- **Typed v1/v2/v3 tasks:** `packages/services/src/agent-task-contract.ts`.
+- **Task claims, delivery, authorization and completion:** `packages/services/src/mcp-agent-tasks.ts`.
+- **Owner dashboard API:** `apps/api/src/routes/agent-studio.ts`.
+- **Signed MCP task routes and native uploads:** `apps/api/src/routes/ai-gateway-agent-events.ts`, `ai-gateway-binary.ts`, `ai-gateway.ts` (same directory).
+- **Owner UI:** `apps/web/src/components/agent-studio-card.tsx`, `agent-asset-catalogue.tsx`, `agent-tasks-card.tsx` (same directory).
+- **H3/LTX and READY finalization:** `packages/services/src/production-plan.ts`, `production-external.ts`, `production-quality.ts` (same directory).
+- **Notifications:** `packages/domain/src/notification-events.ts`, `packages/services/src/notifications.ts`.
+- **Migrations:** `packages/db/drizzle/0062_agent_tasks.sql`, `0063_agent_studio.sql`, `0064_agent_quality.sql` (same directory).
+- **Regression coverage:** `packages/services/src/agent-studio-contract.test.ts`, `agent-task-contract.test.ts` (same directory); `tests/integration/test/agent-studio.test.ts`, `mcp-agent-tasks.test.ts` (same directory).
 
 ### Safety and release status
 

@@ -28,6 +28,7 @@ import {
   spendAgentReservation,
 } from './agent-p0';
 import { notify } from './notifications';
+import { resolveAgentContext, verifiedAnalytics, persistAnalyticsLearning } from './agent-p1';
 import { createDraftProject } from './projects';
 import { productionPlanInputSchema, submitProductionPlan } from './production-plan';
 import { generateLtx, ltxApiWorkflow } from './comfy';
@@ -90,9 +91,9 @@ function ownerCtx(db: Db, env: ServiceEnv, r: { org_id: string; owner_id: string
   return { db, env, orgId: r.org_id, userId: r.owner_id, actor: { type: 'system' }, now: () => new Date() };
 }
 async function localClock(ctx: Ctx) {
-  const [clock] = rows<{ day: string; time: string }>(
+  const [clock] = rows<{ day: string; time: string; weekday: number }>(
     await ctx.db.execute(
-      sql`select to_char(now() at time zone 'America/Vancouver','YYYY-MM-DD') as day,to_char(now() at time zone 'America/Vancouver','HH24:MI') as time`,
+      sql`select to_char(now() at time zone 'America/Vancouver','YYYY-MM-DD') as day,to_char(now() at time zone 'America/Vancouver','HH24:MI') as time,extract(isodow from now() at time zone 'America/Vancouver')::int as weekday`,
     ),
   );
   return clock!;
@@ -175,6 +176,20 @@ export async function saveAgentDefinition(ctx: Ctx, raw: AgentConfig, id?: strin
     const scoped = { ...ctx, db: tx };
     await lockOrg(scoped);
     await verifyConfig(scoped, c);
+    await resolveAgentContext(scoped,c);
+    if (c.schedule.sourceAgentId) {
+      if (c.schedule.sourceAgentId===id) throw badRequest('An agent cannot trigger itself.');
+      if (!rows(await tx.execute(sql`select id from agent_definitions where id=${c.schedule.sourceAgentId} and org_id=${ctx.orgId} and owner_id=${ctx.userId} and brand_id=${c.brandId}`)).length)
+        throw notFound('Source agent for this creator');
+      if(id && rows(await tx.execute(sql`
+        with recursive dependencies(id) as (
+          select ${c.schedule.sourceAgentId}::uuid union
+          select (a.config->'schedule'->>'sourceAgentId')::uuid from agent_definitions a join dependencies d on a.id=d.id
+          where a.org_id=${ctx.orgId} and a.owner_id=${ctx.userId}
+          and a.config->'schedule'->>'kind' in ('ON_RUN_COMPLETED','ON_RUN_BLOCKED') and a.config->'schedule'->>'sourceAgentId' is not null
+        ) select id from dependencies where id=${id}
+      `)).length) throw badRequest('Agent trigger dependency cycle.');
+    }
     let saved: Definition | undefined;
     if (id) {
       const [old] = rows<Definition>(
@@ -220,9 +235,10 @@ export async function enableAgentDefinition(ctx: Ctx, id: string, enabled: boole
     if (enabled) {
       const c = agentConfigSchema.parse(a.config);
       await verifyConfig(scoped, c);
+      await resolveAgentContext(scoped,c);
       if (!(await isolated(scoped, c.subscriptionId)))
         throw conflict('A verified production subscription and exclusive execution mode are required.');
-      if (c.schedule.kind === 'DAILY') {
+      if (c.schedule.kind !== 'MANUAL') {
         const missing = await missingAgentCapabilities(scoped, c);
         if (missing.length)
           throw conflict('Unverified or stale provider capabilities: ' + missing.join(', '));
@@ -238,9 +254,9 @@ export async function enableAgentDefinition(ctx: Ctx, id: string, enabled: boole
           );
       }
       if (
-        rows(
+        isVideo(c) && rows(
           await tx.execute(
-            sql`select id from agent_definitions where org_id=${ctx.orgId} and brand_id=${a.brand_id} and enabled and id<>${id}`,
+            sql`select id from agent_definitions where org_id=${ctx.orgId} and brand_id=${a.brand_id} and enabled and id<>${id} and config->>'workflow' in ('H3_SHORT','LTX_SHORT')`,
           ),
         ).length
       )
@@ -261,9 +277,22 @@ export async function startAgentRun(ctx: Ctx, id: string, scheduled = false) {
       ),
     );
     if (!a) throw notFound('Agent');
-    const c = agentConfigSchema.parse(a.config);
+    const rawConfig = agentConfigSchema.parse(a.config);
     const clock = await localClock(scoped);
-    if (scheduled && (!a.enabled || !scheduleDue(c, clock.time))) return null;
+    let triggerRunId: string|null = null;
+    if (scheduled && rawConfig.schedule.kind.startsWith('ON_')) {
+      const [trigger] = rows<{id:string}>(await tx.execute(sql`
+        select r.id from agent_runs r join agent_run_events e on e.run_id=r.id
+        where r.agent_id=${rawConfig.schedule.sourceAgentId} and r.org_id=${ctx.orgId}
+        and r.owner_id=${ctx.userId} and r.brand_id=${a.brand_id} and r.agent_id<>${id}
+        and r.state=${rawConfig.schedule.kind==='ON_RUN_COMPLETED'?'COMPLETED':'BLOCKED'} and e.state=r.state
+        and e.created_at>=date_trunc('day',now() at time zone 'America/Vancouver') at time zone 'America/Vancouver'
+        order by e.id desc limit 1
+      `));
+      triggerRunId=trigger?.id??null;
+    }
+    if (scheduled && (!a.enabled || !scheduleDue(rawConfig,clock.time,clock.weekday,!!triggerRunId))) return null;
+    const c = await resolveAgentContext(scoped,rawConfig);
     // One logical daily run per creator agent. Manual activation uses the same slot to prevent overlap.
     const slot = clock.day;
     const [existing] = rows<Run>(
@@ -355,8 +384,8 @@ export async function startAgentRun(ctx: Ctx, id: string, scheduled = false) {
     }
     const snapshot: Snapshot = { config: c, referenceFileIds: refs, referenceFingerprints, videoIndex: 1 };
     const [run] = rows<Run>(
-      await tx.execute(sql`insert into agent_runs(agent_id,org_id,owner_id,brand_id,slot,revision,snapshot,project_id,production_run_id,plan_id)
-   values(${id},${ctx.orgId},${ctx.userId},${c.brandId},${slot},${a.revision},${JSON.stringify(snapshot)}::jsonb,${projectId},${productionRunId},${planId}) returning *`),
+      await tx.execute(sql`insert into agent_runs(agent_id,org_id,owner_id,brand_id,slot,revision,snapshot,project_id,production_run_id,plan_id,trigger_run_id)
+   values(${id},${ctx.orgId},${ctx.userId},${c.brandId},${slot},${a.revision},${JSON.stringify(snapshot)}::jsonb,${projectId},${productionRunId},${planId},${triggerRunId}) returning *`),
     );
     await reserveAgentRun(scoped, run!.id, c);
     await tx.execute(
@@ -602,7 +631,7 @@ async function advance(ctx: Ctx, r: Run) {
   const common = {
     brandId: r.brand_id,
     projectId: r.project_id,
-    instructions: taskInstructions(c, research),
+    instructions: taskInstructions(c, research, key),
   };
   const next = async () => updateRun(ctx, r, key + ' completed.', { stage: r.stage + 1 });
   if (r.production_run_id)
@@ -623,13 +652,30 @@ async function advance(ctx: Ctx, r: Run) {
       await next();
     return;
   }
+  if (key === 'ANALYTICS_REVIEW') {
+    const existing = await getTask(ctx,r,key);
+    const input = existing ? null : await verifiedAnalytics(ctx,r.brand_id,c.analyticsDays);
+    if (!existing && !input?.length) throw conflict('No verified publication metrics in the selected window. Sync the creator accounts first.');
+    if (!existing) {
+      await queueStage(ctx,r,key,{...common,taskType:key,days:c.analyticsDays,observations:input!});
+      return;
+    }
+    if (existing.state!=='COMPLETED') {
+      await updateRun(ctx,r,key+' · '+(existing.error_code??existing.state),active.includes(existing.state)?{}:{state:'BLOCKED'});
+      return;
+    }
+    await persistAnalyticsLearning(ctx,r.id,existing.id);
+    await next();
+    return;
+  }
   if (key === 'CONTENT_STRATEGY') {
-    if (await queueStage(ctx, r, key, { ...common, taskType: key })) await next();
+    const insights = stages.indexOf('ANALYTICS_REVIEW')>=0 && stages.indexOf('ANALYTICS_REVIEW')<r.stage ? await resultFor(ctx,r,'ANALYTICS_REVIEW') : null;
+    if (await queueStage(ctx, r, key, { ...common, taskType: key, instructions:taskInstructions(c,{research,insights},key) })) await next();
     return;
   }
   if (key === 'SCRIPT_GENERATION') {
     const prior = await resultFor(ctx, r, 'CONTENT_STRATEGY');
-    if (await queueStage(ctx, r, key, { ...common, taskType: key, instructions: taskInstructions(c, prior) }))
+    if (await queueStage(ctx, r, key, { ...common, taskType: key, instructions: taskInstructions(c, prior,key) }))
       await next();
     return;
   }
@@ -641,6 +687,12 @@ async function advance(ctx: Ctx, r: Run) {
         taskType: key,
         durationSec: c.durationSec,
         aspect: c.aspect,
+        instructions: taskInstructions(c,{
+          research,
+          strategy: stages.indexOf('CONTENT_STRATEGY')>=0 && stages.indexOf('CONTENT_STRATEGY')<r.stage ? await resultFor(ctx,r,'CONTENT_STRATEGY') : null,
+          script: stages.indexOf('SCRIPT_GENERATION')>=0 && stages.indexOf('SCRIPT_GENERATION')<r.stage ? await resultFor(ctx,r,'SCRIPT_GENERATION') : null,
+          insights: stages.indexOf('ANALYTICS_REVIEW')>=0 && stages.indexOf('ANALYTICS_REVIEW')<r.stage ? await resultFor(ctx,r,'ANALYTICS_REVIEW') : null,
+        },key),
       })
     )
       await next();
@@ -659,7 +711,7 @@ async function advance(ctx: Ctx, r: Run) {
         maxAssets: c.maxSceneAssets,
         sceneRequirements: plan.segments.map((s) => s.prompt),
         candidates,
-        instructions: taskInstructions(c, { brief: plan.brief, imagePrompt: plan.imagePrompt }),
+        instructions: taskInstructions(c, { brief: plan.brief, imagePrompt: plan.imagePrompt },key),
       })
     )
       await next();
@@ -674,7 +726,7 @@ async function advance(ctx: Ctx, r: Run) {
     if (isVideo(c)) {
       const plan = await resultFor(ctx, r, 'PRODUCTION_PLANNING');
       if (plan.taskType !== 'PRODUCTION_PLANNING') throw conflict('Invalid plan.');
-      instructions = taskInstructions(c, { imagePrompt: plan.imagePrompt, brief: plan.brief });
+      instructions = taskInstructions(c, { imagePrompt: plan.imagePrompt, brief: plan.brief },key);
     }
     if (
       await queueStage(ctx, r, key, {
@@ -892,7 +944,7 @@ async function advance(ctx: Ctx, r: Run) {
       fileId: r.file_id!,
       referenceFileIds: [...new Set([...refs, ...(await renderAssets(ctx, r)).all])],
       frameSeconds: seconds,
-      instructions: taskInstructions(c, await resultFor(ctx, r, 'PRODUCTION_PLANNING')),
+      instructions: taskInstructions(c, await resultFor(ctx, r, 'PRODUCTION_PLANNING'),key),
     });
     if (!ready) return;
     const report = await resultFor(ctx, r, reviewKey);
@@ -956,7 +1008,7 @@ async function advance(ctx: Ctx, r: Run) {
         jobId: r.job_id!,
         fileId: r.file_id!,
         accounts,
-        instructions: taskInstructions(c, await resultFor(ctx, r, 'PRODUCTION_PLANNING')),
+        instructions: taskInstructions(c, await resultFor(ctx, r, 'PRODUCTION_PLANNING'),key),
       })
     )
       await next();
@@ -973,7 +1025,7 @@ async function advance(ctx: Ctx, r: Run) {
         taskType: 'IMAGE_GENERATION',
         referenceFileIds: [...new Set([...refs, image.primary])],
         aspect: c.aspect,
-        instructions: taskInstructions(c, { thumbnailPrompt: seo.thumbnailPrompt }),
+        instructions: taskInstructions(c, { thumbnailPrompt: seo.thumbnailPrompt },key),
       })
     )
       await next();
@@ -1076,7 +1128,7 @@ export async function runDueAgentStudio(db: Db, env: ServiceEnv) {
     await db.execute(sql`
   select a.* from agent_definitions a join ai_gateway_connections g on g.org_id=a.org_id
   where a.enabled and g.agent_exclusive and g.enabled and g.mode='hosted' and g.hosted_owner=a.owner_id
-  and a.config->'schedule'->>'kind'='DAILY' order by a.updated_at limit 50`),
+  and a.config->'schedule'->>'kind' in ('DAILY','WEEKLY','ON_RUN_COMPLETED','ON_RUN_BLOCKED') order by a.updated_at limit 50`),
   );
   for (const a of defs) {
     try {

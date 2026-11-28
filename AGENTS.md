@@ -6,7 +6,7 @@ Creator OS(Kemokem) is a pnpm monorepo (TypeScript ESM, strict) plus a Go scanne
 
 ## Agent Studio development
 
-For native agent work, start at [the current Agent Studio handoff](docs/AGENT_HANDOFF.md#current-agent-studio-handoff--2026-11-28). It contains the source map, P0 implementation, pending P1/P2 scope, deployment and release evidence, and quota policy. The [implementation document](docs/AGENT_STUDIO_IMPLEMENTATION.md), [P1 scope](docs/AGENT_STUDIO_P1.md) and [typed task contract](docs/AGENT_TASK_CONTRACT.md) are authoritative detailed references. Preserve migrations 0062–0065, the existing private Site, native task events and human publication approval. Keep PR #27 in draft until actual release gates pass. Use GitHub for application work and reserve Codex for consolidated hosted MCP and inaccessible local operations.
+For Agent Studio UX, read [the approved experience and feature map](docs/AGENT_STUDIO_UX.md). For native agent work, start at [the current Agent Studio handoff](docs/AGENT_HANDOFF.md#current-agent-studio-handoff--2026-11-28). It contains the source map, P0 implementation, pending P1/P2 scope, deployment and release evidence, and quota policy. The [implementation document](docs/AGENT_STUDIO_IMPLEMENTATION.md), [P1 scope](docs/AGENT_STUDIO_P1.md) and [typed task contract](docs/AGENT_TASK_CONTRACT.md) are authoritative detailed references. Preserve migrations 0062–0066, the existing private Site, native task events and human publication approval. Keep PR #27 in draft until actual release gates pass. Use GitHub for application work and reserve Codex for consolidated hosted MCP and inaccessible local operations.
 
 ## Non-negotiable rules
 

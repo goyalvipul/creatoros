@@ -418,3 +418,7 @@ Commit only when the owner asks. Do not chain `git commit` with other commands. 
 3. Ask the owner for the task if it is not already in the message. Do not restyle unrelated screens.
 4. Change `packages/services` first, then the route, then the page. Update this file before you stop.
 5. If the owner should see it on `os.goyalfamily.ca`, deploy with section 6 and say whether you ran that command.
+
+## Agent Studio UX (P1.5)
+
+See [approved Agent Studio UX and feature map](AGENT_STUDIO_UX.md). Nine horizontal sections replace the diagnostic-style page; keep the six-step wizard and all P0/P1 controls. Migration 0066 adds explicit asset categories, and disconnected disabled drafts do not authorize execution. Preserve the same PR, candidate quality gate and hosted MCP handoff. UI/browser validation is distinct from live production acceptance.

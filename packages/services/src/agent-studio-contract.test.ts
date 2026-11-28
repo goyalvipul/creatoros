@@ -191,3 +191,8 @@ it('compiles dependency order, counts additional stages, rejects cycles and miss
       .success,
   ).toBe(false);
 });
+
+it('accepts an unconnected disabled configuration but rejects a malformed subscription identifier',()=>{
+ expect(agentConfigSchema.safeParse({...base,subscriptionId:''}).success).toBe(true);
+ expect(agentConfigSchema.safeParse({...base,subscriptionId:'fake'}).success).toBe(false);
+});

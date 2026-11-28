@@ -3,6 +3,8 @@ import { sql } from '@creatoros/db';
 import {
   agentConfigSchema,
   saveAgentDefinition,
+  previewAgentDefinition,
+  badRequest,
   enableAgentDefinition,
   startAgentRun,
   controlAgentRun,
@@ -293,6 +295,49 @@ export function registerAgentStudio(app: FastifyInstance, deps: AppDeps) {
       body: z.object({ decision: z.enum(['APPROVED', 'REJECTED', 'REVOKED']) }).strict(),
     },
     async ({ ctx, params, body }) => reviewAgentLearning(ctx, params.id, body.decision),
+  );
+  route(
+    {
+      method: 'POST',
+      url: base + '/agents/import-preview',
+      tag: 'AI Gateway',
+      summary: 'Validate versioned agent JSON without saving',
+      role: 'OWNER',
+      body: z
+        .object({
+          schemaVersion: z.literal(1),
+          creatorName: z.string().trim().min(1).max(100).optional(),
+          workerName: z.string().trim().min(1).max(100).optional(),
+          config: z.record(z.string(), z.unknown()),
+        })
+        .strict(),
+    },
+    async ({ ctx, body }) => {
+      const config: Record<string, unknown> = { subscriptionId: '', ...body.config };
+      if (body.creatorName) {
+        const matches = rows<{ id: string }>(
+          await ctx.db.execute(
+            sql`select id from brands where org_id=${ctx.orgId} and active and deleted_at is null and lower(name)=lower(${body.creatorName}) limit 2`,
+          ),
+        );
+        if (matches.length !== 1) throw badRequest('Creator name must match exactly one active creator.');
+        if (config.brandId && config.brandId !== matches[0]!.id)
+          throw badRequest('Creator name and ID do not match.');
+        config.brandId = matches[0]!.id;
+      }
+      if (body.workerName) {
+        const matches = rows<{ id: string }>(
+          await ctx.db.execute(
+            sql`select id from gpu_workers where org_id=${ctx.orgId} and enabled and lower(label)=lower(${body.workerName}) limit 2`,
+          ),
+        );
+        if (matches.length !== 1) throw badRequest('Worker name must match exactly one enabled GPU worker.');
+        if (config.workerId && config.workerId !== matches[0]!.id)
+          throw badRequest('Worker name and ID do not match.');
+        config.workerId = matches[0]!.id;
+      }
+      return previewAgentDefinition(ctx, config);
+    },
   );
   route(
     {

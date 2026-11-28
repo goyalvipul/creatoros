@@ -6,6 +6,7 @@ let fresh: Awaited<ReturnType<typeof freshDb>>;
 let api: Api;
 let cookie: string;
 const path = '/api/v1/ai/profile';
+const headers = { 'x-requested-with': 'creatoros' };
 
 beforeAll(async () => {
   fresh = await freshDb();
@@ -41,17 +42,23 @@ describe('creator profiles', () => {
       (
         await api.call('PUT', path, {
           cookie,
+          headers,
           body: { brandId: first, name: 'A', voice: 'A voice', themes: 'A themes' },
         })
       ).status,
     ).toBe(200);
     expect(
-      (await api.call('PUT', path, { cookie, body: { brandId: second, name: 'B', voice: 'B voice' } }))
-        .status,
+      (
+        await api.call('PUT', path, {
+          cookie,
+          headers,
+          body: { brandId: second, name: 'B', voice: 'B voice' },
+        })
+      ).status,
     ).toBe(200);
-    expect((await api.call('PUT', path, { cookie, body: { brandId: first, tone: 'Warm' } })).status).toBe(
-      200,
-    );
+    expect(
+      (await api.call('PUT', path, { cookie, headers, body: { brandId: first, tone: 'Warm' } })).status,
+    ).toBe(200);
     const profileA = await api.call('GET', path + '?brandId=' + first, { cookie });
     const profileB = await api.call('GET', path + '?brandId=' + second, { cookie });
     expect(profileA.body.data).toMatchObject({
@@ -63,14 +70,21 @@ describe('creator profiles', () => {
     expect(profileB.body.data).toMatchObject({ name: 'B', voice: 'B voice' });
     expect((await api.call('GET', path, { cookie })).body.data).toBeNull();
     expect(
-      (await api.call('PUT', path, { cookie, body: { brandId: first, referenceFileIds: [randomUUID()] } }))
+      (
+        await api.call('PUT', path, {
+          cookie,
+          headers,
+          body: { brandId: first, referenceFileIds: [randomUUID()] },
+        })
+      ).status,
+    ).toBe(400);
+    expect(
+      (await api.call('PUT', path, { cookie, headers, body: { brandId: first, name: 'x'.repeat(121) } }))
         .status,
     ).toBe(400);
     expect(
-      (await api.call('PUT', path, { cookie, body: { brandId: first, name: 'x'.repeat(121) } })).status,
-    ).toBe(400);
-    expect(
-      (await api.call('PUT', path, { cookie, body: { brandId: randomUUID(), name: 'Unknown' } })).status,
+      (await api.call('PUT', path, { cookie, headers, body: { brandId: randomUUID(), name: 'Unknown' } }))
+        .status,
     ).toBe(404);
     expect((await api.call('PUT', path, { body: { brandId: first, name: 'Unauthorized' } })).status).toBe(
       401,

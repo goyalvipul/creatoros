@@ -4,10 +4,11 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { generationJobs, generationOutputs, gpuWorkers, qwenDrafts, sql, type Db } from '@creatoros/db';
 import { openAgentFile } from './agent-file';
-import { attachJobToProject, fileForWorker } from './comfy';
+import { attachJobToProject, fileForWorker, readWorkerQueue } from './comfy';
 import { notifyGenerationReady } from './notifications';
 import { audit } from './audit';
-import { AppError, badRequest, notFound, type Ctx, type ServiceEnv } from './types';
+import { AppError, badRequest, conflict, notFound, type Ctx, type ServiceEnv } from './types';
+import { z } from 'zod';
 
 const PROVIDER = 'comfyui-qwen-tts';
 const WORKFLOW = 'Mehak_Qwen3_External_VoiceClone-2API.json';
@@ -20,10 +21,23 @@ const MEHAK_DEEP_TEXT =
 const MEHAK_NORMAL_TEXT =
   "Here are three ways to get what you want by using the same vocal techniques I use as a voice actor. So, I'm a full-time voice actor and my job is literally to make people feel things with my voice, whether that's trust, excitement, urgency, comfort, power, or literally anything else you can think of. And you can use the same techniques I do in my job in your everyday life. Because what most people don't realize is what kind of voice you have actually matters 0%. It's what you do with your voice that makes a message effective. your tone, pace, and even the pitch of your voice triggers psychological responses. We're wired to respond emotionally even before we process the words. Okay, so we're going to start with what to do if you want to be taken seriously. People perceive lower voices as more confident and trustworthy because we associate a lower pitch with authority. So, if you want to be taken seriously, like in a negotiation or conflict, drop your pitch just slightly and speak from your diaphragm. Here's an example in voice over. Leadership isn't about volume. It's about vision, clarity, and calm conviction. In real life, it might sound like this. We won't be entertaining offers any lower than 2.5. Now, if you want to sound like you're in control, speak at a slower pace. Fast talkers sound nervous. Slow your speech by 10 to 15% and you'll come across as more thoughtful, more powerful, and way more in control. So, for example, in voice acting, that might sound like, \"The onboarding process is simple. Your dashboard is intuitive and everything you need is right at your fingertips.\" And in real life, you might say something like, \"I understand the way you're feeling, and we can talk about this later.\" But if you want to ask for a favor or you're trying to deescalate tension, warmth and vocal smile actually matter more than confidence. Add just a touch of softness and upward inflection and you're good to go. In voice acting, you might hear it in something like this. Hey, I totally get it. Things have been a lot lately. But if you've been considering donating to the Dyslexic Dalmatian Foundation, this might be your sign. And in real life, you might say something like, \"Thank you so much for all of your hard work. Can you come to our next event, too?\" And you don't have to be a provoice actor to do this. You just have to be intentional. And if you're already doing this naturally, you're actually using performance psychology.";
 
+const MEHAK_NATURAL_TEXT = `Welcome to the weekly deep dive of everything you need to know that's happened in the world of AI this week. Let's start with the new image model out of OpenAI. This week they introduced Images 2.6. It's available in both ChatGPT and in the API, and apparently it's faster and more professional visuals. We could see in a little demo here, it does go, you know, almost twice as fast.
+
+But the big sort of magic trick of this new model is that it can make animated GIFs for you or animated GIFs, whatever you prefer. So if I jump into ChatGPT here, I could give it a prompt like, make an animated GIF of a monkey roller skating. And like 20 seconds later, we got our monkey roller skating here. Let's see if I click on it, I do have an option to edit it. So it actually looks like it tried to put it in San Diego, which is probably based on the memory that it knows I'm in San Diego.
+
+But what happens if I go like, make him wearing a baseball hat and Make him roller skate in the street. So I'll give those 2 edit prompts, send them both in, and another 30 seconds or so later, he's now got a baseball hat and he's in the street instead of the sidewalk. So it seems like the editing works just fine even on animated GIFs. It does feel a bit faster. A GIF, which means it's probably making, I don't know, 8 different images or something and then stitching them all together.
+
+And it did it all in about 30 seconds or less. So let me test how long it takes to make just a regular image. Create an image of the San Diego skyline at sunset with sailboats on the water. So I'm going to submit it and I'm going to start my timer here. Ready?
+
+Submit. So this is what it generated. It looks pretty solid and it did it in 20 seconds, 20.4 seconds. So not too bad. Definitely a speed improvement from what we used to get out of the previous image model.
+
+We got another image model this week that I think is worth mentioning real quick. This company Prune Luna AI released a model called PH3 Image. Now they actually took the MiniMax H3 model, which is a state-of-the-art video model, and turned it into an efficient image model. But not any image model, an actual Open Image Model.`;
+
 export const QWEN_CLIPS = [
   { file: 'mehakdeepvoice.wav', label: 'mehakdeepvoice.wav' },
   { file: 'MehakDeep.wav', label: 'MehakDeep.wav' },
   { file: 'MehakNormal.wav', label: 'MehakNormal.wav' },
+  { file: 'MehakNatural.wav', label: 'MehakNatural.wav' },
 ] as const;
 
 export type QwenClipFile = (typeof QWEN_CLIPS)[number]['file'];
@@ -31,6 +45,7 @@ export type QwenClipFile = (typeof QWEN_CLIPS)[number]['file'];
 const CLIP_TEXT: Partial<Record<QwenClipFile, string>> = {
   'MehakDeep.wav': MEHAK_DEEP_TEXT,
   'MehakNormal.wav': MEHAK_NORMAL_TEXT,
+  'MehakNatural.wav': MEHAK_NATURAL_TEXT,
 };
 
 function isClip(file: string): file is QwenClipFile {
@@ -257,6 +272,90 @@ export async function generateQwen(ctx: Ctx, form: QwenForm) {
   return { job: { id: job!.id, status: 'QUEUED' as const } };
 }
 
+/** Server-owned voice and transcript pairing. A request ID is immutable and never requeues a failed job. */
+export const qwenPresetInput = z
+  .object({
+    requestId: z.uuid(),
+    workerId: z.uuid(),
+    projectId: z.uuid().nullable().default(null),
+    voice: z.literal('MehakNatural.wav').default('MehakNatural.wav'),
+    text: z.string().trim().min(1).max(4000),
+    rightsConfirmed: z.literal(true),
+  })
+  .strict();
+type QwenPresetInput = z.infer<typeof qwenPresetInput>;
+
+export function verifyQwenPreset(voice: QwenPresetInput['voice']) {
+  const referenceText = CLIP_TEXT[voice];
+  if (!referenceText || !builtinWav(voice) || !qwenWorkflow())
+    throw badRequest('Install the selected voice WAV and Qwen workflow on the API and worker first.');
+  return referenceText;
+}
+
+export async function queueQwenPreset(ctx: Ctx, raw: QwenPresetInput, narrationRunId?: string) {
+  const p = qwenPresetInput.parse(raw);
+  const referenceText = verifyQwenPreset(p.voice);
+  if (
+    p.projectId &&
+    !rowsOf(
+      await ctx.db.execute(sql`select id from creative_projects
+        where id=${p.projectId} and org_id=${ctx.orgId} and deleted_at is null`),
+    ).length
+  )
+    throw notFound('Project');
+  const [worker] = await ctx.db
+    .select()
+    .from(gpuWorkers)
+    .where(sql`${gpuWorkers.id} = ${p.workerId} and ${gpuWorkers.orgId} = ${ctx.orgId}`)
+    .limit(1);
+  if (!worker?.enabled) throw badRequest('Select an enabled GPU worker.');
+  const fingerprint = createHash('sha256')
+    .update(JSON.stringify([p.workerId, p.projectId, p.voice, p.text, narrationRunId ?? null]))
+    .digest('hex');
+  const [job] = await ctx.db
+    .insert(generationJobs)
+    .values({
+      id: p.requestId,
+      orgId: ctx.orgId,
+      projectId: p.projectId,
+      provider: PROVIDER,
+      status: 'QUEUED',
+      settings: {
+        workerId: worker.id,
+        workerLabel: worker.label,
+        useBuiltin: true,
+        builtinClip: p.voice,
+        referenceText,
+        targetText: p.text,
+        presetFingerprint: fingerprint,
+        narrationRunId: narrationRunId ?? null,
+      },
+      workflow: { format: 'api', source: WORKFLOW, sha256: qwenWorkflow()!.sha256 },
+    })
+    .onConflictDoNothing()
+    .returning({ id: generationJobs.id });
+  if (job)
+    await audit(ctx, 'comfy.qwen.preset.generate', { type: 'generation_job', id: job.id }, undefined, {
+      voice: p.voice,
+      workerId: p.workerId,
+    });
+  const [saved] = rowsOf<{ id: string; status: string; fingerprint: string }>(
+    await ctx.db.execute(sql`select id,status,settings->>'presetFingerprint' as fingerprint
+      from generation_jobs where id=${p.requestId} and org_id=${ctx.orgId} and provider=${PROVIDER}`),
+  );
+  if (!saved || saved.fingerprint !== fingerprint) throw conflict('Request ID is already assigned to different audio.');
+  return { job: { id: saved.id, status: saved.status } };
+}
+
+export async function qwenPresetStatus(ctx: Ctx, id: string) {
+  const [job] = rowsOf<{ id: string; status: string; error: string | null; projectId: string | null }>(
+    await ctx.db.execute(sql`select id,status,error,project_id as "projectId" from generation_jobs
+      where id=${id} and org_id=${ctx.orgId} and provider=${PROVIDER} and settings ? 'presetFingerprint'`),
+  );
+  if (!job) throw notFound('Voice job');
+  return { job, audioPath: job.status === 'SUCCEEDED' ? '/api/v1/comfy/jobs/' + id + '/audio' : null };
+}
+
 async function uploadBytes(origin: string, file: { bytes: Buffer; name: string; mime: string }) {
   const form = new FormData();
   form.append('image', new Blob([Uint8Array.from(file.bytes)], { type: file.mime }), file.name);
@@ -342,13 +441,48 @@ async function failJob(db: Db, id: string, message: string) {
 }
 
 export async function submitQwenJob(db: Db, env: ServiceEnv, jobId: string) {
-  const claimed = rowsOf<QwenJob>(
-    await db.execute(sql`
-      update generation_jobs
-      set status = 'RUNNING', started_at = now(), updated_at = now(), error = null
-      where id = ${jobId} and provider = ${PROVIDER} and status = 'QUEUED'
-      returning id, org_id as "orgId", prompt_id as "promptId", settings, started_at as "startedAt"`),
-  )[0];
+  const claimed = await db.transaction(async (tx) => {
+    const [candidate] = rowsOf<{ orgId: string; workerId: string | null; runId: string | null }>(
+      await tx.execute(sql`select org_id as "orgId",settings->>'workerId' as "workerId",
+        settings->>'narrationRunId' as "runId" from generation_jobs
+        where id=${jobId} and provider=${PROVIDER} and status='QUEUED'`),
+    );
+    if (!candidate) return null;
+    const [worker] = rowsOf<{ id: string; baseUrl: string; enabled: boolean }>(
+      await tx.execute(sql`select id,base_url as "baseUrl",enabled from gpu_workers
+        where org_id=${candidate.orgId} and id::text=${candidate.workerId} for update`),
+    );
+    if (!worker?.enabled) {
+      await failJob(tx, jobId, 'The selected GPU is disabled or removed.');
+      return null;
+    }
+    if (candidate.runId) {
+      const [active] = rowsOf<{ id: string }>(
+        await tx.execute(sql`select r.id from agent_runs r
+          join ai_gateway_connections g on g.org_id=r.org_id
+          join mcp_agent_subscriptions s on s.id=r.snapshot->'config'->>'subscriptionId' and s.org_id=r.org_id
+          join organization_memberships m on m.org_id=r.org_id and m.user_id=r.owner_id
+          join users u on u.id=m.user_id
+          where r.id::text=${candidate.runId} and r.org_id=${candidate.orgId} and r.state='ACTIVE'
+            and g.enabled and g.agent_exclusive and g.mode='hosted' and g.hosted_owner=r.owner_id
+            and s.owner_id=r.owner_id and s.revoked_at is null and s.expires_at>now()
+            and s.credential_hash=g.hosted_hash and m.role='OWNER' and m.status='ACTIVE' and u.status='ACTIVE'`),
+      );
+      if (!active) return null;
+    }
+    if (rowsOf(await tx.execute(sql`select org_id from workflow_resource_settings
+      where org_id=${candidate.orgId} and paused`)).length) return null;
+    const busy = rowsOf(await tx.execute(sql`select id from generation_jobs
+      where org_id=${candidate.orgId} and settings->>'workerId'=${worker.id} and status='RUNNING'
+      union all select id from local_image_jobs where org_id=${candidate.orgId}
+        and worker_id=${worker.id} and state in ('SUBMITTING','RENDERING') limit 1`));
+    if (busy.length || (await readWorkerQueue(worker.baseUrl)) !== 'free') return null;
+    return rowsOf<QwenJob>(
+      await tx.execute(sql`update generation_jobs set status='RUNNING',started_at=now(),updated_at=now(),error=null
+        where id=${jobId} and provider=${PROVIDER} and status='QUEUED'
+        returning id,org_id as "orgId",prompt_id as "promptId",settings,started_at as "startedAt"`),
+    )[0];
+  });
   if (!claimed) return { skipped: true };
   try {
     const workflow = qwenWorkflow();

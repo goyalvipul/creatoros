@@ -22,6 +22,9 @@ import {
   generateH3,
   generateLtx,
   generateQwen,
+  queueQwenPreset,
+  qwenPresetInput,
+  qwenPresetStatus,
   getH3Studio,
   getLtxStudio,
   getQwenStudio,
@@ -236,7 +239,7 @@ export async function comfyRoutes(app: FastifyInstance, deps: AppDeps): Promise<
     audioUploadWorkerId: uuid.nullable(),
     useBuiltin: z.boolean(),
     builtinClip: z
-      .enum(['mehakdeepvoice.wav', 'MehakDeep.wav', 'MehakNormal.wav'])
+      .enum(['mehakdeepvoice.wav', 'MehakDeep.wav', 'MehakNormal.wav', 'MehakNatural.wav'])
       .default('mehakdeepvoice.wav'),
     referenceText: z.string(),
     targetText: z.string(),
@@ -282,6 +285,28 @@ export async function comfyRoutes(app: FastifyInstance, deps: AppDeps): Promise<
       }
       return result;
     },
+  );
+  route(
+    {
+      method: 'POST',
+      url: '/comfy/audio/preset',
+      tag: 'ComfyUI',
+      summary: 'Generate speech using a server-owned voice preset and its reference transcript',
+      role: 'OWNER',
+      body: qwenPresetInput,
+    },
+    ({ ctx, body }) => queueQwenPreset(ctx, body),
+  );
+  route(
+    {
+      method: 'GET',
+      url: '/comfy/audio/preset/:id',
+      tag: 'ComfyUI',
+      summary: 'Read a preset narration job',
+      role: 'OWNER',
+      params: idParam,
+    },
+    ({ ctx, params }) => qwenPresetStatus(ctx, params.id),
   );
   const h3Image = z.object({
     fileId: uuid.nullable(),

@@ -265,29 +265,43 @@ it('previews actual pinned role, creator and workflow context without admitting 
   const a = await post('/reusable-agents', role('Actual role instructions for preview'));
   const id = a.body.data.id;
   const definition = {
-    schemaVersion: 1, kind:'workflow',
-    config:{...config(creators[0]!, 'Preview workflow context'),skills:[{name:'Shared test skill',instructions:'Follow the approved creative direction.'}],memory:[{key:'style',value:'Close-ups'}]},
-    bindings:[{stage:'CONTENT_STRATEGY',agentId:id,revision:1}],
+    schemaVersion: 1,
+    kind: 'workflow',
+    config: {
+      ...config(creators[0]!, 'Preview workflow context'),
+      skills: [{ name: 'Shared test skill', instructions: 'Follow the approved creative direction.' }],
+      memory: [{ key: 'style', value: 'Close-ups' }],
+    },
+    bindings: [{ stage: 'CONTENT_STRATEGY', agentId: id, revision: 1 }],
   };
   const saved = await post('/workflows', definition);
   expect(saved.status).toBe(200);
   const before = await board();
-  const input = {brandId:creators[0],projectId:null,taskType:'CONTENT_STRATEGY',instructions:'Owner test brief'};
-  const path = '/playground/'+id+'/preview';
-  const r = await post(path,{revision:1,input});
+  const input = {
+    brandId: creators[0],
+    projectId: null,
+    taskType: 'CONTENT_STRATEGY',
+    instructions: 'Owner test brief',
+  };
+  const path = '/playground/' + id + '/preview';
+  const r = await post(path, { revision: 1, input });
   expect(r.status).toBe(200);
   expect(r.body.data.input.instructions).toContain('Actual role instructions for preview');
   expect(r.body.data.creatorContext.brandName).toBe('First creator');
-  expect(r.body.data.reservation).toEqual({tasks:1,images:0,renders:0,credits:0});
-  const workflow={id:saved.body.data.id,revision:1,nodeId:'CONTENT_STRATEGY'};
-  const contextual=await post(path,{revision:1,input,workflow});
+  expect(r.body.data.reservation).toEqual({ tasks: 1, images: 0, renders: 0, credits: 0 });
+  const workflow = { id: saved.body.data.id, revision: 1, nodeId: 'CONTENT_STRATEGY' };
+  const contextual = await post(path, { revision: 1, input, workflow });
   expect(contextual.status).toBe(200);
   expect(contextual.body.data.input.instructions).toContain('Actual role instructions for preview');
   expect(contextual.body.data.input.instructions).toContain('Follow the approved creative direction.');
   expect(contextual.body.data.input.instructions).toContain('Close-ups');
   expect(contextual.body.data.input.instructions).toContain('Owner test brief');
-  expect((await post(path,{revision:1,input:{...input,brandId:creators[1]},workflow})).status).toBe(400);
-  expect((await post(path,{revision:1,input,workflow:{...workflow,revision:999}})).status).toBe(409);
+  expect(
+    (await post(path, { revision: 1, input: { ...input, brandId: creators[1] }, workflow })).status,
+  ).toBe(400);
+  expect((await post(path, { revision: 1, input, workflow: { ...workflow, revision: 999 } })).status).toBe(
+    409,
+  );
   expect((await board()).tasks).toEqual(before.tasks);
   expect((await board()).runs).toEqual(before.runs);
 });

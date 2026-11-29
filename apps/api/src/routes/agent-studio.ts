@@ -406,8 +406,29 @@ export function registerAgentStudio(app: FastifyInstance, deps: AppDeps) {
     },
     async ({ ctx }) => listPlayground(ctx),
   );
-  route({ method: 'GET', url: base + '/playground/creator/:id', tag: 'AI Gateway', summary: 'Scoped test creator context', role: 'OWNER', params }, async ({ctx,params}) => playgroundCreator(ctx,params.id));
-  route({ method: 'POST', url: base + '/playground/:id/preview', tag: 'AI Gateway', summary: 'Resolve test input without provider execution', role: 'OWNER', params, body: playgroundPreviewInput }, async ({ctx,params,body}) => previewPlayground(ctx,params.id,body));
+  route(
+    {
+      method: 'GET',
+      url: base + '/playground/creator/:id',
+      tag: 'AI Gateway',
+      summary: 'Scoped test creator context',
+      role: 'OWNER',
+      params,
+    },
+    async ({ ctx, params }) => playgroundCreator(ctx, params.id),
+  );
+  route(
+    {
+      method: 'POST',
+      url: base + '/playground/:id/preview',
+      tag: 'AI Gateway',
+      summary: 'Resolve test input without provider execution',
+      role: 'OWNER',
+      params,
+      body: playgroundPreviewInput,
+    },
+    async ({ ctx, params, body }) => previewPlayground(ctx, params.id, body),
+  );
   route(
     {
       method: 'POST',

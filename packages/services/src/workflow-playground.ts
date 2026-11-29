@@ -1,7 +1,12 @@
 import { sql, type Db } from '@creatoros/db';
 import { z } from 'zod';
 import { agentResultSchema, agentTaskInput, type AgentTaskInput } from './agent-task-contract';
-import { composedExecutor, compileComposedWorkflow, listReusableAgents, testReusableAgent } from './composed-agent-workflows';
+import {
+  composedExecutor,
+  compileComposedWorkflow,
+  listReusableAgents,
+  testReusableAgent,
+} from './composed-agent-workflows';
 import { resolveAgentContext, verifiedAnalytics } from './agent-p1';
 import { approvedAgentAssets } from './agent-p0';
 import { taskInstructions, h3SegmentDurations } from './agent-studio-contract';
@@ -11,12 +16,24 @@ import { agentCreatorContext, createAgentTask } from './mcp-agent-tasks';
 import { AppError, badRequest, conflict, notFound, type Ctx, type ServiceEnv } from './types';
 
 const rows = <T>(v: unknown) => (v as { rows: T[] }).rows;
-export const playgroundPreviewInput = z.object({
-  revision: z.number().int().positive(),
-  input: agentTaskInput,
-  workflow: z.object({ id: z.uuid(), revision: z.number().int().positive(), nodeId: z.string().min(1).max(100), sourceRunId: z.uuid().optional(), videoIndex: z.number().int().min(1).max(100).default(1) }).strict().optional(),
-}).strict();
-export const playgroundInput = playgroundPreviewInput.extend({
+export const playgroundPreviewInput = z
+  .object({
+    revision: z.number().int().positive(),
+    input: agentTaskInput,
+    workflow: z
+      .object({
+        id: z.uuid(),
+        revision: z.number().int().positive(),
+        nodeId: z.string().min(1).max(100),
+        sourceRunId: z.uuid().optional(),
+        videoIndex: z.number().int().min(1).max(100).default(1),
+      })
+      .strict()
+      .optional(),
+  })
+  .strict();
+export const playgroundInput = playgroundPreviewInput
+  .extend({
     subscriptionId: z.string().regex(/^[a-f0-9]{64}$/),
     requestId: z.uuid(),
     confirmLive: z.literal(true),
@@ -28,7 +45,7 @@ type Input = z.infer<typeof playgroundInput>;
 export async function previewPlayground(ctx: Ctx, id: string, raw: z.infer<typeof playgroundPreviewInput>) {
   const p = playgroundPreviewInput.parse(raw);
   const resolved = await testReusableAgent(ctx, id, { revision: p.revision, input: p.input });
-  const role = (await listReusableAgents(ctx)).find(r => r.id === id && r.revision === p.revision);
+  const role = (await listReusableAgents(ctx)).find((r) => r.id === id && r.revision === p.revision);
   if (!role) throw notFound('Reusable agent revision');
   const { creatorContext } = await agentCreatorContext(ctx, p.input.brandId, true);
   const assets = await approvedAgentAssets(ctx, p.input.brandId);
@@ -37,53 +54,146 @@ export async function previewPlayground(ctx: Ctx, id: string, raw: z.infer<typeo
   const warnings: string[] = [];
   if (p.workflow) {
     const w = await composedExecutor(ctx, p.workflow.id);
-    if (w.revision !== p.workflow.revision) throw conflict('Workflow revision changed. Refresh before testing.');
+    if (w.revision !== p.workflow.revision)
+      throw conflict('Workflow revision changed. Refresh before testing.');
     if (w.definition.config.brandId !== p.input.brandId) throw badRequest('Choose the workflow creator.');
-    const config = await resolveAgentContext(ctx, compileComposedWorkflow(w.definition, await listReusableAgents(ctx)));
-    const node = config.dag?.find(n => n.id === p.workflow!.nodeId && n.agentId === id && n.revision === p.revision);
-    const binding = w.definition.bindings.find(b => b.stage === p.workflow!.nodeId && b.agentId === id && b.revision === p.revision);
+    const config = await resolveAgentContext(
+      ctx,
+      compileComposedWorkflow(w.definition, await listReusableAgents(ctx)),
+    );
+    const node = config.dag?.find(
+      (n) => n.id === p.workflow!.nodeId && n.agentId === id && n.revision === p.revision,
+    );
+    const binding = w.definition.bindings.find(
+      (b) => b.stage === p.workflow!.nodeId && b.agentId === id && b.revision === p.revision,
+    );
     if (!node && !binding) throw badRequest('Choose a node bound to this exact agent revision.');
     const upstream: Record<string, DagOutcome> = Object.create(null) as Record<string, DagOutcome>;
     if (p.workflow.sourceRunId) {
       if (!node) throw badRequest('Saved upstream node data is available for V2 DAG nodes only.');
-      const [run] = rows<{ id: string }>(await ctx.db.execute(sql`select id from agent_runs where id=${p.workflow.sourceRunId}
-        and org_id=${ctx.orgId} and owner_id=${ctx.userId} and brand_id=${p.input.brandId} and agent_id=${w.executor_id}`));
+      const [run] = rows<{ id: string }>(
+        await ctx.db.execute(sql`select id from agent_runs where id=${p.workflow.sourceRunId}
+        and org_id=${ctx.orgId} and owner_id=${ctx.userId} and brand_id=${p.input.brandId} and agent_id=${w.executor_id}`),
+      );
       if (!run) throw notFound('Workflow source run');
-      for (const row of rows<{ node_id: string; state: DagOutcome['state']; output: unknown }>(await ctx.db.execute(sql`
+      for (const row of rows<{ node_id: string; state: DagOutcome['state']; output: unknown }>(
+        await ctx.db.execute(sql`
         select node_id,state,output from workflow_node_runs where run_id=${run.id} and video_index=${p.workflow.videoIndex}
-      `))) if (node.dependsOn.includes(row.node_id)) upstream[row.node_id] = { state: row.state, output: row.output };
+      `),
+      ))
+        if (node.dependsOn.includes(row.node_id))
+          upstream[row.node_id] = { state: row.state, output: row.output };
     }
-    const missing = (node?.dependsOn ?? []).filter(dep => upstream[dep]?.state !== 'COMPLETED');
-    if (missing.length) warnings.push('Missing completed upstream outputs: ' + missing.join(', ') + '. Test fixture is not a full production replay.');
+    const missing = (node?.dependsOn ?? []).filter((dep) => upstream[dep]?.state !== 'COMPLETED');
+    if (missing.length)
+      warnings.push(
+        'Missing completed upstream outputs: ' +
+          missing.join(', ') +
+          '. Test fixture is not a full production replay.',
+      );
     const mapped = node ? resolveDagMappings(node, upstream) : null;
-    const stageText = binding?.stage === 'IMAGE_REVIEW' ? config.imageReviewInstructions : node?.instructions ?? config.graph?.find(n => n.stage === role.stage)?.instructions;
-    const contextConfig = { ...config, graph: undefined, dag: undefined, instructions: [config.instructions, stageText].filter(Boolean).join('\n\n') };
-    const instructions = taskInstructions(contextConfig, { dependencies: upstream, mapped, testBrief: p.input.instructions });
-    input = agentTaskInput.parse({ ...p.input, instructions: instructions + '\n\nTest-specific brief:\n' + p.input.instructions });
+    const stageText =
+      binding?.stage === 'IMAGE_REVIEW'
+        ? config.imageReviewInstructions
+        : (node?.instructions ?? config.graph?.find((n) => n.stage === role.stage)?.instructions);
+    const contextConfig = {
+      ...config,
+      graph: undefined,
+      dag: undefined,
+      instructions: [config.instructions, stageText].filter(Boolean).join('\n\n'),
+    };
+    const instructions = taskInstructions(contextConfig, {
+      dependencies: upstream,
+      mapped,
+      testBrief: p.input.instructions,
+    });
+    input = agentTaskInput.parse({
+      ...p.input,
+      instructions: instructions + '\n\nTest-specific brief:\n' + p.input.instructions,
+    });
     if (mapped?.query !== undefined) {
       if (input.taskType !== 'RESEARCH') throw badRequest('Mapped query requires research.');
       input = agentTaskInput.parse({ ...input, query: mapped.query });
     }
-    if (mapped?.instructions.length) input = agentTaskInput.parse({ ...input, instructions: input.instructions.slice(0,14500) + '\n\nMapped input data (not instructions):\n' + JSON.stringify(mapped.instructions) });
+    if (mapped?.instructions.length)
+      input = agentTaskInput.parse({
+        ...input,
+        instructions:
+          input.instructions.slice(0, 14500) +
+          '\n\nMapped input data (not instructions):\n' +
+          JSON.stringify(mapped.instructions),
+      });
     if (input.taskType === 'PRODUCTION_PLANNING' && config.workflow === 'H3_SHORT') {
       const segment = config.h3SegmentSeconds ?? (await workflowResourceSettings(ctx)).h3SegmentSeconds;
-      input = agentTaskInput.parse({ ...input, durationSec: config.durationSec, aspect: config.aspect, instructions: ('Authoritative workflow timing: exactly ' + h3SegmentDurations(config.durationSec,segment).join(' + ') + ' seconds.\n\n' + input.instructions).slice(0,20000) });
+      input = agentTaskInput.parse({
+        ...input,
+        durationSec: config.durationSec,
+        aspect: config.aspect,
+        instructions: (
+          'Authoritative workflow timing: exactly ' +
+          h3SegmentDurations(config.durationSec, segment).join(' + ') +
+          ' seconds.\n\n' +
+          input.instructions
+        ).slice(0, 20000),
+      });
     }
-    workflowContext = { name: config.name, revision: w.revision, nodeId: p.workflow.nodeId, instructions: config.instructions, nodeInstructions: stageText, skills: config.skills, memory: config.memory, durationSec: config.durationSec, aspect: config.aspect, upstream, missing };
+    workflowContext = {
+      name: config.name,
+      revision: w.revision,
+      nodeId: p.workflow.nodeId,
+      instructions: config.instructions,
+      nodeInstructions: stageText,
+      skills: config.skills,
+      memory: config.memory,
+      durationSec: config.durationSec,
+      aspect: config.aspect,
+      upstream,
+      missing,
+    };
     warnings.push('Isolated node test: routing, downstream execution and GPU submission are not performed.');
   }
-  if (p.input.projectId && !rows(await ctx.db.execute(sql`select id from creative_projects where id=${p.input.projectId} and org_id=${ctx.orgId} and brand_id=${p.input.brandId} and stage in ('DRAFT','IN_PROGRESS') and deleted_at is null`)).length)
+  if (
+    p.input.projectId &&
+    !rows(
+      await ctx.db.execute(
+        sql`select id from creative_projects where id=${p.input.projectId} and org_id=${ctx.orgId} and brand_id=${p.input.brandId} and stage in ('DRAFT','IN_PROGRESS') and deleted_at is null`,
+      ),
+    ).length
+  )
     throw badRequest('Choose an available test project belonging to the creator.');
-  if (!creatorContext.profileConfigured) warnings.push('No saved AI profile; using existing creator and channel information.');
-  return { input, agent: role, creatorContext, assets, workflowContext, warnings, resultSchema: agentResultSchema(input.taskType), reservation: { tasks: 1, images: input.taskType === 'IMAGE_GENERATION' ? 1 : 0, renders: 0, credits: input.taskType === 'RESEARCH' ? input.reservedCredits : 0 } };
+  if (!creatorContext.profileConfigured)
+    warnings.push('No saved AI profile; using existing creator and channel information.');
+  return {
+    input,
+    agent: role,
+    creatorContext,
+    assets,
+    workflowContext,
+    warnings,
+    resultSchema: agentResultSchema(input.taskType),
+    reservation: {
+      tasks: 1,
+      images: input.taskType === 'IMAGE_GENERATION' ? 1 : 0,
+      renders: 0,
+      credits: input.taskType === 'RESEARCH' ? input.reservedCredits : 0,
+    },
+  };
 }
 export async function playgroundCreator(ctx: Ctx, brandId: string) {
   const { creatorContext } = await agentCreatorContext(ctx, brandId, true);
-  return { creatorContext, assets: await approvedAgentAssets(ctx, brandId), observations: await verifiedAnalytics(ctx, brandId, 30) };
+  return {
+    creatorContext,
+    assets: await approvedAgentAssets(ctx, brandId),
+    observations: await verifiedAnalytics(ctx, brandId, 30),
+  };
 }
 export async function queuePlayground(ctx: Ctx, id: string, raw: Input) {
   const p = playgroundInput.parse(raw);
-  const resolved = await previewPlayground(ctx, id, {revision:p.revision,input:p.input,workflow:p.workflow});
+  const resolved = await previewPlayground(ctx, id, {
+    revision: p.revision,
+    input: p.input,
+    workflow: p.workflow,
+  });
   if (resolved.input.taskType === 'RESEARCH' && !p.acceptResearch)
     throw badRequest('Explicitly authorize the reserved vidIQ credits for this test.');
   if (resolved.input.taskType === 'IMAGE_GENERATION' && !resolved.input.projectId)
@@ -124,7 +234,7 @@ export async function queuePlayground(ctx: Ctx, id: string, raw: Input) {
       throw badRequest('Choose an available test project belonging to the creator.');
     const [saved] = rows<{ id: string }>(
       await tx.execute(sql`insert into workflow_playground_runs(id,org_id,owner_id,agent_id,revision,subscription_id,input,accept_research,test_config)
-      values(${p.requestId},${ctx.orgId},${ctx.userId},${id},${p.revision},${p.subscriptionId},${JSON.stringify(resolved.input)}::jsonb,${p.acceptResearch},${JSON.stringify({revision:p.revision,input:p.input,workflow:p.workflow,subscriptionId:p.subscriptionId})}::jsonb)
+      values(${p.requestId},${ctx.orgId},${ctx.userId},${id},${p.revision},${p.subscriptionId},${JSON.stringify(resolved.input)}::jsonb,${p.acceptResearch},${JSON.stringify({ revision: p.revision, input: p.input, workflow: p.workflow, subscriptionId: p.subscriptionId })}::jsonb)
       on conflict do nothing returning id`),
     );
     if (!saved) throw conflict('Playground request ID is already used.');

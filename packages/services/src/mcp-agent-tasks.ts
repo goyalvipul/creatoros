@@ -88,7 +88,8 @@ export async function checkAgentConnection(db: Executor, auth: AgentAuth) {
 /** Scoped, read-only context used for both preview and task admission. */
 export async function agentCreatorContext(ctx: Ctx, brandId: string, includeApprovedMemory: boolean) {
   const [brand] = rows<{ name: string; description: string | null; contentPillars: string[] }>(
-    await ctx.db.execute(sql`select name,left(description,6000) as description,content_pillars as "contentPillars"
+    await ctx.db
+      .execute(sql`select name,left(description,6000) as description,content_pillars as "contentPillars"
       from brands where org_id=${ctx.orgId} and id=${brandId} and active and deleted_at is null`),
   );
   if (!brand) throw notFound('Active creator');
@@ -104,7 +105,8 @@ export async function agentCreatorContext(ctx: Ctx, brandId: string, includeAppr
   `),
   );
   const channels = rows<{ name: string; purpose: string | null; language: string; goals: string | null }>(
-    await ctx.db.execute(sql`select left(name,300) as name,left(purpose,1000) as purpose,language,left(goals,1000) as goals
+    await ctx.db
+      .execute(sql`select left(name,300) as name,left(purpose,1000) as purpose,language,left(goals,1000) as goals
       from channels where org_id=${ctx.orgId} and brand_id=${brandId} and active and deleted_at is null
       order by id limit 10`),
   );

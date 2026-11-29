@@ -70,7 +70,7 @@ export async function queuePlayground(ctx: Ctx, id: string, raw: Input) {
 export async function listPlayground(ctx: Ctx) {
   return rows(
     await ctx.db
-      .execute(sql`select p.id,p.agent_id as "agentId",a.name,p.revision,p.input,coalesce(t.state,p.state) as state,p.detail,t.progress,t.error_code as "errorCode",t.result,p.created_at as "createdAt"
+      .execute(sql`select p.id,p.agent_id as "agentId",a.name,p.revision,p.input,coalesce(t.state,p.state) as state,p.detail,t.progress,t.error_code as "errorCode",t.result,t.creator_context as "creatorContext",p.created_at as "createdAt",t.dispatched_at as "dispatchedAt",t.delivered_at as "deliveredAt",t.claimed_at as "claimedAt",t.completed_at as "completedAt",t.terminal_at as "terminalAt"
     from workflow_playground_runs p join reusable_agents a on a.id=p.agent_id and a.org_id=p.org_id
     left join agent_tasks t on t.id=p.task_id and t.org_id=p.org_id and t.owner_id=p.owner_id
     where p.org_id=${ctx.orgId} and p.owner_id=${ctx.userId} order by p.created_at desc limit 100`),

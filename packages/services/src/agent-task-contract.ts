@@ -347,6 +347,24 @@ export const agentTaskResult = z.discriminatedUnion('taskType', [
   analyticsResult,
 ]);
 export type AgentTaskResult = z.infer<typeof agentTaskResult>;
+
+// The same validators that accept results also generate the machine-readable contract.
+// Native event hosts need not depend on visibility of nested MCP tool schemas.
+export function agentResultSchema(type: AgentTaskInput['taskType']) {
+  const schemas = {
+    CONTENT_STRATEGY: strategyResult,
+    SCRIPT_GENERATION: scriptResult,
+    IMAGE_GENERATION: imageResult,
+    RESEARCH: researchResult,
+    PRODUCTION_PLANNING: planResult,
+    VIDEO_REVIEW: videoResult,
+    SEO_GENERATION: seoResult,
+    ASSET_PLANNING: assetPlanResult,
+    IMAGE_REVIEW: imageReviewResult,
+    ANALYTICS_REVIEW: analyticsResult,
+  } satisfies Record<AgentTaskInput['taskType'], z.ZodType>;
+  return z.toJSONSchema(schemas[type], { io: 'input' });
+}
 export function mandatoryAssetChecks(role: z.infer<typeof assetRole>): z.infer<typeof reviewCriterion>[] {
   switch (role) {
     case 'SCENE':

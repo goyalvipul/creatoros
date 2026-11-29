@@ -197,7 +197,12 @@ export function registerAgentEvents(
   });
   app.post(prefix + 'complete', options, async (req) => {
     const a = await auth(req, 'complete');
-    const p = agentTaskComplete.extend({ principal }).strict().parse(req.body);
+    const parsed = agentTaskComplete.extend({ principal }).strict().safeParse(req.body);
+    if (!parsed.success)
+      throw badRequest('Result submission has invalid fields.', parsed.error.issues.map(issue => ({
+        path: issue.path.join('.'), message: issue.message,
+      })), 'VALIDATION_ERROR');
+    const p = parsed.data;
     return envelope(req, await finishAgentTask(a, p.principal, p.requestId, p.claimToken, p.result));
   });
   app.post(prefix + 'fail', options, async (req) => {

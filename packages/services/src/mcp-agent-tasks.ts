@@ -1,5 +1,6 @@
 import { h3SegmentDurations } from './agent-studio-contract';
 import { createHash, randomUUID } from 'node:crypto';
+import { z } from 'zod';
 import { sql, type Executor } from '@creatoros/db';
 import { badRequest, conflict, forbidden, notFound, type Ctx } from './types';
 import { decrypt } from './crypto';
@@ -20,6 +21,7 @@ import {
   agentTaskInput,
   agentEventPayload,
   agentTaskSchemaVersion,
+  agentResultSchema,
   validateAgentResult,
   type AgentTaskInput,
   type AgentTaskResult,
@@ -216,14 +218,11 @@ export async function createAgentTask(
         }
       }
     }
-    if (
-      !rows(
-        await tx.execute(
-          sql`select id from brands where org_id=${ctx.orgId} and id=${input.brandId} and active and deleted_at is null`,
-        ),
-      ).length
-    )
-      throw notFound('Active creator');
+    const [brand] = rows<{name:string;description:string|null;contentPillars:string[]}>(
+      await tx.execute(sql`select name,left(description,6000) as description,content_pillars as "contentPillars"
+        from brands where org_id=${ctx.orgId} and id=${input.brandId} and active and deleted_at is null`),
+    );
+    if (!brand) throw notFound('Active creator');
     if (
       input.projectId &&
       !rows(
@@ -245,6 +244,28 @@ export async function createAgentTask(
       from ai_profiles where org_id=${ctx.orgId} and brand_id=${input.brandId}
     `),
     );
+    const channels = rows<{ name: string; purpose: string | null; language: string; goals: string | null }>(
+      await tx.execute(sql`select left(name,300) as name,left(purpose,1000) as purpose,language,left(goals,1000) as goals
+        from channels where org_id=${ctx.orgId} and brand_id=${input.brandId} and active and deleted_at is null
+        order by id limit 10`),
+    );
+    // Workflow-selected memory is already in the immutable instructions. For isolated
+    // Playground tests only, include the owner's approved creator lessons.
+    const approvedMemory = playground ? rows<{key:string;value:string}>(
+      await tx.execute(sql`select lesson_key as key,lesson_value as value from agent_learning
+        where org_id=${ctx.orgId} and owner_id=${ctx.userId} and brand_id=${input.brandId} and state='APPROVED'
+        order by id limit 10`),
+    ) : [];
+    const creatorContext = {
+      ...profile,
+      name: typeof profile?.name === 'string' && profile.name.trim() ? profile.name : brand.name,
+      brandName: brand.name,
+      description: brand.description,
+      contentPillars: brand.contentPillars,
+      channels,
+      profileConfigured: !!profile,
+      approvedMemory,
+    };
     let uploadRootId: string | null = null;
     if (
       input.taskType === 'IMAGE_GENERATION' ||
@@ -301,7 +322,7 @@ export async function createAgentTask(
       await tx.execute(sql`
       insert into agent_tasks(id,org_id,owner_id,subscription_id,credential_hash,principal,brand_id,project_id,task_type,input,creator_context,upload_root_id,upload_request_id,agent_run_id,stage_key)
       values(${requestId},${ctx.orgId},${ctx.userId},${subscriptionId},${sub.credential_hash},${sub.principal},
-        ${input.brandId},${input.projectId},${input.taskType},${JSON.stringify(input)}::jsonb,${JSON.stringify(profile ?? {})}::jsonb,${uploadRootId},
+        ${input.brandId},${input.projectId},${input.taskType},${JSON.stringify(input)}::jsonb,${JSON.stringify(creatorContext)}::jsonb,${uploadRootId},
         ${input.taskType === 'IMAGE_GENERATION' ? randomUUID() : null},${binding?.runId ?? null},${binding?.stageKey ?? null})
       on conflict do nothing returning id
     `),
@@ -377,6 +398,7 @@ export async function getAgentTask(auth: AgentAuth, principal: string, requestId
       deadlineAt: task.deadline_at,
       leaseUntil: task.lease_until,
       schemaVersion: agentTaskSchemaVersion(task.task_type),
+      resultSchema: agentResultSchema(task.task_type),
     };
   });
 }
@@ -407,8 +429,12 @@ export async function finishAgentTask(
     let result: AgentTaskResult;
     try {
       result = validateAgentResult(task.input, raw);
-    } catch {
-      throw badRequest('Result does not match the assigned task schema.');
+    } catch (error) {
+      // Do not echo result values, tokens or arbitrary exception messages.
+      const details = error instanceof z.ZodError
+        ? error.issues.map(issue => ({path:['result',...issue.path].join('.'),message:issue.message}))
+        : [{path:'result',message:error instanceof Error && /^agent_[a-z_]+$/.test(error.message) ? error.message : 'Result does not match assigned input.'}];
+      throw badRequest('Result does not match the assigned task schema.',details,'VALIDATION_ERROR');
     }
     if (task.state === 'COMPLETED' && task.claim_hash === hash(token)) {
       if (

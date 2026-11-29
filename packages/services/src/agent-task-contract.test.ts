@@ -3,6 +3,8 @@ import {
   agentEventPayload,
   agentTaskInput,
   agentTaskResult,
+  agentResultSchema,
+  agentTaskTypes,
   validateAgentResult,
   imageReviewAccepted,
 } from './agent-task-contract';
@@ -291,4 +293,20 @@ it('accepts only assigned analytics snapshots as learning evidence', () => {
   expect(() =>
     validateAgentResult(input, { ...result, proposals: [{ ...result.proposals[0], snapshotIds: [other] }] }),
   ).toThrow('agent_analytics_evidence_mismatch');
+});
+
+describe('Native event result schema',()=>{
+  it('exports the exact strict schema for all ten task types',()=>{
+    for(const type of agentTaskTypes){
+      const schema=agentResultSchema(type);
+      expect(schema.type).toBe('object');
+      expect(schema.additionalProperties).toBe(false);
+      expect(schema.properties?.taskType).toMatchObject({const:type});
+    }
+    const strategy=agentResultSchema('CONTENT_STRATEGY');
+    expect(strategy.required).toEqual(expect.arrayContaining(['taskType','concepts','limitations']));
+    expect(strategy.properties?.concepts).toMatchObject({minItems:1,maxItems:5,items:{additionalProperties:false,required:['title','rationale','brief']}});
+    expect(agentTaskResult.safeParse({taskType:'CONTENT_STRATEGY',concepts:[{title:'One',rationale:'Original',brief:'Hook and payoff',hook:'Unexpected'}],limitations:[]}).success).toBe(false);
+    expect(agentTaskResult.safeParse({taskType:'CONTENT_STRATEGY',concepts:[{title:'One',rationale:'Original',brief:'Hook and payoff'}],limitations:[]}).success).toBe(true);
+  });
 });

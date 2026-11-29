@@ -163,7 +163,9 @@ export function AgentKnowledge({
               {name && instructions ? 'Export JSON' : 'JSON template'}
             </Button>
           </div>
-          <p className="text-xs text-muted">Import one shared skill JSON file at a time. Review before saving.</p>
+          <p className="text-xs text-muted">
+            Import one shared skill JSON file at a time. Review before saving.
+          </p>
           {importNotice && <p role="status">{importNotice}</p>}
           <div className="grid gap-2 sm:grid-cols-2">
             {unique.map((skill) => (

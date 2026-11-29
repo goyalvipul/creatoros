@@ -218,7 +218,7 @@ export async function createAgentTask(
         }
       }
     }
-    const [brand] = rows<{name:string;description:string|null;contentPillars:string[]}>(
+    const [brand] = rows<{ name: string; description: string | null; contentPillars: string[] }>(
       await tx.execute(sql`select name,left(description,6000) as description,content_pillars as "contentPillars"
         from brands where org_id=${ctx.orgId} and id=${input.brandId} and active and deleted_at is null`),
     );
@@ -251,11 +251,13 @@ export async function createAgentTask(
     );
     // Workflow-selected memory is already in the immutable instructions. For isolated
     // Playground tests only, include the owner's approved creator lessons.
-    const approvedMemory = playground ? rows<{key:string;value:string}>(
-      await tx.execute(sql`select lesson_key as key,lesson_value as value from agent_learning
+    const approvedMemory = playground
+      ? rows<{ key: string; value: string }>(
+          await tx.execute(sql`select lesson_key as key,lesson_value as value from agent_learning
         where org_id=${ctx.orgId} and owner_id=${ctx.userId} and brand_id=${input.brandId} and state='APPROVED'
         order by id limit 10`),
-    ) : [];
+        )
+      : [];
     const creatorContext = {
       ...profile,
       name: typeof profile?.name === 'string' && profile.name.trim() ? profile.name : brand.name,
@@ -431,10 +433,22 @@ export async function finishAgentTask(
       result = validateAgentResult(task.input, raw);
     } catch (error) {
       // Do not echo result values, tokens or arbitrary exception messages.
-      const details = error instanceof z.ZodError
-        ? error.issues.map(issue => ({path:['result',...issue.path].join('.'),message:issue.message}))
-        : [{path:'result',message:error instanceof Error && /^agent_[a-z_]+$/.test(error.message) ? error.message : 'Result does not match assigned input.'}];
-      throw badRequest('Result does not match the assigned task schema.',details,'VALIDATION_ERROR');
+      const details =
+        error instanceof z.ZodError
+          ? error.issues.map((issue) => ({
+              path: ['result', ...issue.path].join('.'),
+              message: issue.message,
+            }))
+          : [
+              {
+                path: 'result',
+                message:
+                  error instanceof Error && /^agent_[a-z_]+$/.test(error.message)
+                    ? error.message
+                    : 'Result does not match assigned input.',
+              },
+            ];
+      throw badRequest('Result does not match the assigned task schema.', details, 'VALIDATION_ERROR');
     }
     if (task.state === 'COMPLETED' && task.claim_hash === hash(token)) {
       if (

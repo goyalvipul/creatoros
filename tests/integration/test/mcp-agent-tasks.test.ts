@@ -268,27 +268,53 @@ it('requires the exact active claim for a reserved binary upload and rejects can
   expect((await api.call('POST', uploadPath + '/cancel', { headers: claimedHeaders })).status).toBe(403);
 });
 
-it('returns a scoped creator fallback and strict result schema, then accepts a corrected strategy on the same claim',async()=>{
-  await settings([AGENT_SUBSCRIBE,AGENT_EXECUTE]);
-  callbacks.send.mockResolvedValue({status:202,body:''});
-  const renewed=await subscribe();
+it('returns a scoped creator fallback and strict result schema, then accepts a corrected strategy on the same claim', async () => {
+  await settings([AGENT_SUBSCRIBE, AGENT_EXECUTE]);
+  callbacks.send.mockResolvedValue({ status: 202, body: '' });
+  const renewed = await subscribe();
   expect(renewed.status).toBe(200);
-  subscriptionId=renewed.body.data.id;
-  const requestId=randomUUID();
-  const input={taskType:'CONTENT_STRATEGY',brandId,projectId:null,instructions:'Create original music video concepts.'};
-  expect((await api.call('POST',admin+'/agent-tasks',{cookie,body:{subscriptionId,requestId,input}})).status).toBe(200);
+  subscriptionId = renewed.body.data.id;
+  const requestId = randomUUID();
+  const input = {
+    taskType: 'CONTENT_STRATEGY',
+    brandId,
+    projectId: null,
+    instructions: 'Create original music video concepts.',
+  };
+  expect(
+    (await api.call('POST', admin + '/agent-tasks', { cookie, body: { subscriptionId, requestId, input } }))
+      .status,
+  ).toBe(200);
   await dispatch();
-  expect((await sendSite('claim',bound(requestId))).body.data.claimed).toBe(true);
-  const assigned=await sendSite('get',bound(requestId));
-  expect(assigned.body.data.creatorContext).toMatchObject({name:'Task test creator',brandName:'Task test creator',profileConfigured:false,approvedMemory:[]});
-  expect(assigned.body.data.resultSchema.properties.concepts.items.required).toEqual(['title','rationale','brief']);
-  const concept={title:'Sing Through the Blackout',rationale:'A strong visual hook.',brief:'Open in darkness, then reveal the singer.'};
-  const result={taskType:'CONTENT_STRATEGY',concepts:[concept],limitations:[]};
-  const invalid=await sendSite('complete',bound(requestId,{result:{...result,concepts:[{...concept,hook:'Extra key'}]}}));
+  expect((await sendSite('claim', bound(requestId))).body.data.claimed).toBe(true);
+  const assigned = await sendSite('get', bound(requestId));
+  expect(assigned.body.data.creatorContext).toMatchObject({
+    name: 'Task test creator',
+    brandName: 'Task test creator',
+    profileConfigured: false,
+    approvedMemory: [],
+  });
+  expect(assigned.body.data.resultSchema.properties.concepts.items.required).toEqual([
+    'title',
+    'rationale',
+    'brief',
+  ]);
+  const concept = {
+    title: 'Sing Through the Blackout',
+    rationale: 'A strong visual hook.',
+    brief: 'Open in darkness, then reveal the singer.',
+  };
+  const result = { taskType: 'CONTENT_STRATEGY', concepts: [concept], limitations: [] };
+  const invalid = await sendSite(
+    'complete',
+    bound(requestId, { result: { ...result, concepts: [{ ...concept, hook: 'Extra key' }] } }),
+  );
   expect(invalid.status).toBe(400);
   expect(invalid.body.error.code).toBe('VALIDATION_ERROR');
-  expect(invalid.body.error.details).toEqual(expect.arrayContaining([expect.objectContaining({path:'result.concepts.0'})]));
-  expect(await history(requestId)).toMatchObject({state:'CLAIMED',result:null});
-  expect((await sendSite('complete',bound(requestId,{result}))).status).toBe(200);
-  expect(await history(requestId)).toMatchObject({state:'COMPLETED',result});
+  expect(invalid.body.error.details).toEqual(
+    expect.arrayContaining([expect.objectContaining({ path: 'result.concepts.0' })]),
+  );
+  expect(await history(requestId)).toMatchObject({ state: 'CLAIMED', result: null });
+  expect((await sendSite('complete', bound(requestId, { result }))).status).toBe(200);
+  expect(await history(requestId)).toMatchObject({ state: 'COMPLETED', result });
 });

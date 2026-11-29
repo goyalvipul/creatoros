@@ -598,11 +598,12 @@ export function WorkflowPlayground({
                 JSON.stringify(
                   {
                     taskType: role?.stage === 'THUMBNAIL' ? 'IMAGE_GENERATION' : role?.stage,
-                    instructions: role?.stage === 'CONTENT_STRATEGY'
-                      ? 'Propose three original 16-second vertical video concepts appropriate for the selected creator. Include a hook, payoff and feasible production brief; rank strongest first. Use the supplied creator context and identify any missing context. No external research.'
-                      : role?.stage === 'SCRIPT_GENERATION'
-                        ? 'Draft an original 16-second vertical video script appropriate for the selected creator, with a strong opening and clear payoff. State missing context. No external research.'
-                        : 'Describe the specific task to test and supply its required typed inputs before authorizing execution.',
+                    instructions:
+                      role?.stage === 'CONTENT_STRATEGY'
+                        ? 'Propose three original 16-second vertical video concepts appropriate for the selected creator. Include a hook, payoff and feasible production brief; rank strongest first. Use the supplied creator context and identify any missing context. No external research.'
+                        : role?.stage === 'SCRIPT_GENERATION'
+                          ? 'Draft an original 16-second vertical video script appropriate for the selected creator, with a strong opening and clear payoff. State missing context. No external research.'
+                          : 'Describe the specific task to test and supply its required typed inputs before authorizing execution.',
                   },
                   null,
                   2,
@@ -754,7 +755,10 @@ export function WorkflowPlayground({
       </div>
       {error && (
         <p role="alert" className="text-sm text-bad">
-          Could not refresh test history: {error.message}. Displayed results may be stale. <Button size="sm" onClick={() => void mutate()}>Refresh</Button>
+          Could not refresh test history: {error.message}. Displayed results may be stale.{' '}
+          <Button size="sm" onClick={() => void mutate()}>
+            Refresh
+          </Button>
         </p>
       )}
       {(data ?? []).map((t) => (
@@ -766,12 +770,25 @@ export function WorkflowPlayground({
             <Status state={t.state} />
           </div>
           {t.errorCode && <p className="text-sm text-bad font-medium">Error code: {t.errorCode}</p>}
-          {(t.detail || t.progress) && (
-            <p className="text-sm break-words">{t.detail ?? t.progress}</p>
-          )}
+          {(t.detail || t.progress) && <p className="text-sm break-words">{t.detail ?? t.progress}</p>}
           <p className="text-xs text-muted break-all">Request: {t.id}</p>
           <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted">
-            {([['Queued',t.createdAt],['Dispatched',t.dispatchedAt],['Delivered',t.deliveredAt],['Claimed',t.claimedAt],['Completed',t.completedAt],['Terminal',t.terminalAt]] as const).filter(([,date])=>date).map(([label,date])=><span key={label}>{label}: {new Date(date!).toLocaleString()}</span>)}
+            {(
+              [
+                ['Queued', t.createdAt],
+                ['Dispatched', t.dispatchedAt],
+                ['Delivered', t.deliveredAt],
+                ['Claimed', t.claimedAt],
+                ['Completed', t.completedAt],
+                ['Terminal', t.terminalAt],
+              ] as const
+            )
+              .filter(([, date]) => date)
+              .map(([label, date]) => (
+                <span key={label}>
+                  {label}: {new Date(date!).toLocaleString()}
+                </span>
+              ))}
           </div>
           {['QUEUED', 'ADMITTED', 'DISPATCHED', 'DELIVERED', 'CLAIMED', 'RUNNING'].includes(t.state) && (
             <Button
@@ -801,7 +818,9 @@ export function WorkflowPlayground({
           {t.creatorContext != null && (
             <details>
               <summary className="cursor-pointer text-sm">Assigned creator context</summary>
-              <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-all text-xs">{JSON.stringify(t.creatorContext,null,2)}</pre>
+              <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-all text-xs">
+                {JSON.stringify(t.creatorContext, null, 2)}
+              </pre>
             </details>
           )}
           {t.result !== null && (

@@ -232,5 +232,10 @@ it('runs independent repeated nodes, joins their outputs, skips a conditional no
     limitations: [],
   });
   const playground = (await api.call('GET', base + '/playground', { cookie })).body.data;
-  expect(playground.find((p: { id: string }) => p.id === testId)).toMatchObject({state:'COMPLETED',creatorContext:{profileConfigured:false,brandName:expect.any(String)},claimedAt:expect.any(String),completedAt:expect.any(String)});
+  expect(playground.find((p: { id: string }) => p.id === testId)).toMatchObject({
+    state: 'COMPLETED',
+    creatorContext: { profileConfigured: false, brandName: expect.any(String) },
+    claimedAt: expect.any(String),
+    completedAt: expect.any(String),
+  });
 });

@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { agentConfigSchema, defaultWorkflowStages, type AgentConfig } from './agent-studio-contract';
 import { previewAgentDefinition, saveAgentDefinition } from './agent-studio';
 import { audit } from './audit';
+import { agentTaskInput, validateAgentResult } from './agent-task-contract';
 import { badRequest, conflict, notFound, type Ctx } from './types';
 
 const rows = <T>(v: unknown) => (v as { rows: T[] }).rows;
@@ -290,4 +291,22 @@ export async function saveWorkflowBundle(ctx: Ctx, raw: Bundle) {
     for (const entry of input.agents) local.set(entry.key, await saveReusableAgent(scoped, entry.agent));
     return saveComposedWorkflow(scoped, resolveBundle(input, local));
   });
+}
+
+export const reusableAgentTestInput = z.object({
+  revision: z.number().int().positive(),
+  input: z.unknown(),
+  expectedResult: z.unknown().optional(),
+}).strict();
+export async function testReusableAgent(ctx: Ctx, id: string, raw: z.infer<typeof reusableAgentTestInput>) {
+  const p = reusableAgentTestInput.parse(raw);
+  const role = (await listReusableAgents(ctx)).find((r) => r.id === id && r.revision === p.revision);
+  if (!role) throw notFound('Reusable agent revision');
+  const input = agentTaskInput.parse(p.input);
+  const expectedType = role.stage === 'THUMBNAIL' ? 'IMAGE_GENERATION' : role.stage;
+  if (input.taskType !== expectedType) throw badRequest('Fixture task type is incompatible with this reusable agent.');
+  const instructions = [role.instructions, input.instructions].filter(Boolean).join('\n\n');
+  const resolved = agentTaskInput.parse({ ...input, instructions });
+  const result = p.expectedResult === undefined ? null : validateAgentResult(resolved, p.expectedResult);
+  return { mode: 'FIXTURE_VALIDATION', input: resolved, result, providerCalled: false };
 }

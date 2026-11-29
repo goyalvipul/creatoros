@@ -1,0 +1,69 @@
+import { sql } from '@creatoros/db';
+import { z } from 'zod';
+import { readWorkerQueue } from './comfy';
+import { badRequest, notFound, type Ctx } from './types';
+
+const rows = <T>(v:unknown)=>(v as {rows:T[]}).rows;
+export const gpuPolicyInput=z.object({
+  priority:z.number().int().min(1).max(100),
+  h3MaxSeconds:z.number().int().min(1).max(30).nullable(),
+  ltxEnabled:z.boolean(),
+}).strict();
+type Policy=z.infer<typeof gpuPolicyInput>;
+export type WorkerCapacity=Policy & {id:string;name:string;enabled:boolean;online:boolean;busy:boolean;queued:number};
+export function rankWorkflowWorkers(workers:WorkerCapacity[],workflow:string,duration:number) {
+  return workers.filter(w=>w.enabled&&w.online&&!w.busy&&w.queued===0&&
+    (workflow==='H3_SHORT'?w.h3MaxSeconds!==null&&duration<=w.h3MaxSeconds:workflow==='LTX_SHORT'&&w.ltxEnabled))
+    .sort((a,b)=>a.priority-b.priority||a.id.localeCompare(b.id));
+}
+export async function listWorkflowWorkers(ctx:Ctx) {
+  return rows<WorkerCapacity & {configured:boolean;baseUrl:string}>(await ctx.db.execute(sql`
+    select w.id,w.label as name,w.base_url as "baseUrl",w.enabled,w.last_ok is distinct from false as online,
+      p.worker_id is not null as configured,coalesce(p.priority,100)::int as priority,
+      p.h3_max_seconds as "h3MaxSeconds",coalesce(p.ltx_enabled,false) as "ltxEnabled",
+      exists(select 1 from generation_jobs j where j.org_id=w.org_id and j.settings->>'workerId'=w.id::text and j.status='RUNNING')
+        or exists(select 1 from local_image_jobs j where j.org_id=w.org_id and j.worker_id=w.id and j.state in ('SUBMITTING','RENDERING')) as busy,
+      ((select count(*) from generation_jobs j where j.org_id=w.org_id and j.settings->>'workerId'=w.id::text and j.status='QUEUED')
+       +(select count(*) from local_image_jobs j where j.org_id=w.org_id and j.worker_id=w.id and j.state='QUEUED')
+       +(select count(*) from production_plans p where p.org_id=w.org_id and p.payload->'form'->>'workerId'=w.id::text and p.state in ('PREPARING','WAIT_IMAGES','QUEUE_VIDEO','REGENERATE')))::int as queued
+    from gpu_workers w left join workflow_gpu_policies p on p.worker_id=w.id and p.org_id=w.org_id
+    where w.org_id=${ctx.orgId} order by coalesce(p.priority,100),w.label
+  `));
+}
+export async function saveWorkflowWorkerPolicy(ctx:Ctx,id:string,raw:Policy) {
+  const p=gpuPolicyInput.parse(raw);
+  return ctx.db.transaction(async tx=>{
+    await tx.execute(sql`select id from organizations where id=${ctx.orgId} for update`);
+    if(!rows(await tx.execute(sql`select id from gpu_workers where id=${id} and org_id=${ctx.orgId}`)).length)throw notFound('GPU worker');
+    await tx.execute(sql`insert into workflow_gpu_policies(worker_id,org_id,priority,h3_max_seconds,ltx_enabled)
+      values(${id},${ctx.orgId},${p.priority},${p.h3MaxSeconds},${p.ltxEnabled})
+      on conflict(worker_id) do update set priority=excluded.priority,h3_max_seconds=excluded.h3_max_seconds,ltx_enabled=excluded.ltx_enabled,updated_at=now()`);
+    return {id,...p};
+  });
+}
+/** Caller holds organization lock. Existing H3/LTX dispatcher obtains a worker lock
+ * before any upload, also checks outside ComfyUI jobs. Do not infer compatibility from GPU label. */
+export async function selectWorkflowWorker(ctx:Ctx,workflow:string,duration:number) {
+  const workers=await listWorkflowWorkers(ctx);
+  const compatible=workers.filter(w=>w.configured&&w.enabled&&
+    (workflow==='H3_SHORT'?w.h3MaxSeconds!==null&&duration<=w.h3MaxSeconds:workflow==='LTX_SHORT'&&w.ltxEnabled));
+  if(!compatible.length) throw badRequest('Configure at least one compatible GPU worker for automatic assignment.');
+  for(const worker of rankWorkflowWorkers(compatible,workflow,duration)) {
+    if(await readWorkerQueue(worker.baseUrl)==='free')return worker.id;
+  }
+  return null;
+}
+export async function workflowQueue(ctx:Ctx) {
+  const workers=(await listWorkflowWorkers(ctx)).map(({baseUrl:_baseUrl,...w})=>w);
+  const nodes=rows(await ctx.db.execute(sql`select n.run_id as "runId",n.video_index as "videoIndex",n.node_id as "nodeId",n.capability,n.state,n.detail,n.started_at as "startedAt",n.finished_at as "finishedAt",n.output
+    from workflow_node_runs n join agent_runs r on r.id=n.run_id where r.org_id=${ctx.orgId} and r.owner_id=${ctx.userId}
+    order by n.updated_at desc limit 200`));
+  const gpuJobs=rows(await ctx.db.execute(sql`select j.id,j.provider,j.status,j.settings->>'workerId' as "workerId",p.title,j.created_at as "createdAt"
+    from generation_jobs j left join creative_projects p on p.id=j.project_id and p.org_id=j.org_id
+    where j.org_id=${ctx.orgId} and j.provider in ('comfyui-h3','comfyui-ltx') and j.status in ('QUEUED','RUNNING')
+    order by j.created_at,j.id limit 100`));
+  const hosted=rows(await ctx.db.execute(sql`select id,task_type as "taskType",state,agent_run_id as "runId",stage_key as "stageKey"
+    from agent_tasks where org_id=${ctx.orgId} and owner_id=${ctx.userId} and state in ('QUEUED','DISPATCHED','DELIVERED','CLAIMED','RUNNING')
+    order by created_at,id limit 100`));
+  return {workers,nodes,gpuJobs,hosted};
+}

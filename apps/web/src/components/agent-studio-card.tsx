@@ -1668,6 +1668,8 @@ export function AgentStudioCard() {
               projects={data.projects}
               subscriptions={data.subscriptions}
               exclusive={data.exclusive}
+              workflows={data.composedWorkflows ?? []}
+              runs={data.runs}
             />
           )}
           {tab === 'Runs' && (

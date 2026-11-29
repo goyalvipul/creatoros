@@ -1,3 +1,4 @@
+import { RE2JS } from 're2js';
 import { z } from 'zod';
 
 /**
@@ -116,14 +117,14 @@ export const definitionSchema = z.object({
 });
 export type WorkflowDefinition = z.infer<typeof definitionSchema>;
 
-/** Conservative guard against catastrophic backtracking: no nested quantifiers, no backreferences, bounded size. */
+/** Keep the existing pattern policy; use a non-backtracking engine for both validation and evaluation. */
 export function isSafeRegex(pattern: string): boolean {
   if (!pattern || pattern.length > MAX_REGEX_LENGTH) return false;
   if (/\\[1-9]/.test(pattern)) return false;
   if (/\([^)]*[+*{][^)]*\)\s*[+*{]/.test(pattern)) return false; // (a+)+  (a*)*  (a{2,})+
   if (/\(\?[<=!]/.test(pattern)) return false; // lookaround
   try {
-    new RegExp(pattern, 'i');
+    RE2JS.compile(pattern, RE2JS.CASE_INSENSITIVE);
     return true;
   } catch {
     return false;
@@ -286,7 +287,10 @@ export function evaluateCondition(c: Condition, e: EventForMatch): { pass: boole
     }
     case 'regex': {
       if (!isSafeRegex(c.pattern)) return { pass: false, reason: 'unsafe pattern refused' };
-      return { pass: new RegExp(c.pattern, 'i').test(text), reason: `pattern /${c.pattern}/i` };
+      return {
+        pass: RE2JS.compile(c.pattern, RE2JS.CASE_INSENSITIVE).matcher(text).find(),
+        reason: `pattern /${c.pattern}/i`,
+      };
     }
     case 'has_media':
       return { pass: e.hasMedia === c.value, reason: `has media = ${e.hasMedia}` };

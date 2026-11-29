@@ -8,7 +8,7 @@ export const OWNER = {
 };
 
 export const SECTIONS: { path: string; heading: RegExp }[] = [
-  { path: '/', heading: /^Hello/ },
+  { path: '/', heading: /^(Hello|Good morning|Good afternoon|Good evening)/ },
   { path: '/today', heading: /Inbox & Today/ },
   { path: '/content', heading: /Content ideas/ },
   { path: '/production', heading: /^Production$/ },
@@ -42,7 +42,7 @@ export async function signIn(page: Page, email = OWNER.email, password = OWNER.p
   await page.getByLabel('E-mail').fill(email);
   await page.getByLabel('Password').fill(password);
   await page.getByRole('button', { name: 'Sign in' }).click();
-  await expect(page.getByRole('heading', { level: 1 }).first()).toContainText(/Hello/);
+  await expect(page.getByRole('heading', { level: 1 }).first()).toContainText(/Hello|Good morning|Good afternoon|Good evening/);
 }
 
 export async function expectNoHorizontalOverflow(page: Page) {

@@ -31,7 +31,7 @@ test('reuse a role in an independently saved workflow', async ({ page }, testInf
   await expect(page.getByLabel('Reserved tasks')).toBeVisible();
   await page.getByLabel('Reserved tasks').fill('3');
   await expect(page.getByLabel('Aspect ratio')).toBeVisible();
-  await page.getByLabel('content strategy', { exact: true }).selectOption({ label: name + ' · v1' });
+  await page.getByLabel('Selected reusable agent revision', { exact: true }).selectOption({ label: name + ' · v1' });
   await page.getByRole('button', { name: 'Save workflow', exact: true }).click();
   const card = page.locator('article').filter({ has: page.getByRole('heading', { name: workflowName }) });
   await expect(card).toBeVisible();

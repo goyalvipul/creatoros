@@ -68,7 +68,7 @@ export function validateDag(nodes: DagNode[], required: Stage[], hasProject: boo
     if (!canonical && !repeatable.includes(n.stage)) throw new Error('Only registered repeatable task roles may be added: '+n.stage);
     if (!canonical && n.stage === 'RESEARCH' && !required.includes('RESEARCH')) throw new Error('Enable authorized research first.');
     if (!canonical && n.stage === 'IMAGE_GENERATION' && !hasProject) throw new Error('Image nodes require a project.');
-    if (required.includes(n.id as Stage) && n.id !== n.stage) throw new Error('Reserved canonical node ID.');
+    if (dagStage.options.includes(n.id as Stage) && n.id !== n.stage) throw new Error('Reserved canonical node ID.');
     if (new Set(n.dependsOn).size !== n.dependsOn.length || n.dependsOn.some(d => !byId.has(d) || d===n.id)) throw new Error('Invalid dependency on '+n.id);
     if (n.condition && expressionSources(n.condition.expression).some(d=>!n.dependsOn.includes(d))) throw new Error('Condition must read a direct dependency.');
     if (canonical && (n.condition?.onFalse==='SKIP' || n.join==='ANY_SUCCEEDED')) throw new Error('Mandatory nodes cannot skip or accept an incomplete protected chain.');

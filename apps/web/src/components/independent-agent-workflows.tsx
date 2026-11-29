@@ -703,8 +703,12 @@ export function IndependentWorkflows({
           .toLowerCase()
           .includes(search.trim().toLowerCase())),
   );
-  const selected = visible.find((w) => w.id === selectedId) ?? visible[0];
-  const canvasDefinition = canvasDraft?.id === selected?.id ? canvasDraft?.definition : selected?.definition;
+  const selected =
+    (canvasDraft ? workflows.find((w) => w.id === canvasDraft.id) : undefined) ??
+    visible.find((w) => w.id === selectedId) ??
+    visible[0];
+  const canvasDefinition =
+    canvasDraft && canvasDraft.id === selected?.id ? canvasDraft.definition : selected?.definition;
   const [adoptId, setAdoptId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -840,6 +844,7 @@ export function IndependentWorkflows({
   }
   function editCanvas(w: ComposedWorkflow, patch: Partial<Config>) {
     if (w.enabled || busy) return;
+    setSelectedId(w.id);
     setCanvasDraft((old) => {
       const definition = old?.id === w.id ? old.definition : w.definition;
       return {
@@ -863,10 +868,14 @@ export function IndependentWorkflows({
         : (definition.config.graph?.map((n) => n.stage) ?? requiredFor(definition.config))),
       ...(definition.config.assetQuality ? ['IMAGE_REVIEW' as const] : []),
     ]);
-    if (await action('/workflows/' + w.id, {
-      ...definition,
-      bindings: definition.bindings.filter((b) => stageSet.has(b.stage)),
-    })) setCanvasDraft(null);
+    if (
+      await action('/workflows/' + w.id, {
+        ...definition,
+        bindings: definition.bindings.filter((b) => stageSet.has(b.stage)),
+      })
+    ) {
+      setCanvasDraft(null);
+    }
   }
   function newDraft(adopt = false, version: 1 | 2 = 2, from = source) {
     const selected = legacy.find((a) => a.id === from);
@@ -903,7 +912,11 @@ export function IndependentWorkflows({
           </p>
         </div>
         {!draft && (
-          <Button variant="primary" disabled={busy || canvasDirty} onClick={() => newDraft(false, 2, '')}>
+          <Button
+            variant="primary"
+            disabled={busy || canvasDirty}
+            onClick={() => newDraft(false, 2, '')}
+          >
             <Plus className="size-4" />
             New workflow
           </Button>
@@ -1435,19 +1448,24 @@ export function IndependentWorkflows({
         <div className="min-w-0 space-y-4">
           <div className="min-w-0 space-y-3">
             <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
-            <label className="block text-sm lg:col-span-2">
-              Search workflows
-              <input
-                className={field}
-                placeholder="Search name or creator"
-                disabled={canvasDirty}
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-              />
-            </label>
+              <label className="block text-sm lg:col-span-2">
+                Search workflows
+                <input
+                  className={field}
+                  placeholder="Search name or creator"
+                  disabled={canvasDirty}
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                />
+              </label>
               <label className="block text-sm">
                 Creator filter
-                <select className={field} value={creator} disabled={canvasDirty} onChange={(e) => setCreator(e.target.value)}>
+                <select
+                  className={field}
+                  value={creator}
+                  disabled={canvasDirty}
+                  onChange={(e) => setCreator(e.target.value)}
+                >
                   <option value="">All creators</option>
                   {brands.map((b) => (
                     <option key={b.id} value={b.id}>
@@ -1458,7 +1476,12 @@ export function IndependentWorkflows({
               </label>
               <label className="block text-sm">
                 Status filter
-                <select className={field} value={status} disabled={canvasDirty} onChange={(e) => setStatus(e.target.value)}>
+                <select
+                  className={field}
+                  value={status}
+                  disabled={canvasDirty}
+                  onChange={(e) => setStatus(e.target.value)}
+                >
                   <option value="ALL">All statuses</option>
                   <option value="ENABLED">Enabled</option>
                   <option value="DISABLED">Disabled</option>
@@ -1534,7 +1557,11 @@ export function IndependentWorkflows({
                 </div>
                 {w.lastError && <p className="text-sm text-bad">{w.lastError}</p>}
                 <div className="flex flex-wrap gap-2">
-                  <Button size="sm" disabled={w.enabled || busy || canvasDirty} onClick={() => load(w, false)}>
+                  <Button
+                    size="sm"
+                    disabled={w.enabled || busy || canvasDirty}
+                    onClick={() => load(w, false)}
+                  >
                     Edit workflow
                   </Button>
                   <Button size="sm" disabled={canvasDirty} onClick={() => onHistory(w.executorId)}>
@@ -1567,7 +1594,11 @@ export function IndependentWorkflows({
                     <Button size="sm" disabled={canvasDirty} onClick={() => load(w, true)}>
                       Clone workflow
                     </Button>
-                    <Button size="sm" disabled={canvasDirty} onClick={() => download(w.definition, 'kemokem-workflow.json')}>
+                    <Button
+                      size="sm"
+                      disabled={canvasDirty}
+                      onClick={() => download(w.definition, 'kemokem-workflow.json')}
+                    >
                       Export workflow JSON
                     </Button>
                     <Button
@@ -1647,8 +1678,15 @@ export function IndependentWorkflows({
                   <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-accent p-3">
                     <p className="text-sm font-medium">Unsaved canvas changes</p>
                     <div className="flex flex-wrap gap-2">
-                      <Button disabled={busy} onClick={() => setCanvasDraft(null)}>Discard changes</Button>
-                      <Button variant="primary" busy={busy} disabled={w.enabled} onClick={() => void saveCanvas(w)}>
+                      <Button disabled={busy} onClick={() => setCanvasDraft(null)}>
+                        Discard changes
+                      </Button>
+                      <Button
+                        variant="primary"
+                        busy={busy}
+                        disabled={w.enabled}
+                        onClick={() => void saveCanvas(w)}
+                      >
                         Save canvas revision
                       </Button>
                     </div>
@@ -1667,7 +1705,9 @@ export function IndependentWorkflows({
                       />
                     ) : (
                       <>
-                        {w.enabled && <p className="text-xs text-muted">Disable the schedule before editing.</p>}
+                        {w.enabled && (
+                          <p className="text-xs text-muted">Disable the schedule before editing.</p>
+                        )}
                         <fieldset disabled={w.enabled || busy} className="min-w-0">
                           <AgentWorkflowBuilder
                             key={w.id + ':' + w.revision}

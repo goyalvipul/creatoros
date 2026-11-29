@@ -1,0 +1,28 @@
+name: Workflow Engine V2 candidate validation
+on:
+  push:
+    branches: [quality-preview/workflow-engine-v2]
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Candidate formatting patch
+        run: |
+          git diff --name-only --diff-filter=ACM 1253fd856cc031ca8ad9dfd279688b62317de78f HEAD -- '*.ts' '*.tsx' '*.md' '*.json' | xargs -r pnpm exec prettier --write
+          git diff --no-ext-diff --unified=3
+      - run: pnpm lint
+      - run: pnpm typecheck
+      - run: pnpm test:unit
+      - run: pnpm --filter @creatoros/tests-integration test test/workflow-engine-v2.test.ts test/reusable-agent-workflows.test.ts

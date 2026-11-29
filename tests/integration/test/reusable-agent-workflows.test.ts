@@ -130,3 +130,32 @@ it('previews a bundle without writes, saves atomically and rejects unknown or in
   expect(after.composedWorkflows).toHaveLength(before.composedWorkflows.length + 1);
   expect(after.runs).toHaveLength(before.runs.length);
 });
+
+it('tests a pinned reusable role with fixtures without submitting a provider task', async () => {
+  const saved = await post('/reusable-agents', role('Fixture instructions'));
+  expect(saved.status).toBe(200);
+  const path = '/reusable-agents/' + saved.body.data.id + '/test';
+  const before = await board();
+  const input = { taskType: 'CONTENT_STRATEGY', brandId: creators[0], projectId: null, instructions: 'Owner fixture' };
+  const expectedResult = { taskType: 'CONTENT_STRATEGY', concepts: [{ title: 'Core', rationale: 'Original', brief: 'Workout' }], limitations: [] };
+  const r = await post(path, { revision: 1, input, expectedResult });
+  expect(r.status).toBe(200);
+  expect(r.body.data.providerCalled).toBe(false);
+  expect(r.body.data.input.instructions).toBe('Fixture instructions\n\nOwner fixture');
+  expect(r.body.data.result).toEqual(expectedResult);
+  expect((await post(path, { revision: 1, input, expectedResult: { taskType: 'SCRIPT_GENERATION' } })).status).toBe(400);
+  expect((await post(path, { revision: 2, input })).status).toBe(404);
+  expect((await board()).runs).toHaveLength(before.runs.length);
+  expect((await board()).tasks).toHaveLength(before.tasks.length);
+});
+
+it('rejects arbitrary reference URLs and returns only creator-owned media', async () => {
+  const result = await post('/reference-media/import', {
+    brandId: creators[0], projectId: null, requestId: randomUUID(),
+    path: 'https://example.com/reference.mp4', rightsConfirmed: true,
+  });
+  expect(result.status).toBe(400);
+  const list = await api.call('GET', base + '/reference-media/' + creators[1], { cookie });
+  expect(list.status).toBe(200);
+  expect(list.body.data).toEqual([]);
+});

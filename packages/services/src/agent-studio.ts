@@ -22,6 +22,7 @@ import {
 } from './agent-task-contract';
 import { createAgentTask } from './mcp-agent-tasks';
 import { dagReady, dagJoinAccepted, evaluateDag, resolveDagMappings, type DagNode, type DagOutcome } from './workflow-dag-contract';
+import { runDuePlayground } from './workflow-playground';
 import { nativeWorkflowResult, runDueWorkflowNativeJobs } from './workflow-native-jobs';
 import { selectWorkflowWorker, validateWorkflowWorkerPolicy, workflowResourceSettings } from './workflow-resource-manager';
 import {
@@ -1538,6 +1539,7 @@ export async function runDueAgentStudio(db: Db, env: ServiceEnv) {
       });
     }
   }
+  await runDuePlayground(db,env);
   await runDueWorkflowNativeJobs(db,env);
   return { definitions: defs.length, runs: pending.length };
 }

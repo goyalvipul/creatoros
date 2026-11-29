@@ -49,13 +49,13 @@ jobs:
                           p = loc.get('physicalLocation', {})
                           locs.append([p.get('artifactLocation', {}).get('uri'), p.get('region', {}).get('startLine')])
                       paths = []
-                  for flow in r.get('codeFlows', []):
-                      for thread in flow.get('threadFlows', []):
-                          path = []
-                          for node in thread.get('locations', []):
-                              p = node.get('location', {}).get('physicalLocation', {})
-                              path.append([p.get('artifactLocation', {}).get('uri'), p.get('region', {}).get('startLine')])
-                          paths.append(path)
-                  print('CODEQL_RESULT '+json.dumps({'rule':r.get('ruleId'),'locations':locs,'paths':paths}))
+                      for flow in r.get('codeFlows', []):
+                          for thread in flow.get('threadFlows', []):
+                              path = []
+                              for node in thread.get('locations', []):
+                                  p = node.get('location', {}).get('physicalLocation', {})
+                                  path.append([p.get('artifactLocation', {}).get('uri'), p.get('region', {}).get('startLine')])
+                              paths.append(path)
+                      print('CODEQL_RESULT '+json.dumps({'rule':r.get('ruleId'),'locations':locs,'paths':paths}))
                   print('CODEQL_COUNT '+str(len(run.get('results', []))))
           PY

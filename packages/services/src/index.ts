@@ -92,3 +92,7 @@ export * from './agent-p1';
 export * from './composed-agent-workflows';
 
 export * from './workflow-reference-media';
+
+export * from './workflow-dag-contract';
+export * from './workflow-resource-manager';
+export * from './workflow-playground';

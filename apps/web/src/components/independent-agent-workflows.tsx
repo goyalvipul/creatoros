@@ -715,9 +715,19 @@ export function IndependentWorkflows({
   const [notice, setNotice] = useState('');
   const [advanced, setAdvanced] = useState(false);
   const [advancedJson, setAdvancedJson] = useState('');
-  const [bundle, setBundle] = useState<{ raw: unknown; name: string; roles: number; stages: number } | null>(
-    null,
-  );
+  type ImportPreview = {
+    raw: unknown;
+    name: string;
+    roles: number;
+    stages: number;
+    creatorName?: string;
+    reusedRoles?: number;
+    subscriptionAssigned?: boolean;
+  };
+  const [bundle, setBundle] = useState<ImportPreview | null>(null);
+  const [importCreator, setImportCreator] = useState('');
+  const [importWorker, setImportWorker] = useState('');
+  const [importFile, setImportFile] = useState<File | null>(null);
   const required = draft
     ? defaultStages(
         draft.config.workflow,
@@ -926,6 +936,74 @@ export function IndependentWorkflows({
         <details className="rounded-lg border border-border p-3">
           <summary className="cursor-pointer text-sm font-medium">Import &amp; workflow templates</summary>
           <div className="mt-3 space-y-3">
+            <section className="space-y-3 rounded-lg border border-border p-3">
+              <h3 className="font-medium">Smart workflow import</h3>
+              <p className="text-xs text-muted">
+                Upload a workflow or bundle. Kemokem resolves the creator, GPU and reusable agents.
+                No UUIDs or external tools needed.
+              </p>
+              <div className="grid gap-2 sm:grid-cols-2">
+                <label className="block text-sm">
+                  Import destination creator
+                  <select
+                    className={field}
+                    value={importCreator}
+                    disabled={busy}
+                    onChange={(e) => { setImportCreator(e.target.value); setBundle(null); }}
+                  >
+                    <option value="">Match creator name from file</option>
+                    {brands.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+                  </select>
+                </label>
+                <label className="block text-sm">
+                  Import GPU worker
+                  <select
+                    className={field}
+                    value={importWorker}
+                    disabled={busy}
+                    onChange={(e) => { setImportWorker(e.target.value); setBundle(null); }}
+                  >
+                    <option value="">Use file configuration</option>
+                    {workers.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
+                  </select>
+                </label>
+              </div>
+              <label className="block text-sm">
+                Portable workflow JSON
+                <input
+                  className={field}
+                  type="file"
+                  accept=".json,application/json"
+                  disabled={busy}
+                  onChange={(e) => { setImportFile(e.target.files?.[0] ?? null); setBundle(null); }}
+                />
+              </label>
+              <Button
+                disabled={!importFile || busy}
+                busy={busy}
+                variant="primary"
+                onClick={async () => {
+                  if (!importFile) return;
+                  setBusy(true);
+                  setError('');
+                  setBundle(null);
+                  try {
+                    const result = await post<ImportPreview>(base + '/workflows/smart-import-preview', {
+                      file: await readJson(importFile),
+                      creatorId: importCreator || undefined,
+                      workerId: importWorker || undefined,
+                    });
+                    setBundle(result);
+                  } catch (err) {
+                    setError(err instanceof Error ? err.message : 'Cannot resolve this workflow.');
+                  } finally {
+                    setBusy(false);
+                  }
+                }}
+              >
+                Resolve and preview workflow
+              </Button>
+            </section>
             <div className="flex flex-wrap items-end gap-2">
               <label className="block text-sm grow min-w-0">
                 Start from
@@ -1015,6 +1093,14 @@ export function IndependentWorkflows({
           <p className="text-sm text-muted">
             Create {bundle.roles} new reusable roles and a disabled workflow with {bundle.stages} stages.
           </p>
+          {bundle.creatorName && (
+            <div className="space-y-1 text-sm">
+              <p>Creator: {bundle.creatorName}</p>
+              <p>Existing reusable roles: {bundle.reusedRoles ?? 0}</p>
+              <p>Execution subscription: {bundle.subscriptionAssigned ? 'Resolved' : 'Select after import'}</p>
+              <p className="text-xs text-muted">Nothing will run or publish until you explicitly start a run.</p>
+            </div>
+          )}
           <div className="flex flex-wrap gap-2">
             <Button
               busy={busy}

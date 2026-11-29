@@ -33,6 +33,8 @@ import {
   workflowBundleInput,
   previewWorkflowBundle,
   saveWorkflowBundle,
+  smartWorkflowImportInput,
+  previewSmartWorkflowImport,
   saveAgentDefinition,
   previewAgentDefinition,
   badRequest,
@@ -520,6 +522,17 @@ export function registerAgentStudio(app: FastifyInstance, deps: AppDeps) {
       body: reusableAgentEnvelope,
     },
     async ({ ctx, body, params }) => saveReusableAgent(ctx, body.agent, params.id),
+  );
+  route(
+    {
+      method: 'POST',
+      url: base + '/workflows/smart-import-preview',
+      tag: 'AI Gateway',
+      summary: 'Resolve portable workflow names and reusable roles without writes',
+      role: 'OWNER',
+      body: smartWorkflowImportInput,
+    },
+    ({ ctx, body }) => previewSmartWorkflowImport(ctx, body),
   );
   route(
     {

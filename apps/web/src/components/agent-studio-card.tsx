@@ -38,6 +38,8 @@ import {
   type SkillVersion,
   type SkillRef,
 } from '@/components/agent-knowledge';
+import type { DagNode } from '@/components/workflow-dag-builder';
+import { WorkflowExecutionQueue, WorkflowPlayground } from '@/components/workflow-execution-panels';
 import { AgentWorkflowBuilder, defaultStages, type WorkflowNode } from '@/components/agent-workflow-builder';
 const path = '/integrations/ai-gateway/agent-studio';
 export type Config = {
@@ -52,6 +54,9 @@ export type Config = {
     sourceAgentId?: string;
   };
   graph?: WorkflowNode[];
+  dag?: DagNode[];
+  workerMode?: 'PINNED'|'AUTO';
+  referenceFromResearch?: {startSec:number;rightsConfirmed:true};
   parallelCreative?: boolean;
   skipOptionalAnalytics?: boolean;
   imageReviewInstructions?: string;
@@ -188,6 +193,8 @@ const tabs = [
   ['Memory', Brain],
   ['Assets', Images],
   ['Runs', History],
+  ['Queue', Workflow],
+  ['Playground', Bot],
   ['Analytics', ChartNoAxesCombined],
   ['Settings', Settings2],
 ] as const;
@@ -1652,6 +1659,8 @@ export function AgentStudioCard() {
             />
           )}
           {tab === 'Assets' && <AgentAssetCatalogue brands={data.brands} />}
+          {tab === 'Queue' && <WorkflowExecutionQueue />}
+          {tab === 'Playground' && <WorkflowPlayground roles={data.reusableAgents??[]} brands={data.brands} projects={data.projects} subscriptions={data.subscriptions} exclusive={data.exclusive}/>}
           {tab === 'Runs' && (
             <>
               <div className="flex flex-wrap items-center gap-3">

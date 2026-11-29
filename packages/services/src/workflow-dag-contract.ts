@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 export const dagStage = z.enum([
-  'RESEARCH','CONTENT_STRATEGY','SCRIPT_GENERATION','IMAGE_GENERATION','AUDIO_PREPARATION',
+  'RESEARCH','REFERENCE_INGESTION','CONTENT_STRATEGY','SCRIPT_GENERATION','IMAGE_GENERATION','AUDIO_PREPARATION',
   'PRODUCTION_PLANNING','ASSET_PLANNING','RENDER','VIDEO_REVIEW','SEO_GENERATION','THUMBNAIL',
   'FINALIZE','ANALYTICS_REVIEW',
 ]);
@@ -49,7 +49,7 @@ export const dagNodeSchema = z.object({
 export type DagNode = z.infer<typeof dagNodeSchema>;
 export const dagSchema = z.array(dagNodeSchema).min(1).max(32);
 const repeatable: Stage[] = ['RESEARCH','CONTENT_STRATEGY','SCRIPT_GENERATION','ANALYTICS_REVIEW','IMAGE_GENERATION'];
-const native: Stage[] = ['RENDER','AUDIO_PREPARATION','FINALIZE'];
+const native: Stage[] = ['RENDER','AUDIO_PREPARATION','FINALIZE','REFERENCE_INGESTION'];
 
 export function expressionSources(expr: Expression): string[] {
   if ('args' in expr) return expr.args.flatMap(expressionSources);

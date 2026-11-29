@@ -1,6 +1,6 @@
 'use client';
 
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui';
 import type { WorkflowStage } from '@/components/agent-workflow-builder';
 
@@ -35,6 +35,17 @@ export type DagNode = {
   position?: { x: number; y: number };
 };
 type Role = { id: string; revision: number; name: string; stage: WorkflowStage | 'IMAGE_REVIEW' };
+type Point = { x: number; y: number };
+type NodeGesture = {
+  id: string;
+  pointerId: number;
+  start: Point;
+  offset: Point;
+  original: Point;
+  moved: boolean;
+  connecting: boolean;
+};
+type NodePreview = { id: string; position: Point; connecting: boolean };
 const field = 'block w-full min-w-0 rounded-lg border border-border bg-panel p-2 text-sm';
 const native = ['RENDER', 'FINALIZE', 'AUDIO_PREPARATION', 'REFERENCE_INGESTION'];
 const repeatable = [
@@ -186,12 +197,24 @@ export function WorkflowDagBuilder({
   const [zoom, setZoom] = useState(0.85);
   const [palette, setPalette] = useState('');
   const [message, setMessage] = useState('');
+  const [preview, setPreview] = useState<NodePreview | null>(null);
+  const gesture = useRef<NodeGesture | null>(null);
+  const frame = useRef<number | null>(null);
+  const suppressClick = useRef(false);
+  useEffect(() => {
+    return () => {
+      if (frame.current !== null) cancelAnimationFrame(frame.current);
+    };
+  }, []);
   const canvas = useRef<HTMLDivElement>(null);
   const viewport = useRef<HTMLDivElement>(null);
   const node = nodes.find((n) => n.id === selected) ?? nodes[0];
   const positioned = nodes.map((n, i) => ({
     ...n,
-    position: n.position ?? { x: 40 + (i % 4) * 260, y: 40 + Math.floor(i / 4) * 150 },
+    position:
+      preview?.id === n.id && !preview.connecting
+        ? preview.position
+        : (n.position ?? { x: 40 + (i % 4) * 260, y: 40 + Math.floor(i / 4) * 150 }),
   }));
   const width = Math.max(1050, ...positioned.map((n) => n.position.x + 250));
   const height = Math.max(500, ...positioned.map((n) => n.position.y + 150));
@@ -248,6 +271,79 @@ export function WorkflowDagBuilder({
     setSelected(id);
     setMessage('');
   }
+  function canvasPoint(clientX: number, clientY: number): Point {
+    const box = canvas.current?.getBoundingClientRect();
+    return { x: (clientX - (box?.left ?? 0)) / zoom, y: (clientY - (box?.top ?? 0)) / zoom };
+  }
+  function bounded(p: Point): Point {
+    return {
+      x: Math.round(Math.max(0, Math.min(4000, p.x))),
+      y: Math.round(Math.max(0, Math.min(4000, p.y))),
+    };
+  }
+  function clearGesture() {
+    gesture.current = null;
+    if (frame.current !== null) {
+      cancelAnimationFrame(frame.current);
+      frame.current = null;
+    }
+    setPreview(null);
+  }
+  function beginNode(e: React.PointerEvent<HTMLButtonElement>, id: string, position: Point) {
+    if (readOnly || !e.isPrimary || e.button !== 0 || gesture.current) return;
+    const p = canvasPoint(e.clientX, e.clientY);
+    suppressClick.current = false;
+    gesture.current = {
+      id,
+      pointerId: e.pointerId,
+      start: { x: e.clientX, y: e.clientY },
+      offset: { x: p.x - position.x, y: p.y - position.y },
+      original: position,
+      moved: false,
+      connecting: connect === id,
+    };
+    e.currentTarget.setPointerCapture(e.pointerId);
+  }
+  function moveNode(e: React.PointerEvent<HTMLButtonElement>) {
+    const g = gesture.current;
+    if (!g || g.pointerId !== e.pointerId || readOnly) return;
+    if (!g.moved && Math.hypot(e.clientX - g.start.x, e.clientY - g.start.y) < 4) return;
+    g.moved = true;
+    const p = canvasPoint(e.clientX, e.clientY);
+    const position = g.connecting ? p : bounded({ x: p.x - g.offset.x, y: p.y - g.offset.y });
+    const next = { id: g.id, position, connecting: g.connecting };
+    if (frame.current !== null) cancelAnimationFrame(frame.current);
+    frame.current = requestAnimationFrame(() => {
+      frame.current = null;
+      setPreview(next);
+    });
+  }
+  function finishNode(e: React.PointerEvent<HTMLButtonElement>) {
+    const g = gesture.current;
+    if (!g || g.pointerId !== e.pointerId) return;
+    clearGesture();
+    if (!g.moved) return;
+    suppressClick.current = true;
+    if (readOnly) return;
+    setSelected(g.id);
+    if (g.connecting) {
+      const target = document.elementFromPoint(e.clientX, e.clientY)?.closest('[data-workflow-node]');
+      const targetId = target?.getAttribute('data-workflow-node');
+      if (targetId && targetId !== g.id && canvas.current?.contains(target)) link(g.id, targetId);
+      return;
+    }
+    const p = canvasPoint(e.clientX, e.clientY);
+    const position = bounded({ x: p.x - g.offset.x, y: p.y - g.offset.y });
+    if (position.x !== g.original.x || position.y !== g.original.y) {
+      update(g.id, { position });
+    }
+  }
+  function cancelNode(e: React.PointerEvent<HTMLButtonElement>) {
+    if (gesture.current?.pointerId === e.pointerId) {
+      suppressClick.current = gesture.current.moved;
+      clearGesture();
+    }
+  }
   function point(e: React.DragEvent) {
     const box = canvas.current?.getBoundingClientRect();
     return {
@@ -284,13 +380,9 @@ export function WorkflowDagBuilder({
     const role = roles.find(
       (r) => r.id + ':' + r.revision === e.dataTransfer.getData('application/x-kemokem-role'),
     );
-    const moved = e.dataTransfer.getData('application/x-kemokem-node');
     if (role) {
       if (id) bind(id, role);
       else add(role, point(e));
-    } else if (moved && nodes.some((n) => n.id === moved)) {
-      if (connect === moved && id) link(moved, id);
-      else update(moved, { position: point(e) });
     }
   }
   return (
@@ -346,7 +438,9 @@ export function WorkflowDagBuilder({
           </div>
         </div>
       )}
-      {readOnly && <p className="text-xs text-muted">Read-only canvas. Disable the workflow schedule before editing.</p>}
+      {readOnly && (
+        <p className="text-xs text-muted">Read-only canvas. Disable the workflow schedule before editing.</p>
+      )}
       <div className="flex flex-wrap items-center gap-2 text-xs">
         <Button size="sm" onClick={() => setZoom((z) => Math.max(0.4, z - 0.1))}>
           Zoom out
@@ -384,7 +478,7 @@ export function WorkflowDagBuilder({
       )}
       {connect && (
         <p role="status" className="text-sm text-muted">
-          Connect {connect} to its dependent node. Click or drop on the destination.
+          Connect {connect} to its dependent node. Click the destination or drag from the source.
         </p>
       )}
       <div
@@ -455,35 +549,69 @@ export function WorkflowDagBuilder({
                   );
                 }),
               )}
+              {preview?.connecting &&
+                (() => {
+                  const from = positioned.find((n) => n.id === preview.id);
+                  if (!from) return null;
+                  const x = from.position.x + 200;
+                  const y = from.position.y + 42;
+                  return (
+                    <path
+                      d={`M${x},${y} L${preview.position.x},${preview.position.y}`}
+                      stroke="currentColor"
+                      strokeWidth="2"
+                      strokeDasharray="5 4"
+                      fill="none"
+                      markerEnd="url(#dag-arrow)"
+                    />
+                  );
+                })()}
             </svg>
             {positioned.map((n) => (
               <button
                 key={n.id}
                 type="button"
-                draggable={!readOnly}
-                onDragStart={(e) => {
-                  if (readOnly) return;
-                  e.dataTransfer.setData('application/x-kemokem-node', n.id);
-                  e.dataTransfer.effectAllowed = 'move';
-                }}
+                data-workflow-node={n.id}
+                draggable={false}
+                onPointerDown={(e) => beginNode(e, n.id, n.position)}
+                onPointerMove={moveNode}
+                onPointerUp={finishNode}
+                onPointerCancel={cancelNode}
+                onLostPointerCapture={cancelNode}
                 onDragOver={(e) => e.preventDefault()}
                 onDrop={(e) => drop(e, n.id)}
-                onClick={() => {
+                onClick={(e) => {
+                  if (e.detail !== 0 && suppressClick.current) {
+                    suppressClick.current = false;
+                    return;
+                  }
                   if (!readOnly && connect && connect !== n.id) link(connect, n.id);
                   setSelected(n.id);
                 }}
                 className={
-                  'absolute rounded-lg border p-2 bg-panel text-left shadow-sm ' +
-                  (node?.id === n.id ? 'border-accent' : 'border-border')
+                  'absolute select-none rounded-lg border p-2 bg-panel text-left shadow-sm ' +
+                  (readOnly ? 'cursor-pointer ' : 'cursor-grab active:cursor-grabbing ') +
+                  (node?.id === n.id || preview?.id === n.id ? 'border-accent' : 'border-border')
                 }
-                style={{ left: n.position.x, top: n.position.y, width: 200, minHeight: 84 }}
+                style={{
+                  left: n.position.x,
+                  top: n.position.y,
+                  width: 200,
+                  minHeight: 84,
+                  touchAction: readOnly ? 'auto' : 'none',
+                  zIndex: preview?.id === n.id ? 2 : 1,
+                }}
               >
                 <span className="block text-[10px] text-muted">
                   {label(n.stage)} {required.includes(n.stage) && n.id === n.stage ? '· required' : ''}
                 </span>
                 <span className="block truncate text-sm font-medium">
                   {roles.find((r) => r.id === n.agentId && r.revision === n.revision)?.name ??
-                    (n.agentId ? 'Pinned role unavailable' : native.includes(n.stage) ? 'Native operation' : 'Bind reusable agent')}
+                    (n.agentId
+                      ? 'Pinned role unavailable'
+                      : native.includes(n.stage)
+                        ? 'Native operation'
+                        : 'Bind reusable agent')}
                 </span>
                 <span className="block text-[10px] text-muted truncate">
                   {n.id} · {n.dependsOn.length} inputs {n.revision ? `· v${n.revision}` : ''}

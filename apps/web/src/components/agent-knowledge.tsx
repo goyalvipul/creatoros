@@ -1,8 +1,10 @@
 'use client';
 
-import { useState } from 'react';
+import { useRef, useState } from 'react';
+import { Download, Upload } from 'lucide-react';
 import { Button } from '@/components/ui';
 import { post, useApi } from '@/lib/api';
+import { parseSkillJson } from '@/lib/skill-json';
 
 const base = '/integrations/ai-gateway/agent-studio';
 const field = 'block w-full rounded border border-border bg-transparent p-2 text-sm';
@@ -35,6 +37,8 @@ export function AgentKnowledge({
   onSaved: () => unknown;
   section?: 'skills' | 'memory';
 }) {
+  const importInput = useRef<HTMLInputElement>(null);
+  const [importNotice, setImportNotice] = useState('');
   const [skillId, setSkillId] = useState('');
   const [previewVersion, setPreviewVersion] = useState(0);
   const [statusFilter, setStatusFilter] = useState('ALL');
@@ -53,6 +57,32 @@ export function AgentKnowledge({
     error,
   } = useApi<Learning[]>(brand ? base + '/learning/' + brand : null, { keepPreviousData: false });
   const unique = skills.filter((s, i) => skills.findIndex((x) => x.skillId === s.skillId) === i);
+  async function importSkill(file: File) {
+    setBusy(true);
+    setFailure('');
+    setImportNotice('');
+    try {
+      if (file.size > 256 * 1024) throw new Error('Skill JSON must be 256 KB or smaller.');
+      const imported = parseSkillJson(await file.text());
+      const matches = unique.filter((skill) => skill.name === imported.name);
+      if (matches.length > 1)
+        throw new Error('Multiple skills have this name. Select a skill and edit it manually.');
+      const existing = matches[0];
+      setSkillId(existing?.skillId ?? '');
+      setPreviewVersion(existing?.version ?? 0);
+      setName(imported.name);
+      setInstructions(imported.instructions);
+      setImportNotice(
+        existing
+          ? 'JSON validated. Review and save to create a new immutable version of this skill.'
+          : 'JSON validated. Review and select Create skill to save it.',
+      );
+    } catch (e) {
+      setFailure(e instanceof Error ? e.message : 'Cannot import skill JSON.');
+    } finally {
+      setBusy(false);
+    }
+  }
   async function save(path: string, body: unknown) {
     setBusy(true);
     setFailure('');
@@ -83,12 +113,66 @@ export function AgentKnowledge({
       </p>
       {section !== 'memory' && (
         <>
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              ref={importInput}
+              type="file"
+              accept=".json,application/json"
+              aria-label="Skill JSON file"
+              hidden
+              disabled={busy}
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                e.target.value = '';
+                if (file) void importSkill(file);
+              }}
+            />
+            <Button
+              disabled={busy}
+              onClick={() => {
+                if (
+                  (!name && !instructions) ||
+                  window.confirm('Replace the current skill editor with imported JSON?')
+                )
+                  importInput.current?.click();
+              }}
+            >
+              <Upload className="size-4" />
+              Import JSON
+            </Button>
+            <Button
+              disabled={busy}
+              onClick={() => {
+                const json = JSON.stringify(
+                  {
+                    name: name || 'New shared skill',
+                    instructions: instructions || 'Describe the reusable instructions.',
+                  },
+                  null,
+                  2,
+                );
+                const url = URL.createObjectURL(new Blob([json], { type: 'application/json' }));
+                const link = document.createElement('a');
+                link.href = url;
+                link.download = 'kemokem-skill.json';
+                link.click();
+                URL.revokeObjectURL(url);
+              }}
+            >
+              <Download className="size-4" />
+              {name && instructions ? 'Export JSON' : 'JSON template'}
+            </Button>
+          </div>
+          <p className="text-xs text-muted">Import one shared skill JSON file at a time. Review before saving.</p>
+          {importNotice && <p role="status">{importNotice}</p>}
           <div className="grid gap-2 sm:grid-cols-2">
             {unique.map((skill) => (
               <button
                 type="button"
                 key={skill.skillId}
+                disabled={busy}
                 onClick={() => {
+                  setImportNotice('');
                   setSkillId(skill.skillId);
                   setName(skill.name);
                   setInstructions(skill.instructions);
@@ -113,7 +197,9 @@ export function AgentKnowledge({
             <select
               className={field}
               value={skillId}
+              disabled={busy}
               onChange={(e) => {
+                setImportNotice('');
                 const selected = unique.find((s) => s.skillId === e.target.value);
                 setSkillId(e.target.value);
                 setPreviewVersion(selected?.version ?? 0);
@@ -136,7 +222,9 @@ export function AgentKnowledge({
                 <select
                   className={field}
                   value={previewVersion}
+                  disabled={busy}
                   onChange={(e) => {
+                    setImportNotice('');
                     const version = Number(e.target.value);
                     setPreviewVersion(version);
                     setInstructions(
@@ -163,7 +251,7 @@ export function AgentKnowledge({
             <input
               className={field}
               value={name}
-              disabled={!!skillId}
+              disabled={busy || !!skillId}
               maxLength={100}
               onChange={(e) => setName(e.target.value)}
             />
@@ -174,6 +262,7 @@ export function AgentKnowledge({
               className={field}
               value={instructions}
               maxLength={4000}
+              disabled={busy}
               rows={4}
               onChange={(e) => setInstructions(e.target.value)}
             />
@@ -182,6 +271,7 @@ export function AgentKnowledge({
             disabled={busy || !name.trim() || !instructions.trim()}
             onClick={async () => {
               if (await save('/skills' + (skillId ? '/' + skillId : ''), { name, instructions })) {
+                setImportNotice('');
                 setSkillId('');
                 setName('');
                 setInstructions('');

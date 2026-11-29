@@ -812,6 +812,12 @@ export function IndependentWorkflows({
       await post(base + path, body);
       await onSaved();
       if (close) {
+        if (!id) {
+          setSearch(draft?.config.name ?? '');
+          setCreator('');
+          setStatus('ALL');
+          setSelectedId('');
+        }
         setDraft(null);
         setId(null);
         setAdoptId(null);
@@ -883,8 +889,10 @@ export function IndependentWorkflows({
               <Button disabled={!source || busy} onClick={() => newDraft()}>
                 Create from selection
               </Button>
-              <Button onClick={() => newDraft(false, 1)}>New legacy workflow</Button>
-              <Button disabled={!source} onClick={() => newDraft(true)}>
+              <Button disabled={busy} onClick={() => newDraft(false, 1)}>
+                New legacy workflow
+              </Button>
+              <Button disabled={!source || busy} onClick={() => newDraft(true)}>
                 Convert legacy agent
               </Button>
             </div>
@@ -965,6 +973,10 @@ export function IndependentWorkflows({
                 try {
                   await post(base + '/workflow-bundles', bundle.raw);
                   await onSaved();
+                  setSearch(bundle.name);
+                  setCreator('');
+                  setStatus('ALL');
+                  setSelectedId('');
                   setBundle(null);
                   setNotice('Bundle imported.');
                 } catch (err) {
@@ -1003,7 +1015,9 @@ export function IndependentWorkflows({
               </h3>
               <p className="text-xs text-muted">Changes are saved only when you select Save workflow.</p>
             </div>
-            <Button onClick={() => setDraft(null)}>Back to workflows</Button>
+            <Button disabled={busy} onClick={() => setDraft(null)}>
+              Back to workflows
+            </Button>
           </div>
           <label className="block text-sm">
             Workflow name
@@ -1428,7 +1442,7 @@ export function IndependentWorkflows({
                   }
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="min-w-0 break-words text-sm font-medium">{w.name}</span>
+                    <span className="min-w-0 max-w-full break-words text-sm font-medium">{w.name}</span>
                     <Badge tone={w.enabled ? 'ok' : 'warn'}>{w.enabled ? 'Enabled' : 'Disabled'}</Badge>
                   </div>
                   <p className="mt-1 text-xs text-muted">
@@ -1478,7 +1492,7 @@ export function IndependentWorkflows({
                   </div>
                 </div>
                 {w.lastError && <p className="text-sm text-bad">{w.lastError}</p>}
-            <div className="flex flex-wrap gap-2">
+                <div className="flex flex-wrap gap-2">
                   <Button size="sm" disabled={w.enabled || busy} onClick={() => load(w, false)}>
                     Edit workflow
                   </Button>
@@ -1518,7 +1532,10 @@ export function IndependentWorkflows({
                       size="sm"
                       onClick={() => {
                         const allBindings = [
-                          ...w.definition.bindings.map((b) => ({ ...b, nodeId: undefined as string | undefined })),
+                          ...w.definition.bindings.map((b) => ({
+                            ...b,
+                            nodeId: undefined as string | undefined,
+                          })),
                           ...(w.definition.config.dag ?? []).map((n) => ({
                             stage: n.stage,
                             nodeId: n.id,
@@ -1542,7 +1559,11 @@ export function IndependentWorkflows({
                             kind: 'workflow-bundle',
                             agents: selected.map(({ binding, role }) => ({
                               key: binding.nodeId ?? binding.stage,
-                              agent: { name: role!.name, stage: role!.stage, instructions: role!.instructions },
+                              agent: {
+                                name: role!.name,
+                                stage: role!.stage,
+                                instructions: role!.instructions,
+                              },
                             })),
                             workflow: {
                               config: w.definition.config,
@@ -1562,8 +1583,7 @@ export function IndependentWorkflows({
                   </div>
                 </details>
                 {w.enabled && <p className="text-xs text-muted">Disable the schedule before editing.</p>}
-                {(!exclusive ||
-                  !subscriptions.some((s) => s.id === w.definition.config.subscriptionId)) && (
+                {(!exclusive || !subscriptions.some((s) => s.id === w.definition.config.subscriptionId)) && (
                   <p className="text-xs text-muted">
                     Running requires exclusive mode and a connected execution subscription.
                   </p>

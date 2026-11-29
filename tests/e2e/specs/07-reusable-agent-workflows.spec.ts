@@ -43,10 +43,26 @@ test('reuse a role in an independently saved workflow', async ({ page }, testInf
   await page.getByRole('button', { name: new RegExp(workflowName) }).click();
   const card = page.getByRole('region', { name: 'Workflow inspector' }).locator('article');
   await expect(card.getByRole('heading', { name: workflowName })).toBeVisible();
-  await expect(card.getByText(name + ' · v1', { exact: true })).toBeVisible();
+  const canvas = card.getByLabel('Scrollable workflow canvas');
+  await expect(canvas).toBeVisible();
+  const node = canvas.getByRole('button', { name: new RegExp(name) });
+  await expect(node).toHaveAttribute('draggable', 'true');
+  await expect(card.getByLabel('Selected reusable agent revision').locator('option:checked')).toHaveText(
+    name + ' · v1',
+  );
+  await node.dragTo(canvas, { targetPosition: { x: 160, y: 300 } });
+  await expect(card.getByText('Unsaved canvas changes')).toBeVisible();
+  await card.getByRole('button', { name: 'Discard changes' }).click();
+  await expect(card.getByText('Unsaved canvas changes')).toHaveCount(0);
+  await card.getByLabel('Node-specific instructions').fill('Canvas revision instructions.');
+  await expect(card.getByRole('button', { name: 'Run workflow' })).toBeDisabled();
+  await card.getByRole('button', { name: 'Save canvas revision' }).click();
+  await expect(card.getByText('Unsaved canvas changes')).toHaveCount(0);
+  await expect(card.getByLabel('Node-specific instructions')).toHaveValue('Canvas revision instructions.');
   await card.getByRole('button', { name: 'Configuration', exact: true }).click();
   await expect(card.getByText('Use the selected reusable role.', { exact: true })).toBeVisible();
-  await card.getByRole('button', { name: 'Stages', exact: true }).click();
+  await card.getByRole('button', { name: 'Canvas', exact: true }).click();
+  await expect(canvas).toBeVisible();
   await expect(card).toBeVisible();
   await expect(card.getByRole('button', { name: 'Run workflow' })).toBeDisabled();
   await card.getByText('Clone & export', { exact: true }).click();

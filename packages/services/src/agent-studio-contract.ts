@@ -163,6 +163,7 @@ export const agentConfigSchema = z
         code: 'custom',
         message: 'LTX requires an approved audio file and LoRA configuration.',
       });
+    if (c.workerMode==='AUTO' && !['H3_SHORT','LTX_SHORT'].includes(c.workflow)) ctx.addIssue({code:'custom',message:'Automatic GPU selection is for video workflows.'});
     if (c.workflow !== 'H3_SHORT' && c.maxRegenerations > 0)
       ctx.addIssue({ code: 'custom', message: 'Automatic correction is available only for H3.' });
     if (
@@ -254,12 +255,13 @@ export function plannedResources(c: AgentConfig): AgentResources {
       : 1;
   const images = video ? assets + 1 : c.workflow === 'IMAGE' ? 1 : 0;
   const extra = c.dag ? c.dag.length - defaultWorkflowStages(c).length : c.graph?.filter((n) => !defaultWorkflowStages(c).includes(n.stage)).length ?? 0;
+  const extraResearch = c.dag?.filter(n=>n.stage==='RESEARCH'&&n.id!=='RESEARCH').length??0;
   const extraImages = c.dag?.filter(n => n.stage === 'IMAGE_GENERATION' && n.id !== 'IMAGE_GENERATION').length ?? 0;
   return {
     tasks: n * (creative + extra + (c.research === 'VIDIQ' ? 1 : 0)) + c.retrySlots,
     images: n * (images + extraImages) + (images || extraImages ? c.retrySlots : 0),
     renders: video ? n * (1 + c.maxRegenerations) : 0,
-    credits: c.research === 'VIDIQ' ? n * (c.vidiqWatch ? 15 : 5) : 0,
+    credits: c.research === 'VIDIQ' ? n * (1+extraResearch) * (c.vidiqWatch ? 15 : 5) : 0,
   };
 }
 export function scheduleDue(config: AgentConfig, localTime: string, weekday?: number, triggered = false) {

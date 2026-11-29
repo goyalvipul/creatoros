@@ -36,4 +36,6 @@ test('playground previews actual role instructions and preserves live execution 
   await page.getByRole('button', { name: 'Advanced typed input JSON' }).click();
   await expect(page.getByLabel('Typed input fixture')).toBeVisible();
   await expectNoHorizontalOverflow(page);
+  await page.setViewportSize({ width: 360, height: 740 });
+  await expectNoHorizontalOverflow(page);
 });

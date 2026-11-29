@@ -39,8 +39,8 @@ type CreatorData = {
   creatorContext: Obj;
   assets: { fileId: string; description: string }[];
   observations: unknown[];
-  accounts: {accountId:string;platform:string;handle:string}[];
-  renders: {jobId:string;fileId:string;projectId:string;fileName:string}[];
+  accounts: { accountId: string; platform: string; handle: string }[];
+  renders: { jobId: string; fileId: string; projectId: string; fileName: string }[];
 };
 type Preview = {
   input: Obj;
@@ -225,7 +225,38 @@ function Result({ value }: { value: unknown }) {
         <Readable value={{ limitations: r.limitations }} />
       </div>
     );
-  if (t === 'RESEARCH') return <div className="space-y-3">{array(r.findings).map((v,i)=>{const f=obj(v);const id=str(f.videoId);return <article key={i} className={panel}><h4 className="font-semibold">{str(f.title)}</h4><p className="text-xs text-muted">{f.views==null?'Views unavailable':Number(f.views).toLocaleString()+' views'} · {f.outlierScore==null?'Outlier score unavailable':'Outlier '+str(f.outlierScore)}</p><Readable value={f.finding}/>{/^[A-Za-z0-9_-]{11}$/.test(id)&&<a className="text-sm underline" href={'https://www.youtube.com/watch?v='+id} target="_blank" rel="noreferrer">Open source video</a>}</article>;})}<Disclosure label="Reference analysis" value={r.analysis}/><Disclosure label="Reported credit evidence" value={r.creditEvidence}/><Readable value={{limitations:r.limitations}}/></div>;
+  if (t === 'RESEARCH')
+    return (
+      <div className="space-y-3">
+        {array(r.findings).map((v, i) => {
+          const f = obj(v);
+          const id = str(f.videoId);
+          return (
+            <article key={i} className={panel}>
+              <h4 className="font-semibold">{str(f.title)}</h4>
+              <p className="text-xs text-muted">
+                {f.views == null ? 'Views unavailable' : Number(f.views).toLocaleString() + ' views'} ·{' '}
+                {f.outlierScore == null ? 'Outlier score unavailable' : 'Outlier ' + str(f.outlierScore)}
+              </p>
+              <Readable value={f.finding} />
+              {/^[A-Za-z0-9_-]{11}$/.test(id) && (
+                <a
+                  className="text-sm underline"
+                  href={'https://www.youtube.com/watch?v=' + id}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  Open source video
+                </a>
+              )}
+            </article>
+          );
+        })}
+        <Disclosure label="Reference analysis" value={r.analysis} />
+        <Disclosure label="Reported credit evidence" value={r.creditEvidence} />
+        <Readable value={{ limitations: r.limitations }} />
+      </div>
+    );
   if (t === 'IMAGE_GENERATION')
     return (
       <div className="space-y-3">
@@ -332,7 +363,7 @@ export function WorkflowPlayground({
     [advanced, setAdvanced] = useState(false),
     [confirmed, setConfirmed] = useState(false),
     [paid, setPaid] = useState(false);
-  const [preview, setPreview] = useState<(Preview & { requestKey:string }) | null>(null),
+  const [preview, setPreview] = useState<(Preview & { requestKey: string }) | null>(null),
     [busy, setBusy] = useState(false),
     [message, setMessage] = useState(''),
     [requestId, setRequestId] = useState<string | null>(null);
@@ -449,8 +480,14 @@ export function WorkflowPlayground({
     !!str(input.instructions).trim() &&
     (!needsProject || !!projectId) &&
     (!workflow || !!nodeId);
-  const requestKey = ready ? JSON.stringify({agentId:selected?.id,...payload()}) : '';
-  const eligible = !!preview && preview.requestKey===requestKey && exclusive && subscriptions.some(s=>s.id===sub) && confirmed && (task !== 'RESEARCH' || paid);
+  const requestKey = ready ? JSON.stringify({ agentId: selected?.id, ...payload() }) : '';
+  const eligible =
+    !!preview &&
+    preview.requestKey === requestKey &&
+    exclusive &&
+    subscriptions.some((s) => s.id === sub) &&
+    confirmed &&
+    (task !== 'RESEARCH' || paid);
   const history = data ?? [],
     shown = history.filter(
       (t) =>
@@ -764,7 +801,27 @@ export function WorkflowPlayground({
                 )}
                 {['VIDEO_REVIEW', 'SEO_GENERATION'].includes(task) && (
                   <>
-                    <label className="block text-sm">Verified render<select className={field} value={str(input.jobId)+':'+str(input.fileId)} onChange={e=>{const r=context?.renders.find(x=>x.jobId+':'+x.fileId===e.target.value);if(r)edit({...input,jobId:r.jobId,fileId:r.fileId});else edit({...input,jobId:'',fileId:''});}}><option value="">Choose an indexed render</option>{context?.renders.filter(r=>r.projectId===projectId).map(r=><option key={r.jobId+':'+r.fileId} value={r.jobId+':'+r.fileId}>{r.fileName}</option>)}</select></label>
+                    <label className="block text-sm">
+                      Verified render
+                      <select
+                        className={field}
+                        value={str(input.jobId) + ':' + str(input.fileId)}
+                        onChange={(e) => {
+                          const r = context?.renders.find((x) => x.jobId + ':' + x.fileId === e.target.value);
+                          if (r) edit({ ...input, jobId: r.jobId, fileId: r.fileId });
+                          else edit({ ...input, jobId: '', fileId: '' });
+                        }}
+                      >
+                        <option value="">Choose an indexed render</option>
+                        {context?.renders
+                          .filter((r) => r.projectId === projectId)
+                          .map((r) => (
+                            <option key={r.jobId + ':' + r.fileId} value={r.jobId + ':' + r.fileId}>
+                              {r.fileName}
+                            </option>
+                          ))}
+                      </select>
+                    </label>
                     {advanced && textField('jobId', 'Verified render job ID')}
                     {advanced && textField('fileId', 'Indexed video file ID')}
                   </>
@@ -783,9 +840,28 @@ export function WorkflowPlayground({
                     <span className="text-xs text-muted">Keep canonical references first.</span>
                   </div>
                   <div className="space-y-1 max-h-44 overflow-y-auto">
-                    {[...new Set([...refs,...(context?.assets.map(a=>a.fileId)??[])])].filter(id=>id!==input.fileId).map(id=><label key={id} className="flex gap-2 text-xs break-all"><input type="checkbox" checked={array(input.referenceFileIds).includes(id)} onChange={e=>setField('referenceFileIds',e.target.checked?[...new Set([...refs,...array(input.referenceFileIds),id])]:array(input.referenceFileIds).filter(v=>v!==id))}/>{context?.assets.find(a=>a.fileId===id)?.description??(refs.includes(id)?'Canonical reference '+(refs.indexOf(id)+1):id)}</label>)}
+                    {[...new Set([...refs, ...(context?.assets.map((a) => a.fileId) ?? [])])]
+                      .filter((id) => id !== input.fileId)
+                      .map((id) => (
+                        <label key={id} className="flex gap-2 text-xs break-all">
+                          <input
+                            type="checkbox"
+                            checked={array(input.referenceFileIds).includes(id)}
+                            onChange={(e) =>
+                              setField(
+                                'referenceFileIds',
+                                e.target.checked
+                                  ? [...new Set([...refs, ...array(input.referenceFileIds), id])]
+                                  : array(input.referenceFileIds).filter((v) => v !== id),
+                              )
+                            }
+                          />
+                          {context?.assets.find((a) => a.fileId === id)?.description ??
+                            (refs.includes(id) ? 'Canonical reference ' + (refs.indexOf(id) + 1) : id)}
+                        </label>
+                      ))}
                   </div>
-                  {advanced&&listField('referenceFileIds', 'Reference file IDs')}
+                  {advanced && listField('referenceFileIds', 'Reference file IDs')}
                 </>
               )}
               {task === 'ASSET_PLANNING' && (
@@ -798,7 +874,31 @@ export function WorkflowPlayground({
                 </>
               )}
               {task === 'VIDEO_REVIEW' && listField('frameSeconds', 'Assigned frame timestamps (seconds)')}
-              {task === 'SEO_GENERATION' && <><div className="space-y-1"><p className="text-sm font-medium">Publishing accounts (drafts only)</p>{context?.accounts.map(a=><label key={a.accountId} className="flex gap-2 text-sm"><input type="checkbox" checked={array(input.accounts).some(v=>obj(v).accountId===a.accountId)} onChange={e=>setField('accounts',e.target.checked?[...array(input.accounts),{accountId:a.accountId,platform:a.platform}]:array(input.accounts).filter(v=>obj(v).accountId!==a.accountId))}/>{a.platform} · {a.handle}</label>)}</div>{advanced&&listField('accounts','Assigned accounts (accountId, platform)')}</>}
+              {task === 'SEO_GENERATION' && (
+                <>
+                  <div className="space-y-1">
+                    <p className="text-sm font-medium">Publishing accounts (drafts only)</p>
+                    {context?.accounts.map((a) => (
+                      <label key={a.accountId} className="flex gap-2 text-sm">
+                        <input
+                          type="checkbox"
+                          checked={array(input.accounts).some((v) => obj(v).accountId === a.accountId)}
+                          onChange={(e) =>
+                            setField(
+                              'accounts',
+                              e.target.checked
+                                ? [...array(input.accounts), { accountId: a.accountId, platform: a.platform }]
+                                : array(input.accounts).filter((v) => obj(v).accountId !== a.accountId),
+                            )
+                          }
+                        />
+                        {a.platform} · {a.handle}
+                      </label>
+                    ))}
+                  </div>
+                  {advanced && listField('accounts', 'Assigned accounts (accountId, platform)')}
+                </>
+              )}
               {task === 'ANALYTICS_REVIEW' && (
                 <>
                   {numberField('days', 'Observation period (days)', 7, 90)}
@@ -842,7 +942,10 @@ export function WorkflowPlayground({
                 setPreview(null);
                 setMessage('');
                 try {
-                  const result = await post<Preview>(base + '/playground/' + selected!.id + '/preview', payload());
+                  const result = await post<Preview>(
+                    base + '/playground/' + selected!.id + '/preview',
+                    payload(),
+                  );
                   setPreview({ ...result, requestKey });
                 } catch (e) {
                   setMessage(e instanceof Error ? e.message : 'Preview failed.');
@@ -884,7 +987,7 @@ export function WorkflowPlayground({
               }}
             />
           )}
-          {preview && preview.requestKey===requestKey ? (
+          {preview && preview.requestKey === requestKey ? (
             <>
               <div className="rounded-lg bg-panel2 p-3 text-sm">
                 Validated reservation: {preview.reservation.tasks} MCP task · {preview.reservation.images}{' '}
@@ -1053,7 +1156,27 @@ export function WorkflowPlayground({
                   <p className="text-xs text-muted">Claim to terminal</p>
                 </div>
               </div>
-              <p className="text-xs text-muted">MCP task: {current.claimedAt?'Claim recorded':current.dispatchedAt?'Dispatch recorded':'Not dispatched'} · GPU jobs: 0 · {obj(current.result).taskType==='IMAGE_GENERATION'?'1 indexed image': 'No verified generated image'} · vidIQ: {obj(current.result).taskType==='RESEARCH'?array(obj(obj(current.result).creditEvidence).charges).reduce<number>((n,c)=>n+Number(obj(c).credits??0),0)+' reported credits':obj(current.input).taskType==='RESEARCH'?'consumption unverified':'not requested'}</p>
+              <p className="text-xs text-muted">
+                MCP task:{' '}
+                {current.claimedAt
+                  ? 'Claim recorded'
+                  : current.dispatchedAt
+                    ? 'Dispatch recorded'
+                    : 'Not dispatched'}{' '}
+                · GPU jobs: 0 ·{' '}
+                {obj(current.result).taskType === 'IMAGE_GENERATION'
+                  ? '1 indexed image'
+                  : 'No verified generated image'}{' '}
+                · vidIQ:{' '}
+                {obj(current.result).taskType === 'RESEARCH'
+                  ? array(obj(obj(current.result).creditEvidence).charges).reduce<number>(
+                      (n, c) => n + Number(obj(c).credits ?? 0),
+                      0,
+                    ) + ' reported credits'
+                  : obj(current.input).taskType === 'RESEARCH'
+                    ? 'consumption unverified'
+                    : 'not requested'}
+              </p>
               {current.errorCode && (
                 <p className="text-sm font-medium text-bad">Error code: {current.errorCode}</p>
               )}

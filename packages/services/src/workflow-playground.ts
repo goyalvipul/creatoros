@@ -38,7 +38,10 @@ export const playgroundInput = playgroundPreviewInput
     subscriptionId: z.string().regex(/^[a-f0-9]{64}$/),
     requestId: z.uuid(),
     confirmLive: z.literal(true),
-    previewHash: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+    previewHash: z
+      .string()
+      .regex(/^[a-f0-9]{64}$/)
+      .optional(),
     acceptResearch: z.boolean().default(false),
   })
   .strict();
@@ -97,7 +100,9 @@ export async function previewPlayground(ctx: Ctx, id: string, raw: z.infer<typeo
     try {
       mapped = node ? resolveDagMappings(node, upstream) : null;
     } catch {
-      throw badRequest('The selected node needs valid mapped upstream data. Select an earlier run with the required completed outputs.');
+      throw badRequest(
+        'The selected node needs valid mapped upstream data. Select an earlier run with the required completed outputs.',
+      );
     }
     const stageText =
       binding?.stage === 'IMAGE_REVIEW'
@@ -192,12 +197,15 @@ export async function playgroundCreator(ctx: Ctx, brandId: string) {
     creatorContext,
     assets: await approvedAgentAssets(ctx, brandId),
     observations: await verifiedAnalytics(ctx, brandId, 30),
-    accounts: rows<{accountId:string;platform:string;handle:string}>(await ctx.db.execute(sql`
+    accounts: rows<{ accountId: string; platform: string; handle: string }>(
+      await ctx.db.execute(sql`
       select a.id as "accountId",a.platform::text as platform,a.handle
       from social_accounts a join channels c on c.id=a.channel_id and c.org_id=a.org_id
       where a.org_id=${ctx.orgId} and c.brand_id=${brandId} and a.active and a.deleted_at is null and c.deleted_at is null
-      order by a.platform,a.handle limit 20`)),
-    renders: rows<{jobId:string;fileId:string;projectId:string;fileName:string}>(await ctx.db.execute(sql`
+      order by a.platform,a.handle limit 20`),
+    ),
+    renders: rows<{ jobId: string; fileId: string; projectId: string; fileName: string }>(
+      await ctx.db.execute(sql`
       select j.id as "jobId",f.id as "fileId",j.project_id as "projectId",f.file_name as "fileName"
       from generation_jobs j join generation_outputs o on o.job_id=j.id and o.org_id=j.org_id
       and (o.output_role='final' and j.provider='comfyui-h3' or o.output_role='original' and j.provider='comfyui-ltx' and j.settings->>'nativeAgentRunId' is not null)
@@ -206,7 +214,8 @@ export async function playgroundCreator(ctx: Ctx, brandId: string) {
       where j.org_id=${ctx.orgId} and p.brand_id=${brandId} and p.deleted_at is null
       and p.stage in ('DRAFT','IN_PROGRESS') and j.status='SUCCEEDED' and f.archived_at is null and f.availability='AVAILABLE' and f.file_type::text='VIDEO'
       and coalesce(j.settings->>'productionSuperseded','false')<>'true'
-      order by j.id,f.id limit 50`)),
+      order by j.id,f.id limit 50`),
+    ),
   };
 }
 export async function queuePlayground(ctx: Ctx, id: string, raw: Input) {

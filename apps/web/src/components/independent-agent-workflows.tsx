@@ -2,7 +2,7 @@
 
 import { useRef, useState } from 'react';
 import { Bot, Workflow, Search, Download, Upload, Plus, ChevronRight, FlaskConical, Cpu } from 'lucide-react';
-import { Button, Badge } from '@/components/ui';
+import { Button, Badge, Dialog } from '@/components/ui';
 import { ApiError, post } from '@/lib/api';
 import { AgentWorkflowBuilder, defaultStages, type WorkflowStage } from '@/components/agent-workflow-builder';
 import { WorkflowDagBuilder, type DagNode } from '@/components/workflow-dag-builder';
@@ -74,6 +74,23 @@ const groups: { name: string; stages: RoleStage[] }[] = [
   { name: 'Quality & publishing', stages: ['IMAGE_REVIEW', 'VIDEO_REVIEW', 'SEO_GENERATION'] },
   { name: 'Native operations', stages: ['REFERENCE_INGESTION', 'AUDIO_PREPARATION', 'RENDER', 'FINALIZE'] },
 ];
+const roleDescriptions: Record<RoleStage, string> = {
+  RESEARCH: 'Find relevant content and analyze reference evidence.',
+  REFERENCE_INGESTION: 'Import authorized reference media.',
+  CONTENT_STRATEGY: 'Choose original concepts and content angles.',
+  SCRIPT_GENERATION: 'Write scripts, dialogue and storyboards.',
+  PRODUCTION_PLANNING: 'Plan shots, prompts and video segments.',
+  ASSET_PLANNING: 'Plan scenes and required visual assets.',
+  IMAGE_GENERATION: 'Produce creator and scene reference images.',
+  IMAGE_REVIEW: 'Review identity, composition and image quality.',
+  AUDIO_PREPARATION: 'Prepare authorized audio or original narration.',
+  RENDER: 'Dispatch video generation to a GPU worker.',
+  VIDEO_REVIEW: 'Review the exact rendered video.',
+  SEO_GENERATION: 'Prepare platform-specific publishing metadata.',
+  THUMBNAIL: 'Produce cover and thumbnail artwork.',
+  FINALIZE: 'Verify project readiness and publishing drafts.',
+  ANALYTICS_REVIEW: 'Learn from verified publication performance.',
+};
 export function ReusableAgentLibrary({
   roles,
   workflows,
@@ -104,7 +121,9 @@ export function ReusableAgentLibrary({
   const [usageFilter, setUsageFilter] = useState('ALL');
   const [selectedId, setSelectedId] = useState('');
   const [revision, setRevision] = useState<number | null>(null);
-  const [view, setView] = useState('Instructions');
+  const [view, setView] = useState('Overview');
+  const [layout, setLayout] = useState<'Cards' | 'Compact' | 'Coverage'>('Cards');
+  const [inspecting, setInspecting] = useState(false);
   const latest = roles.filter((r, i) => roles.findIndex((x) => x.id === r.id) === i);
   function uses(agentId: string, rev?: number) {
     return workflows.flatMap((w) => {
@@ -118,9 +137,12 @@ export function ReusableAgentLibrary({
     (r) =>
       (r.name + ' ' + label(r.stage) + ' ' + r.instructions).toLowerCase().includes(search.toLowerCase()) &&
       (category === 'ALL' || groups.find((g) => g.name === category)?.stages.includes(r.stage)) &&
-      (usageFilter === 'ALL' || (usageFilter === 'USED' ? uses(r.id).length > 0 : uses(r.id).length === 0)),
+      (usageFilter === 'ALL' ||
+        (usageFilter === 'USED' && uses(r.id).length > 0) ||
+        (usageFilter === 'UNUSED' && uses(r.id).length === 0) ||
+        (usageFilter === 'NATIVE' && nativeRoles.includes(r.stage))),
   );
-  const current = visible.find((r) => r.id === selectedId) ?? visible[0];
+  const current = latest.find((r) => r.id === selectedId);
   const versions = roles.filter((r) => r.id === current?.id).sort((a, b) => b.revision - a.revision);
   const selected =
     (current?.id === selectedId ? versions.find((r) => r.revision === revision) : undefined) ?? current;
@@ -131,19 +153,21 @@ export function ReusableAgentLibrary({
     setRevision(null);
     setOpen(false);
     setTestRole(null);
-    setView('Instructions');
+    setView('Overview');
+    setInspecting(true);
     setError('');
     setNotice('');
   }
-  function editRole(r?: ReusableRole, clone = false) {
+  function editRole(r?: ReusableRole, clone = false, stage: RoleStage = 'CONTENT_STRATEGY') {
     if (open && !window.confirm('Discard unsaved role changes?')) return;
     setDraft(
       r
         ? { name: r.name + (clone ? ' copy' : ''), stage: r.stage, instructions: r.instructions }
-        : { name: '', stage: 'CONTENT_STRATEGY', instructions: '' },
+        : { name: '', stage, instructions: '' },
     );
     setId(r && !clone ? r.id : null);
     setOpen(true);
+    setInspecting(true);
     setTestRole(null);
     setError('');
     setNotice('');
@@ -163,7 +187,8 @@ export function ReusableAgentLibrary({
       setSearch('');
       setCategory('ALL');
       setUsageFilter('ALL');
-      setView('Instructions');
+      setView('Overview');
+      setInspecting(true);
       setOpen(false);
       setId(null);
       setNotice('Saved ' + saved.name + ' · v' + saved.revision + '. Existing workflow pins are unchanged.');
@@ -179,6 +204,13 @@ export function ReusableAgentLibrary({
     } finally {
       setBusy(false);
     }
+  }
+  function closeInspector() {
+    if (busy || (open && !window.confirm('Discard unsaved role changes?'))) return;
+    setInspecting(false);
+    setOpen(false);
+    setTestRole(null);
+    setError('');
   }
   function exportRole(r: RoleInput) {
     download(
@@ -279,19 +311,19 @@ export function ReusableAgentLibrary({
           </div>
         ))}
       </div>
-      {error && (
+      {!inspecting && error && (
         <p role="alert" className="text-sm text-bad whitespace-pre-wrap break-words">
           {error}
         </p>
       )}
-      {notice && (
+      {!inspecting && notice && (
         <p role="status" className="text-sm text-muted">
           {notice}
         </p>
       )}
-      <div className="grid gap-4 lg:grid-cols-[minmax(240px,1fr)_minmax(0,1.65fr)]">
-        <section className="rounded-xl border border-border bg-panel p-3 space-y-3 min-w-0">
-          <div className="relative">
+      <section className="space-y-4 min-w-0">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="relative min-w-0 grow">
             <Search className="absolute left-3 top-3 size-4 text-muted" aria-hidden />
             <input
               className={field + ' pl-9'}
@@ -301,83 +333,158 @@ export function ReusableAgentLibrary({
               onChange={(e) => setSearch(e.target.value)}
             />
           </div>
-          <div className="grid grid-cols-2 gap-2">
-            <label className="text-xs text-muted">
-              Category
-              <select className={field} value={category} onChange={(e) => setCategory(e.target.value)}>
-                <option value="ALL">All categories</option>
-                {groups.map((g) => (
-                  <option key={g.name}>{g.name}</option>
-                ))}
-              </select>
-            </label>
-            <label className="text-xs text-muted">
-              Usage
-              <select className={field} value={usageFilter} onChange={(e) => setUsageFilter(e.target.value)}>
-                <option value="ALL">All roles</option>
-                <option value="USED">In workflows</option>
-                <option value="UNUSED">Not used</option>
-              </select>
-            </label>
+          <div className="flex flex-wrap gap-1 rounded-lg border border-border p-1" aria-label="Agent library views">
+            {(['Cards', 'Compact', 'Coverage'] as const).map((mode) => (
+              <Button
+                key={mode}
+                size="sm"
+                variant={layout === mode ? 'primary' : 'ghost'}
+                aria-pressed={layout === mode}
+                onClick={() => setLayout(mode)}
+              >
+                {mode}
+              </Button>
+            ))}
           </div>
-          <p className="text-xs text-muted">
-            {visible.length} of {latest.length} agents
-          </p>
-          <div className="space-y-3 lg:max-h-[70vh] lg:overflow-y-auto">
+        </div>
+        {layout !== 'Coverage' ? (
+          <>
+            <div className="flex flex-wrap items-end gap-2">
+              <label className="text-xs text-muted">
+                Category
+                <select className={field} value={category} onChange={(e) => setCategory(e.target.value)}>
+                  <option value="ALL">All categories</option>
+                  {groups.map((g) => (
+                    <option key={g.name}>{g.name}</option>
+                  ))}
+                </select>
+              </label>
+              <label className="text-xs text-muted">
+                Usage
+                <select className={field} value={usageFilter} onChange={(e) => setUsageFilter(e.target.value)}>
+                  <option value="ALL">All roles</option>
+                  <option value="USED">In workflows</option>
+                  <option value="UNUSED">Not used</option>
+                  <option value="NATIVE">Native operations</option>
+                </select>
+              </label>
+              <p className="ml-auto text-xs text-muted">{visible.length} of {latest.length} agents</p>
+            </div>
             {groups.map((g) => {
               const list = visible.filter((r) => g.stages.includes(r.stage));
               return list.length ? (
-                <div key={g.name} className="space-y-1">
-                  <h3 className="px-1 text-xs font-medium text-muted">{g.name}</h3>
-                  {list.map((r) => (
-                    <article
-                      key={r.id}
-                      className={
-                        'min-w-0 rounded-lg border ' +
-                        (current?.id === r.id
-                          ? 'border-accent bg-panel2'
-                          : 'border-transparent hover:bg-panel2')
-                      }
-                    >
-                      <button
-                        type="button"
-                        aria-pressed={current?.id === r.id}
-                        className="flex w-full items-center gap-2 p-2 text-left min-w-0"
-                        onClick={() => selectRole(r)}
-                      >
-                        <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-panel">
-                          {nativeRoles.includes(r.stage) ? (
-                            <Cpu className="size-4 text-muted" />
-                          ) : (
-                            <Bot className="size-4 text-muted" />
-                          )}
-                        </span>
-                        <span className="grow min-w-0">
-                          <strong className="block text-sm break-words">{r.name}</strong>
-                          <span className="block text-xs text-muted">
-                            v{r.revision} · {uses(r.id).length} workflows
-                          </span>
-                        </span>
-                        <ChevronRight className="size-4 shrink-0 text-muted" />
-                      </button>
-                    </article>
-                  ))}
-                </div>
+                <section key={g.name} className="space-y-2 min-w-0">
+                  <div className="flex items-center gap-2">
+                    <h3 className="font-semibold">{g.name}</h3>
+                    <span className="text-xs text-muted">{list.length} agents</span>
+                  </div>
+                  {g.name === 'Native operations' && (
+                    <p className="text-xs text-muted">Executed by Kemokem, not by a ChatGPT prompt.</p>
+                  )}
+                  <div className={layout === 'Cards' ? 'grid gap-2 sm:grid-cols-2 xl:grid-cols-3' : 'space-y-1'}>
+                    {list.map((r) => {
+                      const count = uses(r.id).length;
+                      return (
+                        <article key={r.id} className="min-w-0 rounded-xl border border-border bg-panel hover:border-accent">
+                          <button
+                            type="button"
+                            aria-label={'Inspect ' + r.name}
+                            className={
+                              layout === 'Cards'
+                                ? 'flex min-h-36 w-full flex-col gap-2 p-3 text-left'
+                                : 'flex w-full min-w-0 items-center gap-3 p-3 text-left'
+                            }
+                            onClick={() => selectRole(r)}
+                          >
+                            <span className="flex items-center gap-2">
+                              <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-panel2">
+                                {nativeRoles.includes(r.stage) ? (
+                                  <Cpu className="size-4 text-muted" />
+                                ) : (
+                                  <Bot className="size-4 text-muted" />
+                                )}
+                              </span>
+                              {layout === 'Cards' && <span className="text-xs text-muted">{label(r.stage)}</span>}
+                            </span>
+                            <span className="min-w-0 grow">
+                              <strong className="block text-sm break-words">{r.name}</strong>
+                              {layout === 'Cards' && (
+                                <span className="mt-1 block text-xs text-muted">{roleDescriptions[r.stage]}</span>
+                              )}
+                            </span>
+                            <span className={layout === 'Cards' ? 'flex w-full items-center justify-between gap-2 border-t border-border pt-2' : 'flex shrink-0 items-center gap-2'}>
+                              <span className="text-xs text-muted">v{r.revision}</span>
+                              <span className="text-xs text-muted">{count ? count + ' workflows' : 'Unused'}</span>
+                              <ChevronRight className="size-4 shrink-0 text-muted" />
+                            </span>
+                          </button>
+                        </article>
+                      );
+                    })}
+                  </div>
+                </section>
               ) : null;
             })}
             {!visible.length && (
-              <p className="text-sm text-muted p-2">
-                {latest.length
-                  ? 'No matching agents. Adjust the filters.'
-                  : 'No reusable agents yet. Create or import your first role.'}
+              <p className="rounded-xl border border-border p-4 text-sm text-muted">
+                {latest.length ? 'No matching agents. Adjust the filters.' : 'No reusable agents yet. Create or import your first role.'}
               </p>
             )}
-          </div>
-        </section>
-        <section
-          aria-label="Agent inspector"
-          className="rounded-xl border border-border bg-panel p-4 min-w-0 space-y-4"
-        >
+          </>
+        ) : (
+          <section className="space-y-3">
+            <div className="rounded-xl border border-border bg-panel p-4">
+              <h3 className="font-semibold">Production capability coverage</h3>
+              <p className="mt-1 text-sm text-muted">
+                {stages.filter((stage) => latest.some((r) => r.stage === stage)).length} of {stages.length} capabilities have a reusable role.
+                Role presence is not proof of provider or execution readiness.
+              </p>
+            </div>
+            {groups.map((g) => (
+              <section key={g.name} className="space-y-2">
+                <h3 className="font-medium">{g.name}</h3>
+                {g.stages.filter((stage) =>
+                  (label(stage) + ' ' + roleDescriptions[stage] + ' ' + latest.filter((r) => r.stage === stage).map((r) => r.name).join(' ')).toLowerCase().includes(search.toLowerCase()),
+                ).map((stage) => {
+                  const matching = latest.filter((r) => r.stage === stage);
+                  return (
+                    <div key={stage} className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-panel p-3">
+                      <div className="min-w-0 grow">
+                        <strong className="block text-sm capitalize">{label(stage)}</strong>
+                        <p className="text-xs text-muted">{roleDescriptions[stage]}</p>
+                      </div>
+                      <Badge tone={matching.length ? 'ok' : 'warn'}>
+                        {matching.length ? matching.length + ' role(s)' : 'Missing role'}
+                      </Badge>
+                      {matching.length ? (
+                        <Button size="sm" onClick={() => {
+                          setLayout('Cards');
+                          setCategory(g.name);
+                          setUsageFilter('ALL');
+                          setSearch(label(stage));
+                        }}>View roles</Button>
+                      ) : (
+                        <Button size="sm" disabled={busy} onClick={() => editRole(undefined, false, stage)}>Create role</Button>
+                      )}
+                    </div>
+                  );
+                })}
+              </section>
+            ))}
+          </section>
+        )}
+      </section>
+      <Dialog
+        open={inspecting}
+        onClose={closeInspector}
+        title={open ? (id ? 'New agent revision' : 'New reusable agent') : 'Agent details'}
+        drawer
+      >
+        <section aria-label="Agent inspector" className="min-w-0 space-y-4">
+          {error && (
+            <p role="alert" className="text-sm text-bad whitespace-pre-wrap break-words">{error}</p>
+          )}
+          {notice && <p role="status" className="text-sm text-muted">{notice}</p>}
           {open ? (
             <>
               <div>
@@ -439,7 +546,10 @@ export function ReusableAgentLibrary({
                   </Button>
                   <Button
                     onClick={() => {
-                      if (window.confirm('Discard unsaved role changes?')) setOpen(false);
+                      if (window.confirm('Discard unsaved role changes?')) {
+                        setOpen(false);
+                        if (!current) setInspecting(false);
+                      }
                     }}
                   >
                     Cancel
@@ -476,7 +586,7 @@ export function ReusableAgentLibrary({
                 aria-label="Agent detail views"
                 className="flex flex-wrap gap-1 border-b border-border pb-2"
               >
-                {['Instructions', 'Workflows', 'Revisions'].map((v) => (
+                {['Overview', 'Instructions', 'Workflows', 'Revisions'].map((v) => (
                   <Button
                     key={v}
                     size="sm"
@@ -490,6 +600,35 @@ export function ReusableAgentLibrary({
                   </Button>
                 ))}
               </nav>
+              {view === 'Overview' && (
+                <div className="space-y-4">
+                  <div className="grid grid-cols-2 gap-2">
+                    <div className="rounded-lg border border-border p-3">
+                      <strong className="text-xl">{uses(selected.id).length}</strong>
+                      <p className="text-xs text-muted">Workflows using any revision</p>
+                    </div>
+                    <div className="rounded-lg border border-border p-3">
+                      <strong className="text-xl">v{current?.revision}</strong>
+                      <p className="text-xs text-muted">Latest revision</p>
+                    </div>
+                  </div>
+                  <div>
+                    <h4 className="font-medium">Responsibility</h4>
+                    <p className="mt-1 text-sm text-muted">{roleDescriptions[selected.stage]}</p>
+                  </div>
+                  <div>
+                    <h4 className="font-medium">Execution provider</h4>
+                    <p className="mt-1 text-sm text-muted">{nativeRoles.includes(selected.stage) ? 'Kemokem native execution' : 'ChatGPT via MCP'}</p>
+                  </div>
+                  <p className="text-xs text-muted">
+                    A saved role does not prove runtime readiness. Test the role and review workflow bindings before enabling a schedule.
+                  </p>
+                  <Button size="sm" onClick={() => setView('Instructions')}>Inspect instructions</Button>
+                  {!nativeRoles.includes(selected.stage) && (
+                    <Button size="sm" onClick={() => { setView('Instructions'); startFixture(selected); }}>Test role</Button>
+                  )}
+                </div>
+              )}
               {view === 'Instructions' && (
                 <>
                   <div className="flex flex-wrap justify-between gap-2 items-center">
@@ -648,7 +787,7 @@ export function ReusableAgentLibrary({
             </div>
           )}
         </section>
-      </div>
+      </Dialog>
     </section>
   );
 }

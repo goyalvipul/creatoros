@@ -514,6 +514,7 @@ export function Dialog({
   wide,
   footer,
   surface,
+  drawer = false,
   nonce = 0,
 }: {
   open: boolean;
@@ -523,6 +524,7 @@ export function Dialog({
   wide?: boolean;
   footer?: ReactNode;
   surface?: string;
+  drawer?: boolean;
   /** Changes on every open request so showModal runs again after a native close. */
   nonce?: number;
 }) {
@@ -588,11 +590,11 @@ export function Dialog({
       className={clsx(
         'm-auto w-[calc(100vw-1.5rem)] rounded-2xl border border-border p-0 text-text shadow-2xl backdrop:backdrop-blur-sm',
         surface ? 'bg-transparent' : 'bg-panel',
-        wide ? 'max-w-3xl' : 'max-w-lg',
+        drawer ? 'fixed inset-y-0 right-0 left-auto m-0 h-dvh max-h-dvh w-full max-w-xl rounded-none sm:rounded-l-2xl' : wide ? 'max-w-3xl' : 'max-w-lg',
       )}
     >
       {open && (
-        <div className="flex max-h-[90dvh] flex-col">
+        <div className={drawer ? "flex h-dvh flex-col" : "flex max-h-[90dvh] flex-col"}>
           <div className="flex items-center justify-between gap-2 border-b border-black/10 px-4 py-3">
             <h2 className="text-base font-semibold">{title}</h2>
             <button
@@ -603,7 +605,7 @@ export function Dialog({
               <X className="size-4" />
             </button>
           </div>
-          <div className="overflow-y-auto p-4">{children}</div>
+          <div className="min-h-0 flex-1 overflow-y-auto p-4">{children}</div>
           {footer && (
             <div
               className={clsx(

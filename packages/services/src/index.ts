@@ -90,3 +90,5 @@ export * from './agent-p0';
 export * from './agent-p1';
 
 export * from './composed-agent-workflows';
+
+export * from './workflow-reference-media';

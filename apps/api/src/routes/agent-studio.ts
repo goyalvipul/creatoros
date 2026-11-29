@@ -10,6 +10,10 @@ import {
   previewComposedWorkflow,
   saveComposedWorkflow,
   composedExecutor,
+  reusableAgentTestInput,
+  testReusableAgent,
+  referenceImportInput,
+  ingestAuthorizedReference,
   workflowBundleInput,
   previewWorkflowBundle,
   saveWorkflowBundle,
@@ -308,6 +312,49 @@ export function registerAgentStudio(app: FastifyInstance, deps: AppDeps) {
       body: z.object({ decision: z.enum(['APPROVED', 'REJECTED', 'REVOKED']) }).strict(),
     },
     async ({ ctx, params, body }) => reviewAgentLearning(ctx, params.id, body.decision),
+  );
+  route(
+    {
+      method: 'POST',
+      url: base + '/reusable-agents/:id/test',
+      tag: 'AI Gateway',
+      summary: 'Validate reusable agent fixtures without execution',
+      role: 'OWNER',
+      params,
+      body: reusableAgentTestInput,
+    },
+    async ({ ctx, params, body }) => testReusableAgent(ctx, params.id, body),
+  );
+  route(
+    {
+      method: 'POST',
+      url: base + '/reference-media/import',
+      tag: 'AI Gateway',
+      summary: 'Import authorized direct MP4 from configured media origin',
+      role: 'OWNER',
+      body: referenceImportInput,
+    },
+    async ({ ctx, body }) => ingestAuthorizedReference(ctx, body),
+  );
+  route(
+    {
+      method: 'GET',
+      url: base + '/reference-media/:id',
+      tag: 'AI Gateway',
+      summary: 'List creator-owned indexed MP4 references',
+      role: 'OWNER',
+      params,
+    },
+    async ({ ctx, params }) => rows(await ctx.db.execute(sql`
+      select distinct f.id as "fileId", f.file_name as "fileName", nullif(f.tech->>'durationMs','')::float8 as "durationMs"
+      from file_instances f join asset_file_links l on l.file_instance_id=f.id and l.org_id=f.org_id
+      join asset_versions v on v.id=l.asset_version_id and v.org_id=l.org_id
+      join logical_assets a on a.id=v.asset_id and a.org_id=v.org_id
+      where f.org_id=${ctx.orgId} and a.brand_id=${params.id} and not a.is_archived
+        and f.archived_at is null and f.file_type='VIDEO' and lower(f.ext)='mp4' and f.availability='AVAILABLE'
+        and f.size>0 and f.size<=52428800 and nullif(f.tech->>'durationMs','')::float8>0
+      order by f.file_name,f.id limit 100
+    `)),
   );
   route(
     {

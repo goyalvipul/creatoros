@@ -46,14 +46,30 @@ test('reuse a role in an independently saved workflow', async ({ page }, testInf
   const canvas = card.getByLabel('Scrollable workflow canvas');
   await expect(canvas).toBeVisible();
   const node = canvas.getByRole('button', { name: new RegExp(name) });
-  await expect(node).toHaveAttribute('draggable', 'true');
+  await expect(node).toHaveAttribute('draggable', 'false');
   await expect(card.getByLabel('Selected reusable agent revision').locator('option:checked')).toHaveText(
     name + ' · v1',
   );
-  await node.dragTo(canvas, { targetPosition: { x: 160, y: 300 } });
+  await node.scrollIntoViewIfNeeded();
+  const start = (await node.boundingBox())!;
+  await page.mouse.move(start.x + 24, start.y + 24);
+  await page.mouse.down();
+  await page.mouse.move(start.x + 84, start.y + 74, { steps: 12 });
+  await expect
+    .poll(async () => Math.round((await node.boundingBox())!.x - start.x))
+    .toBeGreaterThanOrEqual(58);
+  await expect
+    .poll(async () => Math.round((await node.boundingBox())!.y - start.y))
+    .toBeGreaterThanOrEqual(48);
+  // The actual node must move before release; a native drag ghost cannot pass this assertion.
+  await expect(card.getByText('Unsaved canvas changes')).toHaveCount(0);
+  await page.mouse.up();
   await expect(card.getByText('Unsaved canvas changes')).toBeVisible();
   await card.getByRole('button', { name: 'Discard changes' }).click();
   await expect(card.getByText('Unsaved canvas changes')).toHaveCount(0);
+  await expect
+    .poll(async () => Math.abs((await node.boundingBox())!.x - start.x))
+    .toBeLessThan(2);
   await card.getByLabel('Node-specific instructions').fill('Canvas revision instructions.');
   await expect(card.getByRole('button', { name: 'Run workflow' })).toBeDisabled();
   await card.getByRole('button', { name: 'Save canvas revision' }).click();

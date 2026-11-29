@@ -1659,7 +1659,7 @@ export function AgentStudioCard() {
             />
           )}
           {tab === 'Assets' && <AgentAssetCatalogue brands={data.brands} />}
-          {tab === 'Queue' && <WorkflowExecutionQueue />}
+          {tab === 'Queue' && <WorkflowExecutionQueue brands={data.brands}/>}
           {tab === 'Playground' && <WorkflowPlayground roles={data.reusableAgents??[]} brands={data.brands} projects={data.projects} subscriptions={data.subscriptions} exclusive={data.exclusive}/>}
           {tab === 'Runs' && (
             <>

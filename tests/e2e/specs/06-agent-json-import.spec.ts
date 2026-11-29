@@ -67,7 +67,7 @@ test('Agent Studio imports and exports a disabled agent with its workflow', asyn
   expect(problems).toEqual([]);
 });
 
-test('Skills imports portable JSON only after review and preserves immutable versions', async ({ page }, testInfo) => {
+test('Skills imports JSON after review and preserves version history', async ({ page }, testInfo) => {
   await signIn(page);
   const problems = watchProblems(page);
   await page.goto('/agents');

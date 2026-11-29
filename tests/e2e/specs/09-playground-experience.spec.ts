@@ -23,8 +23,8 @@ test('playground previews actual role instructions and preserves live execution 
   await page.getByLabel('Default role instructions').fill('Use this actual role revision.');
   await page.getByRole('button', { name: 'Save reusable agent' }).click();
   await expect(page.getByRole('heading', { name, exact: true })).toBeVisible();
-  await nav.getByRole('button', { name: 'Playground', exact: true }).click();
-  await page.getByLabel('Agent revision').selectOption({ label: name + ' · v1' });
+  await page.getByRole('button', { name: 'Open in Playground' }).click();
+  await expect(page.getByLabel('Agent revision').locator('option:checked')).toHaveText(name + ' · v1');
   await page.getByLabel('Creator', { exact: true }).selectOption({ label: 'Playground creator ' + suffix });
   await page.getByText('Actual agent instructions', { exact: true }).click();
   await expect(page.getByText('Use this actual role revision.', { exact: true })).toBeVisible();

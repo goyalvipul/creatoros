@@ -1,3 +1,5 @@
+> Workflow orchestration extension: [candidate implementation and release boundaries](WORKFLOW_ORCHESTRATION_COMPLETION.md) describes dependency-ready task admission, conditions, context mappings, authorized MP4 import, reference audio extraction, visual editing and fixture validation. P2 is deferred; live acceptance and unrestricted DAG/role execution remain unverified or outside this candidate.
+
 # Reusable agent and independent workflow architecture
 
 This is a draft application candidate, not live production acceptance. Migration 0067 is additive and does not modify 0062–0066.

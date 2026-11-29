@@ -18,20 +18,34 @@ const stageType = z.enum([
   'ANALYTICS_REVIEW',
 ]);
 export type WorkflowStage = z.infer<typeof stageType>;
-const outputPath = z.string().trim().max(160).regex(/^(?:[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)*)?$/);
+const outputPath = z
+  .string()
+  .trim()
+  .max(160)
+  .regex(/^(?:[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)*)?$/);
 const outputSource = z.object({ stage: stageType, path: outputPath }).strict();
-export const workflowCondition = outputSource.extend({
-  operator: z.enum(['EXISTS', 'MISSING', 'EQUALS', 'NOT_EQUALS']),
-  value: z.union([z.string().max(500), z.number(), z.boolean(), z.null()]).optional(),
-  onFalse: z.enum(['SKIP', 'BLOCK']),
-}).strict().superRefine((v, ctx) => {
-  if (['EQUALS', 'NOT_EQUALS'].includes(v.operator) && v.value === undefined)
-    ctx.addIssue({ code: 'custom', message: 'Equality conditions require a comparison value.' });
-});
-const workflowMapping = outputSource.extend({
-  name: z.string().trim().min(1).max(80).regex(/^[A-Za-z][A-Za-z0-9_]*$/),
-  required: z.boolean().default(true),
-}).strict();
+export const workflowCondition = outputSource
+  .extend({
+    operator: z.enum(['EXISTS', 'MISSING', 'EQUALS', 'NOT_EQUALS']),
+    value: z.union([z.string().max(500), z.number(), z.boolean(), z.null()]).optional(),
+    onFalse: z.enum(['SKIP', 'BLOCK']),
+  })
+  .strict()
+  .superRefine((v, ctx) => {
+    if (['EQUALS', 'NOT_EQUALS'].includes(v.operator) && v.value === undefined)
+      ctx.addIssue({ code: 'custom', message: 'Equality conditions require a comparison value.' });
+  });
+const workflowMapping = outputSource
+  .extend({
+    name: z
+      .string()
+      .trim()
+      .min(1)
+      .max(80)
+      .regex(/^[A-Za-z][A-Za-z0-9_]*$/),
+    required: z.boolean().default(true),
+  })
+  .strict();
 const graphNode = z
   .object({
     stage: stageType,
@@ -86,7 +100,10 @@ export const agentConfigSchema = z
     videosPerRun: z.number().int().positive().optional().default(1),
     research: z.enum(['NONE', 'VIDIQ']),
     imageReviewInstructions: z.string().trim().max(2000).optional(),
-    referenceAudio: z.object({ videoFileId: uuid, startSec: z.number().min(0).max(600), rightsConfirmed: z.literal(true) }).strict().optional(),
+    referenceAudio: z
+      .object({ videoFileId: uuid, startSec: z.number().min(0).max(600), rightsConfirmed: z.literal(true) })
+      .strict()
+      .optional(),
     h3Audio: z
       .object({
         audioFileId: uuid,
@@ -129,7 +146,11 @@ export const agentConfigSchema = z
       ctx.addIssue({ code: 'custom', message: 'Image workflow requires a project.' });
     if ((c.workflow === 'H3_SHORT' || c.workflow === 'LTX_SHORT') && !c.workerId)
       ctx.addIssue({ code: 'custom', message: 'Video workflows require an assigned worker.' });
-    if (c.referenceAudio && c.h3Audio) ctx.addIssue({ code: 'custom', message: 'Choose either indexed audio or audio extracted from a reference video.' });
+    if (c.referenceAudio && c.h3Audio)
+      ctx.addIssue({
+        code: 'custom',
+        message: 'Choose either indexed audio or audio extracted from a reference video.',
+      });
     if ((c.h3Audio || c.referenceAudio) && c.workflow !== 'H3_SHORT')
       ctx.addIssue({ code: 'custom', message: 'H3 audio applies only to H3 workflows.' });
     if (c.imageReviewInstructions && !c.assetQuality)
@@ -260,7 +281,8 @@ export function defaultWorkflowStages(config: AgentConfig): WorkflowStage[] {
                 'FINALIZE',
               ];
   if (config.assetQuality) stages.splice(stages.indexOf('IMAGE_GENERATION'), 0, 'ASSET_PLANNING');
-  if (config.h3Audio || config.referenceAudio) stages.splice(stages.indexOf('RENDER'), 0, 'AUDIO_PREPARATION');
+  if (config.h3Audio || config.referenceAudio)
+    stages.splice(stages.indexOf('RENDER'), 0, 'AUDIO_PREPARATION');
   return config.research === 'VIDIQ' ? ['RESEARCH', ...stages] : stages;
 }
 /** Compile an owner-defined DAG into a deterministic serial order. Dependencies and protected stages cannot be removed. */
@@ -284,7 +306,10 @@ export function validateWorkflowGraph(c: AgentConfig): WorkflowStage[] {
       throw new Error('Mapping source must be a direct dependency.');
     if (n.mappings && new Set(n.mappings.map((m) => m.name)).size !== n.mappings.length)
       throw new Error('Duplicate mapping name.');
-    if (['RENDER', 'FINALIZE', 'AUDIO_PREPARATION'].includes(n.stage) && (n.instructions || n.mappings?.length))
+    if (
+      ['RENDER', 'FINALIZE', 'AUDIO_PREPARATION'].includes(n.stage) &&
+      (n.instructions || n.mappings?.length)
+    )
       throw new Error('Native render and finalization are not AI prompt stages.');
     if (
       new Set(n.dependsOn).size !== n.dependsOn.length ||
@@ -343,18 +368,35 @@ export function readyParallelStages(c: AgentConfig, index: number): WorkflowStag
   if (!c.parallelCreative || !c.graph) return [];
   const order = workflowStages(c);
   const committed = new Set(order.slice(0, index));
-  const safe: WorkflowStage[] = ['CONTENT_STRATEGY', 'SCRIPT_GENERATION', 'ANALYTICS_REVIEW',
-    'PRODUCTION_PLANNING', 'ASSET_PLANNING', 'SEO_GENERATION', 'THUMBNAIL'];
-  return order.slice(index + 1).filter((stage) =>
-    safe.includes(stage) && c.graph!.find((node) => node.stage === stage)!.dependsOn.every((dep) => committed.has(dep)));
+  const safe: WorkflowStage[] = [
+    'CONTENT_STRATEGY',
+    'SCRIPT_GENERATION',
+    'ANALYTICS_REVIEW',
+    'PRODUCTION_PLANNING',
+    'ASSET_PLANNING',
+    'SEO_GENERATION',
+    'THUMBNAIL',
+  ];
+  return order
+    .slice(index + 1)
+    .filter(
+      (stage) =>
+        safe.includes(stage) &&
+        c.graph!.find((node) => node.stage === stage)!.dependsOn.every((dep) => committed.has(dep)),
+    );
 }
 
 /** Read own JSON properties only; no expression evaluation or prototype traversal. */
 export function workflowOutputValue(value: unknown, path: string): unknown {
   if (!path) return value;
   for (const key of path.split('.')) {
-    if (['__proto__', 'prototype', 'constructor'].includes(key) || value === null ||
-        typeof value !== 'object' || !Object.hasOwn(value, key)) return undefined;
+    if (
+      ['__proto__', 'prototype', 'constructor'].includes(key) ||
+      value === null ||
+      typeof value !== 'object' ||
+      !Object.hasOwn(value, key)
+    )
+      return undefined;
     value = (value as Record<string, unknown>)[key];
   }
   return value;
@@ -365,10 +407,15 @@ export function evaluateWorkflowCondition(condition: z.infer<typeof workflowCond
   if (condition.operator === 'EXISTS') return exists;
   if (condition.operator === 'MISSING') return !exists;
   return exists || value === null
-    ? condition.operator === 'EQUALS' ? value === condition.value : value !== condition.value
+    ? condition.operator === 'EQUALS'
+      ? value === condition.value
+      : value !== condition.value
     : false;
 }
-export function mappedWorkflowInputs(node: WorkflowNode | undefined, outputs: Partial<Record<WorkflowStage, unknown>>) {
+export function mappedWorkflowInputs(
+  node: WorkflowNode | undefined,
+  outputs: Partial<Record<WorkflowStage, unknown>>,
+) {
   const mapped: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
   for (const m of node?.mappings ?? []) {
     const value = workflowOutputValue(outputs[m.stage], m.path);

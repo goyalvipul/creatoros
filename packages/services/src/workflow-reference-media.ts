@@ -14,29 +14,49 @@ import { badRequest, conflict, notFound, type Ctx } from './types';
 
 const exec = promisify(execFile);
 const rows = <T>(v: unknown) => (v as { rows: T[] }).rows;
-export const referenceImportInput = z.object({
-  brandId: z.uuid(),
-  projectId: z.uuid().nullable(),
-  requestId: z.uuid(),
-  path: z.string().max(500).regex(/^\/(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_.-]+\.mp4$/i),
-  rightsConfirmed: z.literal(true),
-}).strict();
+export const referenceImportInput = z
+  .object({
+    brandId: z.uuid(),
+    projectId: z.uuid().nullable(),
+    requestId: z.uuid(),
+    path: z
+      .string()
+      .max(500)
+      .regex(/^\/(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_.-]+\.mp4$/i),
+    rightsConfirmed: z.literal(true),
+  })
+  .strict();
 
 export function publicReferenceIpv4(ip: string) {
   if (isIP(ip) !== 4) return false;
   const [a, b, c] = ip.split('.').map(Number);
-  return a! > 0 && a! < 224 && a !== 10 && a !== 127 &&
+  return (
+    a! > 0 &&
+    a! < 224 &&
+    a !== 10 &&
+    a !== 127 &&
     !(a === 100 && b! >= 64 && b! <= 127) &&
-    !(a === 169 && b === 254) && !(a === 172 && b! >= 16 && b! <= 31) &&
+    !(a === 169 && b === 254) &&
+    !(a === 172 && b! >= 16 && b! <= 31) &&
     !(a === 192 && (b === 168 || b === 0 || (b === 88 && c === 99))) &&
     !(a === 198 && (b === 18 || b === 19 || (b === 51 && c === 100))) &&
-    !(a === 203 && b === 0 && c === 113);
+    !(a === 203 && b === 0 && c === 113)
+  );
 }
 function referenceOrigin(raw: string | undefined) {
   if (!raw) throw conflict('Configure an owner-controlled HTTPS reference media origin first.');
   const u = new URL(raw);
-  if (u.protocol !== 'https:' || u.username || u.password || u.port || u.pathname !== '/' ||
-      u.search || u.hash || isIP(u.hostname) || !u.hostname.includes('.'))
+  if (
+    u.protocol !== 'https:' ||
+    u.username ||
+    u.password ||
+    u.port ||
+    u.pathname !== '/' ||
+    u.search ||
+    u.hash ||
+    isIP(u.hostname) ||
+    !u.hostname.includes('.')
+  )
     throw badRequest('Reference media origin must be a fixed HTTPS DNS origin without path or credentials.');
   return u;
 }
@@ -56,50 +76,71 @@ export async function ingestAuthorizedReference(ctx: Ctx, raw: z.infer<typeof re
   if (!answers.length || answers.some((a) => !publicReferenceIpv4(a.address)))
     throw badRequest('Reference media origin resolved to a forbidden network.');
   const bytes = await new Promise<Buffer>((resolve, reject) => {
-    const req = request({
-      hostname: answers[0]!.address,
-      servername: origin.hostname,
-      port: 443,
-      method: 'GET',
-      path: p.path,
-      headers: { host: origin.hostname, accept: 'video/mp4' },
-      signal: AbortSignal.timeout(30000),
-      agent: false,
-    }, (res) => {
-      if (res.statusCode !== 200 || res.headers['content-type']?.split(';')[0] !== 'video/mp4' ||
-          Number(res.headers['content-length'] ?? 0) > MAX_REFERENCE_VIDEO_BYTES) {
-        res.destroy();
-        reject(badRequest('Reference origin did not return a bounded MP4 response.'));
-        return;
-      }
-      let size = 0;
-      const chunks: Buffer[] = [];
-      res.on('data', (chunk: Buffer) => {
-        size += chunk.length;
-        if (size > MAX_REFERENCE_VIDEO_BYTES) {
+    const req = request(
+      {
+        hostname: answers[0]!.address,
+        servername: origin.hostname,
+        port: 443,
+        method: 'GET',
+        path: p.path,
+        headers: { host: origin.hostname, accept: 'video/mp4' },
+        signal: AbortSignal.timeout(30000),
+        agent: false,
+      },
+      (res) => {
+        if (
+          res.statusCode !== 200 ||
+          res.headers['content-type']?.split(';')[0] !== 'video/mp4' ||
+          Number(res.headers['content-length'] ?? 0) > MAX_REFERENCE_VIDEO_BYTES
+        ) {
           res.destroy();
-          reject(badRequest('Reference video exceeds 50 MiB.'));
-        } else chunks.push(chunk);
-      });
-      res.on('end', () => resolve(Buffer.concat(chunks)));
-      res.on('error', reject);
-      res.on('aborted', () => reject(conflict('Reference download interrupted.')));
-    });
+          reject(badRequest('Reference origin did not return a bounded MP4 response.'));
+          return;
+        }
+        let size = 0;
+        const chunks: Buffer[] = [];
+        res.on('data', (chunk: Buffer) => {
+          size += chunk.length;
+          if (size > MAX_REFERENCE_VIDEO_BYTES) {
+            res.destroy();
+            reject(badRequest('Reference video exceeds 50 MiB.'));
+          } else chunks.push(chunk);
+        });
+        res.on('end', () => resolve(Buffer.concat(chunks)));
+        res.on('error', reject);
+        res.on('aborted', () => reject(conflict('Reference download interrupted.')));
+      },
+    );
     req.on('error', () => reject(conflict('Reference origin is unavailable or TLS validation failed.')));
     req.end();
   });
-  return importReferenceVideo(ctx, {
-    brandId: p.brandId, projectId: p.projectId, rootId,
-    fileName: 'authorized-reference.mp4', mime: 'video/mp4',
-  }, p.requestId, bytes);
+  return importReferenceVideo(
+    ctx,
+    {
+      brandId: p.brandId,
+      projectId: p.projectId,
+      rootId,
+      fileName: 'authorized-reference.mp4',
+      mime: 'video/mp4',
+    },
+    p.requestId,
+    bytes,
+  );
 }
-export const referenceAudioInput = z.object({
-  videoFileId: z.uuid(),
-  startSec: z.number().min(0).max(600),
-  rightsConfirmed: z.literal(true),
-}).strict();
+export const referenceAudioInput = z
+  .object({
+    videoFileId: z.uuid(),
+    startSec: z.number().min(0).max(600),
+    rightsConfirmed: z.literal(true),
+  })
+  .strict();
 export type ReferenceAudio = z.infer<typeof referenceAudioInput>;
-export async function verifyReferenceAudio(ctx: Ctx, brandId: string, source: ReferenceAudio, duration: number) {
+export async function verifyReferenceAudio(
+  ctx: Ctx,
+  brandId: string,
+  source: ReferenceAudio,
+  duration: number,
+) {
   const [file] = rows<{ size: number; duration: number }>(
     await ctx.db.execute(sql`
       select f.size::float8 as size,nullif(f.tech->>'durationMs','')::float8 as duration
@@ -112,18 +153,29 @@ export async function verifyReferenceAudio(ctx: Ctx, brandId: string, source: Re
     `),
   );
   if (!file) throw notFound('Creator reference MP4');
-  if (file.size > MAX_REFERENCE_VIDEO_BYTES || !file.duration || file.duration / 1000 < source.startSec + duration)
+  if (
+    file.size > MAX_REFERENCE_VIDEO_BYTES ||
+    !file.duration ||
+    file.duration / 1000 < source.startSec + duration
+  )
     throw badRequest('Choose a bounded reference MP4 with sufficient measured duration.');
   return file;
 }
 
 /** A new FLAC is extracted; original bytes and path are never modified. */
-export async function extractReferenceAudio(ctx: Ctx, brandId: string, projectId: string,
-  source: ReferenceAudio, duration: number, requestId: string) {
+export async function extractReferenceAudio(
+  ctx: Ctx,
+  brandId: string,
+  projectId: string,
+  source: ReferenceAudio,
+  duration: number,
+  requestId: string,
+) {
   const expected = await verifyReferenceAudio(ctx, brandId, source, duration);
   const rootId = uploadRoot(ctx);
-  const file = await openAgentFile(ctx.db, ctx.env, ctx.orgId, source.videoFileId,
-    (url, init) => fetch(url, { ...init, signal: AbortSignal.timeout(30000) }));
+  const file = await openAgentFile(ctx.db, ctx.env, ctx.orgId, source.videoFileId, (url, init) =>
+    fetch(url, { ...init, signal: AbortSignal.timeout(30000) }),
+  );
   const reader = file.body.getReader();
   let size = 0;
   const chunks: Buffer[] = [];
@@ -144,14 +196,49 @@ export async function extractReferenceAudio(ctx: Ctx, brandId: string, projectId
     const input = join(dir, 'reference.mp4');
     const output = join(dir, 'audio.flac');
     await writeFile(input, Buffer.concat(chunks), { mode: 0o600 });
-    await exec('ffmpeg', ['-nostdin', '-v', 'error', '-protocol_whitelist', 'file,pipe',
-      '-f', 'mov', '-i', input, '-ss', String(source.startSec), '-t', String(duration),
-      '-map', '0:a:0', '-vn', '-ac', '2', '-ar', '48000', '-c:a', 'flac', output],
-      { timeout: 30000, maxBuffer: 65536 });
+    await exec(
+      'ffmpeg',
+      [
+        '-nostdin',
+        '-v',
+        'error',
+        '-protocol_whitelist',
+        'file,pipe',
+        '-f',
+        'mov',
+        '-i',
+        input,
+        '-ss',
+        String(source.startSec),
+        '-t',
+        String(duration),
+        '-map',
+        '0:a:0',
+        '-vn',
+        '-ac',
+        '2',
+        '-ar',
+        '48000',
+        '-c:a',
+        'flac',
+        output,
+      ],
+      { timeout: 30000, maxBuffer: 65536 },
+    );
     if ((await stat(output)).size > 10 * 1024 * 1024) throw badRequest('Extracted audio exceeds the limit.');
-    const imported = await importBinaryMedia(ctx, {
-      rootId, brandId, projectId, fileName: 'reference-audio.flac', mime: 'audio/flac',
-    }, requestId, 'AUDIO', await readFile(output));
+    const imported = await importBinaryMedia(
+      ctx,
+      {
+        rootId,
+        brandId,
+        projectId,
+        fileName: 'reference-audio.flac',
+        mime: 'audio/flac',
+      },
+      requestId,
+      'AUDIO',
+      await readFile(output),
+    );
     return imported.fileId;
   } finally {
     await rm(dir, { recursive: true, force: true });

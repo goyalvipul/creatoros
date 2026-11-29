@@ -11,8 +11,24 @@ const field = 'block w-full min-w-0 rounded-lg border border-border bg-panel p-2
 const base = '/integrations/ai-gateway/agent-studio';
 type Project = { id: string; title: string; brandId: string };
 type Reference = { fileId: string; fileName: string; durationMs: number };
-type NumberField = 'durationSec' | 'videosPerRun' | 'dailyTasks' | 'dailyImages' | 'vidiqCredits' | 'maxRegenerations' | 'maxSceneAssets' | 'imageCorrections' | 'retrySlots' | 'analyticsDays';
-export function WorkflowConfigurationFields({ config: c, update, skills, projects, sourceAgents }: {
+type NumberField =
+  | 'durationSec'
+  | 'videosPerRun'
+  | 'dailyTasks'
+  | 'dailyImages'
+  | 'vidiqCredits'
+  | 'maxRegenerations'
+  | 'maxSceneAssets'
+  | 'imageCorrections'
+  | 'retrySlots'
+  | 'analyticsDays';
+export function WorkflowConfigurationFields({
+  config: c,
+  update,
+  skills,
+  projects,
+  sourceAgents,
+}: {
   config: Config;
   update: (v: Partial<Config>) => void;
   skills: SkillVersion[];
@@ -24,110 +40,516 @@ export function WorkflowConfigurationFields({ config: c, update, skills, project
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [requestId, setRequestId] = useState<string | null>(null);
-  const [audioMode, setAudioMode] = useState<'NONE' | 'LIBRARY' | 'REFERENCE'>(c.referenceAudio ? 'REFERENCE' : c.h3Audio ? 'LIBRARY' : 'NONE');
-  const { data: refs, error: refsError, mutate: refreshRefs } = useApi<Reference[]>(c.brandId && c.workflow === 'H3_SHORT' ? base + '/reference-media/' + c.brandId : null, { keepPreviousData: false });
-  const { data: loras, error: loraError } = useApi<{ loras: string[] }>(c.workflow === 'LTX_SHORT' && c.workerId ? '/comfy/workers/' + c.workerId + '/loras' : null, { keepPreviousData: false });
+  const [audioMode, setAudioMode] = useState<'NONE' | 'LIBRARY' | 'REFERENCE'>(
+    c.referenceAudio ? 'REFERENCE' : c.h3Audio ? 'LIBRARY' : 'NONE',
+  );
+  const {
+    data: refs,
+    error: refsError,
+    mutate: refreshRefs,
+  } = useApi<Reference[]>(
+    c.brandId && c.workflow === 'H3_SHORT' ? base + '/reference-media/' + c.brandId : null,
+    { keepPreviousData: false },
+  );
+  const { data: loras, error: loraError } = useApi<{ loras: string[] }>(
+    c.workflow === 'LTX_SHORT' && c.workerId ? '/comfy/workers/' + c.workerId + '/loras' : null,
+    { keepPreviousData: false },
+  );
   const video = c.workflow === 'H3_SHORT' || c.workflow === 'LTX_SHORT';
   function number(name: NumberField, label: string, min: number, max: number, fallback: number) {
-    return <label className="block text-sm">{label}<input className={field} type="number" min={min} max={max} value={c[name] ?? fallback} onChange={(e) => update({ [name]: Number(e.target.value) })} /></label>;
+    return (
+      <label className="block text-sm">
+        {label}
+        <input
+          className={field}
+          type="number"
+          min={min}
+          max={max}
+          value={c[name] ?? fallback}
+          onChange={(e) => update({ [name]: Number(e.target.value) })}
+        />
+      </label>
+    );
   }
   const graphReset = { graph: undefined, parallelCreative: false, skipOptionalAnalytics: false };
   const ltx = c.ltx ?? { audioFileId: '', audioStartSec: 0, loraName: '', loraStrength: 0.75 };
   const h3Audio = c.h3Audio ?? { audioFileId: '', audioStartSec: 0, rightsConfirmed: true as const };
   const reference = c.referenceAudio ?? { videoFileId: '', startSec: 0, rightsConfirmed: true as const };
-  return <div className="space-y-4">
-    <section className="rounded-lg border border-border p-3 space-y-2">
-      <h4 className="font-medium">Production and budgets</h4>
-      <div className="grid gap-2 sm:grid-cols-2">
-        <label className="block text-sm">Aspect ratio<select className={field} value={c.aspect} onChange={(e) => update({ aspect: e.target.value as Config['aspect'] })}>{['9:16','16:9','1:1'].map((x) => <option key={x}>{x}</option>)}</select></label>
-        {number('durationSec','Duration (seconds)',3,30,12)}
-        {video && number('videosPerRun','Videos per run',1,100,1)}
-        {number('dailyTasks','Reserved tasks',1,1000,6)}
-        {number('dailyImages','Reserved images',0,1000,2)}
-        {number('retrySlots','Recovery slots',0,3,0)}
-        {number('analyticsDays','Analytics lookback (days)',7,90,30)}
-        {c.workflow === 'H3_SHORT' && number('maxRegenerations','H3 corrective renders',0,2,0)}
-      </div>
-      {c.workflow === 'IMAGE' && <label className="block text-sm">Draft project<select className={field} value={c.projectId ?? ''} onChange={(e) => update({ projectId: e.target.value || null })}><option value="">Choose project</option>{projects.filter((p) => p.brandId === c.brandId).map((p) => <option key={p.id} value={p.id}>{p.title}</option>)}</select></label>}
-      {video && <>
-        <label className="flex gap-2 text-sm"><input type="checkbox" checked={!!c.assetQuality} onChange={(e) => update({ ...graphReset, assetQuality: e.target.checked, imageReviewInstructions: undefined })} />Require independent scene asset review</label>
-        {c.assetQuality && <div className="grid gap-2 sm:grid-cols-2">
-          {number('maxSceneAssets','Maximum scene assets',1,c.workflow === 'LTX_SHORT' ? 1 : 3,1)}
-          {number('imageCorrections','Image corrections per asset',0,1,1)}
-          <label className="block text-sm sm:col-span-2">Image QA instructions<textarea className={field} maxLength={2000} value={c.imageReviewInstructions ?? ''} onChange={(e) => update({ imageReviewInstructions: e.target.value })} /></label>
-        </div>}
-      </>}
-      <label className="block text-sm">Research provider<select className={field} value={c.research} onChange={(e) => update({ ...graphReset, research: e.target.value as Config['research'], vidiqCredits: e.target.value === 'VIDIQ' ? 5 : 0, vidiqWatch: false, acceptHostCreditRisk: false })}><option value="NONE">None</option><option value="VIDIQ">vidIQ</option></select></label>
-      {c.research === 'VIDIQ' && <>
-        <label className="block text-sm">Research query<input className={field} maxLength={500} value={c.researchQuery ?? ''} onChange={(e) => update({ researchQuery: e.target.value })} /></label>
-        <label className="flex gap-2 text-sm"><input type="checkbox" checked={!!c.vidiqWatch} onChange={(e) => update({ vidiqWatch: e.target.checked, vidiqCredits: (c.videosPerRun ?? 1) * (e.target.checked ? 15 : 5) })} />Analyze selected Short (additional 10 credits)</label>
-        {number('vidiqCredits','Reserved vidIQ credits',0,100,5)}
-        <label className="flex gap-2 text-sm"><input type="checkbox" checked={!!c.acceptHostCreditRisk} onChange={(e) => update({ acceptHostCreditRisk: e.target.checked })} />Authorize the configured research budget; provider enforcement is host-reported.</label>
-      </>}
-    </section>
-    <section className="rounded-lg border border-border p-3 space-y-2">
-      <h4 className="font-medium">Schedule details</h4>
-      {c.schedule.kind === 'WEEKLY' && <div className="flex flex-wrap gap-2">{['Mon','Tue','Wed','Thu','Fri','Sat','Sun'].map((day,i) => <label key={day} className="flex gap-1 text-sm"><input type="checkbox" checked={c.schedule.weekdays?.includes(i+1) ?? false} onChange={(e) => update({ schedule: { ...c.schedule, weekdays: e.target.checked ? [...(c.schedule.weekdays ?? []),i+1] : (c.schedule.weekdays ?? []).filter((v) => v !== i+1) } })} />{day}</label>)}</div>}
-      {c.schedule.kind.startsWith('ON_') && <label className="block text-sm">Source execution profile<select className={field} value={c.schedule.sourceAgentId ?? ''} onChange={(e) => update({ schedule: { ...c.schedule, sourceAgentId: e.target.value || undefined } })}><option value="">Choose source</option>{sourceAgents.filter((a) => a.config.brandId === c.brandId).map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select></label>}
-      <p className="text-xs text-muted">Schedules use Vancouver time and remain disabled until the existing capability and manual-run gates pass.</p>
-    </section>
-    {video && <section className="rounded-lg border border-border p-3 space-y-2">
-      <h4 className="font-medium">Audio and reference media</h4>
-      {c.workflow === 'LTX_SHORT' ? <>
-        <AgentAudioPicker brandId={c.brandId} value={ltx.audioFileId} onChange={(audioFileId) => update({ ltx: { ...ltx, audioFileId } })} />
-        <label className="block text-sm">Audio start (seconds)<input className={field} type="number" min={0} max={3600} step="0.1" value={ltx.audioStartSec} onChange={(e) => update({ ltx: { ...ltx, audioStartSec: Number(e.target.value) } })} /></label>
-        <label className="block text-sm">Worker LoRA<select className={field} value={ltx.loraName} onChange={(e) => update({ ltx: { ...ltx, loraName: e.target.value } })}><option value="">Choose LoRA</option>{ltx.loraName && !loras?.loras.includes(ltx.loraName) && <option>{ltx.loraName}</option>}{loras?.loras.map((x) => <option key={x}>{x}</option>)}</select></label>
-        {loraError && <p role="alert" className="text-sm text-bad">{loraError.message}</p>}
-        <label className="block text-sm">LoRA strength<input className={field} type="number" min={0} max={2} step="0.05" value={ltx.loraStrength} onChange={(e) => update({ ltx: { ...ltx, loraStrength: Number(e.target.value) } })} /></label>
-      </> : <>
-        <label className="block text-sm">Audio source<select className={field} value={audioMode} onChange={(e) => {
-          const mode = e.target.value as typeof audioMode;
-          setAudioMode(mode);
-          update({ ...graphReset, h3Audio: undefined, referenceAudio: undefined });
-        }}><option value="NONE">No attached audio</option><option value="LIBRARY">Creator audio library</option><option value="REFERENCE">Extract from authorized reference MP4</option></select></label>
-        {audioMode === 'LIBRARY' && <>
-          <AgentAudioPicker brandId={c.brandId} value={h3Audio.audioFileId} onChange={(audioFileId) => update({ h3Audio: { ...h3Audio, audioFileId }, ...graphReset })} />
-          <label className="block text-sm">Audio start (seconds)<input className={field} type="number" min={0} step="0.1" value={h3Audio.audioStartSec} onChange={(e) => update({ h3Audio: { ...h3Audio, audioStartSec: Number(e.target.value) } })} /></label>
-        </>}
-        {audioMode === 'REFERENCE' && <>
-          <label className="block text-sm">Reference MP4<select className={field} value={reference.videoFileId} onChange={(e) => update({ referenceAudio: { ...reference, videoFileId: e.target.value }, ...graphReset })}><option value="">Choose indexed MP4</option>{(refs ?? []).map((f) => <option key={f.fileId} value={f.fileId}>{f.fileName} · {Math.floor(f.durationMs/1000)}s</option>)}</select></label>
-          {refsError && <p role="alert" className="text-sm text-bad">{refsError.message}</p>}
-          <label className="block text-sm">Reference audio start (seconds)<input className={field} type="number" min={0} max={600} step="0.1" value={reference.startSec} onChange={(e) => update({ referenceAudio: { ...reference, startSec: Number(e.target.value) } })} /></label>
-          <details className="space-y-2"><summary className="cursor-pointer text-sm font-medium">Import authorized MP4 from configured HTTPS origin</summary>
-            <label className="block text-sm">Origin-relative MP4 path<input className={field} placeholder="/references/workout.mp4" value={mediaPath} onChange={(e) => { setMediaPath(e.target.value); setRequestId(null); }} /></label>
-            <label className="flex gap-2 text-sm"><input type="checkbox" checked={rights} onChange={(e) => setRights(e.target.checked)} />I own or have permission to download and reuse this video and audio.</label>
-            <Button busy={busy} disabled={!rights || !mediaPath || !c.brandId} onClick={async () => {
-              setBusy(true); setError('');
-              const id = requestId ?? crypto.randomUUID();
-              setRequestId(id);
-              try {
-                const result = await post<{ fileId: string }>(base + '/reference-media/import', { brandId: c.brandId, projectId: null, path: mediaPath, requestId: id, rightsConfirmed: true });
-                await refreshRefs();
-                update({ referenceAudio: { ...reference, videoFileId: result.fileId }, ...graphReset });
-              } catch (e) { setError(e instanceof Error ? e.message : 'Reference import failed. Inspect the original request before retrying.'); }
-              finally { setBusy(false); }
-            }}>Import MP4</Button>
-            {error && <p role="alert" className="text-bad text-sm">{error}</p>}
-          </details>
-        </>}
-        {audioMode !== 'NONE' && <p className="text-xs text-muted">Saving a selected audio source confirms you have the necessary reuse rights. Source audio is trimmed for each H3 segment; no platform audio is downloaded without permission.</p>}
-      </>}
-    </section>}
-    <AgentContextFields brandId={c.brandId} skills={skills} selected={c.sharedSkills ?? []} lessons={c.learningIds ?? []} onSkills={(v) => update({ sharedSkills: v })} onLessons={(v) => update({ learningIds: v })} />
-    <section className="rounded-lg border border-border p-3 space-y-2">
-      <h4 className="font-medium">Inline skills and memory</h4>
-      {c.skills.map((s,i) => <div className="space-y-1" key={i}>
-        <label className="block text-sm">Skill name<input className={field} value={s.name} onChange={(e) => update({ skills: c.skills.map((x,j) => j === i ? { ...x, name: e.target.value } : x) })} /></label>
-        <label className="block text-sm">Instructions<textarea className={field} rows={3} value={s.instructions} onChange={(e) => update({ skills: c.skills.map((x,j) => j === i ? { ...x, instructions: e.target.value } : x) })} /></label>
-        <Button size="sm" onClick={() => update({ skills: c.skills.filter((_,j) => j !== i) })}>Remove skill</Button>
-      </div>)}
-      <Button size="sm" disabled={c.skills.length >= 5} onClick={() => update({ skills: [...c.skills,{ name:'',instructions:'' }] })}>Add inline skill</Button>
-      {c.memory.map((m,i) => <div className="space-y-1" key={i}>
-        <label className="block text-sm">Memory key<input className={field} value={m.key} onChange={(e) => update({ memory: c.memory.map((x,j) => j === i ? { ...x, key: e.target.value } : x) })} /></label>
-        <label className="block text-sm">Memory value<textarea className={field} rows={3} value={m.value} onChange={(e) => update({ memory: c.memory.map((x,j) => j === i ? { ...x, value: e.target.value } : x) })} /></label>
-        <Button size="sm" onClick={() => update({ memory: c.memory.filter((_,j) => j !== i) })}>Remove memory</Button>
-      </div>)}
-      <Button size="sm" disabled={c.memory.length >= 10} onClick={() => update({ memory: [...c.memory,{ key:'',value:'' }] })}>Add memory</Button>
-    </section>
-  </div>;
+  return (
+    <div className="space-y-4">
+      <section className="rounded-lg border border-border p-3 space-y-2">
+        <h4 className="font-medium">Production and budgets</h4>
+        <div className="grid gap-2 sm:grid-cols-2">
+          <label className="block text-sm">
+            Aspect ratio
+            <select
+              className={field}
+              value={c.aspect}
+              onChange={(e) => update({ aspect: e.target.value as Config['aspect'] })}
+            >
+              {['9:16', '16:9', '1:1'].map((x) => (
+                <option key={x}>{x}</option>
+              ))}
+            </select>
+          </label>
+          {number('durationSec', 'Duration (seconds)', 3, 30, 12)}
+          {video && number('videosPerRun', 'Videos per run', 1, 100, 1)}
+          {number('dailyTasks', 'Reserved tasks', 1, 1000, 6)}
+          {number('dailyImages', 'Reserved images', 0, 1000, 2)}
+          {number('retrySlots', 'Recovery slots', 0, 3, 0)}
+          {number('analyticsDays', 'Analytics lookback (days)', 7, 90, 30)}
+          {c.workflow === 'H3_SHORT' && number('maxRegenerations', 'H3 corrective renders', 0, 2, 0)}
+        </div>
+        {c.workflow === 'IMAGE' && (
+          <label className="block text-sm">
+            Draft project
+            <select
+              className={field}
+              value={c.projectId ?? ''}
+              onChange={(e) => update({ projectId: e.target.value || null })}
+            >
+              <option value="">Choose project</option>
+              {projects
+                .filter((p) => p.brandId === c.brandId)
+                .map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.title}
+                  </option>
+                ))}
+            </select>
+          </label>
+        )}
+        {video && (
+          <>
+            <label className="flex gap-2 text-sm">
+              <input
+                type="checkbox"
+                checked={!!c.assetQuality}
+                onChange={(e) =>
+                  update({
+                    ...graphReset,
+                    assetQuality: e.target.checked,
+                    imageReviewInstructions: undefined,
+                  })
+                }
+              />
+              Require independent scene asset review
+            </label>
+            {c.assetQuality && (
+              <div className="grid gap-2 sm:grid-cols-2">
+                {number('maxSceneAssets', 'Maximum scene assets', 1, c.workflow === 'LTX_SHORT' ? 1 : 3, 1)}
+                {number('imageCorrections', 'Image corrections per asset', 0, 1, 1)}
+                <label className="block text-sm sm:col-span-2">
+                  Image QA instructions
+                  <textarea
+                    className={field}
+                    maxLength={2000}
+                    value={c.imageReviewInstructions ?? ''}
+                    onChange={(e) => update({ imageReviewInstructions: e.target.value })}
+                  />
+                </label>
+              </div>
+            )}
+          </>
+        )}
+        <label className="block text-sm">
+          Research provider
+          <select
+            className={field}
+            value={c.research}
+            onChange={(e) =>
+              update({
+                ...graphReset,
+                research: e.target.value as Config['research'],
+                vidiqCredits: e.target.value === 'VIDIQ' ? 5 : 0,
+                vidiqWatch: false,
+                acceptHostCreditRisk: false,
+              })
+            }
+          >
+            <option value="NONE">None</option>
+            <option value="VIDIQ">vidIQ</option>
+          </select>
+        </label>
+        {c.research === 'VIDIQ' && (
+          <>
+            <label className="block text-sm">
+              Research query
+              <input
+                className={field}
+                maxLength={500}
+                value={c.researchQuery ?? ''}
+                onChange={(e) => update({ researchQuery: e.target.value })}
+              />
+            </label>
+            <label className="flex gap-2 text-sm">
+              <input
+                type="checkbox"
+                checked={!!c.vidiqWatch}
+                onChange={(e) =>
+                  update({
+                    vidiqWatch: e.target.checked,
+                    vidiqCredits: (c.videosPerRun ?? 1) * (e.target.checked ? 15 : 5),
+                  })
+                }
+              />
+              Analyze selected Short (additional 10 credits)
+            </label>
+            {number('vidiqCredits', 'Reserved vidIQ credits', 0, 100, 5)}
+            <label className="flex gap-2 text-sm">
+              <input
+                type="checkbox"
+                checked={!!c.acceptHostCreditRisk}
+                onChange={(e) => update({ acceptHostCreditRisk: e.target.checked })}
+              />
+              Authorize the configured research budget; provider enforcement is host-reported.
+            </label>
+          </>
+        )}
+      </section>
+      <section className="rounded-lg border border-border p-3 space-y-2">
+        <h4 className="font-medium">Schedule details</h4>
+        {c.schedule.kind === 'WEEKLY' && (
+          <div className="flex flex-wrap gap-2">
+            {['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((day, i) => (
+              <label key={day} className="flex gap-1 text-sm">
+                <input
+                  type="checkbox"
+                  checked={c.schedule.weekdays?.includes(i + 1) ?? false}
+                  onChange={(e) =>
+                    update({
+                      schedule: {
+                        ...c.schedule,
+                        weekdays: e.target.checked
+                          ? [...(c.schedule.weekdays ?? []), i + 1]
+                          : (c.schedule.weekdays ?? []).filter((v) => v !== i + 1),
+                      },
+                    })
+                  }
+                />
+                {day}
+              </label>
+            ))}
+          </div>
+        )}
+        {c.schedule.kind.startsWith('ON_') && (
+          <label className="block text-sm">
+            Source execution profile
+            <select
+              className={field}
+              value={c.schedule.sourceAgentId ?? ''}
+              onChange={(e) =>
+                update({ schedule: { ...c.schedule, sourceAgentId: e.target.value || undefined } })
+              }
+            >
+              <option value="">Choose source</option>
+              {sourceAgents
+                .filter((a) => a.config.brandId === c.brandId)
+                .map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.name}
+                  </option>
+                ))}
+            </select>
+          </label>
+        )}
+        <p className="text-xs text-muted">
+          Schedules use Vancouver time and remain disabled until the existing capability and manual-run gates
+          pass.
+        </p>
+      </section>
+      {video && (
+        <section className="rounded-lg border border-border p-3 space-y-2">
+          <h4 className="font-medium">Audio and reference media</h4>
+          {c.workflow === 'LTX_SHORT' ? (
+            <>
+              <AgentAudioPicker
+                brandId={c.brandId}
+                value={ltx.audioFileId}
+                onChange={(audioFileId) => update({ ltx: { ...ltx, audioFileId } })}
+              />
+              <label className="block text-sm">
+                Audio start (seconds)
+                <input
+                  className={field}
+                  type="number"
+                  min={0}
+                  max={3600}
+                  step="0.1"
+                  value={ltx.audioStartSec}
+                  onChange={(e) => update({ ltx: { ...ltx, audioStartSec: Number(e.target.value) } })}
+                />
+              </label>
+              <label className="block text-sm">
+                Worker LoRA
+                <select
+                  className={field}
+                  value={ltx.loraName}
+                  onChange={(e) => update({ ltx: { ...ltx, loraName: e.target.value } })}
+                >
+                  <option value="">Choose LoRA</option>
+                  {ltx.loraName && !loras?.loras.includes(ltx.loraName) && <option>{ltx.loraName}</option>}
+                  {loras?.loras.map((x) => (
+                    <option key={x}>{x}</option>
+                  ))}
+                </select>
+              </label>
+              {loraError && (
+                <p role="alert" className="text-sm text-bad">
+                  {loraError.message}
+                </p>
+              )}
+              <label className="block text-sm">
+                LoRA strength
+                <input
+                  className={field}
+                  type="number"
+                  min={0}
+                  max={2}
+                  step="0.05"
+                  value={ltx.loraStrength}
+                  onChange={(e) => update({ ltx: { ...ltx, loraStrength: Number(e.target.value) } })}
+                />
+              </label>
+            </>
+          ) : (
+            <>
+              <label className="block text-sm">
+                Audio source
+                <select
+                  className={field}
+                  value={audioMode}
+                  onChange={(e) => {
+                    const mode = e.target.value as typeof audioMode;
+                    setAudioMode(mode);
+                    update({ ...graphReset, h3Audio: undefined, referenceAudio: undefined });
+                  }}
+                >
+                  <option value="NONE">No attached audio</option>
+                  <option value="LIBRARY">Creator audio library</option>
+                  <option value="REFERENCE">Extract from authorized reference MP4</option>
+                </select>
+              </label>
+              {audioMode === 'LIBRARY' && (
+                <>
+                  <AgentAudioPicker
+                    brandId={c.brandId}
+                    value={h3Audio.audioFileId}
+                    onChange={(audioFileId) =>
+                      update({ h3Audio: { ...h3Audio, audioFileId }, ...graphReset })
+                    }
+                  />
+                  <label className="block text-sm">
+                    Audio start (seconds)
+                    <input
+                      className={field}
+                      type="number"
+                      min={0}
+                      step="0.1"
+                      value={h3Audio.audioStartSec}
+                      onChange={(e) =>
+                        update({ h3Audio: { ...h3Audio, audioStartSec: Number(e.target.value) } })
+                      }
+                    />
+                  </label>
+                </>
+              )}
+              {audioMode === 'REFERENCE' && (
+                <>
+                  <label className="block text-sm">
+                    Reference MP4
+                    <select
+                      className={field}
+                      value={reference.videoFileId}
+                      onChange={(e) =>
+                        update({
+                          referenceAudio: { ...reference, videoFileId: e.target.value },
+                          ...graphReset,
+                        })
+                      }
+                    >
+                      <option value="">Choose indexed MP4</option>
+                      {(refs ?? []).map((f) => (
+                        <option key={f.fileId} value={f.fileId}>
+                          {f.fileName} · {Math.floor(f.durationMs / 1000)}s
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  {refsError && (
+                    <p role="alert" className="text-sm text-bad">
+                      {refsError.message}
+                    </p>
+                  )}
+                  <label className="block text-sm">
+                    Reference audio start (seconds)
+                    <input
+                      className={field}
+                      type="number"
+                      min={0}
+                      max={600}
+                      step="0.1"
+                      value={reference.startSec}
+                      onChange={(e) =>
+                        update({ referenceAudio: { ...reference, startSec: Number(e.target.value) } })
+                      }
+                    />
+                  </label>
+                  <details className="space-y-2">
+                    <summary className="cursor-pointer text-sm font-medium">
+                      Import authorized MP4 from configured HTTPS origin
+                    </summary>
+                    <label className="block text-sm">
+                      Origin-relative MP4 path
+                      <input
+                        className={field}
+                        placeholder="/references/workout.mp4"
+                        value={mediaPath}
+                        onChange={(e) => {
+                          setMediaPath(e.target.value);
+                          setRequestId(null);
+                        }}
+                      />
+                    </label>
+                    <label className="flex gap-2 text-sm">
+                      <input type="checkbox" checked={rights} onChange={(e) => setRights(e.target.checked)} />
+                      I own or have permission to download and reuse this video and audio.
+                    </label>
+                    <Button
+                      busy={busy}
+                      disabled={!rights || !mediaPath || !c.brandId}
+                      onClick={async () => {
+                        setBusy(true);
+                        setError('');
+                        const id = requestId ?? crypto.randomUUID();
+                        setRequestId(id);
+                        try {
+                          const result = await post<{ fileId: string }>(base + '/reference-media/import', {
+                            brandId: c.brandId,
+                            projectId: null,
+                            path: mediaPath,
+                            requestId: id,
+                            rightsConfirmed: true,
+                          });
+                          await refreshRefs();
+                          update({
+                            referenceAudio: { ...reference, videoFileId: result.fileId },
+                            ...graphReset,
+                          });
+                        } catch (e) {
+                          setError(
+                            e instanceof Error
+                              ? e.message
+                              : 'Reference import failed. Inspect the original request before retrying.',
+                          );
+                        } finally {
+                          setBusy(false);
+                        }
+                      }}
+                    >
+                      Import MP4
+                    </Button>
+                    {error && (
+                      <p role="alert" className="text-bad text-sm">
+                        {error}
+                      </p>
+                    )}
+                  </details>
+                </>
+              )}
+              {audioMode !== 'NONE' && (
+                <p className="text-xs text-muted">
+                  Saving a selected audio source confirms you have the necessary reuse rights. Source audio is
+                  trimmed for each H3 segment; no platform audio is downloaded without permission.
+                </p>
+              )}
+            </>
+          )}
+        </section>
+      )}
+      <AgentContextFields
+        brandId={c.brandId}
+        skills={skills}
+        selected={c.sharedSkills ?? []}
+        lessons={c.learningIds ?? []}
+        onSkills={(v) => update({ sharedSkills: v })}
+        onLessons={(v) => update({ learningIds: v })}
+      />
+      <section className="rounded-lg border border-border p-3 space-y-2">
+        <h4 className="font-medium">Inline skills and memory</h4>
+        {c.skills.map((s, i) => (
+          <div className="space-y-1" key={i}>
+            <label className="block text-sm">
+              Skill name
+              <input
+                className={field}
+                value={s.name}
+                onChange={(e) =>
+                  update({ skills: c.skills.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)) })
+                }
+              />
+            </label>
+            <label className="block text-sm">
+              Instructions
+              <textarea
+                className={field}
+                rows={3}
+                value={s.instructions}
+                onChange={(e) =>
+                  update({
+                    skills: c.skills.map((x, j) => (j === i ? { ...x, instructions: e.target.value } : x)),
+                  })
+                }
+              />
+            </label>
+            <Button size="sm" onClick={() => update({ skills: c.skills.filter((_, j) => j !== i) })}>
+              Remove skill
+            </Button>
+          </div>
+        ))}
+        <Button
+          size="sm"
+          disabled={c.skills.length >= 5}
+          onClick={() => update({ skills: [...c.skills, { name: '', instructions: '' }] })}
+        >
+          Add inline skill
+        </Button>
+        {c.memory.map((m, i) => (
+          <div className="space-y-1" key={i}>
+            <label className="block text-sm">
+              Memory key
+              <input
+                className={field}
+                value={m.key}
+                onChange={(e) =>
+                  update({ memory: c.memory.map((x, j) => (j === i ? { ...x, key: e.target.value } : x)) })
+                }
+              />
+            </label>
+            <label className="block text-sm">
+              Memory value
+              <textarea
+                className={field}
+                rows={3}
+                value={m.value}
+                onChange={(e) =>
+                  update({ memory: c.memory.map((x, j) => (j === i ? { ...x, value: e.target.value } : x)) })
+                }
+              />
+            </label>
+            <Button size="sm" onClick={() => update({ memory: c.memory.filter((_, j) => j !== i) })}>
+              Remove memory
+            </Button>
+          </div>
+        ))}
+        <Button
+          size="sm"
+          disabled={c.memory.length >= 10}
+          onClick={() => update({ memory: [...c.memory, { key: '', value: '' }] })}
+        >
+          Add memory
+        </Button>
+      </section>
+    </div>
+  );
 }

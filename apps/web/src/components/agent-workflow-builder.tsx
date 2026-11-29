@@ -17,9 +17,21 @@ export type WorkflowStage =
   | 'THUMBNAIL'
   | 'FINALIZE'
   | 'ANALYTICS_REVIEW';
-export type WorkflowCondition = { stage: WorkflowStage; path: string; operator: 'EXISTS' | 'MISSING' | 'EQUALS' | 'NOT_EQUALS'; value?: string | number | boolean | null; onFalse: 'SKIP' | 'BLOCK' };
+export type WorkflowCondition = {
+  stage: WorkflowStage;
+  path: string;
+  operator: 'EXISTS' | 'MISSING' | 'EQUALS' | 'NOT_EQUALS';
+  value?: string | number | boolean | null;
+  onFalse: 'SKIP' | 'BLOCK';
+};
 export type WorkflowMapping = { stage: WorkflowStage; path: string; name: string; required: boolean };
-export type WorkflowNode = { stage: WorkflowStage; dependsOn: WorkflowStage[]; instructions?: string; condition?: WorkflowCondition; mappings?: WorkflowMapping[] };
+export type WorkflowNode = {
+  stage: WorkflowStage;
+  dependsOn: WorkflowStage[];
+  instructions?: string;
+  condition?: WorkflowCondition;
+  mappings?: WorkflowMapping[];
+};
 export function defaultStages(
   workflow: string,
   research: string,
@@ -96,7 +108,8 @@ export function AgentWorkflowBuilder({
     onChange(
       chain(nodes.filter((n) => n.stage !== stage).map((n) => n.stage)).map((n) => ({
         ...n,
-        ...nodes.find((x) => x.stage === n.stage), dependsOn: n.dependsOn,
+        ...nodes.find((x) => x.stage === n.stage),
+        dependsOn: n.dependsOn,
       })),
     );
   }
@@ -117,8 +130,9 @@ export function AgentWorkflowBuilder({
         </Button>
       </div>
       <p className="text-xs text-muted">
-        Drag stages to reorder their display, or select Connect and drop a source on its dependent stage. Click a stage to configure dependencies and instructions. Required stages are protected; the
-        server validates dependency order and resource requirements.
+        Drag stages to reorder their display, or select Connect and drop a source on its dependent stage.
+        Click a stage to configure dependencies and instructions. Required stages are protected; the server
+        validates dependency order and resource requirements.
       </p>
       <div className="flex flex-wrap gap-2">
         {extras
@@ -160,7 +174,11 @@ export function AgentWorkflowBuilder({
                     const moved = nodes.find((x) => x.stage === source);
                     if (moved) {
                       const reordered = nodes.filter((x) => x.stage !== source);
-                      reordered.splice(reordered.findIndex((x) => x.stage === n.stage), 0, moved);
+                      reordered.splice(
+                        reordered.findIndex((x) => x.stage === n.stage),
+                        0,
+                        moved,
+                      );
                       onChange(reordered);
                     }
                   }
@@ -215,7 +233,10 @@ export function AgentWorkflowBuilder({
             <div>
               <div className="flex items-center justify-between gap-2">
                 <p className="font-medium text-xs">Depends on</p>
-                <Button size="sm" onClick={() => setConnectFrom(connectFrom === node.stage ? null : node.stage)}>
+                <Button
+                  size="sm"
+                  onClick={() => setConnectFrom(connectFrom === node.stage ? null : node.stage)}
+                >
                   {connectFrom === node.stage ? 'Cancel connection' : 'Connect from this stage'}
                 </Button>
               </div>
@@ -251,51 +272,184 @@ export function AgentWorkflowBuilder({
             </label>
             <div className="space-y-2 border-t border-border pt-2">
               <h5 className="font-medium">Conditional execution</h5>
-              <label className="block text-xs">Condition source
-                <select className={field} value={node.condition?.stage ?? ''} onChange={(e) =>
-                  update(node.stage, { condition: e.target.value ? { stage: e.target.value as WorkflowStage, path: '', operator: 'EXISTS', onFalse: 'BLOCK' } : undefined })}>
+              <label className="block text-xs">
+                Condition source
+                <select
+                  className={field}
+                  value={node.condition?.stage ?? ''}
+                  onChange={(e) =>
+                    update(node.stage, {
+                      condition: e.target.value
+                        ? {
+                            stage: e.target.value as WorkflowStage,
+                            path: '',
+                            operator: 'EXISTS',
+                            onFalse: 'BLOCK',
+                          }
+                        : undefined,
+                    })
+                  }
+                >
                   <option value="">Always run</option>
-                  {node.dependsOn.map((d) => <option key={d} value={d}>{d}</option>)}
+                  {node.dependsOn.map((d) => (
+                    <option key={d} value={d}>
+                      {d}
+                    </option>
+                  ))}
                 </select>
               </label>
-              {node.condition && <>
-                <label className="block text-xs">Output field (dot path)
-                  <input className={field} value={node.condition.path} onChange={(e) => update(node.stage, { condition: { ...node.condition!, path: e.target.value } })} />
-                </label>
-                <label className="block text-xs">Operator
-                  <select className={field} value={node.condition.operator} onChange={(e) => update(node.stage, { condition: { ...node.condition!, operator: e.target.value as WorkflowCondition['operator'], value: '' } })}>
-                    {['EXISTS', 'MISSING', 'EQUALS', 'NOT_EQUALS'].map((op) => <option key={op}>{op}</option>)}
-                  </select>
-                </label>
-                {['EQUALS', 'NOT_EQUALS'].includes(node.condition.operator) && <label className="block text-xs">Compare with (JSON scalar or plain text)
-                  <input className={field} value={typeof node.condition.value === 'string' ? node.condition.value : JSON.stringify(node.condition.value)} onChange={(e) => {
-                    let value: WorkflowCondition['value'] = e.target.value;
-                    try { const parsed: unknown = JSON.parse(e.target.value); if (parsed === null || ['string','number','boolean'].includes(typeof parsed)) value = parsed as WorkflowCondition['value']; } catch { /* plain text */ }
-                    update(node.stage, { condition: { ...node.condition!, value } });
-                  }} />
-                </label>}
-                <label className="block text-xs">If false
-                  <select className={field} value={node.condition.onFalse} onChange={(e) => update(node.stage, { condition: { ...node.condition!, onFalse: e.target.value as 'SKIP' | 'BLOCK' } })}>
-                    <option value="BLOCK">Block workflow</option>
-                    {!required.includes(node.stage) && <option value="SKIP">Skip optional stage</option>}
-                  </select>
-                </label>
-              </>}
+              {node.condition && (
+                <>
+                  <label className="block text-xs">
+                    Output field (dot path)
+                    <input
+                      className={field}
+                      value={node.condition.path}
+                      onChange={(e) =>
+                        update(node.stage, { condition: { ...node.condition!, path: e.target.value } })
+                      }
+                    />
+                  </label>
+                  <label className="block text-xs">
+                    Operator
+                    <select
+                      className={field}
+                      value={node.condition.operator}
+                      onChange={(e) =>
+                        update(node.stage, {
+                          condition: {
+                            ...node.condition!,
+                            operator: e.target.value as WorkflowCondition['operator'],
+                            value: '',
+                          },
+                        })
+                      }
+                    >
+                      {['EXISTS', 'MISSING', 'EQUALS', 'NOT_EQUALS'].map((op) => (
+                        <option key={op}>{op}</option>
+                      ))}
+                    </select>
+                  </label>
+                  {['EQUALS', 'NOT_EQUALS'].includes(node.condition.operator) && (
+                    <label className="block text-xs">
+                      Compare with (JSON scalar or plain text)
+                      <input
+                        className={field}
+                        value={
+                          typeof node.condition.value === 'string'
+                            ? node.condition.value
+                            : JSON.stringify(node.condition.value)
+                        }
+                        onChange={(e) => {
+                          let value: WorkflowCondition['value'] = e.target.value;
+                          try {
+                            const parsed: unknown = JSON.parse(e.target.value);
+                            if (parsed === null || ['string', 'number', 'boolean'].includes(typeof parsed))
+                              value = parsed as WorkflowCondition['value'];
+                          } catch {
+                            /* plain text */
+                          }
+                          update(node.stage, { condition: { ...node.condition!, value } });
+                        }}
+                      />
+                    </label>
+                  )}
+                  <label className="block text-xs">
+                    If false
+                    <select
+                      className={field}
+                      value={node.condition.onFalse}
+                      onChange={(e) =>
+                        update(node.stage, {
+                          condition: { ...node.condition!, onFalse: e.target.value as 'SKIP' | 'BLOCK' },
+                        })
+                      }
+                    >
+                      <option value="BLOCK">Block workflow</option>
+                      {!required.includes(node.stage) && <option value="SKIP">Skip optional stage</option>}
+                    </select>
+                  </label>
+                </>
+              )}
             </div>
-            {!['RENDER','FINALIZE','AUDIO_PREPARATION'].includes(node.stage) && <div className="space-y-2 border-t border-border pt-2">
-              <h5 className="font-medium">Input mappings</h5>
-              {(node.mappings ?? []).map((mapping, i) => {
-                const change = (patch: Partial<WorkflowMapping>) => update(node.stage, { mappings: node.mappings!.map((m, j) => j === i ? { ...m, ...patch } : m) });
-                return <div key={i} className="space-y-1 rounded border border-border p-2">
-                  <label className="block text-xs">Source stage<select className={field} value={mapping.stage} onChange={(e) => change({ stage: e.target.value as WorkflowStage })}>{node.dependsOn.map((d) => <option key={d}>{d}</option>)}</select></label>
-                  <label className="block text-xs">Output path<input className={field} value={mapping.path} onChange={(e) => change({ path: e.target.value })} /></label>
-                  <label className="block text-xs">Input name<input className={field} value={mapping.name} onChange={(e) => change({ name: e.target.value })} /></label>
-                  <label className="flex gap-2 text-xs"><input type="checkbox" checked={mapping.required} onChange={(e) => change({ required: e.target.checked })} />Required</label>
-                  <Button size="sm" onClick={() => update(node.stage, { mappings: node.mappings!.filter((_, j) => j !== i) })}>Remove mapping</Button>
-                </div>;
-              })}
-              <Button size="sm" disabled={!node.dependsOn.length || (node.mappings?.length ?? 0) >= 12} onClick={() => update(node.stage, { mappings: [...(node.mappings ?? []), { stage: node.dependsOn[0]!, path: '', name: 'input' + ((node.mappings?.length ?? 0) + 1), required: true }] })}>Add mapping</Button>
-            </div>}
+            {!['RENDER', 'FINALIZE', 'AUDIO_PREPARATION'].includes(node.stage) && (
+              <div className="space-y-2 border-t border-border pt-2">
+                <h5 className="font-medium">Input mappings</h5>
+                {(node.mappings ?? []).map((mapping, i) => {
+                  const change = (patch: Partial<WorkflowMapping>) =>
+                    update(node.stage, {
+                      mappings: node.mappings!.map((m, j) => (j === i ? { ...m, ...patch } : m)),
+                    });
+                  return (
+                    <div key={i} className="space-y-1 rounded border border-border p-2">
+                      <label className="block text-xs">
+                        Source stage
+                        <select
+                          className={field}
+                          value={mapping.stage}
+                          onChange={(e) => change({ stage: e.target.value as WorkflowStage })}
+                        >
+                          {node.dependsOn.map((d) => (
+                            <option key={d}>{d}</option>
+                          ))}
+                        </select>
+                      </label>
+                      <label className="block text-xs">
+                        Output path
+                        <input
+                          className={field}
+                          value={mapping.path}
+                          onChange={(e) => change({ path: e.target.value })}
+                        />
+                      </label>
+                      <label className="block text-xs">
+                        Input name
+                        <input
+                          className={field}
+                          value={mapping.name}
+                          onChange={(e) => change({ name: e.target.value })}
+                        />
+                      </label>
+                      <label className="flex gap-2 text-xs">
+                        <input
+                          type="checkbox"
+                          checked={mapping.required}
+                          onChange={(e) => change({ required: e.target.checked })}
+                        />
+                        Required
+                      </label>
+                      <Button
+                        size="sm"
+                        onClick={() =>
+                          update(node.stage, { mappings: node.mappings!.filter((_, j) => j !== i) })
+                        }
+                      >
+                        Remove mapping
+                      </Button>
+                    </div>
+                  );
+                })}
+                <Button
+                  size="sm"
+                  disabled={!node.dependsOn.length || (node.mappings?.length ?? 0) >= 12}
+                  onClick={() =>
+                    update(node.stage, {
+                      mappings: [
+                        ...(node.mappings ?? []),
+                        {
+                          stage: node.dependsOn[0]!,
+                          path: '',
+                          name: 'input' + ((node.mappings?.length ?? 0) + 1),
+                          required: true,
+                        },
+                      ],
+                    })
+                  }
+                >
+                  Add mapping
+                </Button>
+              </div>
+            )}
             <p className="text-xs text-muted">
               Native render and finalization rules are controlled by Kemokem. Required dependencies cannot be
               bypassed.

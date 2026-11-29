@@ -345,7 +345,9 @@ export function registerAgentStudio(app: FastifyInstance, deps: AppDeps) {
       role: 'OWNER',
       params,
     },
-    async ({ ctx, params }) => rows(await ctx.db.execute(sql`
+    async ({ ctx, params }) =>
+      rows(
+        await ctx.db.execute(sql`
       select distinct f.id as "fileId", f.file_name as "fileName", nullif(f.tech->>'durationMs','')::float8 as "durationMs"
       from file_instances f join asset_file_links l on l.file_instance_id=f.id and l.org_id=f.org_id
       join asset_versions v on v.id=l.asset_version_id and v.org_id=l.org_id
@@ -354,7 +356,8 @@ export function registerAgentStudio(app: FastifyInstance, deps: AppDeps) {
         and f.archived_at is null and f.file_type='VIDEO' and lower(f.ext)='mp4' and f.availability='AVAILABLE'
         and f.size>0 and f.size<=52428800 and nullif(f.tech->>'durationMs','')::float8>0
       order by f.file_name,f.id limit 100
-    `)),
+    `),
+      ),
   );
   route(
     {

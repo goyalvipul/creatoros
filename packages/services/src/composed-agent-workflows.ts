@@ -293,22 +293,28 @@ export async function saveWorkflowBundle(ctx: Ctx, raw: Bundle) {
   });
 }
 
-export const reusableAgentTestInput = z.object({
-  revision: z.number().int().positive(),
-  input: z.unknown(),
-  expectedResult: z.unknown().optional(),
-}).strict();
+export const reusableAgentTestInput = z
+  .object({
+    revision: z.number().int().positive(),
+    input: z.unknown(),
+    expectedResult: z.unknown().optional(),
+  })
+  .strict();
 export async function testReusableAgent(ctx: Ctx, id: string, raw: z.infer<typeof reusableAgentTestInput>) {
   const p = reusableAgentTestInput.parse(raw);
   const role = (await listReusableAgents(ctx)).find((r) => r.id === id && r.revision === p.revision);
   if (!role) throw notFound('Reusable agent revision');
   const input = agentTaskInput.parse(p.input);
   const expectedType = role.stage === 'THUMBNAIL' ? 'IMAGE_GENERATION' : role.stage;
-  if (input.taskType !== expectedType) throw badRequest('Fixture task type is incompatible with this reusable agent.');
+  if (input.taskType !== expectedType)
+    throw badRequest('Fixture task type is incompatible with this reusable agent.');
   const instructions = [role.instructions, input.instructions].filter(Boolean).join('\n\n');
   const resolved = agentTaskInput.parse({ ...input, instructions });
   let result: ReturnType<typeof validateAgentResult> | null = null;
-  try { result = p.expectedResult === undefined ? null : validateAgentResult(resolved, p.expectedResult); }
-  catch { throw badRequest('Fixture result does not match the assigned task contract.'); }
+  try {
+    result = p.expectedResult === undefined ? null : validateAgentResult(resolved, p.expectedResult);
+  } catch {
+    throw badRequest('Fixture result does not match the assigned task contract.');
+  }
   return { mode: 'FIXTURE_VALIDATION', input: resolved, result, providerCalled: false };
 }

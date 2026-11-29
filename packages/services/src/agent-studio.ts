@@ -710,8 +710,7 @@ async function dependencyOutput(ctx: Ctx, r: Run, stage: WorkflowStage) {
   if (stage === 'RENDER') return { jobId: r.job_id, fileId: r.file_id };
   if (stage === 'VIDEO_REVIEW') return resultFor(ctx, r, stage + ':' + r.job_id);
   if (stage === 'AUDIO_PREPARATION') return h3RunAudio(r) ?? null;
-  if (stage === 'IMAGE_GENERATION' && r.snapshot.config.assetQuality)
-    return renderAssets(ctx, r);
+  if (stage === 'IMAGE_GENERATION' && r.snapshot.config.assetQuality) return renderAssets(ctx, r);
   return resultFor(ctx, r, stage);
 }
 
@@ -759,14 +758,17 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
     );
   // Parallel admissions never move the durable cursor. It joins all tasks in topological order.
   const available = (stage: WorkflowStage) =>
-    stages.includes(stage) && stages.indexOf(stage) < r.stage &&
+    stages.includes(stage) &&
+    stages.indexOf(stage) < r.stage &&
     (!c.parallelCreative || !!node?.dependsOn.includes(stage));
   const common = {
     brandId: r.brand_id,
     projectId: r.project_id,
     instructions: instructions(research),
   };
-  const next = async () => { if (!prequeue) await updateRun(ctx, r, key + ' completed.', { stage: r.stage + 1 }); };
+  const next = async () => {
+    if (!prequeue) await updateRun(ctx, r, key + ' completed.', { stage: r.stage + 1 });
+  };
   if (r.production_run_id)
     await ctx.db.execute(
       sql`update production_runs set updated_at=now() where id=${r.production_run_id} and state='ACTIVE'`,
@@ -835,7 +837,10 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
   }
   if (key === 'SCRIPT_GENERATION') {
     const prior = await optionalStageResult(ctx, r, 'CONTENT_STRATEGY');
-    if (!prior) { if (prequeue) return; throw conflict('Script requires a completed content strategy.'); }
+    if (!prior) {
+      if (prequeue) return;
+      throw conflict('Script requires a completed content strategy.');
+    }
     if (await queueStage(ctx, r, key, { ...common, taskType: key, instructions: instructions(prior) }))
       await next();
     return;
@@ -850,18 +855,15 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
         aspect: c.aspect,
         instructions: instructions({
           research,
-          strategy:
-            available('CONTENT_STRATEGY')
-              ? await optionalStageResult(ctx, r, 'CONTENT_STRATEGY')
-              : null,
-          script:
-            available('SCRIPT_GENERATION')
-              ? await optionalStageResult(ctx, r, 'SCRIPT_GENERATION')
-              : null,
-          insights:
-            available('ANALYTICS_REVIEW')
-              ? await optionalStageResult(ctx, r, 'ANALYTICS_REVIEW')
-              : null,
+          strategy: available('CONTENT_STRATEGY')
+            ? await optionalStageResult(ctx, r, 'CONTENT_STRATEGY')
+            : null,
+          script: available('SCRIPT_GENERATION')
+            ? await optionalStageResult(ctx, r, 'SCRIPT_GENERATION')
+            : null,
+          insights: available('ANALYTICS_REVIEW')
+            ? await optionalStageResult(ctx, r, 'ANALYTICS_REVIEW')
+            : null,
         }),
       })
     )
@@ -914,9 +916,21 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
   if (key === 'AUDIO_PREPARATION') {
     let audio = h3RunAudio(r);
     if (!audio && c.referenceAudio && r.project_id && r.plan_id) {
-      const fileId = await extractReferenceAudio(ctx, c.brandId, r.project_id, c.referenceAudio, c.durationSec, r.plan_id);
-      const snapshot = { ...r.snapshot, preparedAudio: { videoIndex: r.snapshot.videoIndex ?? 1, audioFileId: fileId } };
-      await ctx.db.execute(sql`update agent_runs set snapshot=${JSON.stringify(snapshot)}::jsonb where id=${r.id} and state='ACTIVE'`);
+      const fileId = await extractReferenceAudio(
+        ctx,
+        c.brandId,
+        r.project_id,
+        c.referenceAudio,
+        c.durationSec,
+        r.plan_id,
+      );
+      const snapshot = {
+        ...r.snapshot,
+        preparedAudio: { videoIndex: r.snapshot.videoIndex ?? 1, audioFileId: fileId },
+      };
+      await ctx.db.execute(
+        sql`update agent_runs set snapshot=${JSON.stringify(snapshot)}::jsonb where id=${r.id} and state='ACTIVE'`,
+      );
       audio = { audioFileId: fileId, audioStartSec: 0, rightsConfirmed: true };
     }
     if (!audio) throw conflict('Missing owner-approved audio selection.');

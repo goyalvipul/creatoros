@@ -5,6 +5,12 @@ on:
 permissions:
   contents: read
 jobs:
+  dependency:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - run: npm view re2js@2.9.1 version dist.integrity engines dependencies --json
   scan:
     strategy:
       fail-fast: false
@@ -42,6 +48,14 @@ jobs:
                       for loc in r.get('locations', []):
                           p = loc.get('physicalLocation', {})
                           locs.append([p.get('artifactLocation', {}).get('uri'), p.get('region', {}).get('startLine')])
-                      print('CODEQL_RESULT '+json.dumps({'rule':r.get('ruleId'),'locations':locs}))
+                      paths = []
+                  for flow in r.get('codeFlows', []):
+                      for thread in flow.get('threadFlows', []):
+                          path = []
+                          for node in thread.get('locations', []):
+                              p = node.get('location', {}).get('physicalLocation', {})
+                              path.append([p.get('artifactLocation', {}).get('uri'), p.get('region', {}).get('startLine')])
+                          paths.append(path)
+                  print('CODEQL_RESULT '+json.dumps({'rule':r.get('ruleId'),'locations':locs,'paths':paths}))
                   print('CODEQL_COUNT '+str(len(run.get('results', []))))
           PY

@@ -329,7 +329,9 @@ export function WorkflowDagBuilder({
     if (g.connecting) {
       const target = document.elementFromPoint(e.clientX, e.clientY)?.closest('[data-workflow-node]');
       const targetId = target?.getAttribute('data-workflow-node');
-      if (targetId && targetId !== g.id && canvas.current?.contains(target)) link(g.id, targetId);
+      if (target && targetId && targetId !== g.id && canvas.current?.contains(target)) {
+        link(g.id, targetId);
+      }
       return;
     }
     const p = canvasPoint(e.clientX, e.clientY);

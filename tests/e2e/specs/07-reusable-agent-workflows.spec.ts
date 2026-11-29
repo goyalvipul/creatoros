@@ -89,6 +89,55 @@ test('reuse a role in an independently saved workflow', async ({ page }, testInf
   expect((await download).suggestedFilename()).toBe('kemokem-workflow.json');
   await page.getByText('Import & workflow templates', { exact: true }).click();
   await expect(page.getByLabel('Import independent workflow JSON')).toBeVisible();
+  const portableName = 'Portable workflow ' + suffix;
+  const portable = {
+    schemaVersion: 2,
+    kind: 'workflow-bundle',
+    creatorName: 'Workflow creator ' + suffix,
+    agents: [
+      {
+        key: 'strategy',
+        agent: { name, stage: 'CONTENT_STRATEGY', instructions: 'Use original content.' },
+      },
+    ],
+    workflow: {
+      config: {
+        name: portableName,
+        brandId: '',
+        subscriptionId: '',
+        workflow: 'STRATEGY',
+        schedule: { kind: 'MANUAL', time: '01:00' },
+        instructions: 'Use the imported role.',
+        skills: [],
+        memory: [],
+        projectId: null,
+        workerId: null,
+        aspect: '9:16',
+        durationSec: 12,
+        research: 'NONE',
+        dailyTasks: 1,
+        dailyImages: 0,
+        vidiqCredits: 0,
+        dag: [
+          { id: 'CONTENT_STRATEGY', stage: 'CONTENT_STRATEGY', dependsOn: [], join: 'ALL_SETTLED' },
+        ],
+      },
+      bindings: [{ stage: 'CONTENT_STRATEGY', nodeId: 'CONTENT_STRATEGY', agentKey: 'strategy' }],
+    },
+  };
+  await page.getByLabel('Portable workflow JSON').setInputFiles({
+    name: 'portable.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify(portable)),
+  });
+  await page.getByRole('button', { name: 'Resolve and preview workflow' }).click();
+  await expect(page.getByText('Existing reusable roles: 1')).toBeVisible();
+  await expect(page.getByText('Create 0 new reusable roles and a disabled workflow with 1 stages.')).toBeVisible();
+  await page.getByRole('button', { name: 'Create from bundle' }).click();
+  await expect(page.getByRole('region', { name: 'Workflow inspector' }).getByRole('heading', { name: portableName })).toBeVisible();
+  await page.getByLabel('Search workflows').fill(workflowName);
+  await page.getByRole('button', { name: new RegExp(workflowName) }).click();
+  await expect(card.getByRole('heading', { name: workflowName })).toBeVisible();
   await expect(page.getByLabel('Import workflow bundle (workflow and new reusable agents)')).toBeVisible();
   await expect(page.getByRole('button', { name: 'New legacy workflow' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Convert legacy agent' })).toBeVisible();

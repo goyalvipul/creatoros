@@ -1109,13 +1109,17 @@ export function IndependentWorkflows({
                 setBusy(true);
                 setError('');
                 try {
-                  await post(base + '/workflow-bundles', bundle.raw);
+                  await post(
+                    base + (bundle.creatorName ? '/workflows/smart-import' : '/workflow-bundles'),
+                    bundle.raw,
+                  );
                   await onSaved();
                   setSearch(bundle.name);
                   setCreator('');
                   setStatus('ALL');
                   setSelectedId('');
                   setBundle(null);
+                  setImportFile(null);
                   setNotice('Bundle imported.');
                 } catch (err) {
                   setError(err instanceof Error ? err.message : 'Cannot import bundle.');

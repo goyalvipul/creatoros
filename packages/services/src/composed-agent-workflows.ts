@@ -472,6 +472,8 @@ export async function previewSmartWorkflowImport(
   let bundle: Bundle;
   if (incoming.kind === 'workflow-bundle') {
     bundle = workflowBundleInput.parse({ ...incoming, workflow: { ...incoming.workflow, config } });
+    if (new Set(bundle.agents.map((entry) => entry.key)).size !== bundle.agents.length)
+      throw badRequest('Duplicate reusable agent key in bundle.');
     const reused = new Map<string, RoleVersion>();
     const newRoles = bundle.agents.filter((entry) => {
       const sameName = library.filter((r) => r.name.trim().toLowerCase() === entry.agent.name.toLowerCase());
@@ -530,6 +532,24 @@ export async function previewSmartWorkflowImport(
     reusedRoles,
     subscriptionAssigned: !!bundle.workflow.config.subscriptionId,
   };
+}
+
+/** A smart preview contains only new roles and explicit existing pins. Recheck
+ * collisions inside the same organization lock used by ordinary role creation. */
+export async function saveSmartWorkflowImport(ctx: Ctx, raw: Bundle) {
+  const input = workflowBundleInput.parse(raw);
+  return ctx.db.transaction(async (tx) => {
+    const scoped = { ...ctx, db: tx };
+    await lock(scoped);
+    const library = await listReusableAgents(scoped);
+    for (const entry of input.agents) {
+      if (library.some((r) => r.name.trim().toLowerCase() === entry.agent.name.toLowerCase()))
+        throw conflict('Reusable role library changed after preview. Resolve the import again.');
+    }
+    if (new Set(input.agents.map((entry) => entry.agent.name.toLowerCase())).size !== input.agents.length)
+      throw badRequest('Portable bundle contains duplicate new role names.');
+    return saveWorkflowBundle(scoped, input);
+  });
 }
 
 export const reusableAgentTestInput = z

@@ -32,7 +32,9 @@ test('Agent Studio: all nine sections, separate diagnostics and disconnected dra
   await expect(page.getByRole('heading', { name: 'ChatGPT agent tasks' })).toBeVisible();
   await nav.getByRole('button', { name: 'Overview', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'ChatGPT agent tasks' })).toHaveCount(0);
-  await page.getByRole('button', { name: 'Create agent', exact: true }).first().click();
+  await nav.getByRole('button', { name: 'Workflows', exact: true }).click();
+  await page.getByRole('button', { name: 'Show legacy tools' }).click();
+  await page.getByRole('button', { name: 'Create legacy agent', exact: true }).click();
   await page.getByLabel('Name', { exact: true }).fill('UX acceptance draft');
   const creator = page.getByLabel('Creator', { exact: true });
   // Setup fixtures or preceding channel tests provide a creator. Create one if absent.
@@ -43,7 +45,9 @@ test('Agent Studio: all nine sections, separate diagnostics and disconnected dra
     await page.getByRole('dialog').getByRole('button', { name: 'Create' }).click();
     await page.getByRole('heading', { name: 'Agent UX fixture' }).first().waitFor();
     await page.goto('/agents');
-    await page.getByRole('button', { name: 'Create agent', exact: true }).first().click();
+    await nav.getByRole('button', { name: 'Workflows', exact: true }).click();
+  await page.getByRole('button', { name: 'Show legacy tools' }).click();
+  await page.getByRole('button', { name: 'Create legacy agent', exact: true }).click();
     await page.getByLabel('Name', { exact: true }).fill('UX acceptance draft');
   }
   await creator.selectOption({ index: 1 });

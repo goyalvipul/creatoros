@@ -1416,7 +1416,7 @@ export function AgentStudioCard() {
                   All agents
                 </Button>
               </div>
-              <div className="rounded-xl border border-border bg-panel p-4 text-sm"><strong>{new Set((data.reusableAgents??[]).map(r=>r.id)).size} reusable agents</strong><p className="text-muted">Roles are shared across independent workflows.</p></div>
+              <div className="rounded-xl border border-border bg-panel p-4 text-sm"><strong>{new Set((data.reusableAgents??[]).map(r=>r.id)).size} reusable agents</strong><p className="text-muted">Roles are shared across independent workflows.</p>{legacyAgents.some(a=>a.enabled)&&<p className="mt-2 text-xs text-bad">Legacy schedules remain enabled. Review them under Workflows before enabling replacements.</p>}</div>
               {(data.composedWorkflows ?? []).length > 0 && (
                 <div className="rounded-xl border border-border bg-panel p-4 space-y-2">
                   <h3 className="font-semibold">Independent workflows</h3>
@@ -1517,7 +1517,7 @@ export function AgentStudioCard() {
               }}
             />
           )}
-          {tab === 'Workflows' && <section className="rounded-xl border border-border bg-panel p-4 space-y-3"><div className="flex flex-wrap justify-between items-center gap-2"><div><h3 className="font-medium">Legacy configurations · {legacyAgents.length}</h3><p className="text-xs text-muted">Compatibility only. Existing runs and schedules are preserved; use independent workflows for new production.</p></div><Button size="sm" aria-expanded={showLegacy} onClick={()=>setShowLegacy(!showLegacy)}>{showLegacy?'Hide legacy tools':'Show legacy tools'}</Button></div>{showLegacy&&<><div className="flex flex-wrap gap-2">          <Button
+          {tab === 'Workflows' && <section className="rounded-xl border border-border bg-panel p-4 space-y-3"><div className="flex flex-wrap justify-between items-center gap-2"><div><h3 className="font-medium">Legacy configurations · {legacyAgents.length}</h3>{legacyAgents.some(a=>a.enabled)&&<p className="text-xs text-bad">{legacyAgents.filter(a=>a.enabled).length} legacy schedules remain enabled. Review before running replacement workflows.</p>}<p className="text-xs text-muted">Compatibility only. Existing runs and schedules are preserved; use independent workflows for new production.</p></div><Button size="sm" aria-expanded={showLegacy} onClick={()=>setShowLegacy(!showLegacy)}>{showLegacy?'Hide legacy tools':'Show legacy tools'}</Button></div>{showLegacy&&<><div className="flex flex-wrap gap-2">          <Button
             disabled={busy}
             onClick={() =>
               downloadAgentJson({

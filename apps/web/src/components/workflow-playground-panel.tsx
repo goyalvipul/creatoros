@@ -338,6 +338,7 @@ export function WorkflowPlayground({
   exclusive,
   workflows,
   runs,
+  initialRoleKey = '',
 }: {
   roles: ReusableRole[];
   brands: Brand[];
@@ -346,12 +347,13 @@ export function WorkflowPlayground({
   exclusive: boolean;
   workflows: ComposedWorkflow[];
   runs: SourceRun[];
+  initialRoleKey?:string;
 }) {
   const { data, error, mutate } = useApi<TestRun[]>(base + '/playground', {
     refreshInterval: 5000,
     refreshWhenHidden: false,
   });
-  const [roleKey, setRoleKey] = useState(''),
+  const [roleKey, setRoleKey] = useState(initialRoleKey),
     [brandId, setBrandId] = useState(''),
     [projectId, setProjectId] = useState(''),
     [subscription, setSubscription] = useState('');
@@ -359,7 +361,7 @@ export function WorkflowPlayground({
     [nodeId, setNodeId] = useState(''),
     [sourceRunId, setSourceRunId] = useState(''),
     [videoIndex, setVideoIndex] = useState(1);
-  const [fixture, setFixture] = useState('{}'),
+  const [fixture, setFixture] = useState(()=>{const role=roles.find(r=>keyOf(r)===initialRoleKey);return role?pretty(defaults(role)):'{}';}),
     [advanced, setAdvanced] = useState(false),
     [confirmed, setConfirmed] = useState(false),
     [paid, setPaid] = useState(false);

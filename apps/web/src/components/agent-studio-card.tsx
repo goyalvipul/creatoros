@@ -277,6 +277,8 @@ export function AgentStudioCard() {
   const [failure, setFailure] = useState('');
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState<Tab>('Overview');
+  const [showLegacy,setShowLegacy]=useState(false);
+  const [playgroundRole,setPlaygroundRole]=useState('');
   const [step, setStep] = useState(0);
   const [filter, setFilter] = useState('');
   const [selectedRun, setSelectedRun] = useState('');
@@ -339,7 +341,8 @@ export function AgentStudioCard() {
     setEditId(null);
     setStep(0);
     setOpen(true);
-    setTab('Agents');
+    setShowLegacy(true);
+    setTab('Workflows');
   };
   const save = async () => {
     if (await perform('/agents' + (editId ? '/' + editId : ''), config)) setOpen(false);
@@ -356,7 +359,8 @@ export function AgentStudioCard() {
       setEditId(null);
       setStep(5);
       setOpen(true);
-      setTab('Agents');
+      setShowLegacy(true);
+    setTab('Workflows');
       setNotice('JSON validated. Review and save your new disabled agent, or edit any step.');
     } catch (e) {
       const message = e instanceof Error ? e.message : 'Cannot import agent JSON.';
@@ -388,6 +392,7 @@ export function AgentStudioCard() {
     if (open && !window.confirm('Discard the unsaved agent configuration?')) return;
     setOpen(false);
     setTab(next);
+    if(next==='Playground')setPlaygroundRole('');
     setFilter('');
     setFailure('');
     setNotice('');
@@ -404,7 +409,8 @@ export function AgentStudioCard() {
     setEditId(clone ? null : a.id);
     setStep(at);
     setOpen(true);
-    setTab('Agents');
+    setShowLegacy(true);
+    setTab('Workflows');
   }
   if (!data)
     return (
@@ -520,6 +526,7 @@ export function AgentStudioCard() {
                   size="sm"
                   onClick={() => {
                     setSelectedWorkflow(a.id);
+                    setShowLegacy(true);
                     setTab('Workflows');
                   }}
                 >
@@ -625,7 +632,6 @@ export function AgentStudioCard() {
           <h1 className="text-2xl font-semibold tracking-tight">Agent Studio</h1>
           <p className="mt-1 text-sm text-muted">Manage your creative agents, workflows and production.</p>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
           <input
             ref={importInput}
             type="file"
@@ -639,45 +645,7 @@ export function AgentStudioCard() {
               if (file) void importConfig(file);
             }}
           />
-          <Button
-            disabled={busy}
-            onClick={() =>
-              downloadAgentJson({
-                schemaVersion: 1,
-                creatorName: 'YOUR_CREATOR_NAME',
-                config: {
-                  ...blank,
-                  brandId: undefined,
-                  name: 'New script agent',
-                  instructions: 'Describe the objective and production requirements.',
-                },
-              })
-            }
-          >
-            <Download className="size-4" />
-            JSON template
-          </Button>
-          <Button
-            disabled={busy}
-            onClick={() => {
-              if (!open || window.confirm('Replace the unsaved configuration with imported JSON?'))
-                importInput.current?.click();
-            }}
-          >
-            <Upload className="size-4" />
-            Import JSON
-          </Button>
-          <Button
-            variant="primary"
-            disabled={busy}
-            onClick={() => {
-              if (!open || window.confirm('Discard unsaved changes?')) reset();
-            }}
-          >
-            <Plus className="size-4" />
-            Create agent
-          </Button>
-        </div>
+
       </header>
       <nav
         aria-label="Agent Studio sections"
@@ -1448,7 +1416,7 @@ export function AgentStudioCard() {
                   All agents
                 </Button>
               </div>
-              {cards(legacyAgents)}
+              <div className="rounded-xl border border-border bg-panel p-4 text-sm"><strong>{new Set((data.reusableAgents??[]).map(r=>r.id)).size} reusable agents</strong><p className="text-muted">Roles are shared across independent workflows.</p></div>
               {(data.composedWorkflows ?? []).length > 0 && (
                 <div className="rounded-xl border border-border bg-panel p-4 space-y-2">
                   <h3 className="font-semibold">Independent workflows</h3>
@@ -1528,22 +1496,7 @@ export function AgentStudioCard() {
               </div>
             </div>
           )}
-          {tab === 'Agents' && (
-            <>
-              <ReusableAgentLibrary roles={data.reusableAgents ?? []} onSaved={mutate} />
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <h2 className="text-lg font-semibold">Legacy agent-owned workflows</h2>
-                <input
-                  className="rounded-lg border border-border bg-panel px-3 py-2 text-sm"
-                  aria-label="Search agents"
-                  placeholder="Search agents"
-                  value={filter}
-                  onChange={(e) => setFilter(e.target.value)}
-                />
-              </div>
-              {cards(visibleAgents)}
-            </>
-          )}
+          {tab === 'Agents' && <ReusableAgentLibrary roles={data.reusableAgents??[]} workflows={data.composedWorkflows??[]} brands={data.brands} onSaved={mutate} onPlayground={r=>{setPlaygroundRole(r.id+':'+r.revision);setTab('Playground');}} onWorkflows={()=>navigate('Workflows')}/>}
           {tab === 'Workflows' && (
             <IndependentWorkflows
               roles={data.reusableAgents ?? []}
@@ -1564,8 +1517,46 @@ export function AgentStudioCard() {
               }}
             />
           )}
-          {tab === 'Workflows' &&
-            (flowAgent ? (
+          {tab === 'Workflows' && <section className="rounded-xl border border-border bg-panel p-4 space-y-3"><div className="flex flex-wrap justify-between items-center gap-2"><div><h3 className="font-medium">Legacy configurations · {legacyAgents.length}</h3><p className="text-xs text-muted">Compatibility only. Existing runs and schedules are preserved; use independent workflows for new production.</p></div><Button size="sm" aria-expanded={showLegacy} onClick={()=>setShowLegacy(!showLegacy)}>{showLegacy?'Hide legacy tools':'Show legacy tools'}</Button></div>{showLegacy&&<><div className="flex flex-wrap gap-2">          <Button
+            disabled={busy}
+            onClick={() =>
+              downloadAgentJson({
+                schemaVersion: 1,
+                creatorName: 'YOUR_CREATOR_NAME',
+                config: {
+                  ...blank,
+                  brandId: undefined,
+                  name: 'New script agent',
+                  instructions: 'Describe the objective and production requirements.',
+                },
+              })
+            }
+          >
+            <Download className="size-4" />
+            Legacy JSON template
+          </Button>
+          <Button
+            disabled={busy}
+            onClick={() => {
+              if (!open || window.confirm('Replace the unsaved configuration with imported JSON?'))
+                importInput.current?.click();
+            }}
+          >
+            <Upload className="size-4" />
+            Import legacy JSON
+          </Button>
+          <Button
+            variant="primary"
+            disabled={busy}
+            onClick={() => {
+              if (!open || window.confirm('Discard unsaved changes?')) reset();
+            }}
+          >
+            <Plus className="size-4" />
+            Create legacy agent
+          </Button>
+</div><input className={field} aria-label="Search legacy agents" placeholder="Search legacy configurations" value={filter} onChange={e=>setFilter(e.target.value)}/>{cards(visibleAgents)}</>}
+              {showLegacy && (flowAgent ? (
               <div className="rounded-xl border border-border bg-panel p-4 sm:p-5 space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h2 className="text-lg font-semibold">Workflow designer</h2>
@@ -1627,7 +1618,7 @@ export function AgentStudioCard() {
                   ))}
                 </div>
                 {flowAgent.enabled && (
-                  <p className="text-xs text-muted">Disable the schedule in Agents before editing.</p>
+                  <p className="text-xs text-muted">Disable the legacy schedule before editing.</p>
                 )}
               </div>
             ) : (
@@ -1637,6 +1628,7 @@ export function AgentStudioCard() {
                 action={<Button onClick={reset}>Create agent</Button>}
               />
             ))}
+</section>}
           {tab === 'Skills' && (
             <AgentKnowledge
               key="skills"
@@ -1670,6 +1662,7 @@ export function AgentStudioCard() {
               exclusive={data.exclusive}
               workflows={data.composedWorkflows ?? []}
               runs={data.runs}
+              initialRoleKey={playgroundRole}
             />
           )}
           {tab === 'Runs' && (

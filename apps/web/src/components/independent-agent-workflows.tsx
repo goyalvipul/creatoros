@@ -1,8 +1,9 @@
 'use client';
 
-import { useState } from 'react';
+import { useRef, useState } from 'react';
+import { Bot, Workflow, Search, Download, Upload, Plus, ChevronRight, FlaskConical, Cpu } from 'lucide-react';
 import { Button, Badge } from '@/components/ui';
-import { post } from '@/lib/api';
+import { ApiError, post } from '@/lib/api';
 import { AgentWorkflowBuilder, defaultStages, type WorkflowStage } from '@/components/agent-workflow-builder';
 import { WorkflowDagBuilder, type DagNode } from '@/components/workflow-dag-builder';
 import type { Config } from '@/components/agent-studio-card';
@@ -60,78 +61,109 @@ async function readJson(file: File): Promise<unknown> {
   return JSON.parse(await file.text()) as unknown;
 }
 
+const nativeRoles = ['RENDER', 'FINALIZE', 'AUDIO_PREPARATION', 'REFERENCE_INGESTION'];
+const groups: {name:string;stages:RoleStage[]}[] = [
+  {name:'Research & strategy',stages:['RESEARCH','CONTENT_STRATEGY','SCRIPT_GENERATION','ANALYTICS_REVIEW']},
+  {name:'Creative & planning',stages:['PRODUCTION_PLANNING','ASSET_PLANNING','IMAGE_GENERATION','THUMBNAIL']},
+  {name:'Quality & publishing',stages:['IMAGE_REVIEW','VIDEO_REVIEW','SEO_GENERATION']},
+  {name:'Native operations',stages:['REFERENCE_INGESTION','AUDIO_PREPARATION','RENDER','FINALIZE']},
+];
 export function ReusableAgentLibrary({
-  roles,
-  onSaved,
+  roles,workflows,brands,onSaved,onPlayground,onWorkflows,
 }: {
   roles: ReusableRole[];
+  workflows: ComposedWorkflow[];
+  brands: Option[];
   onSaved: () => Promise<unknown>;
+  onPlayground: (role:ReusableRole)=>void;
+  onWorkflows: ()=>void;
 }) {
+  const fileInput=useRef<HTMLInputElement>(null);
   const [draft, setDraft] = useState<RoleInput>({ name: '', stage: 'CONTENT_STRATEGY', instructions: '' });
   const [id, setId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [notice,setNotice]=useState('');
   const [open, setOpen] = useState(false);
   const [testRole, setTestRole] = useState<ReusableRole | null>(null);
   const [fixture, setFixture] = useState('');
   const [testResult, setTestResult] = useState('');
+  const [search,setSearch]=useState('');
+  const [category,setCategory]=useState('ALL');
+  const [usageFilter,setUsageFilter]=useState('ALL');
+  const [selectedId,setSelectedId]=useState('');
+  const [revision,setRevision]=useState<number|null>(null);
+  const [view,setView]=useState('Instructions');
+  const latest=roles.filter((r,i)=>roles.findIndex(x=>x.id===r.id)===i);
+  function uses(agentId:string,rev?:number){
+    return workflows.flatMap(w=>{
+      const bindings=[...w.definition.bindings,...(w.definition.config.dag??[])].filter(b=>b.agentId===agentId&&(rev===undefined||b.revision===rev));
+      return bindings.length?[{workflow:w,bindings}]:[];
+    });
+  }
+  const visible=latest.filter(r=>(r.name+' '+label(r.stage)+' '+r.instructions).toLowerCase().includes(search.toLowerCase())&&(category==='ALL'||groups.find(g=>g.name===category)?.stages.includes(r.stage))&&(usageFilter==='ALL'||(usageFilter==='USED'?uses(r.id).length>0:uses(r.id).length===0)));
+  const current=visible.find(r=>r.id===selectedId)??visible[0];
+  const versions=roles.filter(r=>r.id===current?.id).sort((a,b)=>b.revision-a.revision);
+  const selected=versions.find(r=>r.revision===revision)??current;
+  const selectedUses=selected?uses(selected.id,selected.revision):[];
+  function selectRole(r:ReusableRole){
+    if(open&&!window.confirm('Discard unsaved role changes?'))return;
+    setSelectedId(r.id);setRevision(null);setOpen(false);setTestRole(null);setView('Instructions');setError('');setNotice('');
+  }
+  function editRole(r?:ReusableRole,clone=false){
+    if(open&&!window.confirm('Discard unsaved role changes?'))return;
+    setDraft(r?{name:r.name+(clone?' copy':''),stage:r.stage,instructions:r.instructions}:{name:'',stage:'CONTENT_STRATEGY',instructions:''});
+    setId(r&&!clone?r.id:null);setOpen(true);setTestRole(null);setError('');setNotice('');
+  }
   async function save(envelope: unknown, editing: string | null) {
-    setBusy(true);
-    setError('');
+    setBusy(true);setError('');setNotice('');
     try {
-      await post(base + '/reusable-agents' + (editing ? '/' + editing : ''), envelope);
+      const saved=await post<ReusableRole>(base + '/reusable-agents' + (editing ? '/' + editing : ''), envelope);
       await onSaved();
-      setOpen(false);
-      setId(null);
+      setSelectedId(saved.id);setRevision(saved.revision);setSearch('');setCategory('ALL');setUsageFilter('ALL');setView('Instructions');
+      setOpen(false);setId(null);setNotice('Saved '+saved.name+' · v'+saved.revision+'. Existing workflow pins are unchanged.');
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Cannot save reusable agent.');
-    } finally {
-      setBusy(false);
-    }
+      const message=e instanceof Error?e.message:'Cannot save reusable agent.';
+      const details=e instanceof ApiError&&Array.isArray(e.details)?e.details.map((d:{path?:string;message?:string})=>[d.path,d.message].filter(Boolean).join(': ')):[];
+      setError([message,...details].join('\n'));
+    } finally {setBusy(false);}
+  }
+  function exportRole(r:RoleInput){
+    download({schemaVersion:1,kind:'reusable-agent',agent:{name:r.name,stage:r.stage,instructions:r.instructions}},'kemokem-reusable-agent.json');
+  }
+  function startFixture(r:ReusableRole){
+    if(open&&!window.confirm('Discard unsaved role changes?'))return;
+    setOpen(false);setTestRole(r);setTestResult('');setError('');
+    setFixture(JSON.stringify({input:{taskType:r.stage==='THUMBNAIL'?'IMAGE_GENERATION':r.stage,brandId:'',projectId:null,instructions:'Provide a meaningful test brief for the selected creator.'}},null,2));
   }
   return (
-    <section className="rounded-xl border border-border bg-panel p-4 space-y-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h2 className="font-semibold">Reusable agent library</h2>
-          <p className="text-xs text-muted">Creator-independent roles. Workflows pin exact revisions.</p>
+    <section className="space-y-4 min-w-0">
+      <header className="flex flex-wrap items-start justify-between gap-3">
+        <div><h2 className="text-xl font-semibold">Reusable agent library</h2><p className="text-sm text-muted">Define roles once. Bind exact revisions in any creator workflow.</p></div>
+        <div className="flex flex-wrap gap-2">
+          <input ref={fileInput} type="file" aria-label="Import reusable agent JSON (creates a new role)" accept=".json,application/json" hidden disabled={busy} onChange={async e=>{const file=e.target.files?.[0];e.target.value='';if(!file)return;try{await save(await readJson(file),null);}catch(err){setError(err instanceof Error?err.message:'Invalid JSON.');}}}/>
+          <Button disabled={busy} onClick={()=>{if(!open||window.confirm('Replace unsaved role changes with imported JSON?'))fileInput.current?.click();}}><Upload className="size-4"/> Import role JSON</Button>
+          <Button variant="ghost" disabled={busy} onClick={()=>exportRole({name:'New reusable role',stage:'CONTENT_STRATEGY',instructions:'Describe this role and its required output.'})}><Download className="size-4"/> JSON template</Button>
+          <Button variant="primary" disabled={busy} onClick={()=>editRole()}><Plus className="size-4"/> New reusable agent</Button>
         </div>
-        <Button
-          onClick={() => {
-            setDraft({ name: '', stage: 'CONTENT_STRATEGY', instructions: '' });
-            setId(null);
-            setOpen(true);
-          }}
-        >
-          New reusable agent
-        </Button>
+      </header>
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+        {[[latest.length,'Reusable agents'],[latest.filter(r=>uses(r.id).length).length,'In workflows'],[latest.filter(r=>!nativeRoles.includes(r.stage)).length,'ChatGPT roles'],[latest.filter(r=>nativeRoles.includes(r.stage)).length,'Native roles']].map(([value,name])=><div key={name} className="rounded-xl border border-border bg-panel px-4 py-3"><strong className="text-xl">{value}</strong><p className="text-xs text-muted">{name}</p></div>)}
       </div>
-      <label className="block text-sm">
-        Import reusable agent JSON (creates a new role)
-        <input
-          className={field}
-          type="file"
-          accept=".json,application/json"
-          disabled={busy}
-          onChange={async (e) => {
-            const file = e.target.files?.[0];
-            e.target.value = '';
-            if (!file) return;
-            try {
-              await save(await readJson(file), null);
-            } catch (err) {
-              setError(err instanceof Error ? err.message : 'Invalid JSON.');
-            }
-          }}
-        />
-      </label>
-      {error && (
-        <p role="alert" className="text-sm text-bad">
-          {error}
-        </p>
-      )}
-      {open && (
-        <div className="space-y-2 rounded-lg border border-border p-3">
+      {error&&<p role="alert" className="text-sm text-bad whitespace-pre-wrap break-words">{error}</p>}
+      {notice&&<p role="status" className="text-sm text-muted">{notice}</p>}
+      <div className="grid gap-4 lg:grid-cols-[minmax(240px,1fr)_minmax(0,1.65fr)]">
+        <section className="rounded-xl border border-border bg-panel p-3 space-y-3 min-w-0">
+          <div className="relative"><Search className="absolute left-3 top-3 size-4 text-muted" aria-hidden/><input className={field+' pl-9'} aria-label="Search reusable agents" placeholder="Search roles or capabilities" value={search} onChange={e=>setSearch(e.target.value)}/></div>
+          <div className="grid grid-cols-2 gap-2"><label className="text-xs text-muted">Category<select className={field} value={category} onChange={e=>setCategory(e.target.value)}><option value="ALL">All categories</option>{groups.map(g=><option key={g.name}>{g.name}</option>)}</select></label><label className="text-xs text-muted">Usage<select className={field} value={usageFilter} onChange={e=>setUsageFilter(e.target.value)}><option value="ALL">All roles</option><option value="USED">In workflows</option><option value="UNUSED">Not used</option></select></label></div>
+          <p className="text-xs text-muted">{visible.length} of {latest.length} agents</p>
+          <div className="space-y-3 lg:max-h-[70vh] lg:overflow-y-auto">
+            {groups.map(g=>{const list=visible.filter(r=>g.stages.includes(r.stage));return list.length?<div key={g.name} className="space-y-1"><h3 className="px-1 text-xs font-medium text-muted">{g.name}</h3>{list.map(r=><article key={r.id} className={'min-w-0 rounded-lg border '+(current?.id===r.id?'border-accent bg-panel2':'border-transparent hover:bg-panel2')}><button type="button" aria-pressed={current?.id===r.id} className="flex w-full items-center gap-2 p-2 text-left min-w-0" onClick={()=>selectRole(r)}><span className="grid size-9 shrink-0 place-items-center rounded-lg bg-panel">{nativeRoles.includes(r.stage)?<Cpu className="size-4 text-muted"/>:<Bot className="size-4 text-muted"/>}</span><span className="grow min-w-0"><strong className="block text-sm break-words">{r.name}</strong><span className="block text-xs text-muted">v{r.revision} · {uses(r.id).length} workflows</span></span><ChevronRight className="size-4 shrink-0 text-muted"/></button></article>)}</div>:null;})}
+            {!visible.length&&<p className="text-sm text-muted p-2">{latest.length?'No matching agents. Adjust the filters.':'No reusable agents yet. Create or import your first role.'}</p>}
+          </div>
+        </section>
+        <section aria-label="Agent inspector" className="rounded-xl border border-border bg-panel p-4 min-w-0 space-y-4">
+          {open? <><div><h3 className="font-semibold">{id?'Create immutable revision':'Create reusable agent'}</h3><p className="text-xs text-muted">Saving never changes an existing workflow pin or starts execution.</p></div><div className="space-y-2 rounded-lg border border-border p-3">
           <label className="block text-sm">
             Reusable agent name
             <input
@@ -176,11 +208,21 @@ export function ReusableAgentLibrary({
             >
               Save reusable agent
             </Button>
-            <Button onClick={() => setOpen(false)}>Cancel</Button>
+            <Button onClick={() => {if(window.confirm('Discard unsaved role changes?'))setOpen(false);}}>Cancel</Button>
           </div>
-        </div>
-      )}
-      {testRole && (
+        </div></>:selected?<>
+            <div className="flex flex-wrap items-start justify-between gap-3"><div className="min-w-0"><p className="text-xs text-muted">{label(selected.stage)}</p><h3 className="text-lg font-semibold break-words">{selected.name}</h3><p className="text-xs text-muted">{nativeRoles.includes(selected.stage)?'Kemokem native operation':'ChatGPT MCP role'} · Creator independent</p></div><Badge>v{selected.revision}</Badge></div>
+            <div className="flex flex-wrap gap-2">
+              {!nativeRoles.includes(selected.stage)&&<Button variant="primary" onClick={()=>onPlayground(selected)}><FlaskConical className="size-4"/> Open in Playground</Button>}
+              <Button onClick={()=>editRole(selected)}>New revision</Button>
+              <Button onClick={()=>editRole(selected,true)}>Clone role</Button>
+              <Button onClick={()=>exportRole(selected)}><Download className="size-4"/> Export role JSON</Button>
+            </div>
+            <nav aria-label="Agent detail views" className="flex flex-wrap gap-1 border-b border-border pb-2">{['Instructions','Workflows','Revisions'].map(v=><Button key={v} size="sm" variant={view===v?'primary':'ghost'} onClick={()=>{setView(v);setTestRole(null);}}>{v}</Button>)}</nav>
+            {view==='Instructions'&&<><div className="flex flex-wrap justify-between gap-2 items-center"><h4 className="font-medium">Role instructions</h4><label className="text-xs text-muted">Inspect revision<select className={field} value={selected.revision} onChange={e=>{setRevision(Number(e.target.value));setTestRole(null);}}>{versions.map(v=><option key={v.revision} value={v.revision}>v{v.revision}{v.revision===current?.revision?' · latest':''}</option>)}</select></label></div><p className="rounded-lg bg-panel2 p-4 text-sm whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{selected.instructions||'Native operation. Execution is handled by Kemokem, not ChatGPT instructions.'}</p>{!nativeRoles.includes(selected.stage)&&<div className="flex flex-wrap items-center justify-between gap-2"><p className="text-xs text-muted">Validate the input/output contract without spending provider credits.</p><Button size="sm" onClick={()=>startFixture(selected)}>Test role</Button></div>}</>}
+            {view==='Workflows'&&<><div className="flex flex-wrap items-center justify-between gap-2"><h4 className="font-medium">Workflow bindings · v{selected.revision}</h4><Button size="sm" onClick={onWorkflows}><Workflow className="size-4"/> Open workflows</Button></div>{selectedUses.map(({workflow:w,bindings})=><div key={w.id} className="rounded-lg border border-border p-3 space-y-1"><div className="flex flex-wrap justify-between gap-2"><strong className="text-sm break-words">{w.name}</strong><Badge tone={w.enabled?'ok':'warn'}>{w.enabled?'Enabled':'Disabled'}</Badge></div><p className="text-xs text-muted">{brands.find(b=>b.id===w.definition.config.brandId)?.name??'Creator'} · workflow v{w.revision}</p>{bindings.map((b,i)=><p key={i} className="text-xs text-muted break-words">{'id' in b?String(b.id):label(b.stage)} · role v{b.revision}</p>)}</div>)}{!selectedUses.length&&<p className="text-sm text-muted">No saved workflow uses this revision. Other revisions may still be pinned.</p>}</>}
+            {view==='Revisions'&&<><h4 className="font-medium">Immutable revision history</h4>{versions.map(v=><button key={v.revision} type="button" className="flex w-full items-center justify-between gap-2 rounded-lg border border-border p-3 text-left" aria-pressed={selected.revision===v.revision} onClick={()=>{setRevision(v.revision);setView('Instructions');}}><span><strong className="text-sm">v{v.revision}{v.revision===current?.revision?' · Latest':''}</strong><span className="block text-xs text-muted">{uses(v.id,v.revision).length} workflows pinned</span></span><ChevronRight className="size-4 text-muted"/></button>)}</>}
+            {testRole && (
         <div className="rounded-lg border border-border p-3 space-y-2">
           <h3 className="font-medium">
             Test {testRole.name} · v{testRole.revision}
@@ -226,75 +268,8 @@ export function ReusableAgentLibrary({
           )}
         </div>
       )}
-      {!roles.length && (
-        <p className="text-sm text-muted">No reusable agents yet. Create a role for each required stage.</p>
-      )}
-      <div className="grid gap-2 lg:grid-cols-2">
-        {roles
-          .filter((r, i) => roles.findIndex((x) => x.id === r.id) === i)
-          .map((r) => (
-            <article key={r.id} className="rounded-lg border border-border p-3 space-y-2 min-w-0">
-              <h3 className="font-medium break-words">{r.name}</h3>
-              <p className="text-xs text-muted">
-                {label(r.stage)} · Revision {r.revision}
-              </p>
-              <p className="text-sm whitespace-pre-wrap break-words">
-                {r.instructions || 'Native operation'}
-              </p>
-              <div className="flex flex-wrap gap-2">
-                <Button
-                  size="sm"
-                  onClick={() => {
-                    setDraft({ name: r.name, stage: r.stage, instructions: r.instructions });
-                    setId(r.id);
-                    setOpen(true);
-                  }}
-                >
-                  New revision
-                </Button>
-                {!['RENDER', 'FINALIZE', 'AUDIO_PREPARATION', 'REFERENCE_INGESTION'].includes(r.stage) && (
-                  <Button
-                    size="sm"
-                    onClick={() => {
-                      setTestRole(r);
-                      setTestResult('');
-                      setFixture(
-                        JSON.stringify(
-                          {
-                            input: {
-                              taskType: r.stage === 'THUMBNAIL' ? 'IMAGE_GENERATION' : r.stage,
-                              brandId: '',
-                              projectId: null,
-                              instructions: 'Test fixture',
-                            },
-                          },
-                          null,
-                          2,
-                        ),
-                      );
-                    }}
-                  >
-                    Test role
-                  </Button>
-                )}
-                <Button
-                  size="sm"
-                  onClick={() =>
-                    download(
-                      {
-                        schemaVersion: 1,
-                        kind: 'reusable-agent',
-                        agent: { name: r.name, stage: r.stage, instructions: r.instructions },
-                      },
-                      'kemokem-reusable-agent.json',
-                    )
-                  }
-                >
-                  Export role JSON
-                </Button>
-              </div>
-            </article>
-          ))}
+          </>:<div className="py-12 text-center"><Bot className="mx-auto size-8 text-muted"/><h3 className="font-medium mt-2">Select an agent</h3><p className="text-sm text-muted">Inspect its instructions, revisions and workflow usage here.</p></div>}
+        </section>
       </div>
     </section>
   );

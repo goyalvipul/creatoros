@@ -87,6 +87,7 @@ export const workflowResourceSettingsInput=z.object({
 export async function workflowResourceSettings(ctx:Ctx) {
   const [v]=rows<z.infer<typeof workflowResourceSettingsInput>>(await ctx.db.execute(sql`select mcp_concurrency as "mcpConcurrency",native_concurrency as "nativeConcurrency",paused from workflow_resource_settings where org_id=${ctx.orgId}`));
   const cap=ctx.env.processEnv.AI_GATEWAY_AGENT_ACTIVE_TASK_LIMIT;
+  if(cap!==undefined&&cap!==''&&(!/^\d+$/.test(cap)||!Number.isSafeInteger(Number(cap))))throw badRequest('Invalid administrator MCP capacity.');
   const fallback=cap&&/^\d+$/.test(cap)?Math.min(16,Number(cap)):2;
   return {...(v??{mcpConcurrency:fallback,nativeConcurrency:2,paused:false}),mcpConcurrency:Math.min(v?.mcpConcurrency??fallback,cap&&/^\d+$/.test(cap)?Number(cap):16)};
 }
@@ -96,6 +97,7 @@ export async function saveWorkflowResourceSettings(ctx:Ctx,raw:z.infer<typeof wo
   if(cap&&/^\d+$/.test(cap)&&v.mcpConcurrency>Number(cap))throw badRequest('MCP capacity exceeds administrator environment ceiling.');
   await ctx.db.transaction(async tx=>{
     await tx.execute(sql`select id from organizations where id=${ctx.orgId} for update`);
+    if(!v.paused) await tx.execute(sql`update agent_tasks set deadline_at=now()+interval '30 minutes',next_attempt_at=now() where org_id=${ctx.orgId} and state='QUEUED' and attempts=0 and exists(select 1 from workflow_resource_settings q where q.org_id=${ctx.orgId} and q.paused)`);
     await tx.execute(sql`insert into workflow_resource_settings(org_id,mcp_concurrency,native_concurrency,paused)
       values(${ctx.orgId},${v.mcpConcurrency},${v.nativeConcurrency},${v.paused})
       on conflict(org_id) do update set mcp_concurrency=excluded.mcp_concurrency,native_concurrency=excluded.native_concurrency,paused=excluded.paused,updated_at=now()`);

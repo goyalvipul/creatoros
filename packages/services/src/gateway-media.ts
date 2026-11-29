@@ -92,7 +92,7 @@ export function decodeMedia(
 }
 export const MAX_GENERATED_IMAGE_BYTES = 50 * MIB;
 
-async function probeMedia(bytes: Buffer, ext: string, kind: 'IMAGE' | 'AUDIO') {
+async function probeMedia(bytes: Buffer, ext: string, kind: MediaKind) {
   const dir = await mkdtemp(join(tmpdir(), 'kk-media-'));
   try {
     const file = join(dir, 'input.' + ext);

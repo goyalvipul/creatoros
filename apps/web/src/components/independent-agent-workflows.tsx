@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { Button, Badge } from '@/components/ui';
 import { post } from '@/lib/api';
 import { AgentWorkflowBuilder, defaultStages, type WorkflowStage } from '@/components/agent-workflow-builder';
+import { WorkflowDagBuilder, type DagNode } from '@/components/workflow-dag-builder';
 import type { Config } from '@/components/agent-studio-card';
 import { WorkflowConfigurationFields } from '@/components/workflow-configuration-fields';
 import type { SkillVersion } from '@/components/agent-knowledge';
@@ -13,6 +14,7 @@ const field = 'block w-full min-w-0 rounded-lg border border-border bg-panel p-2
 type RoleStage = WorkflowStage | 'IMAGE_REVIEW';
 const stages: RoleStage[] = [
   'RESEARCH',
+  'REFERENCE_INGESTION',
   'CONTENT_STRATEGY',
   'SCRIPT_GENERATION',
   'PRODUCTION_PLANNING',
@@ -31,7 +33,7 @@ const label = (s: string) => s.replaceAll('_', ' ').toLowerCase();
 type RoleInput = { name: string; stage: RoleStage; instructions: string };
 export type ReusableRole = RoleInput & { id: string; revision: number };
 type Binding = { stage: RoleStage; agentId: string; revision: number };
-type Definition = { schemaVersion: 1; kind: 'workflow'; config: Config; bindings: Binding[] };
+type Definition = { schemaVersion: 1|2; kind: 'workflow'; config: Config; bindings: Binding[] };
 export type ComposedWorkflow = {
   id: string;
   executorId: string;
@@ -153,7 +155,7 @@ export function ReusableAgentLibrary({
               ))}
             </select>
           </label>
-          {!['RENDER', 'FINALIZE', 'AUDIO_PREPARATION'].includes(draft.stage) && (
+          {!['RENDER', 'FINALIZE', 'AUDIO_PREPARATION','REFERENCE_INGESTION'].includes(draft.stage) && (
             <label className="block text-sm">
               Default role instructions
               <textarea
@@ -250,7 +252,7 @@ export function ReusableAgentLibrary({
                 >
                   New revision
                 </Button>
-                {!['RENDER', 'FINALIZE', 'AUDIO_PREPARATION'].includes(r.stage) && (
+                {!['RENDER', 'FINALIZE', 'AUDIO_PREPARATION','REFERENCE_INGESTION'].includes(r.stage) && (
                   <Button
                     size="sm"
                     onClick={() => {
@@ -342,17 +344,46 @@ export function IndependentWorkflows({
         draft.config.workflow,
         draft.config.research,
         draft.config.assetQuality ?? false,
-        !!(draft.config.h3Audio || draft.config.referenceAudio),
+        !!(draft.config.h3Audio || draft.config.referenceAudio || draft.config.referenceFromResearch),
+        !!draft.config.referenceFromResearch,
       )
     : [];
   const graph =
     draft?.config.graph ?? required.map((stage, i) => ({ stage, dependsOn: i ? [required[i - 1]!] : [] }));
   const bindingStages: RoleStage[] = [
-    ...graph.map((n) => n.stage),
+    ...(draft?.schemaVersion===2?[]:graph.map((n) => n.stage)),
     ...(draft?.config.assetQuality ? ['IMAGE_REVIEW' as const] : []),
   ];
+  function requiredFor(c:Config){return defaultStages(c.workflow,c.research,c.assetQuality??false,!!(c.h3Audio||c.referenceAudio||c.referenceFromResearch),!!c.referenceFromResearch);}
+  function reconcileDag(c:Config,old:Config):DagNode[]{
+    const required=requiredFor(c),previous=requiredFor(old),existing=c.dag??[];
+    if(JSON.stringify(required)===JSON.stringify(previous)&&c.dag)return c.dag;
+    const removed=new Set(previous.filter(s=>!required.includes(s)));
+    const kept=existing.filter(n=>!(n.id===n.stage&&removed.has(n.stage)));
+    const canonical=required.map((stage,i)=>{
+      const n=kept.find(n=>n.id===stage);
+      return {...n,id:stage,stage,join:n?.join??'ALL_SETTLED',dependsOn:[...new Set([...(n?.dependsOn??[]).filter(d=>!removed.has(d as WorkflowStage)),...(i?[required[i-1]!]:[])])]} as DagNode;
+    });
+    const extra=kept.filter(n=>!required.includes(n.id as WorkflowStage));
+    return [...canonical,...extra];
+  }
+  function upgrade(c:Config,bindings:Binding[]):DagNode[]{
+    const stages=requiredFor(c),legacy=c.graph??stages.map((stage,i)=>({stage,dependsOn:i?[stages[i-1]!]:[]}));
+    return legacy.map(n=>{
+      const role=bindings.find(b=>b.stage===n.stage);
+      const legacyNode=n as import('@/components/agent-workflow-builder').WorkflowNode;
+      return {id:n.stage,stage:n.stage,dependsOn:n.dependsOn,join:'ALL_SETTLED',agentId:role?.agentId,revision:role?.revision,instructions:legacyNode.instructions,
+        condition:legacyNode.condition?{expression:{op:legacyNode.condition.operator,source:{nodeId:legacyNode.condition.stage,path:legacyNode.condition.path},value:legacyNode.condition.value},onFalse:legacyNode.condition.onFalse}:undefined,
+        mappings:legacyNode.mappings?.map(m=>({nodeId:m.stage,path:m.path,name:m.name,target:'context',required:m.required,transform:'NONE'}))};
+    });
+  }
   function updateConfig(patch: Partial<Config>) {
-    setDraft((old) => (old ? { ...old, config: { ...old.config, ...patch } } : old));
+    setDraft(old=>{
+      if(!old)return old;
+      const config={...old.config,...patch};
+      if(old.schemaVersion===2){config.graph=undefined;config.parallelCreative=false;config.dag=reconcileDag(config,old.config);}
+      return {...old,config};
+    });
     setNotice('');
   }
   async function action(path: string, body: unknown, close = false) {
@@ -374,12 +405,13 @@ export function IndependentWorkflows({
       setBusy(false);
     }
   }
-  function newDraft(adopt = false) {
+  function newDraft(adopt = false, version:1|2=2) {
     const selected = legacy.find((a) => a.id === source);
     const config = structuredClone(selected?.config ?? blank);
     config.name = selected ? selected.name + (adopt ? '' : ' workflow') : '';
     setAdoptId(adopt ? (selected?.id ?? null) : null);
-    setDraft({ schemaVersion: 1, kind: 'workflow', config, bindings: [] });
+    if(version===2){config.dag=upgrade(config,[]);config.graph=undefined;config.parallelCreative=false;}else config.dag=undefined;
+    setDraft({ schemaVersion: version, kind: 'workflow', config, bindings: [] });
     setId(null);
     setAdvanced(false);
     setNotice('');
@@ -414,6 +446,7 @@ export function IndependentWorkflows({
           </select>
         </label>
         <Button onClick={() => newDraft()}>New workflow</Button>
+        <Button onClick={()=>newDraft(false,1)}>New legacy workflow</Button>
         <Button disabled={!source} onClick={() => newDraft(true)}>
           Convert legacy agent
         </Button>
@@ -549,6 +582,7 @@ export function IndependentWorkflows({
                     ltx: undefined,
                     h3Audio: undefined,
                     referenceAudio: undefined,
+                    referenceFromResearch: undefined,
                   })
                 }
               >
@@ -568,6 +602,7 @@ export function IndependentWorkflows({
                 onChange={(e) =>
                   updateConfig({
                     workflow: e.target.value as Config['workflow'],
+                    workerMode:'PINNED',
                     graph: undefined,
                     parallelCreative: false,
                     skipOptionalAnalytics: false,
@@ -575,6 +610,7 @@ export function IndependentWorkflows({
                     imageReviewInstructions: undefined,
                     h3Audio: undefined,
                     referenceAudio: undefined,
+                    referenceFromResearch: undefined,
                     maxRegenerations: 0,
                     projectId: null,
                     ltx: undefined,
@@ -588,10 +624,12 @@ export function IndependentWorkflows({
                 ))}
               </select>
             </label>
+            {['H3_SHORT','LTX_SHORT'].includes(draft.config.workflow)&&<label className="block text-sm">GPU assignment<select className={field} value={draft.config.workerMode??'PINNED'} onChange={e=>updateConfig({workerMode:e.target.value as 'AUTO'|'PINNED',workerId:null})}><option value="PINNED">Pinned worker</option><option value="AUTO">Auto — compatible priority queue</option></select></label>}
             <label className="block text-sm">
               Worker
               <select
                 className={field}
+                disabled={draft.config.workerMode==='AUTO'}
                 value={draft.config.workerId ?? ''}
                 onChange={(e) => updateConfig({ workerId: e.target.value || null })}
               >
@@ -660,6 +698,8 @@ export function IndependentWorkflows({
               onChange={(e) => updateConfig({ instructions: e.target.value })}
             />
           </label>
+          {draft.schemaVersion===2?<WorkflowDagBuilder nodes={draft.config.dag??[]} required={required} roles={roles} onChange={dag=>updateConfig({dag})}/>:<>
+            <Button onClick={()=>setDraft({...draft,schemaVersion:2,config:{...draft.config,dag:upgrade(draft.config,draft.bindings),graph:undefined,parallelCreative:false},bindings:draft.bindings.filter(b=>b.stage==='IMAGE_REVIEW')})}>Upgrade to V2 DAG</Button>
           <AgentWorkflowBuilder
             required={required}
             graph={draft.config.graph}
@@ -684,6 +724,8 @@ export function IndependentWorkflows({
             />
             Skip optional analytics if verified publication data is unavailable
           </label>
+
+          </>}
           <WorkflowConfigurationFields
             key={id ?? adoptId ?? draft.config.brandId}
             config={draft.config}
@@ -695,7 +737,7 @@ export function IndependentWorkflows({
               ...workflows.map((w) => ({ id: w.executorId, name: w.name, config: w.definition.config })),
             ]}
           />
-          <h4 className="font-medium text-sm">Bind reusable agents to stages</h4>
+          {bindingStages.length>0&&<h4 className="font-medium text-sm">{draft.schemaVersion===2?'Bind mandatory image review role':'Bind reusable agents to stages'}</h4>}
           <p className="text-xs text-muted">
             Drag a role from the palette to a matching stage, or use the revision selector.
           </p>
@@ -879,7 +921,8 @@ export function IndependentWorkflows({
               <Button
                 size="sm"
                 onClick={() => {
-                  const selected = w.definition.bindings.map((binding) => {
+                  const allBindings=[...w.definition.bindings.map(b=>({...b,nodeId:undefined as string|undefined})),...(w.definition.config.dag??[]).map(n=>({stage:n.stage,nodeId:n.id,agentId:n.agentId,revision:n.revision}))];
+                  const selected = allBindings.map((binding) => {
                     const role = roles.find(
                       (r) => r.id === binding.agentId && r.revision === binding.revision,
                     );
@@ -891,17 +934,18 @@ export function IndependentWorkflows({
                   }
                   download(
                     {
-                      schemaVersion: 1,
+                      schemaVersion: w.definition.schemaVersion,
                       kind: 'workflow-bundle',
                       agents: selected.map(({ binding, role }) => ({
-                        key: binding.stage,
+                        key: binding.nodeId??binding.stage,
                         agent: { name: role!.name, stage: role!.stage, instructions: role!.instructions },
                       })),
                       workflow: {
                         config: w.definition.config,
                         bindings: selected.map(({ binding }) => ({
                           stage: binding.stage,
-                          agentKey: binding.stage,
+                          nodeId:binding.nodeId,
+                          agentKey: binding.nodeId??binding.stage,
                         })),
                       },
                     },

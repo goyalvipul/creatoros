@@ -48,7 +48,7 @@ export const dagNodeSchema = z.object({
 }).strict();
 export type DagNode = z.infer<typeof dagNodeSchema>;
 export const dagSchema = z.array(dagNodeSchema).min(1).max(32);
-const repeatable: Stage[] = ['CONTENT_STRATEGY','SCRIPT_GENERATION','ANALYTICS_REVIEW','IMAGE_GENERATION'];
+const repeatable: Stage[] = ['RESEARCH','CONTENT_STRATEGY','SCRIPT_GENERATION','ANALYTICS_REVIEW','IMAGE_GENERATION'];
 const native: Stage[] = ['RENDER','AUDIO_PREPARATION','FINALIZE'];
 
 export function expressionSources(expr: Expression): string[] {
@@ -66,6 +66,7 @@ export function validateDag(nodes: DagNode[], required: Stage[], hasProject: boo
   for (const n of nodes) {
     const canonical = required.includes(n.stage) && n.id === n.stage;
     if (!canonical && !repeatable.includes(n.stage)) throw new Error('Only registered repeatable task roles may be added: '+n.stage);
+    if (!canonical && n.stage === 'RESEARCH' && !required.includes('RESEARCH')) throw new Error('Enable authorized research first.');
     if (!canonical && n.stage === 'IMAGE_GENERATION' && !hasProject) throw new Error('Image nodes require a project.');
     if (required.includes(n.id as Stage) && n.id !== n.stage) throw new Error('Reserved canonical node ID.');
     if (new Set(n.dependsOn).size !== n.dependsOn.length || n.dependsOn.some(d => !byId.has(d) || d===n.id)) throw new Error('Invalid dependency on '+n.id);
@@ -91,7 +92,7 @@ export function validateDag(nodes: DagNode[], required: Stage[], hasProject: boo
   for(let i=1;i<required.length;i++) if(!ancestors(required[i]!).has(required[i-1]!)) throw new Error('Mandatory production dependencies must be preserved.');
   for(const n of nodes) {
     if(required.includes('RESEARCH') && n.id!=='RESEARCH' && !ancestors(n.id).has('RESEARCH')) throw new Error('Research must precede creative nodes.');
-    if(n.stage==='SCRIPT_GENERATION' && ![...ancestors(n.id)].some(id=>byId.get(id)?.stage==='CONTENT_STRATEGY')) throw new Error('Script requires an upstream strategy.');
+    if(n.stage==='SCRIPT_GENERATION' && !n.dependsOn.some(id=>byId.get(id)?.stage==='CONTENT_STRATEGY')) throw new Error('Script requires an upstream strategy.');
     if(required.includes('FINALIZE')&&n.id!=='FINALIZE'&&!ancestors('FINALIZE').has(n.id)) throw new Error('Finalize must join every node.');
   }
   return order;

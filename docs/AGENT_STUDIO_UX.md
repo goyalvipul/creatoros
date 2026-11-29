@@ -1,3 +1,5 @@
+> Playground UX candidate: owner-scoped creator context and read-only typed preview; optional pinned workflow/node with saved upstream DAG outputs; test-only execution remains isolated, never runs routing, GPU or publishing. New test_config column retains original fixture and workflow binding for reuse. Keep authorization and paid-credit confirmation explicit, re-resolve context server-side at admission. Historic rows retain resolved input and results.
+
 > Architecture correction: [independent workflow UX and execution](REUSABLE_AGENT_WORKFLOWS.md) adds reusable roles in Agents and independently executable workflows in Workflows. Legacy agent-owned workflows remain optional and can be adopted. Workflows pin role versions. New independent workflow and bundle formats are separate from the legacy agent JSON format.
 
 # Agent Studio UX (P1.5)

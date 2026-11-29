@@ -85,6 +85,51 @@ export async function checkAgentConnection(db: Executor, auth: AgentAuth) {
     throw forbidden('Agent authorization changed.');
 }
 
+/** Scoped, read-only context used for both preview and task admission. */
+export async function agentCreatorContext(ctx: Ctx, brandId: string, includeApprovedMemory: boolean) {
+  const [brand] = rows<{ name: string; description: string | null; contentPillars: string[] }>(
+    await ctx.db.execute(sql`select name,left(description,6000) as description,content_pillars as "contentPillars"
+      from brands where org_id=${ctx.orgId} and id=${brandId} and active and deleted_at is null`),
+  );
+  if (!brand) throw notFound('Active creator');
+  const [profile] = rows<{
+    reference_file_ids: string[];
+    character_name: string;
+    character_notes: string;
+    [key: string]: unknown;
+  }>(
+    await ctx.db.execute(sql`
+    select name,niche,languages,tone,voice,themes,visual_notes,avoid,disclosure,character_name,character_notes,reference_file_ids
+    from ai_profiles where org_id=${ctx.orgId} and brand_id=${brandId}
+  `),
+  );
+  const channels = rows<{ name: string; purpose: string | null; language: string; goals: string | null }>(
+    await ctx.db.execute(sql`select left(name,300) as name,left(purpose,1000) as purpose,language,left(goals,1000) as goals
+      from channels where org_id=${ctx.orgId} and brand_id=${brandId} and active and deleted_at is null
+      order by id limit 10`),
+  );
+  // Workflow-selected memory is already in the immutable instructions. For isolated
+  // Playground tests only, include the owner's approved creator lessons.
+  const approvedMemory = includeApprovedMemory
+    ? rows<{ key: string; value: string }>(
+        await ctx.db.execute(sql`select lesson_key as key,lesson_value as value from agent_learning
+      where org_id=${ctx.orgId} and owner_id=${ctx.userId} and brand_id=${brandId} and state='APPROVED'
+      order by id limit 10`),
+      )
+    : [];
+  const creatorContext = {
+    ...profile,
+    name: typeof profile?.name === 'string' && profile.name.trim() ? profile.name : brand.name,
+    brandName: brand.name,
+    description: brand.description,
+    contentPillars: brand.contentPillars,
+    channels,
+    profileConfigured: !!profile,
+    approvedMemory,
+  };
+  return { profile, creatorContext };
+}
+
 export async function createAgentTask(
   ctx: Ctx,
   subscriptionId: string,
@@ -218,11 +263,6 @@ export async function createAgentTask(
         }
       }
     }
-    const [brand] = rows<{ name: string; description: string | null; contentPillars: string[] }>(
-      await tx.execute(sql`select name,left(description,6000) as description,content_pillars as "contentPillars"
-        from brands where org_id=${ctx.orgId} and id=${input.brandId} and active and deleted_at is null`),
-    );
-    if (!brand) throw notFound('Active creator');
     if (
       input.projectId &&
       !rows(
@@ -233,41 +273,7 @@ export async function createAgentTask(
       ).length
     )
       throw badRequest('Choose an active draft project belonging to the creator.');
-    const [profile] = rows<{
-      reference_file_ids: string[];
-      character_name: string;
-      character_notes: string;
-      [key: string]: unknown;
-    }>(
-      await tx.execute(sql`
-      select name,niche,languages,tone,voice,themes,visual_notes,avoid,disclosure,character_name,character_notes,reference_file_ids
-      from ai_profiles where org_id=${ctx.orgId} and brand_id=${input.brandId}
-    `),
-    );
-    const channels = rows<{ name: string; purpose: string | null; language: string; goals: string | null }>(
-      await tx.execute(sql`select left(name,300) as name,left(purpose,1000) as purpose,language,left(goals,1000) as goals
-        from channels where org_id=${ctx.orgId} and brand_id=${input.brandId} and active and deleted_at is null
-        order by id limit 10`),
-    );
-    // Workflow-selected memory is already in the immutable instructions. For isolated
-    // Playground tests only, include the owner's approved creator lessons.
-    const approvedMemory = playground
-      ? rows<{ key: string; value: string }>(
-          await tx.execute(sql`select lesson_key as key,lesson_value as value from agent_learning
-        where org_id=${ctx.orgId} and owner_id=${ctx.userId} and brand_id=${input.brandId} and state='APPROVED'
-        order by id limit 10`),
-        )
-      : [];
-    const creatorContext = {
-      ...profile,
-      name: typeof profile?.name === 'string' && profile.name.trim() ? profile.name : brand.name,
-      brandName: brand.name,
-      description: brand.description,
-      contentPillars: brand.contentPillars,
-      channels,
-      profileConfigured: !!profile,
-      approvedMemory,
-    };
+    const { profile, creatorContext } = await agentCreatorContext(scoped, input.brandId, !!playground);
     let uploadRootId: string | null = null;
     if (
       input.taskType === 'IMAGE_GENERATION' ||

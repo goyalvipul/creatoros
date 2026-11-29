@@ -40,8 +40,8 @@ export function WorkflowConfigurationFields({
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [requestId, setRequestId] = useState<string | null>(null);
-  const [audioMode, setAudioMode] = useState<'NONE' | 'LIBRARY' | 'REFERENCE'>(
-    c.referenceAudio ? 'REFERENCE' : c.h3Audio ? 'LIBRARY' : 'NONE',
+  const [audioMode, setAudioMode] = useState<'NONE' | 'LIBRARY' | 'REFERENCE' | 'RESEARCH'>(
+    c.referenceFromResearch ? 'RESEARCH' : c.referenceAudio ? 'REFERENCE' : c.h3Audio ? 'LIBRARY' : 'NONE',
   );
   const {
     data: refs,
@@ -322,14 +322,19 @@ export function WorkflowConfigurationFields({
                   onChange={(e) => {
                     const mode = e.target.value as typeof audioMode;
                     setAudioMode(mode);
-                    update({ ...graphReset, h3Audio: undefined, referenceAudio: undefined });
+                    update({ ...graphReset, h3Audio: undefined, referenceAudio: undefined, referenceFromResearch:mode==='RESEARCH'?{startSec:0,rightsConfirmed:true}:undefined });
                   }}
                 >
                   <option value="NONE">No attached audio</option>
                   <option value="LIBRARY">Creator audio library</option>
                   <option value="REFERENCE">Extract from authorized reference MP4</option>
+                    {c.dag&&c.research==='VIDIQ'&&<option value="RESEARCH">Use authorized media matching researched video</option>}
                 </select>
               </label>
+              {audioMode==='RESEARCH'&&<div className="space-y-2">
+                <p className="text-xs text-muted">Research must match an explicitly approved video ID in the Queue → Reference sources catalogue.</p>
+                <label className="block text-sm">Reference audio start (seconds)<input className={field} type="number" min={0} max={600} step="0.1" value={c.referenceFromResearch?.startSec??0} onChange={e=>update({referenceFromResearch:{startSec:Number(e.target.value),rightsConfirmed:true}})}/></label>
+              </div>}
               {audioMode === 'LIBRARY' && (
                 <>
                   <AgentAudioPicker

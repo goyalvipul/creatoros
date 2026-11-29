@@ -4,6 +4,9 @@ import {
   saveWorkflowWorkerPolicy,
   workflowWorkerReachable,
   workflowQueue,
+  workflowWorkerCompatible,
+  workflowResourceSettings,
+  saveWorkflowResourceSettings,
 } from '@creatoros/services';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import { freshDb, makeOrg } from '../src/helpers';
@@ -86,6 +89,11 @@ it('uses current shared ComfyUI readings instead of failed cached health checks'
     primaryState = 'busy';
     expect(await selectWorkflowWorker(owner.ctx, 'H3_SHORT', 5)).toBe(secondary);
     expect(await selectWorkflowWorker(owner.ctx, 'H3_SHORT', 6)).toBeNull();
+    expect(await workflowWorkerCompatible(owner.ctx, 'H3_SHORT', 8, secondary)).toBe(false);
+    await saveWorkflowWorkerPolicy(owner.ctx, secondary, { priority: 2, h3MaxSeconds: 8, ltxEnabled: false });
+    expect(await selectWorkflowWorker(owner.ctx, 'H3_SHORT', 8)).toBe(secondary);
+    expect(await workflowWorkerCompatible(owner.ctx, 'H3_SHORT', 8, secondary)).toBe(true);
+    expect(await selectWorkflowWorker(owner.ctx, 'H3_SHORT', 9)).toBeNull();
     expect(await workflowWorkerReachable(owner.ctx, primary)).toBe(true);
     expect((await workflowQueue(owner.ctx)).workers.find((w) => w.id === primary)).toMatchObject({
       online: true,
@@ -108,4 +116,14 @@ it('uses current shared ComfyUI readings instead of failed cached health checks'
   } finally {
     fetchMock.mockRestore();
   }
+});
+
+it('stores a separate default segment duration, preserving old client payloads', async () => {
+  expect((await workflowResourceSettings(owner.ctx)).h3SegmentSeconds).toBe(8);
+  await saveWorkflowResourceSettings(owner.ctx, {mcpConcurrency:2,nativeConcurrency:2,paused:false,h3SegmentSeconds:7});
+  expect((await workflowResourceSettings(owner.ctx)).h3SegmentSeconds).toBe(7);
+  await saveWorkflowResourceSettings(owner.ctx, {mcpConcurrency:2,nativeConcurrency:2,paused:false});
+  expect((await workflowResourceSettings(owner.ctx)).h3SegmentSeconds).toBe(7);
+  const other = await makeOrg(fresh.handle);
+  expect((await workflowResourceSettings(other.ctx)).h3SegmentSeconds).toBe(8);
 });

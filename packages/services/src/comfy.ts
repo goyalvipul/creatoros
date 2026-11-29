@@ -1,3 +1,4 @@
+import { nativeRenderPolicyAllows } from './workflow-dispatch-policy';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
@@ -911,6 +912,10 @@ export async function submitLtxJob(db: Db, env: ServiceEnv, jobId: string) {
       ).length
     )
       return null;
+    if (!(await nativeRenderPolicyAllows(tx, candidate.orgId, jobId, worker.id, 'LTX'))) {
+      await tx.execute(sql`update generation_jobs set settings=settings||${JSON.stringify({ progress: { phase: 'waiting', detail: 'Waiting for a compatible GPU allocation policy.' } })}::jsonb,updated_at=now() where id=${jobId} and org_id=${candidate.orgId} and status='QUEUED'`);
+      return null;
+    }
     const busy = rowsOf<{ id: string }>(
       await tx.execute(sql`
       select id from generation_jobs where org_id=${candidate.orgId} and settings->>'workerId'=${worker.id} and status='RUNNING'

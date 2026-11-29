@@ -69,6 +69,7 @@ test('queue reuses machine monitor cards and displays editable allocation polici
     .getByRole('navigation', { name: 'Agent Studio sections' })
     .getByRole('button', { name: 'Queue', exact: true })
     .click();
+  await expect(page.getByLabel('Default Minimax segment duration')).toHaveValue('8');
   const primary = page.getByRole('region', { name: 'Test RTX 3090 allocation policy' });
   const secondary = page.getByRole('region', { name: 'Test RTX 3060 allocation policy' });
   await expect(primary.getByLabel('Maximum concurrent GPU jobs')).toHaveValue('1');

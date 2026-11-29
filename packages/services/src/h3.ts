@@ -1,3 +1,4 @@
+import { nativeRenderPolicyAllows } from './workflow-dispatch-policy';
 import { spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, readFileSync, statSync } from 'node:fs';
@@ -996,6 +997,10 @@ export async function submitH3Job(db: Db, env: ServiceEnv, jobId: string) {
     )[0];
     if (!worker?.enabled) {
       await failJob(tx, jobId, 'The selected GPU is disabled or removed.');
+      return null;
+    }
+    if (!(await nativeRenderPolicyAllows(tx, candidate.orgId, jobId, worker.id, 'H3'))) {
+      await tx.execute(sql`update generation_jobs set settings=settings||${JSON.stringify({ progress: { phase: 'waiting', detail: 'Waiting for a compatible GPU allocation policy.' } })}::jsonb,updated_at=now() where id=${jobId} and org_id=${candidate.orgId} and status='QUEUED'`);
       return null;
     }
     const queued = rowsOf<{ id: string; settings: Record<string, unknown> }>(

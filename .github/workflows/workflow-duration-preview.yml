@@ -1,0 +1,29 @@
+name: Workflow duration validation preview
+on:
+  push:
+    branches: [quality-preview/workflow-duration-policy]
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Candidate formatting patch
+        run: |
+          git diff --name-only --diff-filter=ACM 7ed88b9bf0d94c8140067b1680404a90fe67a473 HEAD -- '*.ts' '*.tsx' '*.md' '*.json' | xargs -r pnpm exec prettier --write
+          git diff --no-ext-diff --unified=3
+      - run: pnpm lint
+      - run: pnpm typecheck
+      - run: pnpm test:unit
+      - run: pnpm --filter @creatoros/tests-integration test test/workflow-live-machines.test.ts test/reusable-agent-workflows.test.ts

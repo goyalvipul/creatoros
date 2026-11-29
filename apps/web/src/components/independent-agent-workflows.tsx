@@ -5,6 +5,8 @@ import { Button, Badge } from '@/components/ui';
 import { post } from '@/lib/api';
 import { AgentWorkflowBuilder, defaultStages, type WorkflowStage } from '@/components/agent-workflow-builder';
 import type { Config } from '@/components/agent-studio-card';
+import { WorkflowConfigurationFields } from '@/components/workflow-configuration-fields';
+import type { SkillVersion } from '@/components/agent-knowledge';
 
 const base = '/integrations/ai-gateway/agent-studio';
 const field = 'block w-full min-w-0 rounded-lg border border-border bg-panel p-2 text-sm';
@@ -68,6 +70,9 @@ export function ReusableAgentLibrary({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [open, setOpen] = useState(false);
+  const [testRole, setTestRole] = useState<ReusableRole | null>(null);
+  const [fixture, setFixture] = useState('');
+  const [testResult, setTestResult] = useState('');
   async function save(envelope: unknown, editing: string | null) {
     setBusy(true);
     setError('');
@@ -173,6 +178,24 @@ export function ReusableAgentLibrary({
           </div>
         </div>
       )}
+      {testRole && <div className="rounded-lg border border-border p-3 space-y-2">
+        <h3 className="font-medium">Test {testRole.name} · v{testRole.revision}</h3>
+        <p className="text-xs text-muted">Validate a typed input fixture and optional expected result. No provider call, upload or render is performed.</p>
+        <textarea className={field} rows={10} aria-label="Agent test fixture" value={fixture} onChange={(e) => setFixture(e.target.value)} />
+        <div className="flex gap-2">
+          <Button busy={busy} onClick={async () => {
+            setBusy(true); setError(''); setTestResult('');
+            try {
+              const data: unknown = JSON.parse(fixture);
+              const result = await post(base + '/reusable-agents/' + testRole.id + '/test', { ...(data as object), revision: testRole.revision });
+              setTestResult(JSON.stringify(result, null, 2));
+            } catch (e) { setError(e instanceof Error ? e.message : 'Fixture failed.'); }
+            finally { setBusy(false); }
+          }}>Validate fixture</Button>
+          <Button onClick={() => setTestRole(null)}>Close test</Button>
+        </div>
+        {testResult && <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-all text-xs">{testResult}</pre>}
+      </div>}
       {!roles.length && (
         <p className="text-sm text-muted">No reusable agents yet. Create a role for each required stage.</p>
       )}
@@ -199,6 +222,10 @@ export function ReusableAgentLibrary({
                 >
                   New revision
                 </Button>
+                {!['RENDER','FINALIZE','AUDIO_PREPARATION'].includes(r.stage) && <Button size="sm" onClick={() => {
+                  setTestRole(r); setTestResult('');
+                  setFixture(JSON.stringify({ input: { taskType: r.stage === 'THUMBNAIL' ? 'IMAGE_GENERATION' : r.stage, brandId: '', projectId: null, instructions: 'Test fixture' } }, null, 2));
+                }}>Test role</Button>}
                 <Button
                   size="sm"
                   onClick={() =>
@@ -227,6 +254,8 @@ export function IndependentWorkflows({
   workflows,
   legacy,
   blank,
+  skills,
+  projects,
   brands,
   workers,
   subscriptions,
@@ -238,6 +267,8 @@ export function IndependentWorkflows({
   workflows: ComposedWorkflow[];
   legacy: Legacy[];
   blank: Config;
+  skills: SkillVersion[];
+  projects: { id: string; title: string; brandId: string }[];
   brands: Option[];
   workers: Option[];
   subscriptions: { id: string }[];
@@ -262,7 +293,7 @@ export function IndependentWorkflows({
         draft.config.workflow,
         draft.config.research,
         draft.config.assetQuality ?? false,
-        !!draft.config.h3Audio,
+        !!(draft.config.h3Audio || draft.config.referenceAudio),
       )
     : [];
   const graph =
@@ -600,9 +631,34 @@ export function IndependentWorkflows({
             />
             Skip optional analytics if verified publication data is unavailable
           </label>
+          <WorkflowConfigurationFields
+            key={id ?? adoptId ?? draft.config.brandId}
+            config={draft.config}
+            update={updateConfig}
+            skills={skills}
+            projects={projects}
+            sourceAgents={[...legacy, ...workflows.map((w) => ({ id: w.executorId, name: w.name, config: w.definition.config }))]}
+          />
           <h4 className="font-medium text-sm">Bind reusable agents to stages</h4>
+          <p className="text-xs text-muted">Drag a role from the palette to a matching stage, or use the revision selector.</p>
+          <div className="flex flex-wrap gap-2">
+            {roles.map((r) => <div key={r.id + ':' + r.revision} draggable
+              className="cursor-grab rounded border border-border bg-panel2 p-2 text-xs"
+              onDragStart={(e) => {
+                e.dataTransfer.setData('application/x-kemokem-role', r.id + ':' + r.revision);
+                e.dataTransfer.effectAllowed = 'copy';
+              }}>{r.name} · v{r.revision}</div>)}
+          </div>
           {bindingStages.map((stage) => (
-            <label key={stage} className="block text-sm">
+            <label key={stage} className="block text-sm rounded border border-border p-2"
+              onDragOver={(e) => e.preventDefault()}
+              onDrop={(e) => {
+                e.preventDefault();
+                const role = roles.find((r) => r.id + ':' + r.revision === e.dataTransfer.getData('application/x-kemokem-role'));
+                if (!role || role.stage !== stage) { setError('Drop a reusable agent with the matching capability.'); return; }
+                setDraft((old) => old ? { ...old, bindings: [...old.bindings.filter((b) => b.stage !== stage), { stage, agentId: role.id, revision: role.revision }] } : old);
+                setError('');
+              }}>
               {label(stage)}
               <select
                 className={field}

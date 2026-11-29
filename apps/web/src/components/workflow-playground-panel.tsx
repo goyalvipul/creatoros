@@ -347,7 +347,7 @@ export function WorkflowPlayground({
   exclusive: boolean;
   workflows: ComposedWorkflow[];
   runs: SourceRun[];
-  initialRoleKey?:string;
+  initialRoleKey?: string;
 }) {
   const { data, error, mutate } = useApi<TestRun[]>(base + '/playground', {
     refreshInterval: 5000,
@@ -361,7 +361,10 @@ export function WorkflowPlayground({
     [nodeId, setNodeId] = useState(''),
     [sourceRunId, setSourceRunId] = useState(''),
     [videoIndex, setVideoIndex] = useState(1);
-  const [fixture, setFixture] = useState(()=>{const role=roles.find(r=>keyOf(r)===initialRoleKey);return role?pretty(defaults(role)):'{}';}),
+  const [fixture, setFixture] = useState(() => {
+      const role = roles.find((r) => keyOf(r) === initialRoleKey);
+      return role ? pretty(defaults(role)) : '{}';
+    }),
     [advanced, setAdvanced] = useState(false),
     [confirmed, setConfirmed] = useState(false),
     [paid, setPaid] = useState(false);

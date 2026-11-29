@@ -277,8 +277,8 @@ export function AgentStudioCard() {
   const [failure, setFailure] = useState('');
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState<Tab>('Overview');
-  const [showLegacy,setShowLegacy]=useState(false);
-  const [playgroundRole,setPlaygroundRole]=useState('');
+  const [showLegacy, setShowLegacy] = useState(false);
+  const [playgroundRole, setPlaygroundRole] = useState('');
   const [step, setStep] = useState(0);
   const [filter, setFilter] = useState('');
   const [selectedRun, setSelectedRun] = useState('');
@@ -360,7 +360,7 @@ export function AgentStudioCard() {
       setStep(5);
       setOpen(true);
       setShowLegacy(true);
-    setTab('Workflows');
+      setTab('Workflows');
       setNotice('JSON validated. Review and save your new disabled agent, or edit any step.');
     } catch (e) {
       const message = e instanceof Error ? e.message : 'Cannot import agent JSON.';
@@ -392,7 +392,7 @@ export function AgentStudioCard() {
     if (open && !window.confirm('Discard the unsaved agent configuration?')) return;
     setOpen(false);
     setTab(next);
-    if(next==='Playground')setPlaygroundRole('');
+    if (next === 'Playground') setPlaygroundRole('');
     setFilter('');
     setFailure('');
     setNotice('');
@@ -632,20 +632,19 @@ export function AgentStudioCard() {
           <h1 className="text-2xl font-semibold tracking-tight">Agent Studio</h1>
           <p className="mt-1 text-sm text-muted">Manage your creative agents, workflows and production.</p>
         </div>
-          <input
-            ref={importInput}
-            type="file"
-            accept=".json,application/json"
-            aria-label="Agent JSON file"
-            hidden
-            disabled={busy}
-            onChange={(e) => {
-              const file = e.target.files?.[0];
-              e.target.value = '';
-              if (file) void importConfig(file);
-            }}
-          />
-
+        <input
+          ref={importInput}
+          type="file"
+          accept=".json,application/json"
+          aria-label="Agent JSON file"
+          hidden
+          disabled={busy}
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            e.target.value = '';
+            if (file) void importConfig(file);
+          }}
+        />
       </header>
       <nav
         aria-label="Agent Studio sections"
@@ -1416,7 +1415,15 @@ export function AgentStudioCard() {
                   All agents
                 </Button>
               </div>
-              <div className="rounded-xl border border-border bg-panel p-4 text-sm"><strong>{new Set((data.reusableAgents??[]).map(r=>r.id)).size} reusable agents</strong><p className="text-muted">Roles are shared across independent workflows.</p>{legacyAgents.some(a=>a.enabled)&&<p className="mt-2 text-xs text-bad">Legacy schedules remain enabled. Review them under Workflows before enabling replacements.</p>}</div>
+              <div className="rounded-xl border border-border bg-panel p-4 text-sm">
+                <strong>{new Set((data.reusableAgents ?? []).map((r) => r.id)).size} reusable agents</strong>
+                <p className="text-muted">Roles are shared across independent workflows.</p>
+                {legacyAgents.some((a) => a.enabled) && (
+                  <p className="mt-2 text-xs text-bad">
+                    Legacy schedules remain enabled. Review them under Workflows before enabling replacements.
+                  </p>
+                )}
+              </div>
               {(data.composedWorkflows ?? []).length > 0 && (
                 <div className="rounded-xl border border-border bg-panel p-4 space-y-2">
                   <h3 className="font-semibold">Independent workflows</h3>
@@ -1496,7 +1503,19 @@ export function AgentStudioCard() {
               </div>
             </div>
           )}
-          {tab === 'Agents' && <ReusableAgentLibrary roles={data.reusableAgents??[]} workflows={data.composedWorkflows??[]} brands={data.brands} onSaved={mutate} onPlayground={r=>{setPlaygroundRole(r.id+':'+r.revision);setTab('Playground');}} onWorkflows={()=>navigate('Workflows')}/>}
+          {tab === 'Agents' && (
+            <ReusableAgentLibrary
+              roles={data.reusableAgents ?? []}
+              workflows={data.composedWorkflows ?? []}
+              brands={data.brands}
+              onSaved={mutate}
+              onPlayground={(r) => {
+                setPlaygroundRole(r.id + ':' + r.revision);
+                setTab('Playground');
+              }}
+              onWorkflows={() => navigate('Workflows')}
+            />
+          )}
           {tab === 'Workflows' && (
             <IndependentWorkflows
               roles={data.reusableAgents ?? []}
@@ -1517,118 +1536,159 @@ export function AgentStudioCard() {
               }}
             />
           )}
-          {tab === 'Workflows' && <section className="rounded-xl border border-border bg-panel p-4 space-y-3"><div className="flex flex-wrap justify-between items-center gap-2"><div><h3 className="font-medium">Legacy configurations · {legacyAgents.length}</h3>{legacyAgents.some(a=>a.enabled)&&<p className="text-xs text-bad">{legacyAgents.filter(a=>a.enabled).length} legacy schedules remain enabled. Review before running replacement workflows.</p>}<p className="text-xs text-muted">Compatibility only. Existing runs and schedules are preserved; use independent workflows for new production.</p></div><Button size="sm" aria-expanded={showLegacy} onClick={()=>setShowLegacy(!showLegacy)}>{showLegacy?'Hide legacy tools':'Show legacy tools'}</Button></div>{showLegacy&&<><div className="flex flex-wrap gap-2">          <Button
-            disabled={busy}
-            onClick={() =>
-              downloadAgentJson({
-                schemaVersion: 1,
-                creatorName: 'YOUR_CREATOR_NAME',
-                config: {
-                  ...blank,
-                  brandId: undefined,
-                  name: 'New script agent',
-                  instructions: 'Describe the objective and production requirements.',
-                },
-              })
-            }
-          >
-            <Download className="size-4" />
-            Legacy JSON template
-          </Button>
-          <Button
-            disabled={busy}
-            onClick={() => {
-              if (!open || window.confirm('Replace the unsaved configuration with imported JSON?'))
-                importInput.current?.click();
-            }}
-          >
-            <Upload className="size-4" />
-            Import legacy JSON
-          </Button>
-          <Button
-            variant="primary"
-            disabled={busy}
-            onClick={() => {
-              if (!open || window.confirm('Discard unsaved changes?')) reset();
-            }}
-          >
-            <Plus className="size-4" />
-            Create legacy agent
-          </Button>
-</div><input className={field} aria-label="Search legacy agents" placeholder="Search legacy configurations" value={filter} onChange={e=>setFilter(e.target.value)}/>{cards(visibleAgents)}</>}
-              {showLegacy && (flowAgent ? (
-              <div className="rounded-xl border border-border bg-panel p-4 sm:p-5 space-y-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h2 className="text-lg font-semibold">Workflow designer</h2>
-                  <Button disabled={flowAgent.enabled} onClick={() => edit(flowAgent, 2)}>
-                    Edit workflow
-                  </Button>
+          {tab === 'Workflows' && (
+            <section className="rounded-xl border border-border bg-panel p-4 space-y-3">
+              <div className="flex flex-wrap justify-between items-center gap-2">
+                <div>
+                  <h3 className="font-medium">Legacy configurations · {legacyAgents.length}</h3>
+                  {legacyAgents.some((a) => a.enabled) && (
+                    <p className="text-xs text-bad">
+                      {legacyAgents.filter((a) => a.enabled).length} legacy schedules remain enabled. Review
+                      before running replacement workflows.
+                    </p>
+                  )}
+                  <p className="text-xs text-muted">
+                    Compatibility only. Existing runs and schedules are preserved; use independent workflows
+                    for new production.
+                  </p>
                 </div>
-                <label className="text-sm">
-                  Agent
-                  <select
-                    className={field}
-                    value={flowAgent.id}
-                    onChange={(e) => setSelectedWorkflow(e.target.value)}
-                  >
-                    {legacyAgents.map((a) => (
-                      <option key={a.id} value={a.id}>
-                        {a.name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <p className="text-xs text-muted">
-                  Legacy agent-owned workflow. Create an independent workflow above to bind reusable agents.
-                </p>
-                <div className="space-y-2">
-                  {(
-                    flowAgent.config.graph ??
-                    defaultStages(
-                      flowAgent.config.workflow,
-                      flowAgent.config.research,
-                      flowAgent.config.assetQuality ?? false,
-                      !!(flowAgent.config.h3Audio || flowAgent.config.referenceAudio),
-                    ).map((stage, i, all) => ({ stage, dependsOn: i ? [all[i - 1]!] : [], instructions: '' }))
-                  ).map((n, i) => (
-                    <div key={n.stage}>
-                      <div className="flex items-start gap-3 rounded-lg border border-border p-3">
-                        <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-panel2 text-sm">
-                          {i + 1}
-                        </span>
-                        <div className="min-w-0 grow">
-                          <h3 className="font-medium">{pretty(n.stage)}</h3>
-                          <p className="text-xs text-muted">
-                            {n.dependsOn.length
-                              ? 'After ' + n.dependsOn.map(pretty).join(', ')
-                              : 'Entry stage'}
-                          </p>
-                          {n.stage === 'IMAGE_GENERATION' && flowAgent.config.assetQuality && (
-                            <p className="text-xs text-muted">
-                              Includes independent image review and bounded corrections.
-                            </p>
-                          )}
-                          {n.instructions && (
-                            <p className="mt-1 text-sm whitespace-pre-wrap">{n.instructions}</p>
-                          )}
-                        </div>
-                      </div>
-                      <div className="ml-7 h-3 border-l border-border" />
-                    </div>
-                  ))}
-                </div>
-                {flowAgent.enabled && (
-                  <p className="text-xs text-muted">Disable the legacy schedule before editing.</p>
-                )}
+                <Button size="sm" aria-expanded={showLegacy} onClick={() => setShowLegacy(!showLegacy)}>
+                  {showLegacy ? 'Hide legacy tools' : 'Show legacy tools'}
+                </Button>
               </div>
-            ) : (
-              <Empty
-                title="Create your first workflow"
-                description="Legacy configurations are optional. Create an independent workflow above."
-                action={<Button onClick={reset}>Create agent</Button>}
-              />
-            ))}
-</section>}
+              {showLegacy && (
+                <>
+                  <div className="flex flex-wrap gap-2">
+                    {' '}
+                    <Button
+                      disabled={busy}
+                      onClick={() =>
+                        downloadAgentJson({
+                          schemaVersion: 1,
+                          creatorName: 'YOUR_CREATOR_NAME',
+                          config: {
+                            ...blank,
+                            brandId: undefined,
+                            name: 'New script agent',
+                            instructions: 'Describe the objective and production requirements.',
+                          },
+                        })
+                      }
+                    >
+                      <Download className="size-4" />
+                      Legacy JSON template
+                    </Button>
+                    <Button
+                      disabled={busy}
+                      onClick={() => {
+                        if (!open || window.confirm('Replace the unsaved configuration with imported JSON?'))
+                          importInput.current?.click();
+                      }}
+                    >
+                      <Upload className="size-4" />
+                      Import legacy JSON
+                    </Button>
+                    <Button
+                      variant="primary"
+                      disabled={busy}
+                      onClick={() => {
+                        if (!open || window.confirm('Discard unsaved changes?')) reset();
+                      }}
+                    >
+                      <Plus className="size-4" />
+                      Create legacy agent
+                    </Button>
+                  </div>
+                  <input
+                    className={field}
+                    aria-label="Search legacy agents"
+                    placeholder="Search legacy configurations"
+                    value={filter}
+                    onChange={(e) => setFilter(e.target.value)}
+                  />
+                  {cards(visibleAgents)}
+                </>
+              )}
+              {showLegacy &&
+                (flowAgent ? (
+                  <div className="rounded-xl border border-border bg-panel p-4 sm:p-5 space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h2 className="text-lg font-semibold">Workflow designer</h2>
+                      <Button disabled={flowAgent.enabled} onClick={() => edit(flowAgent, 2)}>
+                        Edit workflow
+                      </Button>
+                    </div>
+                    <label className="text-sm">
+                      Agent
+                      <select
+                        className={field}
+                        value={flowAgent.id}
+                        onChange={(e) => setSelectedWorkflow(e.target.value)}
+                      >
+                        {legacyAgents.map((a) => (
+                          <option key={a.id} value={a.id}>
+                            {a.name}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <p className="text-xs text-muted">
+                      Legacy agent-owned workflow. Create an independent workflow above to bind reusable
+                      agents.
+                    </p>
+                    <div className="space-y-2">
+                      {(
+                        flowAgent.config.graph ??
+                        defaultStages(
+                          flowAgent.config.workflow,
+                          flowAgent.config.research,
+                          flowAgent.config.assetQuality ?? false,
+                          !!(flowAgent.config.h3Audio || flowAgent.config.referenceAudio),
+                        ).map((stage, i, all) => ({
+                          stage,
+                          dependsOn: i ? [all[i - 1]!] : [],
+                          instructions: '',
+                        }))
+                      ).map((n, i) => (
+                        <div key={n.stage}>
+                          <div className="flex items-start gap-3 rounded-lg border border-border p-3">
+                            <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-panel2 text-sm">
+                              {i + 1}
+                            </span>
+                            <div className="min-w-0 grow">
+                              <h3 className="font-medium">{pretty(n.stage)}</h3>
+                              <p className="text-xs text-muted">
+                                {n.dependsOn.length
+                                  ? 'After ' + n.dependsOn.map(pretty).join(', ')
+                                  : 'Entry stage'}
+                              </p>
+                              {n.stage === 'IMAGE_GENERATION' && flowAgent.config.assetQuality && (
+                                <p className="text-xs text-muted">
+                                  Includes independent image review and bounded corrections.
+                                </p>
+                              )}
+                              {n.instructions && (
+                                <p className="mt-1 text-sm whitespace-pre-wrap">{n.instructions}</p>
+                              )}
+                            </div>
+                          </div>
+                          <div className="ml-7 h-3 border-l border-border" />
+                        </div>
+                      ))}
+                    </div>
+                    {flowAgent.enabled && (
+                      <p className="text-xs text-muted">Disable the legacy schedule before editing.</p>
+                    )}
+                  </div>
+                ) : (
+                  <Empty
+                    title="Create your first workflow"
+                    description="Legacy configurations are optional. Create an independent workflow above."
+                    action={<Button onClick={reset}>Create agent</Button>}
+                  />
+                ))}
+            </section>
+          )}
           {tab === 'Skills' && (
             <AgentKnowledge
               key="skills"

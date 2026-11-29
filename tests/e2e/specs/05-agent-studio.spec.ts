@@ -46,8 +46,8 @@ test('Agent Studio: all nine sections, separate diagnostics and disconnected dra
     await page.getByRole('heading', { name: 'Agent UX fixture' }).first().waitFor();
     await page.goto('/agents');
     await nav.getByRole('button', { name: 'Workflows', exact: true }).click();
-  await page.getByRole('button', { name: 'Show legacy tools' }).click();
-  await page.getByRole('button', { name: 'Create legacy agent', exact: true }).click();
+    await page.getByRole('button', { name: 'Show legacy tools' }).click();
+    await page.getByRole('button', { name: 'Create legacy agent', exact: true }).click();
     await page.getByLabel('Name', { exact: true }).fill('UX acceptance draft');
   }
   await creator.selectOption({ index: 1 });

@@ -44,9 +44,9 @@ test('reuse a role in an independently saved workflow', async ({ page }, testInf
   await nav.getByRole('button', { name: 'Agents', exact: true }).click();
   await expect(page.getByRole('heading', { name: workflowName, exact: true })).toHaveCount(0);
   await page.getByLabel('Search reusable agents').fill(name);
-  await page.getByRole('button', {name:new RegExp(name)}).click();
+  await page.getByRole('button', { name: new RegExp(name) }).click();
   await expect(page.getByRole('heading', { name, exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Test role',exact:true }).click();
+  await page.getByRole('button', { name: 'Test role', exact: true }).click();
   await expect(page.getByLabel('Agent test fixture')).toBeVisible();
   await expectNoHorizontalOverflow(page);
 });

@@ -4,6 +4,7 @@ import { badRequest, conflict, forbidden, notFound, type Ctx } from './types';
 import { decrypt } from './crypto';
 import { sendMcpWebhook } from './mcp-event-webhook';
 import { verifiedAnalytics } from './agent-p1';
+import { workflowResourceSettings } from './workflow-resource-manager';
 import {
   approvedAgentAssets,
   capabilityEvidence,
@@ -49,6 +50,7 @@ export type AgentTask = {
   upload_root_id: string | null;
   frames_retrieved: boolean;
   run_state: string | null;
+  playground?: boolean;
   claimed_at: Date | null;
   retrieved_image_ids: string[];
   reviewed_image_fingerprint: string | null;
@@ -92,6 +94,7 @@ export async function createAgentTask(
     dailyImages: number;
     vidiqCredits: number;
   },
+  playground?: { acceptResearch: boolean },
 ) {
   const input = agentTaskInput.parse(raw);
   return ctx.db.transaction(async (tx) => {
@@ -105,6 +108,7 @@ export async function createAgentTask(
         and s.revoked_at is null and s.expires_at>now() and s.callback_enc is not null
         and g.enabled and g.mode='hosted' and g.hosted_hash=s.credential_hash and g.hosted_owner=s.owner_id
         and ${AGENT_SUBSCRIBE}=any(g.hosted_scopes) and ${AGENT_EXECUTE}=any(g.hosted_scopes)
+        and (not ${!!playground} or g.agent_exclusive)
       for update of s
     `),
     );
@@ -140,32 +144,32 @@ export async function createAgentTask(
         throw conflict('Agent daily task or image reservation exhausted.');
     }
     if (input.taskType === 'RESEARCH') {
-      if (!binding) throw badRequest('vidIQ research requires an owner-configured native agent run.');
+      if (!binding && !playground?.acceptResearch) throw badRequest('vidIQ research requires an owner-authorized run or explicit live test.');
       const rawLimit = ctx.env.processEnv.AI_GATEWAY_AGENT_VIDIQ_DAILY_LIMIT;
       const limit = agentLimit(rawLimit, 20);
       const [credits] = rows<{ global: number; agent: number }>(
         await tx.execute(sql`
         select coalesce(sum((t.input->>'reservedCredits')::int),0)::int as global,
-         coalesce(sum((t.input->>'reservedCredits')::int) filter(where r.agent_id=(select agent_id from agent_runs where id=${binding.runId})),0)::int as agent
+         coalesce(sum((t.input->>'reservedCredits')::int) filter(where r.agent_id=(select agent_id from agent_runs where id=${binding?.runId??null})),0)::int as agent
         from agent_tasks t left join agent_runs r on r.id=t.agent_run_id where t.org_id=${ctx.orgId} and t.task_type='RESEARCH'
         and t.created_at>=date_trunc('day',now() at time zone 'America/Vancouver') at time zone 'America/Vancouver'
       `),
       );
       if (
         (credits?.global ?? 0) + input.reservedCredits > limit ||
-        (credits?.agent ?? 0) + input.reservedCredits > binding.vidiqCredits
+        (binding && (credits?.agent ?? 0) + input.reservedCredits > binding.vidiqCredits)
       )
         throw conflict('vidIQ daily reservation budget exhausted. No provider request admitted.');
     }
     const scoped = { ...ctx, db: tx };
     if (input.taskType === 'ANALYTICS_REVIEW') {
-      if (!binding) throw badRequest('Analytics review requires an assigned native run.');
+      if (!binding && !playground) throw badRequest('Analytics review requires an assigned native run.');
       const actual = await verifiedAnalytics(scoped, input.brandId, input.days);
       if (JSON.stringify(actual) !== JSON.stringify(input.observations))
         throw badRequest('Analytics observations must match current verified creator snapshots.');
     }
     if (input.taskType === 'ASSET_PLANNING') {
-      if (!binding) throw badRequest('Scene asset planning requires an assigned agent run.');
+      if (!binding && !playground) throw badRequest('Scene asset planning requires an assigned agent run.');
       const candidates = await approvedAgentAssets(scoped, input.brandId);
       if (
         input.candidates.some(
@@ -175,9 +179,9 @@ export async function createAgentTask(
         throw badRequest('Asset candidates must come from the current creator-approved catalogue.');
     }
     if (input.taskType === 'IMAGE_REVIEW') {
-      if (!binding) throw badRequest('Image review requires an assigned agent run.');
+      if (!binding && !playground) throw badRequest('Image review requires an assigned agent run.');
       if (
-        !(await isRunImage(scoped, binding.runId, input.projectId, input.fileId)) &&
+        !(binding && await isRunImage(scoped, binding.runId, input.projectId, input.fileId)) &&
         !(await isApprovedAgentAsset(scoped, input.brandId, input.fileId))
       )
         throw badRequest(
@@ -260,9 +264,9 @@ export async function createAgentTask(
         )
           throw badRequest('Reference image is unavailable.');
         if (
-          binding &&
+          (binding || playground) &&
           !canonical.includes(id) &&
-          !(input.projectId && (await isRunImage(scoped, binding.runId, input.projectId, id))) &&
+          !(binding && input.projectId && (await isRunImage(scoped, binding.runId, input.projectId, id))) &&
           !(await isApprovedAgentAsset(scoped, input.brandId, id))
         )
           throw badRequest('Run reference is outside this creator and project.');
@@ -283,7 +287,8 @@ export async function createAgentTask(
     );
     if ((count?.daily ?? 0) >= agentLimit(ctx.env.processEnv.AI_GATEWAY_AGENT_DAILY_TASK_LIMIT, 12))
       throw conflict('Daily agent task safety limit reached.', undefined, 'AGENT_DAILY_LIMIT');
-    if ((count?.active ?? 0) >= agentLimit(ctx.env.processEnv.AI_GATEWAY_AGENT_ACTIVE_TASK_LIMIT, 2))
+    const capacity=await workflowResourceSettings(scoped);
+    if (capacity.paused || (count?.active ?? 0) >= capacity.mcpConcurrency)
       throw conflict('Active agent task capacity is temporarily full.', undefined, 'AGENT_ACTIVE_CAPACITY');
     await spendAgentReservation(scoped, binding?.runId, {
       tasks: 1,
@@ -315,7 +320,7 @@ export async function withAgentTask<T>(
     const [task] = rows<AgentTask>(
       await tx.execute(sql`
       select t.id,t.task_type,t.input,t.state,t.claim_hash,t.lease_until,t.deadline_at,t.upload_request_id,
-        t.result,t.project_id,t.brand_id,t.creator_context,t.upload_root_id,t.frames_retrieved,t.claimed_at,t.retrieved_image_ids,t.reviewed_image_fingerprint,r.state as run_state
+        t.result,t.project_id,t.brand_id,t.creator_context,t.upload_root_id,t.frames_retrieved,t.claimed_at,t.retrieved_image_ids,t.reviewed_image_fingerprint,r.state as run_state,exists(select 1 from workflow_playground_runs p where p.task_id=t.id) as playground
       from agent_tasks t join mcp_agent_subscriptions s on s.id=t.subscription_id
       left join agent_runs r on r.id=t.agent_run_id
       where t.id=${requestId} and t.org_id=${auth.ctx.orgId} and t.owner_id=${auth.ctx.userId}
@@ -438,7 +443,7 @@ export async function finishAgentTask(
     if (result.taskType === 'IMAGE_GENERATION') {
       if (
         task.input.taskType === 'IMAGE_GENERATION' &&
-        task.run_state &&
+        (task.run_state || task.playground) &&
         task.input.referenceFileIds.some((id) => !task.retrieved_image_ids.includes(id))
       )
         throw conflict('Retrieve the assigned reference images before completing generation.');
@@ -519,7 +524,7 @@ export async function dispatchMcpAgentTasks(db: Executor, key: Buffer) {
       terminal_at=now(),lease_until=null
     from mcp_agent_subscriptions s where s.id=t.subscription_id
     and t.state in ('QUEUED','DISPATCHED','DELIVERED','CLAIMED','RUNNING')
-    and (s.revoked_at is not null or (t.deadline_at<=now() and not (t.state='QUEUED' and t.attempts=0 and exists(select 1 from agent_runs r where r.id=t.agent_run_id and r.state='PAUSED')))
+    and (s.revoked_at is not null or (t.deadline_at<=now() and not (t.state='QUEUED' and t.attempts=0 and exists(select 1 from agent_runs r where r.id=t.agent_run_id and r.state='PAUSED') or t.state='QUEUED' and t.attempts=0 and exists(select 1 from workflow_resource_settings q where q.org_id=t.org_id and q.paused)))
       or (t.state in ('QUEUED','DISPATCHED') and s.expires_at<=now())
       or (t.state in ('CLAIMED','RUNNING') and t.lease_until<=now()))
   `);
@@ -538,6 +543,8 @@ export async function dispatchMcpAgentTasks(db: Executor, key: Buffer) {
       join users u on u.id=m.user_id
       where t.state in ('QUEUED','DISPATCHED') and t.claim_hash is null
       and (t.agent_run_id is null or exists(select 1 from agent_runs r where r.id=t.agent_run_id and r.state='ACTIVE' and g.agent_exclusive))
+      and not exists(select 1 from workflow_resource_settings q where q.org_id=t.org_id and q.paused)
+      and (not exists(select 1 from workflow_playground_runs p where p.task_id=t.id) or g.agent_exclusive)
       and t.next_attempt_at<=now() and t.deadline_at>now() and t.attempts<4
       and s.revoked_at is null and s.expires_at>now() and s.callback_enc is not null and s.secret_enc is not null
       and g.enabled and g.mode='hosted' and g.hosted_hash=t.credential_hash and g.hosted_owner=t.owner_id

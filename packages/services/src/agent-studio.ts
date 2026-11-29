@@ -44,6 +44,7 @@ import {
 } from './production-external';
 import { readSocialCover, saveSocialCoverBytes, socialCoverLimit } from './social-cover';
 import { openAgentFile } from './agent-file';
+import { extractReferenceAudio, verifyReferenceAudio } from './workflow-reference-media';
 import { audit } from './audit';
 import { AppError, badRequest, conflict, notFound, type Ctx, type ServiceEnv } from './types';
 
@@ -64,6 +65,7 @@ type Snapshot = {
   referenceFingerprints?: Record<string, string>;
   videoIndex?: number;
   skippedStages?: string[];
+  preparedAudio?: { videoIndex: number; audioFileId: string };
   trigger?: { runId: string; state: string; detail: string | null };
 };
 type Run = {
@@ -161,6 +163,7 @@ async function verifyConfig(ctx: Ctx, c: AgentConfig, allowUnconnected = false) 
   if (isVideo(c) && c.projectId) throw badRequest('Video workflows create a fresh draft project per run.');
   if (c.workflow === 'LTX_SHORT') await verifyLtxAudio(ctx, c);
   if (c.h3Audio) await verifyCreatorAudio(ctx, c, c.h3Audio);
+  if (c.referenceAudio) await verifyReferenceAudio(ctx, c.brandId, c.referenceAudio, c.durationSec);
 }
 async function verifyLtxAudio(ctx: Ctx, c: AgentConfig) {
   const a = c.ltx;
@@ -695,11 +698,18 @@ async function optionalStageResult(ctx: Ctx, r: Run, key: WorkflowStage) {
   return resultFor(ctx, r, key);
 }
 
+function h3RunAudio(r: Run) {
+  if (r.snapshot.config.h3Audio) return r.snapshot.config.h3Audio;
+  const prepared = r.snapshot.preparedAudio;
+  if (prepared && prepared.videoIndex === (r.snapshot.videoIndex ?? 1))
+    return { audioFileId: prepared.audioFileId, audioStartSec: 0, rightsConfirmed: true as const };
+  return undefined;
+}
 async function dependencyOutput(ctx: Ctx, r: Run, stage: WorkflowStage) {
   if (r.snapshot.skippedStages?.includes(stageKey(r, stage))) return null;
   if (stage === 'RENDER') return { jobId: r.job_id, fileId: r.file_id };
   if (stage === 'VIDEO_REVIEW') return resultFor(ctx, r, stage + ':' + r.job_id);
-  if (stage === 'AUDIO_PREPARATION') return r.snapshot.config.h3Audio ?? null;
+  if (stage === 'AUDIO_PREPARATION') return h3RunAudio(r) ?? null;
   if (stage === 'IMAGE_GENERATION' && r.snapshot.config.assetQuality)
     return renderAssets(ctx, r);
   return resultFor(ctx, r, stage);
@@ -902,8 +912,15 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
     return;
   }
   if (key === 'AUDIO_PREPARATION') {
-    if (!c.h3Audio) throw conflict('Missing owner-approved audio selection.');
-    await verifyCreatorAudio(ctx, c, c.h3Audio);
+    let audio = h3RunAudio(r);
+    if (!audio && c.referenceAudio && r.project_id && r.plan_id) {
+      const fileId = await extractReferenceAudio(ctx, c.brandId, r.project_id, c.referenceAudio, c.durationSec, r.plan_id);
+      const snapshot = { ...r.snapshot, preparedAudio: { videoIndex: r.snapshot.videoIndex ?? 1, audioFileId: fileId } };
+      await ctx.db.execute(sql`update agent_runs set snapshot=${JSON.stringify(snapshot)}::jsonb where id=${r.id} and state='ACTIVE'`);
+      audio = { audioFileId: fileId, audioStartSec: 0, rightsConfirmed: true };
+    }
+    if (!audio) throw conflict('Missing owner-approved audio selection.');
+    await verifyCreatorAudio(ctx, c, audio);
     await updateRun(ctx, r, 'Authorized creator audio verified; segment trim is applied by H3.', {
       stage: r.stage + 1,
     });
@@ -1012,7 +1029,9 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
       ),
     );
     if (!existing) {
-      if (c.h3Audio) await verifyCreatorAudio(ctx, c, c.h3Audio);
+      const audio = h3RunAudio(r);
+      if ((c.h3Audio || c.referenceAudio) && !audio) throw conflict('Audio preparation is incomplete.');
+      if (audio) await verifyCreatorAudio(ctx, c, audio);
       // Preserve project creation/audit and existing production plan idempotency. No billable fallback.
       await ctx.db.execute(
         sql`update creative_projects set title=${plan.title},brief=${plan.brief},updated_at=now() where id=${r.project_id} and org_id=${r.org_id} and stage='DRAFT'`,
@@ -1035,13 +1054,13 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
           ...s,
           taskMode: 'ref',
           refImageSize: 'max',
-          audioFileId: c.h3Audio?.audioFileId ?? null,
-          audioTrim: !!c.h3Audio,
-          audioStartSec: c.h3Audio
-            ? c.h3Audio.audioStartSec +
+          audioFileId: audio?.audioFileId ?? null,
+          audioTrim: !!audio,
+          audioStartSec: audio
+            ? audio.audioStartSec +
               plan.segments.slice(0, index).reduce((n, segment) => n + segment.durationSec, 0)
             : null,
-          audioUseSec: c.h3Audio ? s.durationSec : null,
+          audioUseSec: audio ? s.durationSec : null,
           audioUploadName: null,
           audioUploadWorkerId: null,
           images: [...new Set([...refs, ...images.sceneFiles[index]!])].map((fileId) => ({
@@ -1063,7 +1082,7 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
           brief: plan.brief,
           assets: [],
           qualityReferenceFileIds: refs,
-          requireAudio: !!c.h3Audio,
+          requireAudio: !!audio,
           requireLipSync: false,
           requirePhysicalAccuracy: true,
           maxRegenerations: c.maxRegenerations,
@@ -1134,7 +1153,7 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
         audioHeard: false,
         lipSyncObserved: false,
       },
-      requireAudio: c.workflow === 'LTX_SHORT' || !!c.h3Audio,
+      requireAudio: c.workflow === 'LTX_SHORT' || !!c.h3Audio || !!c.referenceAudio,
       requireLipSync: false,
       requirePhysicalAccuracy: true,
     });

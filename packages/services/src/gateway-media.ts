@@ -33,9 +33,11 @@ const mimeMap = {
   wav: 'audio/wav',
   mp3: 'audio/mpeg',
   flac: 'audio/flac',
+  mp4: 'video/mp4',
 } as const;
 
-export function validateMediaName(input: { fileName: string; mime: string }, kind: 'IMAGE' | 'AUDIO') {
+type MediaKind = 'IMAGE' | 'AUDIO' | 'VIDEO';
+export function validateMediaName(input: { fileName: string; mime: string }, kind: MediaKind) {
   const name = input.fileName;
   if (
     !/^[a-zA-Z0-9][a-zA-Z0-9 _.-]{0,119}$/.test(name) ||
@@ -46,14 +48,14 @@ export function validateMediaName(input: { fileName: string; mime: string }, kin
     throw badRequest('Use a simple filename with a supported extension.');
   const ext = name.split('.').pop()!.toLowerCase() as keyof typeof mimeMap;
   const mime = mimeMap[ext];
-  if (!mime || mime !== input.mime || !mime.startsWith(kind === 'IMAGE' ? 'image/' : 'audio/'))
+  if (!mime || mime !== input.mime || !mime.startsWith(kind.toLowerCase() + '/'))
     throw badRequest('File extension and MIME must match the upload kind.');
   return { mime, ext };
 }
 function validateMediaBytes(
   input: { fileName: string; mime: string },
   bytes: Buffer,
-  kind: 'IMAGE' | 'AUDIO',
+  kind: MediaKind,
   maxBytes: number,
 ) {
   const { mime, ext } = validateMediaName(input, kind);
@@ -69,7 +71,9 @@ function validateMediaBytes(
             ? bytes.toString('ascii', 0, 4) === 'RIFF' && bytes.toString('ascii', 8, 12) === 'WAVE'
             : ext === 'flac'
               ? bytes.toString('ascii', 0, 4) === 'fLaC'
-              : bytes.toString('ascii', 0, 3) === 'ID3' ||
+              : ext === 'mp4'
+                ? bytes.toString('ascii', 4, 8) === 'ftyp'
+                : bytes.toString('ascii', 0, 3) === 'ID3' ||
                 (bytes[0] === 255 && ((bytes[1] ?? 0) & 224) === 224);
   if (!signature) throw badRequest('File signature does not match the declared type.');
   return { bytes, mime, ext };
@@ -100,7 +104,7 @@ async function probeMedia(bytes: Buffer, ext: string, kind: 'IMAGE' | 'AUDIO') {
           ? 'jpeg_pipe'
           : ext === 'webp'
             ? 'webp_pipe'
-            : ext;
+            : ext === 'mp4' ? 'mov' : ext;
     const { stdout } = await exec(
       'ffprobe',
       [
@@ -143,6 +147,17 @@ async function probeMedia(bytes: Buffer, ext: string, kind: 'IMAGE' | 'AUDIO') {
       )
         throw badRequest('Image must be a valid still, at most 4096 pixels per side.');
       return { width: s.width, height: s.height };
+    }
+    if (kind === 'VIDEO') {
+      const video = streams.filter((s) => s.codec_type === 'video');
+      const audio = streams.filter((s) => s.codec_type === 'audio');
+      const v = video[0];
+      const duration = Number(info.format?.duration ?? v?.duration);
+      if (video.length !== 1 || audio.length > 1 || streams.length !== video.length + audio.length ||
+          !v?.width || !v.height || v.width > 4096 || v.height > 4096 ||
+          !Number.isFinite(duration) || duration <= 0 || duration > 600)
+        throw badRequest('Reference MP4 must contain one video and at most one audio track, up to ten minutes.');
+      return { durationMs: Math.round(duration * 1000), width: v.width, height: v.height, hasAudio: audio.length === 1 };
     }
     const s = streams[0];
     const seconds = Number(info.format?.duration ?? s?.duration);
@@ -221,11 +236,15 @@ export async function importBinaryMedia(
     ),
   );
 }
+export const MAX_REFERENCE_VIDEO_BYTES = 50 * MIB;
+export async function importReferenceVideo(ctx: Ctx, input: Omit<UploadInput, 'base64'>, requestId: string, bytes: Buffer) {
+  return storeGatewayMedia(ctx, input, requestId, 'VIDEO', validateMediaBytes(input, bytes, 'VIDEO', MAX_REFERENCE_VIDEO_BYTES));
+}
 async function storeGatewayMedia(
   ctx: Ctx,
   input: Omit<UploadInput, 'base64'>,
   requestId: string,
-  kind: 'IMAGE' | 'AUDIO',
+  kind: MediaKind,
   decoded: ReturnType<typeof validateMediaBytes>,
 ) {
   const { bytes, mime, ext } = decoded;

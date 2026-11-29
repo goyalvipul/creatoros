@@ -43,6 +43,16 @@ export async function saveWorkflowWorkerPolicy(ctx:Ctx,id:string,raw:Policy) {
 }
 /** Caller holds organization lock. Existing H3/LTX dispatcher obtains a worker lock
  * before any upload, also checks outside ComfyUI jobs. Do not infer compatibility from GPU label. */
+export async function validateWorkflowWorkerPolicy(ctx:Ctx,workflow:string,duration:number,mode:'AUTO'|'PINNED',id:string|null) {
+  const workers=await listWorkflowWorkers(ctx);
+  const compatible=(w:WorkerCapacity)=>w.enabled&&(workflow==='H3_SHORT'?w.h3MaxSeconds!==null&&duration<=w.h3MaxSeconds:workflow==='LTX_SHORT'&&w.ltxEnabled);
+  if(mode==='AUTO'&&!workers.some(w=>w.configured&&compatible(w)))throw badRequest('Configure a compatible GPU worker before enabling automatic assignment.');
+  if(mode==='PINNED') {
+    const w=workers.find(w=>w.id===id);
+    if(!w?.enabled)throw notFound('Enabled GPU worker');
+    if(w.configured&&!compatible(w))throw badRequest('The pinned worker is incompatible with this generation type or duration.');
+  }
+}
 export async function selectWorkflowWorker(ctx:Ctx,workflow:string,duration:number) {
   const workers=await listWorkflowWorkers(ctx);
   const compatible=workers.filter(w=>w.configured&&w.enabled&&
@@ -54,7 +64,7 @@ export async function selectWorkflowWorker(ctx:Ctx,workflow:string,duration:numb
   return null;
 }
 export async function workflowQueue(ctx:Ctx) {
-  const workers=(await listWorkflowWorkers(ctx)).map(({baseUrl:_baseUrl,...w})=>w);
+  const workers=(await listWorkflowWorkers(ctx)).map(w=>({id:w.id,name:w.name,enabled:w.enabled,online:w.online,busy:w.busy,queued:w.queued,configured:w.configured,priority:w.priority,h3MaxSeconds:w.h3MaxSeconds,ltxEnabled:w.ltxEnabled}));
   const nodes=rows(await ctx.db.execute(sql`select n.run_id as "runId",n.video_index as "videoIndex",n.node_id as "nodeId",n.capability,n.state,n.detail,n.started_at as "startedAt",n.finished_at as "finishedAt",n.output
     from workflow_node_runs n join agent_runs r on r.id=n.run_id where r.org_id=${ctx.orgId} and r.owner_id=${ctx.userId}
     order by n.updated_at desc limit 200`));

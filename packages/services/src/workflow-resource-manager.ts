@@ -11,7 +11,7 @@ export const gpuPolicyInput=z.object({
 }).strict();
 type Policy=z.infer<typeof gpuPolicyInput>;
 export type WorkerCapacity=Policy & {id:string;name:string;enabled:boolean;online:boolean;busy:boolean;queued:number};
-export function rankWorkflowWorkers(workers:WorkerCapacity[],workflow:string,duration:number) {
+export function rankWorkflowWorkers<T extends WorkerCapacity>(workers:T[],workflow:string,duration:number) {
   return workers.filter(w=>w.enabled&&w.online&&!w.busy&&w.queued===0&&
     (workflow==='H3_SHORT'?w.h3MaxSeconds!==null&&duration<=w.h3MaxSeconds:workflow==='LTX_SHORT'&&w.ltxEnabled))
     .sort((a,b)=>a.priority-b.priority||a.id.localeCompare(b.id));

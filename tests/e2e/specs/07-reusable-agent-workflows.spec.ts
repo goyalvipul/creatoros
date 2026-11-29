@@ -28,6 +28,9 @@ test('reuse a role in an independently saved workflow', async ({ page }, testInf
   await page.getByLabel('Creator', { exact: true }).selectOption({ label: 'Workflow creator ' + suffix });
   await page.getByLabel('Production type').selectOption('STRATEGY');
   await page.getByLabel('Workflow instructions').fill('Use the selected reusable role.');
+  await expect(page.getByLabel('Reserved tasks')).toBeVisible();
+  await page.getByLabel('Reserved tasks').fill('3');
+  await expect(page.getByLabel('Aspect ratio')).toBeVisible();
   await page.getByLabel('content strategy', { exact: true }).selectOption({ label: name + ' · v1' });
   await page.getByRole('button', { name: 'Save workflow', exact: true }).click();
   const card = page.locator('article').filter({ has: page.getByRole('heading', { name: workflowName }) });
@@ -39,5 +42,8 @@ test('reuse a role in an independently saved workflow', async ({ page }, testInf
   await nav.getByRole('button', { name: 'Agents', exact: true }).click();
   await expect(page.getByRole('heading', { name: workflowName, exact: true })).toHaveCount(0);
   await expect(page.getByRole('heading', { name, exact: true })).toBeVisible();
+  const role = page.locator('article').filter({ has: page.getByRole('heading', { name, exact: true }) });
+  await role.getByRole('button', { name: 'Test role' }).click();
+  await expect(page.getByLabel('Agent test fixture')).toBeVisible();
   await expectNoHorizontalOverflow(page);
 });

@@ -96,12 +96,12 @@ export async function startProductionRun(
       throw notFound('Creator');
     const [created] = rows<{ id: string }>(
       await tx.execute(
-        sql`insert into production_runs(org_id,brand_id,local_day,target) values(${ctx.orgId},${input.brandId},${input.localDay}::date,${input.target}) on conflict(org_id,brand_id,local_day) do nothing returning id`,
+        sql`insert into production_runs(org_id,brand_id,local_day,target) values(${ctx.orgId},${input.brandId},${input.localDay}::date,${input.target}) on conflict(org_id,brand_id,local_day) where not manual do nothing returning id`,
       ),
     );
     const [run] = rows<Run>(
       await tx.execute(
-        sql`select id,brand_id as "brandId",local_day::text as "localDay",target,state,planning_state as "planningState",planning_detail as "planningDetail",created_at as "createdAt",updated_at as "updatedAt" from production_runs where org_id=${ctx.orgId} and brand_id=${input.brandId} and local_day=${input.localDay}::date`,
+        sql`select id,brand_id as "brandId",local_day::text as "localDay",target,state,planning_state as "planningState",planning_detail as "planningDetail",created_at as "createdAt",updated_at as "updatedAt" from production_runs where org_id=${ctx.orgId} and brand_id=${input.brandId} and local_day=${input.localDay}::date and not manual`,
       ),
     );
     if (!run || run.state !== 'ACTIVE') throw conflict('This daily run is paused or stopped.');

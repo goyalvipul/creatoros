@@ -498,6 +498,13 @@
       "when": 1797200000016,
       "tag": "0070_playground_test_config",
       "breakpoints": true
+    },
+    {
+      "idx": 71,
+      "version": "7",
+      "when": 1797200000017,
+      "tag": "0071_manual_production_runs",
+      "breakpoints": true
     }
   ]
 }

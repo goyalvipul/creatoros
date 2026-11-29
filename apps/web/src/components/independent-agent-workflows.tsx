@@ -821,7 +821,7 @@ export function IndependentWorkflows({
   subscriptions: { id: string }[];
   exclusive: boolean;
   onSaved: () => Promise<unknown>;
-  onHistory: (executorId: string) => void;
+  onHistory: (executorId: string, runId?: string) => void;
   initialWorkflowId?: string;
 }) {
   const [draft, setDraft] = useState<Definition | null>(null);
@@ -970,6 +970,21 @@ export function IndependentWorkflows({
       return { ...old, config };
     });
     setNotice('');
+  }
+  async function runWorkflow(w: ComposedWorkflow) {
+    setBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      const run = await post<{ id: string }>(base + '/workflows/' + w.id + '/run', {});
+      if (!run?.id) throw new Error('Run admission returned no execution ID.');
+      await onSaved();
+      onHistory(w.executorId, run.id);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Cannot start workflow. Open Run history to inspect existing executions.');
+    } finally {
+      setBusy(false);
+    }
   }
   async function action(path: string, body: unknown, close = false) {
     setBusy(true);
@@ -1821,7 +1836,7 @@ export function IndependentWorkflows({
                       !exclusive ||
                       !subscriptions.some((s) => s.id === w.definition.config.subscriptionId)
                     }
-                    onClick={() => void action('/workflows/' + w.id + '/run', {})}
+                    onClick={() => void runWorkflow(w)}
                   >
                     Run workflow
                   </Button>

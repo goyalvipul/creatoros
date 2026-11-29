@@ -324,6 +324,13 @@ export function plannedResources(c: AgentConfig): AgentResources {
     credits: c.research === 'VIDIQ' ? n * (1 + extraResearch) * (c.vidiqWatch ? 15 : 5) : 0,
   };
 }
+/** Scheduled runs share the daily slot; manual runs preserve the date but have independent identities. */
+export function agentRunSlot(day: string, scheduled: boolean, requestId: string): string {
+  return scheduled ? day : day + ':' + requestId;
+}
+export function agentRunDay(slot: string): string {
+  return slot.slice(0, 10);
+}
 export function scheduleDue(config: AgentConfig, localTime: string, weekday?: number, triggered = false) {
   const s = config.schedule;
   if (s.kind.startsWith('ON_')) return triggered;

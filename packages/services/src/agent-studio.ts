@@ -5,6 +5,8 @@ import {
   h3SegmentDurations,
   assertH3SegmentDurations,
   scheduleDue,
+  agentRunSlot,
+  agentRunDay,
   taskInstructions,
   workflowStages,
   readyParallelStages,
@@ -382,12 +384,14 @@ export async function startAgentRun(ctx: Ctx, id: string, scheduled = false) {
     }
     if (scheduled && (!a.enabled || !scheduleDue(rawConfig, clock.time, clock.weekday, !!triggerRunId)))
       return null;
-    // One logical daily run per creator agent. Manual activation uses the same slot to prevent overlap.
-    const slot = clock.day;
-    const [existing] = rows<Run>(
-      await tx.execute(sql`select * from agent_runs where agent_id=${id} and slot=${slot}`),
-    );
-    if (existing) return existing;
+    // Only scheduled admission is idempotent by local day. Manual runs get a fresh identity.
+    const slot = agentRunSlot(clock.day, scheduled, randomUUID());
+    if (scheduled) {
+      const [existing] = rows<Run>(
+        await tx.execute(sql`select * from agent_runs where agent_id=${id} and slot=${slot}`),
+      );
+      if (existing) return existing;
+    }
     const c = await resolveAgentContext(scoped, rawConfig);
     // Snapshot the timing policy once. Later resource edits affect new runs, not in-flight prompts.
     if (c.workflow === 'H3_SHORT')
@@ -399,7 +403,7 @@ export async function startAgentRun(ctx: Ctx, id: string, scheduled = false) {
         ),
       ).length
     )
-      throw conflict('Finish or stop the previous run.');
+      throw conflict('This workflow already has an active or paused execution. Open Run history, then finish or stop it before starting a new run.');
     if (!(await isolated(scoped, c.subscriptionId)))
       throw conflict('Production subscription or exclusive execution mode is unavailable.');
     await verifyConfig(scoped, c);
@@ -455,18 +459,24 @@ export async function startAgentRun(ctx: Ctx, id: string, scheduled = false) {
       productionRunId: string | null = null,
       planId: string | null = null;
     if (isVideo(c)) {
+      const [overlap] = rows<{ id: string }>(
+        await tx.execute(sql`select id from agent_runs
+          where org_id=${ctx.orgId} and brand_id=${c.brandId} and production_run_id is not null
+          and state in ('ACTIVE','PAUSED') limit 1`),
+      );
+      if (overlap) throw conflict('Another video workflow for this creator is active or paused. Finish or stop it first.');
       const [pr] = rows<{ id: string }>(
-        await tx.execute(sql`insert into production_runs(org_id,brand_id,local_day,target)
-     values(${ctx.orgId},${c.brandId},${clock.day}::date,${c.videosPerRun}) on conflict do nothing returning id`),
+        await tx.execute(sql`insert into production_runs(org_id,brand_id,local_day,target,manual)
+     values(${ctx.orgId},${c.brandId},${clock.day}::date,${c.videosPerRun},${!scheduled}) on conflict do nothing returning id`),
       );
       if (!pr)
         throw conflict(
-          'Another production run already owns this creator and Vancouver day. Disable the overlapping producer.',
+          'A scheduled production run already exists for this creator and Vancouver day.',
         );
       productionRunId = pr.id;
       planId = c.workflow === 'H3_SHORT' ? randomUUID() : null;
       const project = await createDraftProject(tx, scoped, {
-        title: c.name + ' · ' + clock.day,
+        title: c.name + ' · ' + clock.day + (scheduled ? '' : ' · ' + slot.slice(11, 19)),
         brandId: c.brandId,
         type: 'OTHER',
         contentFormat: 'OTHER',
@@ -488,7 +498,7 @@ export async function startAgentRun(ctx: Ctx, id: string, scheduled = false) {
     );
     await reserveAgentRun(scoped, run!.id, c);
     await tx.execute(
-      sql`insert into agent_run_events(run_id,state,stage,detail) values(${run!.id},'ACTIVE',0,'Run admitted; complete-run capacity reserved.')`,
+      sql`insert into agent_run_events(run_id,state,stage,detail) values(${run!.id},'ACTIVE',0,scheduled ? 'Scheduled run admitted; complete-run capacity reserved.' : 'Manual run admitted; complete-run capacity reserved.')`,
     );
     await audit(scoped, 'agent.run.start', { type: 'agent_run', id: run!.id }, undefined, {
       agentId: id,
@@ -1793,7 +1803,7 @@ export async function controlAgentRun(ctx: Ctx, id: string, action: 'pause' | 'r
     if (action === 'resume') {
       if (!(await isolated(scoped, r.snapshot.config.subscriptionId)))
         throw conflict('Reconnect isolated execution first.');
-      if (r.slot !== (await localClock(scoped)).day) throw conflict('An old daily slot cannot be resumed.');
+      if (agentRunDay(r.slot) !== (await localClock(scoped)).day) throw conflict('An old daily slot cannot be resumed.');
       if (
         rows(
           await tx.execute(
@@ -1855,7 +1865,7 @@ export async function retryAgentStage(ctx: Ctx, runId: string, taskId: string) {
     `),
     );
     if (!r) throw notFound('Agent run');
-    if (r.state !== 'BLOCKED' || r.slot !== (await localClock(scoped)).day)
+    if (r.state !== 'BLOCKED' || agentRunDay(r.slot) !== (await localClock(scoped)).day)
       throw conflict('Only a blocked current-day run can recover a task.');
     const c = agentConfigSchema.parse(r.snapshot.config);
     if (!(await isolated(scoped, c.subscriptionId))) throw conflict('Reconnect exclusive production first.');

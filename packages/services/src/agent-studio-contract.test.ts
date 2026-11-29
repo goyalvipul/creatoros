@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import {
   agentConfigSchema,
   scheduleDue,
+  agentRunSlot,
+  agentRunDay,
   workflowStages,
   taskInstructions,
   plannedResources,
@@ -246,4 +248,15 @@ it('requires a protected script-to-narration chain and reserves both GPU jobs', 
       node.id === 'RENDER' ? { ...node, dependsOn: ['IMAGE_GENERATION'] } : node,
     ),
   }).success).toBe(false);
+});
+
+it('deduplicates scheduled slots but permits independent manual runs on the same day', () => {
+  const day = '2026-11-29';
+  const first = agentRunSlot(day, false, 'first');
+  const second = agentRunSlot(day, false, 'second');
+  expect(first).not.toBe(second);
+  expect(agentRunDay(first)).toBe(day);
+  expect(agentRunDay(second)).toBe(day);
+  expect(agentRunSlot(day, true, 'first')).toBe(day);
+  expect(agentRunSlot(day, true, 'second')).toBe(day);
 });

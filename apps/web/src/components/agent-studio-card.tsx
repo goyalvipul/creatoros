@@ -1535,9 +1535,9 @@ export function AgentStudioCard() {
               subscriptions={data.subscriptions}
               exclusive={data.exclusive}
               onSaved={mutate}
-              onHistory={(executorId) => {
+              onHistory={(executorId, runId) => {
                 setSelectedWorkflow(executorId);
-                setSelectedRun('');
+                setSelectedRun(runId ?? '');
                 setTab('Runs');
               }}
             />
@@ -1775,7 +1775,7 @@ export function AgentStudioCard() {
                           {data.agents.find((a) => a.id === r.agentId)?.name ?? 'Agent'}
                         </strong>
                         <span className="block text-xs text-muted">
-                          {r.slot} · revision {r.revision}
+                          {r.slot.slice(0, 10)} · {r.slot.length > 10 ? 'Manual' : 'Daily'} · revision {r.revision}
                         </span>
                         <span className="mt-2 block text-xs">{pretty(r.state)}</span>
                       </button>
@@ -1790,7 +1790,7 @@ export function AgentStudioCard() {
                     </div>
                     <p className="text-sm">{run.detail ?? 'Queued'}</p>
                     <p className="text-xs text-muted">
-                      Stage {run.stage + 1} · {run.slot}
+                      Stage {run.stage + 1} · {run.slot.slice(0, 10)} · {run.slot.length > 10 ? 'Manual' : 'Daily'}
                     </p>
                     <div className="flex flex-wrap gap-2">
                       {run.state === 'ACTIVE' && (

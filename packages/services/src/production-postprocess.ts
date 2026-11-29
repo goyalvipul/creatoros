@@ -531,11 +531,11 @@ export async function controlProductionJob(
       );
       if (!date) throw notFound('Job');
       await tx.execute(
-        sql`insert into production_runs(org_id,brand_id,local_day,target,planning_state,planning_detail) values(${ctx.orgId},${j.brandId},${date.day}::date,2,'PLANNED','Owner adopted an existing completed render; source evidence predates run tracking.') on conflict(org_id,brand_id,local_day) do nothing`,
+        sql`insert into production_runs(org_id,brand_id,local_day,target,planning_state,planning_detail) values(${ctx.orgId},${j.brandId},${date.day}::date,2,'PLANNED','Owner adopted an existing completed render; source evidence predates run tracking.') on conflict(org_id,brand_id,local_day) where not manual do nothing`,
       );
       const [run] = rows<{ id: string; state: string }>(
         await tx.execute(
-          sql`select id,state from production_runs where org_id=${ctx.orgId} and brand_id=${j.brandId} and local_day=${date.day}::date for update`,
+          sql`select id,state from production_runs where org_id=${ctx.orgId} and brand_id=${j.brandId} and local_day=${date.day}::date and not manual for update`,
         ),
       );
       if (!run || run.state === 'STOPPED') throw conflict('That daily run is stopped.');

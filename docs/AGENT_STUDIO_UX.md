@@ -29,3 +29,7 @@ Preserve previous P0/P1 safeguards and MCP v1–v4 contracts. Do not conflate th
 ### Reusable agent catalogue
 
 The Agents tab defaults to a full-width categorized card catalogue with usage counts, exact saved role names and revision labels. Compact mode retains search, category and usage filters. Coverage mode enumerates all 15 supported capabilities, shows matching or missing reusable roles and can open a filtered catalogue or create a missing role. Coverage is inventory, not proof of provider readiness. The shared modal drawer opens only on selection or editing and includes overview, instructions, workflow bindings, revisions, clone/export, fixture validation and Playground. Workflow bindings link directly to the selected workflow. Existing legacy configuration tools remain under Workflows. No role schema, binding, or execution semantics change.
+
+### Manual workflow execution
+
+Run workflow creates a new execution ID and opens its Runs inspector after admission. Multiple manual runs on the same Vancouver day are allowed, including after a completed or stopped run. Scheduled starts retain daily deduplication. Video runs have separate production records; legacy daily production and adoption retain their daily key. Existing active or paused executions and daily resource reservations still prevent unsafe overlap or overspending. Stop or resolve a prior blocked execution if its held reservation prevents a fresh run. Migration 0071 adds the manual production flag and partial daily unique index. No automatic publishing or additional scheduling is enabled.

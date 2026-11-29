@@ -21,6 +21,13 @@ test('reuse a role in an independently saved workflow', async ({ page }, testInf
   await page.getByLabel('Default role instructions').fill('Use original content.');
   await page.getByRole('button', { name: 'Save reusable agent' }).click();
   await expect(page.getByRole('heading', { name, exact: true })).toBeVisible();
+  await page.getByRole('dialog').getByRole('button', { name: 'Close', exact: true }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Compact', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Inspect ' + name, exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Coverage', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Production capability coverage' })).toBeVisible();
+  await page.getByRole('button', { name: 'Cards', exact: true }).click();
   await nav.getByRole('button', { name: 'Workflows', exact: true }).click();
   await page.getByRole('button', { name: 'New workflow', exact: true }).click();
   const workflowName = 'Independent workflow ' + suffix;
@@ -157,5 +164,21 @@ test('reuse a role in an independently saved workflow', async ({ page }, testInf
   await expect(page.getByRole('heading', { name, exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Test role', exact: true }).click();
   await expect(page.getByLabel('Agent test fixture')).toBeVisible();
+  await page.getByRole('button', { name: 'Close test' }).click();
+  await page
+    .getByRole('navigation', { name: 'Agent detail views' })
+    .getByRole('button', { name: 'Workflows', exact: true })
+    .click();
+  await page.getByRole('button', { name: 'Open ' + workflowName, exact: true }).click();
+  await expect(
+    page.getByRole('region', { name: 'Workflow inspector' }).getByRole('heading', { name: workflowName, exact: true }),
+  ).toBeVisible();
+  await nav.getByRole('button', { name: 'Agents', exact: true }).click();
+  await page.setViewportSize({ width: 360, height: 740 });
+  await page.getByLabel('Search reusable agents').fill(name);
+  await page.getByRole('button', { name: 'Inspect ' + name, exact: true }).click();
+  await expect(page.getByRole('dialog', { name: 'Agent details' })).toBeVisible();
   await expectNoHorizontalOverflow(page);
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
 });

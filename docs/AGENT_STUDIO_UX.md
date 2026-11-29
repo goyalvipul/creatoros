@@ -25,3 +25,7 @@ The owner approved the horizontal-navigation design with nine top-level sections
 - Settings: provider status and setup route, explicit exclusive-mode confirmation, separate local read-only control, workers, local capacity and capability evidence. Existing single-task diagnostics are still available only in Advanced diagnostics; use actual approved reference choices. Never bypass admission, owner approval or the scope restrictions.
 
 Preserve previous P0/P1 safeguards and MCP v1–v4 contracts. Do not conflate this UI with live hosted connector acceptance. The owner must validate real references, schedules, native execution and READY after coordinated deployment. See the implementation and P1 documents for limitations.
+
+### Reusable agent catalogue
+
+The Agents tab defaults to a full-width categorized card catalogue with usage counts, exact saved role names and revision labels. Compact mode retains search, category and usage filters. Coverage mode enumerates all 15 supported capabilities, shows matching or missing reusable roles and can open a filtered catalogue or create a missing role. Coverage is inventory, not proof of provider readiness. The shared modal drawer opens only on selection or editing and includes overview, instructions, workflow bindings, revisions, clone/export, fixture validation and Playground. Workflow bindings link directly to the selected workflow. Existing legacy configuration tools remain under Workflows. No role schema, binding, or execution semantics change.

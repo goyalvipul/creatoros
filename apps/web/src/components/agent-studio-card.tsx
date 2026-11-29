@@ -280,6 +280,7 @@ export function AgentStudioCard() {
   const [tab, setTab] = useState<Tab>('Overview');
   const [showLegacy, setShowLegacy] = useState(false);
   const [playgroundRole, setPlaygroundRole] = useState('');
+  const [workflowFromRole, setWorkflowFromRole] = useState('');
   const [step, setStep] = useState(0);
   const [filter, setFilter] = useState('');
   const [selectedRun, setSelectedRun] = useState('');
@@ -1514,7 +1515,10 @@ export function AgentStudioCard() {
                 setPlaygroundRole(r.id + ':' + r.revision);
                 setTab('Playground');
               }}
-              onWorkflows={() => navigate('Workflows')}
+              onWorkflows={(workflowId) => {
+                setWorkflowFromRole(workflowId ?? '');
+                navigate('Workflows');
+              }}
             />
           )}
           {tab === 'Workflows' && (
@@ -1522,6 +1526,7 @@ export function AgentStudioCard() {
               roles={data.reusableAgents ?? []}
               workflows={data.composedWorkflows ?? []}
               legacy={legacyAgents}
+              initialWorkflowId={workflowFromRole}
               blank={blank}
               skills={data.skills}
               projects={data.projects}

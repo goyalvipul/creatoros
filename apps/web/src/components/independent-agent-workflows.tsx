@@ -104,7 +104,7 @@ export function ReusableAgentLibrary({
   brands: Option[];
   onSaved: () => Promise<unknown>;
   onPlayground: (role: ReusableRole) => void;
-  onWorkflows: () => void;
+  onWorkflows: (workflowId?: string) => void;
 }) {
   const fileInput = useRef<HTMLInputElement>(null);
   const [draft, setDraft] = useState<RoleInput>({ name: '', stage: 'CONTENT_STRATEGY', instructions: '' });
@@ -672,7 +672,7 @@ export function ReusableAgentLibrary({
                 <>
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <h4 className="font-medium">Workflow bindings · v{selected.revision}</h4>
-                    <Button size="sm" onClick={onWorkflows}>
+                    <Button size="sm" onClick={() => onWorkflows()}>
                       <Workflow className="size-4" /> Open workflows
                     </Button>
                   </div>
@@ -691,6 +691,9 @@ export function ReusableAgentLibrary({
                           {'id' in b ? String(b.id) : label(b.stage)} · role v{b.revision}
                         </p>
                       ))}
+                      <Button size="sm" onClick={() => onWorkflows(w.id)}>
+                        Open {w.name}
+                      </Button>
                     </div>
                   ))}
                   {!selectedUses.length && (
@@ -805,6 +808,7 @@ export function IndependentWorkflows({
   exclusive,
   onSaved,
   onHistory,
+  initialWorkflowId = '',
 }: {
   roles: ReusableRole[];
   workflows: ComposedWorkflow[];
@@ -818,6 +822,7 @@ export function IndependentWorkflows({
   exclusive: boolean;
   onSaved: () => Promise<unknown>;
   onHistory: (executorId: string) => void;
+  initialWorkflowId?: string;
 }) {
   const [draft, setDraft] = useState<Definition | null>(null);
   const [id, setId] = useState<string | null>(null);
@@ -825,7 +830,7 @@ export function IndependentWorkflows({
   const [search, setSearch] = useState('');
   const [creator, setCreator] = useState('');
   const [status, setStatus] = useState('ALL');
-  const [selectedId, setSelectedId] = useState('');
+  const [selectedId, setSelectedId] = useState(initialWorkflowId);
   const [view, setView] = useState<'Canvas' | 'Configuration'>('Canvas');
   const [canvasDraft, setCanvasDraft] = useState<{
     id: string;

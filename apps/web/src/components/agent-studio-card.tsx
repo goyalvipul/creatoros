@@ -55,6 +55,7 @@ export type Config = {
   parallelCreative?: boolean;
   skipOptionalAnalytics?: boolean;
   imageReviewInstructions?: string;
+  referenceAudio?: { videoFileId: string; startSec: number; rightsConfirmed: true };
   h3Audio?: { audioFileId: string; audioStartSec: number; rightsConfirmed: true };
   sharedSkills?: SkillRef[];
   learningIds?: string[];
@@ -294,7 +295,7 @@ export function AgentStudioCard() {
     config.workflow,
     config.research,
     config.assetQuality ?? false,
-    !!config.h3Audio,
+    !!(config.h3Audio || config.referenceAudio),
   );
   const extra = config.graph?.filter((n) => !required.includes(n.stage)).length ?? 0;
   const neededTasks =
@@ -438,7 +439,7 @@ export function AgentStudioCard() {
               a.config.workflow,
               a.config.research,
               a.config.assetQuality ?? false,
-              !!a.config.h3Audio,
+              !!(a.config.h3Audio || a.config.referenceAudio),
             );
           return (
             <article
@@ -1541,6 +1542,8 @@ export function AgentStudioCard() {
               workflows={data.composedWorkflows ?? []}
               legacy={legacyAgents}
               blank={blank}
+              skills={data.skills}
+              projects={data.projects}
               brands={data.brands}
               workers={data.workers}
               subscriptions={data.subscriptions}
@@ -1586,7 +1589,7 @@ export function AgentStudioCard() {
                       flowAgent.config.workflow,
                       flowAgent.config.research,
                       flowAgent.config.assetQuality ?? false,
-                      !!flowAgent.config.h3Audio,
+                      !!(flowAgent.config.h3Audio || flowAgent.config.referenceAudio),
                     ).map((stage, i, all) => ({ stage, dependsOn: i ? [all[i - 1]!] : [], instructions: '' }))
                   ).map((n, i) => (
                     <div key={n.stage}>

@@ -890,7 +890,7 @@ export async function submitLtxJob(db: Db, env: ServiceEnv, jobId: string) {
       select j.id from generation_jobs j join production_runs r on r.id::text=j.settings->>'productionRunId' and r.org_id=j.org_id
       join organizations o on o.id=r.org_id where j.id=${jobId} and (r.state<>'ACTIVE' or o.settings->'productionAutomation'->(r.brand_id::text)->>'paused'='true')
     `))[0];
-    if(blocked)return null;
+    if(blocked||rowsOf(await tx.execute(sql`select org_id from workflow_resource_settings where org_id=${candidate.orgId} and paused`)).length)return null;
     const busy=rowsOf<{id:string}>(await tx.execute(sql`
       select id from generation_jobs where org_id=${candidate.orgId} and settings->>'workerId'=${worker.id} and status='RUNNING'
       union all select id from local_image_jobs where org_id=${candidate.orgId} and worker_id=${worker.id} and state in ('SUBMITTING','RENDERING') limit 1

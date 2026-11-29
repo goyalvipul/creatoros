@@ -173,11 +173,13 @@ export function WorkflowDagBuilder({
   required,
   roles,
   onChange,
+  readOnly = false,
 }: {
   nodes: DagNode[];
   required: WorkflowStage[];
   roles: Role[];
   onChange: (v: DagNode[]) => void;
+  readOnly?: boolean;
 }) {
   const [selected, setSelected] = useState('');
   const [connect, setConnect] = useState('');
@@ -194,6 +196,7 @@ export function WorkflowDagBuilder({
   const width = Math.max(1050, ...positioned.map((n) => n.position.x + 250));
   const height = Math.max(500, ...positioned.map((n) => n.position.y + 150));
   function update(id: string, patch: Partial<DagNode>) {
+    if (readOnly) return;
     onChange(nodes.map((n) => (n.id === id ? { ...n, ...patch } : n)));
   }
   function bind(id: string, role: Role) {
@@ -206,15 +209,14 @@ export function WorkflowDagBuilder({
     setMessage('');
   }
   function add(role: Role, position?: { x: number; y: number }) {
+    if (readOnly) return;
     const existing = nodes.find((n) => n.stage === role.stage && !n.agentId);
     if (existing) {
-      bind(existing.id, role);
-      if (position)
-        onChange(
-          nodes.map((n) =>
-            n.id === existing.id ? { ...n, agentId: role.id, revision: role.revision, position } : n,
-          ),
-        );
+      update(existing.id, {
+        agentId: role.id,
+        revision: role.revision,
+        ...(position ? { position } : {}),
+      });
       setSelected(existing.id);
       return;
     }
@@ -254,6 +256,7 @@ export function WorkflowDagBuilder({
     };
   }
   function link(from: string, to: string) {
+    if (readOnly) return;
     if (from === to) {
       setMessage('A node cannot depend on itself.');
       return;
@@ -277,6 +280,7 @@ export function WorkflowDagBuilder({
   function drop(e: React.DragEvent, id?: string) {
     e.preventDefault();
     e.stopPropagation();
+    if (readOnly) return;
     const role = roles.find(
       (r) => r.id + ':' + r.revision === e.dataTransfer.getData('application/x-kemokem-role'),
     );
@@ -297,47 +301,52 @@ export function WorkflowDagBuilder({
           Unique nodes · reusable agent revisions · durable dependency execution
         </p>
       </div>
-      <div className="flex flex-wrap items-end gap-2">
-        <label className="block text-xs grow min-w-0">
-          Reusable agent palette
-          <select className={field} value={palette} onChange={(e) => setPalette(e.target.value)}>
-            <option value="">Choose a role to add</option>
+      {!readOnly && (
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-end gap-2">
+            <label className="block text-xs grow min-w-0">
+              Reusable agent palette
+              <select className={field} value={palette} onChange={(e) => setPalette(e.target.value)}>
+                <option value="">Choose a role to add</option>
+                {roles
+                  .filter((r) => r.stage !== 'IMAGE_REVIEW')
+                  .map((r) => (
+                    <option key={r.id + ':' + r.revision} value={r.id + ':' + r.revision}>
+                      {r.name} · v{r.revision}
+                    </option>
+                  ))}
+              </select>
+            </label>
+            <Button
+              disabled={!palette}
+              onClick={() => {
+                const r = roles.find((x) => x.id + ':' + x.revision === palette);
+                if (r) add(r);
+              }}
+            >
+              Add or bind agent
+            </Button>
+          </div>
+          <div className="flex flex-wrap gap-1 max-h-24 overflow-auto">
             {roles
               .filter((r) => r.stage !== 'IMAGE_REVIEW')
               .map((r) => (
-                <option key={r.id + ':' + r.revision} value={r.id + ':' + r.revision}>
+                <div
+                  key={r.id + ':' + r.revision}
+                  draggable
+                  onDragStart={(e) => {
+                    e.dataTransfer.setData('application/x-kemokem-role', r.id + ':' + r.revision);
+                    e.dataTransfer.effectAllowed = 'copy';
+                  }}
+                  className="cursor-grab rounded border border-border p-1 text-xs"
+                >
                   {r.name} · v{r.revision}
-                </option>
+                </div>
               ))}
-          </select>
-        </label>
-        <Button
-          disabled={!palette}
-          onClick={() => {
-            const r = roles.find((x) => x.id + ':' + x.revision === palette);
-            if (r) add(r);
-          }}
-        >
-          Add or bind agent
-        </Button>
-      </div>
-      <div className="flex flex-wrap gap-1 max-h-24 overflow-auto">
-        {roles
-          .filter((r) => r.stage !== 'IMAGE_REVIEW')
-          .map((r) => (
-            <div
-              key={r.id + ':' + r.revision}
-              draggable
-              onDragStart={(e) => {
-                e.dataTransfer.setData('application/x-kemokem-role', r.id + ':' + r.revision);
-                e.dataTransfer.effectAllowed = 'copy';
-              }}
-              className="cursor-grab rounded border border-border p-1 text-xs"
-            >
-              {r.name} · v{r.revision}
-            </div>
-          ))}
-      </div>
+          </div>
+        </div>
+      )}
+      {readOnly && <p className="text-xs text-muted">Read-only canvas. Disable the workflow schedule before editing.</p>}
       <div className="flex flex-wrap items-center gap-2 text-xs">
         <Button size="sm" onClick={() => setZoom((z) => Math.max(0.4, z - 0.1))}>
           Zoom out
@@ -451,15 +460,16 @@ export function WorkflowDagBuilder({
               <button
                 key={n.id}
                 type="button"
-                draggable
+                draggable={!readOnly}
                 onDragStart={(e) => {
+                  if (readOnly) return;
                   e.dataTransfer.setData('application/x-kemokem-node', n.id);
                   e.dataTransfer.effectAllowed = 'move';
                 }}
                 onDragOver={(e) => e.preventDefault()}
                 onDrop={(e) => drop(e, n.id)}
                 onClick={() => {
-                  if (connect && connect !== n.id) link(connect, n.id);
+                  if (!readOnly && connect && connect !== n.id) link(connect, n.id);
                   setSelected(n.id);
                 }}
                 className={
@@ -473,10 +483,10 @@ export function WorkflowDagBuilder({
                 </span>
                 <span className="block truncate text-sm font-medium">
                   {roles.find((r) => r.id === n.agentId && r.revision === n.revision)?.name ??
-                    'Bind reusable agent'}
+                    (n.agentId ? 'Pinned role unavailable' : native.includes(n.stage) ? 'Native operation' : 'Bind reusable agent')}
                 </span>
                 <span className="block text-[10px] text-muted truncate">
-                  {n.id} · {n.dependsOn.length} inputs
+                  {n.id} · {n.dependsOn.length} inputs {n.revision ? `· v${n.revision}` : ''}
                 </span>
               </button>
             ))}
@@ -484,7 +494,7 @@ export function WorkflowDagBuilder({
         </div>
       </div>
       {node && (
-        <section className="space-y-3 rounded border border-border p-3">
+        <fieldset disabled={readOnly} className="min-w-0 space-y-3 rounded border border-border p-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h5 className="font-semibold">Node: {node.id}</h5>
             <Button size="sm" onClick={() => setConnect(connect === node.id ? '' : node.id)}>
@@ -718,7 +728,7 @@ export function WorkflowDagBuilder({
           >
             Remove optional node
           </Button>
-        </section>
+        </fieldset>
       )}
     </section>
   );

@@ -86,6 +86,7 @@ export const agentConfigSchema = z
     videosPerRun: z.number().int().positive().optional().default(1),
     research: z.enum(['NONE', 'VIDIQ']),
     imageReviewInstructions: z.string().trim().max(2000).optional(),
+    referenceAudio: z.object({ videoFileId: uuid, startSec: z.number().min(0).max(600), rightsConfirmed: z.literal(true) }).strict().optional(),
     h3Audio: z
       .object({
         audioFileId: uuid,
@@ -128,7 +129,8 @@ export const agentConfigSchema = z
       ctx.addIssue({ code: 'custom', message: 'Image workflow requires a project.' });
     if ((c.workflow === 'H3_SHORT' || c.workflow === 'LTX_SHORT') && !c.workerId)
       ctx.addIssue({ code: 'custom', message: 'Video workflows require an assigned worker.' });
-    if (c.h3Audio && c.workflow !== 'H3_SHORT')
+    if (c.referenceAudio && c.h3Audio) ctx.addIssue({ code: 'custom', message: 'Choose either indexed audio or audio extracted from a reference video.' });
+    if ((c.h3Audio || c.referenceAudio) && c.workflow !== 'H3_SHORT')
       ctx.addIssue({ code: 'custom', message: 'H3 audio applies only to H3 workflows.' });
     if (c.imageReviewInstructions && !c.assetQuality)
       ctx.addIssue({ code: 'custom', message: 'Image review instructions require scene asset quality.' });
@@ -258,7 +260,7 @@ export function defaultWorkflowStages(config: AgentConfig): WorkflowStage[] {
                 'FINALIZE',
               ];
   if (config.assetQuality) stages.splice(stages.indexOf('IMAGE_GENERATION'), 0, 'ASSET_PLANNING');
-  if (config.h3Audio) stages.splice(stages.indexOf('RENDER'), 0, 'AUDIO_PREPARATION');
+  if (config.h3Audio || config.referenceAudio) stages.splice(stages.indexOf('RENDER'), 0, 'AUDIO_PREPARATION');
   return config.research === 'VIDIQ' ? ['RESEARCH', ...stages] : stages;
 }
 /** Compile an owner-defined DAG into a deterministic serial order. Dependencies and protected stages cannot be removed. */

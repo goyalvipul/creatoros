@@ -25,5 +25,5 @@ export async function nativeRenderPolicyAllows(
           end
     ) as blocked
   `);
-  return !(result as {rows:{blocked:boolean}[]}).rows[0]?.blocked;
+  return result.rows[0]?.['blocked'] === false;
 }

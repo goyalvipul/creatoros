@@ -1,3 +1,4 @@
+import { h3SegmentDurations } from './agent-studio-contract';
 import { createHash, randomUUID } from 'node:crypto';
 import { sql, type Executor } from '@creatoros/db';
 import { badRequest, conflict, forbidden, notFound, type Ctx } from './types';
@@ -421,6 +422,20 @@ export async function finishAgentTask(
       throw conflict('Completed task has a different result.');
     }
     assertAgentClaim(task, token);
+    if (result.taskType === 'PRODUCTION_PLANNING') {
+      const [timing] = rows<{ workflow: string; duration: number; segment: number | null }>(
+        await db.execute(sql`select a.snapshot->'config'->>'workflow' as workflow,
+          (a.snapshot->'config'->>'durationSec')::int as duration,
+          (a.snapshot->'config'->>'h3SegmentSeconds')::int as segment
+          from agent_runs a join agent_tasks t on t.agent_run_id=a.id and t.org_id=a.org_id
+          where t.id=${requestId} and a.org_id=${auth.ctx.orgId}`),
+      );
+      if (timing?.workflow === 'H3_SHORT' && timing.segment !== null) {
+        const expected = h3SegmentDurations(timing.duration, timing.segment);
+        if (JSON.stringify(result.segments.map(s => s.durationSec)) !== JSON.stringify(expected))
+          throw badRequest('Use the exact workflow segment timing: ' + expected.join(' + ') + ' seconds.');
+      }
+    }
     if (
       result.taskType === 'RESEARCH' &&
       (!task.claimed_at ||

@@ -683,6 +683,21 @@ export function IndependentWorkflows({
   const [draft, setDraft] = useState<Definition | null>(null);
   const [id, setId] = useState<string | null>(null);
   const [source, setSource] = useState('');
+  const [search, setSearch] = useState('');
+  const [creator, setCreator] = useState('');
+  const [status, setStatus] = useState('ALL');
+  const [selectedId, setSelectedId] = useState('');
+  const [view, setView] = useState<'Stages' | 'Configuration'>('Stages');
+  const visible = workflows.filter(
+    (w) =>
+      (!creator || w.definition.config.brandId === creator) &&
+      (status === 'ALL' || (status === 'ENABLED' ? w.enabled : !w.enabled)) &&
+      (w.name.toLowerCase().includes(search.trim().toLowerCase()) ||
+        (brands.find((b) => b.id === w.definition.config.brandId)?.name ?? '')
+          .toLowerCase()
+          .includes(search.trim().toLowerCase())),
+  );
+  const selected = visible.find((w) => w.id === selectedId) ?? visible[0];
   const [adoptId, setAdoptId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -808,8 +823,8 @@ export function IndependentWorkflows({
       setBusy(false);
     }
   }
-  function newDraft(adopt = false, version: 1 | 2 = 2) {
-    const selected = legacy.find((a) => a.id === source);
+  function newDraft(adopt = false, version: 1 | 2 = 2, from = source) {
+    const selected = legacy.find((a) => a.id === from);
     const config = structuredClone(selected?.config ?? blank);
     config.name = selected ? selected.name + (adopt ? '' : ' workflow') : '';
     setAdoptId(adopt ? (selected?.id ?? null) : null);
@@ -826,6 +841,7 @@ export function IndependentWorkflows({
   function load(w: ComposedWorkflow, clone: boolean) {
     const definition = structuredClone(w.definition);
     if (clone) definition.config.name += ' copy';
+    setSelectedId(w.id);
     setDraft(definition);
     setId(clone ? null : w.id);
     setAdoptId(null);
@@ -834,12 +850,24 @@ export function IndependentWorkflows({
   }
   return (
     <section className="rounded-xl border border-border bg-panel p-4 space-y-4">
-      <div>
-        <h2 className="text-lg font-semibold">Independent workflows</h2>
-        <p className="text-xs text-muted">
-          Compose reusable roles with creator-specific configuration and one durable execution.
-        </p>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-lg font-semibold">Workflow library</h2>
+          <p className="text-xs text-muted">
+            {workflows.length} workflows · {workflows.filter((w) => w.enabled).length} enabled
+          </p>
+        </div>
+        {!draft && (
+          <Button variant="primary" disabled={busy} onClick={() => newDraft(false, 2, '')}>
+            <Plus className="size-4" />
+            New workflow
+          </Button>
+        )}
       </div>
+      {!draft && (
+        <details className="rounded-lg border border-border p-3">
+          <summary className="cursor-pointer text-sm font-medium">Import &amp; workflow templates</summary>
+          <div className="mt-3 space-y-3">
       <div className="flex flex-wrap items-end gap-2">
         <label className="block text-sm grow min-w-0">
           Start from
@@ -852,7 +880,9 @@ export function IndependentWorkflows({
             ))}
           </select>
         </label>
-        <Button onClick={() => newDraft()}>New workflow</Button>
+        <Button disabled={!source || busy} onClick={() => newDraft()}>
+          Create from selection
+        </Button>
         <Button onClick={() => newDraft(false, 1)}>New legacy workflow</Button>
         <Button disabled={!source} onClick={() => newDraft(true)}>
           Convert legacy agent
@@ -916,6 +946,9 @@ export function IndependentWorkflows({
           }}
         />
       </label>
+          </div>
+        </details>
+      )}
       {bundle && (
         <div className="rounded-lg border border-border p-3 space-y-2">
           <p className="font-medium">{bundle.name}</p>
@@ -959,13 +992,19 @@ export function IndependentWorkflows({
       )}
       {draft && (
         <div className="rounded-lg border border-border p-3 space-y-3">
-          <h3 className="font-medium">
-            {id
-              ? 'Edit workflow revision'
-              : adoptId
-                ? 'Convert existing agent to workflow'
-                : 'Create workflow'}
-          </h3>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="font-medium">
+                {id
+                  ? 'Edit workflow revision'
+                  : adoptId
+                    ? 'Convert existing agent to workflow'
+                    : 'Create workflow'}
+              </h3>
+              <p className="text-xs text-muted">Changes are saved only when you select Save workflow.</p>
+            </div>
+            <Button onClick={() => setDraft(null)}>Back to workflows</Button>
+          </div>
           <label className="block text-sm">
             Workflow name
             <input
@@ -1339,26 +1378,105 @@ export function IndependentWorkflows({
           </div>
         </div>
       )}
-      <div className="grid gap-2 lg:grid-cols-2">
-        {workflows.map((w) => (
-          <article key={w.id} className="rounded-lg border border-border p-3 space-y-2 min-w-0">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="font-medium break-words">{w.name}</h3>
-              <Badge tone={w.enabled ? 'ok' : 'warn'}>{w.enabled ? 'Enabled' : 'Disabled'}</Badge>
+      {!draft && (
+        <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
+          <div className="min-w-0 space-y-3">
+            <label className="block text-sm">
+              Search workflows
+              <input
+                className={field}
+                placeholder="Search name or creator"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+              />
+            </label>
+            <div className="grid gap-2 sm:grid-cols-2">
+              <label className="block text-sm">
+                Creator filter
+                <select className={field} value={creator} onChange={(e) => setCreator(e.target.value)}>
+                  <option value="">All creators</option>
+                  {brands.map((b) => (
+                    <option key={b.id} value={b.id}>
+                      {b.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="block text-sm">
+                Status filter
+                <select className={field} value={status} onChange={(e) => setStatus(e.target.value)}>
+                  <option value="ALL">All statuses</option>
+                  <option value="ENABLED">Enabled</option>
+                  <option value="DISABLED">Disabled</option>
+                </select>
+              </label>
             </div>
-            <p className="text-xs text-muted">
-              {brands.find((b) => b.id === w.definition.config.brandId)?.name} · v{w.revision} ·{' '}
-              {label(w.definition.config.schedule.kind)}
-            </p>
-            <p className="text-sm break-words">
-              {w.definition.bindings
-                .map(
-                  (b) =>
-                    roles.find((r) => r.id === b.agentId && r.revision === b.revision)?.name ??
-                    label(b.stage),
-                )
-                .join(' → ')}
-            </p>
+            <p className="text-xs text-muted">{visible.length} matching workflows</p>
+            <div className="max-h-[36rem] space-y-2 overflow-y-auto">
+              {visible.map((w) => (
+                <button
+                  key={w.id}
+                  type="button"
+                  aria-pressed={selected?.id === w.id}
+                  onClick={() => {
+                    setSelectedId(w.id);
+                    setView('Stages');
+                  }}
+                  className={
+                    'w-full min-w-0 rounded-lg border p-3 text-left ' +
+                    (selected?.id === w.id ? 'border-accent bg-panel2' : 'border-border hover:bg-panel2')
+                  }
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="min-w-0 break-words text-sm font-medium">{w.name}</span>
+                    <Badge tone={w.enabled ? 'ok' : 'warn'}>{w.enabled ? 'Enabled' : 'Disabled'}</Badge>
+                  </div>
+                  <p className="mt-1 text-xs text-muted">
+                    {brands.find((b) => b.id === w.definition.config.brandId)?.name ?? 'Unknown creator'} ·
+                    v{w.revision} · {label(w.definition.config.schedule.kind)}
+                  </p>
+                </button>
+              ))}
+              {!visible.length && (
+                <p className="rounded-lg border border-border p-4 text-sm text-muted">
+                  {workflows.length
+                    ? 'No matching workflows. Adjust the filters.'
+                    : 'No independent workflows saved yet.'}
+                </p>
+              )}
+            </div>
+          </div>
+          <section aria-label="Workflow inspector" className="min-w-0">
+            {(selected ? [selected] : []).map((w) => (
+              <article key={w.id} className="rounded-lg border border-border p-4 space-y-4 min-w-0">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <h3 className="text-lg font-semibold break-words">{w.name}</h3>
+                    <p className="text-xs text-muted">
+                      {brands.find((b) => b.id === w.definition.config.brandId)?.name ?? 'Unknown creator'} ·
+                      Revision {w.revision} · Schema v{w.definition.schemaVersion}
+                    </p>
+                  </div>
+                  <Badge tone={w.enabled ? 'ok' : 'warn'}>{w.enabled ? 'Enabled' : 'Disabled'}</Badge>
+                </div>
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                  <div className="rounded-lg bg-panel2 p-3">
+                    <p className="text-xs text-muted">Production</p>
+                    <p className="text-sm font-medium capitalize">{label(w.definition.config.workflow)}</p>
+                  </div>
+                  <div className="rounded-lg bg-panel2 p-3">
+                    <p className="text-xs text-muted">Trigger</p>
+                    <p className="text-sm font-medium capitalize">{label(w.definition.config.schedule.kind)}</p>
+                  </div>
+                  <div className="rounded-lg bg-panel2 p-3">
+                    <p className="text-xs text-muted">Execution provider</p>
+                    <p className="text-sm font-medium">
+                      {subscriptions.some((s) => s.id === w.definition.config.subscriptionId)
+                        ? 'Connected'
+                        : 'Disconnected'}
+                    </p>
+                  </div>
+                </div>
             {w.lastError && <p className="text-sm text-bad">{w.lastError}</p>}
             <div className="flex flex-wrap gap-2">
               <Button size="sm" disabled={w.enabled || busy} onClick={() => load(w, false)}>
@@ -1437,11 +1555,100 @@ export function IndependentWorkflows({
               >
                 Run workflow
               </Button>
-            </div>
-          </article>
-        ))}
-      </div>
-      {!workflows.length && <p className="text-sm text-muted">No independent workflows saved yet.</p>}
+                </div>
+                {w.enabled && <p className="text-xs text-muted">Disable the schedule before editing.</p>}
+                {(!exclusive ||
+                  !subscriptions.some((s) => s.id === w.definition.config.subscriptionId)) && (
+                  <p className="text-xs text-muted">
+                    Running requires exclusive mode and a connected execution subscription.
+                  </p>
+                )}
+                <div className="flex gap-2 border-b border-border pb-2">
+                  {(['Stages', 'Configuration'] as const).map((v) => (
+                    <Button
+                      key={v}
+                      size="sm"
+                      variant={view === v ? 'primary' : undefined}
+                      onClick={() => setView(v)}
+                    >
+                      {v}
+                    </Button>
+                  ))}
+                </div>
+                {view === 'Stages' ? (
+                  <div className="space-y-2">
+                    <h4 className="text-sm font-semibold">Workflow stages</h4>
+                    {(
+                      w.definition.config.dag ??
+                      (w.definition.config.graph ??
+                        requiredFor(w.definition.config).map((stage, i, all) => ({
+                          stage,
+                          dependsOn: i ? [all[i - 1]!] : [],
+                        }))).map((n) => ({
+                        id: n.stage,
+                        stage: n.stage,
+                        dependsOn: n.dependsOn,
+                        agentId: w.definition.bindings.find((b) => b.stage === n.stage)?.agentId,
+                        revision: w.definition.bindings.find((b) => b.stage === n.stage)?.revision,
+                      }))
+                    ).map((n, i) => {
+                      const role = roles.find((r) => r.id === n.agentId && r.revision === n.revision);
+                      return (
+                        <div key={n.id} className="flex items-start gap-3 rounded-lg border border-border p-3">
+                          <span className="grid size-8 shrink-0 place-items-center rounded bg-panel2 text-xs">
+                            {i + 1}
+                          </span>
+                          <div className="min-w-0">
+                            <p className="text-sm font-medium capitalize">{label(n.stage)}</p>
+                            <p className="break-words text-xs text-muted">
+                              {role
+                                ? role.name + ' · v' + role.revision
+                                : n.agentId
+                                  ? 'Pinned role unavailable'
+                                  : nativeRoles.includes(n.stage)
+                                    ? 'Native operation'
+                                    : 'No reusable role pinned'}
+                            </p>
+                            <p className="break-words text-xs text-muted">
+                              {n.dependsOn.length ? 'After ' + n.dependsOn.join(', ') : 'Entry stage'}
+                            </p>
+                          </div>
+                        </div>
+                      );
+                    })}
+                    {w.definition.bindings.filter((b) => b.stage === 'IMAGE_REVIEW').map((b) => (
+                      <div key={b.stage} className="rounded-lg border border-border p-3 text-sm">
+                        Image review · {roles.find((r) => r.id === b.agentId && r.revision === b.revision)?.name ?? 'Pinned role unavailable'} · v{b.revision}
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="space-y-3">
+                    <h4 className="text-sm font-semibold">Saved configuration</h4>
+                    <p className="text-xs text-muted">
+                      Schedule time (Vancouver): {w.definition.config.schedule.time}
+                    </p>
+                    <p className="text-sm whitespace-pre-wrap break-words">
+                      {w.definition.config.instructions || 'No workflow instructions.'}
+                    </p>
+                    <details className="rounded-lg border border-border p-3">
+                      <summary className="cursor-pointer text-sm font-medium">Full configuration JSON</summary>
+                      <pre className="mt-2 max-h-80 overflow-auto whitespace-pre-wrap break-all text-xs">
+                        {JSON.stringify(w.definition, null, 2)}
+                      </pre>
+                    </details>
+                  </div>
+                )}
+              </article>
+            ))}
+            {!selected && (
+              <p className="rounded-lg border border-border p-6 text-sm text-muted">
+                Select a workflow to inspect its stages and configuration.
+              </p>
+            )}
+          </section>
+        </div>
+      )}
     </section>
   );
 }

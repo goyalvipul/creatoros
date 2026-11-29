@@ -40,7 +40,7 @@ export const reusableAgentEnvelope = z
   .strict();
 export const composedWorkflowInput = z
   .object({
-    schemaVersion: z.literal(1),
+    schemaVersion: z.union([z.literal(1),z.literal(2)]),
     kind: z.literal('workflow'),
     config: agentConfigSchema,
     bindings: z
@@ -53,7 +53,6 @@ export const composedWorkflowInput = z
           })
           .strict(),
       )
-      .min(1)
       .max(14),
   })
   .strict();
@@ -142,6 +141,19 @@ export async function composedExecutor(ctx: Ctx, id: string) {
 /** Compile immutable role revisions into the existing protected production graph. */
 export function compileComposedWorkflow(input: ComposedWorkflow, roles: RoleVersion[]): AgentConfig {
   const w = composedWorkflowInput.parse(input);
+  if (w.schemaVersion===2) {
+    if (!w.config.dag) throw badRequest('V2 workflow requires a DAG.');
+    if (w.bindings.length !== (w.config.assetQuality ? 1 : 0)) throw badRequest('V2 binds roles on nodes; only the scene image review binding is separate.');
+    const dag = w.config.dag.map(node => {
+      const role=roles.find(r=>r.id===node.agentId&&r.revision===node.revision&&r.stage===node.stage);
+      if (!role) throw badRequest('Missing or incompatible pinned role for '+node.id);
+      return {...node,instructions:[role.instructions,node.instructions].filter(Boolean).join('\n\n')};
+    });
+    const review=w.config.assetQuality ? roles.find(r=>w.bindings.some(b=>b.stage==='IMAGE_REVIEW'&&b.agentId===r.id&&b.revision===r.revision)&&r.stage==='IMAGE_REVIEW') : undefined;
+    if(w.config.assetQuality&&!review) throw badRequest('Bind the mandatory image review role.');
+    return agentConfigSchema.parse({...w.config,dag,imageReviewInstructions:review?[review.instructions,w.config.imageReviewInstructions].filter(Boolean).join('\n\n'):undefined});
+  }
+  if(w.config.dag) throw badRequest('V2 DAG requires schemaVersion 2.');
   const graph =
     w.config.graph ??
     defaultWorkflowStages(w.config).map((stage, i, all) => ({

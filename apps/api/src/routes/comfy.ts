@@ -68,7 +68,7 @@ export async function comfyRoutes(app: FastifyInstance, deps: AppDeps): Promise<
     audioUploadName: z.string().max(300).nullable(),
     audioUploadWorkerId: uuid.nullable(),
     useBuiltin: z.boolean(),
-    builtinClip: z.enum(['mehakdeepvoice.wav', 'MehakDeep.wav', 'MehakNormal.wav']).default('mehakdeepvoice.wav'),
+    builtinClip: z.enum(['mehakdeepvoice.wav', 'MehakDeep.wav', 'MehakNormal.wav', 'MehakNatural.wav']).default('mehakdeepvoice.wav'),
     referenceText: z.string(),
     targetText: z.string(),
   });

@@ -499,6 +499,7 @@ export function IndependentWorkflows({
                     learningIds: [],
                     ltx: undefined,
                     h3Audio: undefined,
+                    referenceAudio: undefined,
                   })
                 }
               >
@@ -519,9 +520,12 @@ export function IndependentWorkflows({
                   updateConfig({
                     workflow: e.target.value as Config['workflow'],
                     graph: undefined,
+                parallelCreative: false,
+                skipOptionalAnalytics: false,
                     assetQuality: false,
                     imageReviewInstructions: undefined,
                     h3Audio: undefined,
+                    referenceAudio: undefined,
                     maxRegenerations: 0,
                     projectId: null,
                     ltx: undefined,
@@ -618,7 +622,7 @@ export function IndependentWorkflows({
               checked={!!draft.config.parallelCreative}
               onChange={(e) => updateConfig({ parallelCreative: e.target.checked, graph })}
             />
-            Allow independent strategy and analytics tasks to run in parallel
+            Allow dependency-ready creative tasks to run in parallel
           </label>
           <label className="flex items-center gap-2 text-sm">
             <input

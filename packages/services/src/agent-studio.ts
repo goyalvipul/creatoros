@@ -33,6 +33,7 @@ import {
 } from './workflow-dag-contract';
 import { runDuePlayground } from './workflow-playground';
 import { nativeWorkflowResult, runDueWorkflowNativeJobs } from './workflow-native-jobs';
+import { queueQwenPreset, verifyQwenPreset } from './qwen';
 import {
   selectWorkflowWorker,
   workflowWorkerReachable,
@@ -186,6 +187,7 @@ async function verifyConfig(ctx: Ctx, c: AgentConfig, allowUnconnected = false) 
   if (isVideo(c) && c.projectId) throw badRequest('Video workflows create a fresh draft project per run.');
   if (c.workflow === 'LTX_SHORT') await verifyLtxAudio(ctx, c);
   if (c.h3Audio) await verifyCreatorAudio(ctx, c, c.h3Audio);
+  if (c.ttsAudio) verifyQwenPreset(c.ttsAudio.voice);
   if (c.referenceFromResearch && !(await listReferenceSources(ctx, c.brandId)).length)
     throw badRequest('Approve at least one downloadable research media source first.');
   if (c.referenceAudio) await verifyReferenceAudio(ctx, c.brandId, c.referenceAudio, c.durationSec);
@@ -944,7 +946,11 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
       if (prequeue) return;
       throw conflict('Script requires a completed content strategy.');
     }
-    if (await queueStage(ctx, r, key, { ...common, taskType: key, instructions: instructions(prior) }))
+    const narration = c.ttsAudio
+      ? 'Return only the exact words to be spoken in the script field, without labels, timecodes, stage directions, quotes or markdown. Write original dialogue that fits comfortably in ' +
+        c.durationSec + ' seconds, with natural pauses. Leave time for a brief ending pause.\n\n'
+      : '';
+    if (await queueStage(ctx, r, key, { ...common, taskType: key, instructions: (narration + instructions(prior)).slice(0, 19000) }))
       await next();
     return;
   }
@@ -1061,6 +1067,60 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
   }
   if (key === 'AUDIO_PREPARATION') {
     let audio = h3RunAudio(r);
+    if (!audio && c.ttsAudio) {
+      if (!r.dagNode || !r.plan_id || !r.project_id) throw conflict('Missing narration workflow context.');
+      const script = await resultFor(ctx, r, 'SCRIPT_GENERATION');
+      if (script.taskType !== 'SCRIPT_GENERATION') throw conflict('Missing completed narration script.');
+      const [existing] = rows<{ status: string; workerId: string; error: string | null }>(
+        await ctx.db.execute(sql`select status,settings->>'workerId' as "workerId",error
+          from generation_jobs where id=${r.plan_id} and org_id=${ctx.orgId}
+          and project_id=${r.project_id} and provider='comfyui-qwen-tts'
+          and settings->>'narrationRunId'=${r.id}`),
+      );
+      if (!existing) {
+        const workerId = c.workerMode === 'AUTO'
+          ? await selectWorkflowWorker(ctx, 'H3_SHORT', Math.min(c.durationSec, c.h3SegmentSeconds ?? 9))
+          : c.workerId;
+        if (!workerId) {
+          await updateRun(ctx, r, 'Waiting for a compatible narration GPU.');
+          return;
+        }
+        await spendAgentReservation(ctx, r.id, { renders: 1 });
+        await queueQwenPreset(ctx, {
+          requestId: r.plan_id,
+          projectId: r.project_id,
+          workerId,
+          voice: c.ttsAudio.voice,
+          text: script.script,
+          rightsConfirmed: true,
+        }, r.id);
+        await updateRun(ctx, r, 'Original narration queued on Qwen.');
+        return;
+      }
+      if (['FAILED', 'CANCELLED'].includes(existing.status))
+        throw conflict('Narration failed: ' + (existing.error ?? existing.status));
+      if (existing.status !== 'SUCCEEDED') {
+        await updateRun(ctx, r, 'Waiting for original Qwen narration: ' + existing.status);
+        return;
+      }
+      const result = await nativeWorkflowResult(ctx, r.id, r.snapshot.videoIndex ?? 1, r.dagNode.id, {
+        kind: 'AUDIO_PREPARATION',
+        ttsJobId: r.plan_id,
+        duration: c.durationSec,
+        requestId: r.plan_id,
+      });
+      if (!result) {
+        await updateRun(ctx, r, 'Waiting for measured and indexed original narration.');
+        return;
+      }
+      const snapshot = {
+        ...r.snapshot,
+        preparedAudio: { videoIndex: r.snapshot.videoIndex ?? 1, audioFileId: result.fileId },
+      };
+      await ctx.db.execute(sql`update agent_runs set snapshot=${JSON.stringify(snapshot)}::jsonb
+        where id=${r.id} and state='ACTIVE'`);
+      audio = { audioFileId: result.fileId, audioStartSec: 0, rightsConfirmed: true };
+    }
     const prepared = r.snapshot.preparedReference;
     const source =
       c.referenceAudio ??
@@ -1241,7 +1301,7 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
     );
     if (!existing) {
       const audio = h3RunAudio(r);
-      if ((c.h3Audio || c.referenceAudio || c.referenceFromResearch) && !audio)
+      if ((c.h3Audio || c.referenceAudio || c.referenceFromResearch || c.ttsAudio) && !audio)
         throw conflict('Audio preparation is incomplete.');
       if (audio) await verifyCreatorAudio(ctx, c, audio);
       // Preserve project creation/audit and existing production plan idempotency. No billable fallback.
@@ -1366,7 +1426,7 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
         lipSyncObserved: false,
       },
       requireAudio:
-        c.workflow === 'LTX_SHORT' || !!c.h3Audio || !!c.referenceAudio || !!c.referenceFromResearch,
+        c.workflow === 'LTX_SHORT' || !!c.h3Audio || !!c.referenceAudio || !!c.referenceFromResearch || !!c.ttsAudio,
       requireLipSync: false,
       requirePhysicalAccuracy: true,
     });
@@ -1758,6 +1818,8 @@ export async function controlAgentRun(ctx: Ctx, id: string, action: 'pause' | 'r
       sql`update agent_runs set state=${state},detail=${'Owner ' + action},updated_at=now() where id=${id}`,
     );
     if (action === 'stop') {
+      await tx.execute(sql`update generation_jobs set status='CANCELLED',finished_at=now(),updated_at=now()
+        where org_id=${ctx.orgId} and provider='comfyui-qwen-tts' and settings->>'narrationRunId'=${id} and status='QUEUED'`);
       await tx.execute(
         sql`update workflow_native_jobs set cancel_requested=true,state=case when state='QUEUED' then 'CANCELLED' else state end,updated_at=now() where run_id=${id} and state in ('QUEUED','RUNNING')`,
       );

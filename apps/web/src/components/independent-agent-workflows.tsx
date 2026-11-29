@@ -735,6 +735,7 @@ export function IndependentWorkflows({
         draft.config.assetQuality ?? false,
         !!(draft.config.h3Audio || draft.config.referenceAudio || draft.config.referenceFromResearch),
         !!draft.config.referenceFromResearch,
+        !!draft.config.ttsAudio,
       )
     : [];
   const graph =
@@ -750,6 +751,7 @@ export function IndependentWorkflows({
       c.assetQuality ?? false,
       !!(c.h3Audio || c.referenceAudio || c.referenceFromResearch),
       !!c.referenceFromResearch,
+      !!c.ttsAudio,
     );
   }
   function reconcileDag(c: Config, old: Config): DagNode[] {
@@ -1238,6 +1240,7 @@ export function IndependentWorkflows({
                     h3Audio: undefined,
                     referenceAudio: undefined,
                     referenceFromResearch: undefined,
+                    ttsAudio: undefined,
                   })
                 }
               >
@@ -1266,6 +1269,7 @@ export function IndependentWorkflows({
                     h3Audio: undefined,
                     referenceAudio: undefined,
                     referenceFromResearch: undefined,
+                    ttsAudio: undefined,
                     maxRegenerations: 0,
                     projectId: null,
                     ltx: undefined,

@@ -1,5 +1,12 @@
 import { sql, type Db } from '@creatoros/db';
 import { z } from 'zod';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { mkdtemp, writeFile, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { openQwenAudio } from './qwen';
+import { importBinaryMedia } from './gateway-media';
 import {
   extractReferenceAudio,
   ingestResearchReference,
@@ -9,7 +16,7 @@ import { workflowResourceSettings } from './workflow-resource-manager';
 import { conflict, type Ctx, type ServiceEnv } from './types';
 
 const rows = <T>(v: unknown) => (v as { rows: T[] }).rows;
-const payloadSchema = z.discriminatedUnion('kind', [
+const payloadSchema = z.union([
   z
     .object({
       kind: z.literal('REFERENCE_INGESTION'),
@@ -25,6 +32,12 @@ const payloadSchema = z.discriminatedUnion('kind', [
       requestId: z.uuid(),
     })
     .strict(),
+  z.object({
+    kind: z.literal('AUDIO_PREPARATION'),
+    ttsJobId: z.uuid(),
+    duration: z.number().int().min(3).max(30),
+    requestId: z.uuid(),
+  }).strict(),
 ]);
 type Payload = z.infer<typeof payloadSchema>;
 type Job = {
@@ -39,6 +52,56 @@ type Job = {
   output: unknown;
   detail: string | null;
 };
+const exec = promisify(execFile);
+
+/** Do not cut speech to fit a fixed video duration. Pad a shorter clip with
+ * silence; a longer recording requires an explicit owner correction. */
+export async function indexWorkflowNarration(
+  ctx: Ctx,
+  j: Pick<Job, 'runId' | 'brandId' | 'projectId'>,
+  p: { ttsJobId: string; duration: number; requestId: string },
+) {
+  const [job] = rows<{ id: string }>(
+    await ctx.db.execute(sql`select id from generation_jobs where id=${p.ttsJobId}
+      and org_id=${ctx.orgId} and project_id=${j.projectId} and provider='comfyui-qwen-tts'
+      and settings->>'narrationRunId'=${j.runId} and status='SUCCEEDED'`),
+  );
+  if (!job) throw conflict('Exact completed narration job is unavailable.');
+  const rootId = ctx.env.processEnv.AI_GATEWAY_CHATGPT_UPLOAD_ROOT_ID;
+  if (!rootId || !z.uuid().safeParse(rootId).success) throw conflict('Configure the indexed upload root.');
+  const audio = await openQwenAudio(ctx.db, ctx.env.attachmentsDir, ctx.orgId, job.id);
+  if (!audio.bytes.length || audio.bytes.length > 80 * 1024 * 1024)
+    throw conflict('Narration output exceeds the audio size limit.');
+  const dir = await mkdtemp(join(tmpdir(), 'kk-narration-'));
+  try {
+    const input = join(dir, 'input.audio');
+    const output = join(dir, 'narration.flac');
+    await writeFile(input, audio.bytes, { mode: 0o600 });
+    const probe = await exec('ffprobe', [
+      '-v', 'error', '-protocol_whitelist', 'file,pipe', '-select_streams', 'a:0',
+      '-show_entries', 'stream=codec_type:format=duration', '-of', 'json', input,
+    ], { timeout: 30000, maxBuffer: 65536 });
+    const info = JSON.parse(probe.stdout) as { streams?: { codec_type?: string }[]; format?: { duration?: string } };
+    const seconds = Number(info.format?.duration);
+    if (!info.streams?.some((stream) => stream.codec_type === 'audio') || !Number.isFinite(seconds) || seconds <= 0)
+      throw conflict('Cannot measure generated narration.');
+    if (seconds > p.duration)
+      throw conflict('Narration is ' + seconds.toFixed(2) + ' seconds, longer than the ' + p.duration + ' second video. Shorten the script or increase the duration; no speech was cut.');
+    await exec('ffmpeg', [
+      '-nostdin', '-v', 'error', '-protocol_whitelist', 'file,pipe', '-i', input,
+      '-map', '0:a:0', '-vn', '-ac', '2', '-ar', '48000', '-af', 'apad',
+      '-t', String(p.duration), '-c:a', 'flac', output,
+    ], { timeout: 30000, maxBuffer: 65536 });
+    const imported = await importBinaryMedia(ctx, {
+      rootId, brandId: j.brandId, projectId: j.projectId,
+      fileName: 'original-narration.flac', mime: 'audio/flac',
+    }, p.requestId, 'AUDIO', await readFile(output));
+    return { fileId: imported.fileId };
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
 export async function nativeWorkflowResult(
   ctx: Ctx,
   runId: string,
@@ -121,7 +184,9 @@ export async function runDueWorkflowNativeJobs(db: Db, env: ServiceEnv) {
         const output =
           p.kind === 'REFERENCE_INGESTION'
             ? await ingestResearchReference(ctx, j.brandId, j.projectId, p.videoId, p.requestId)
-            : {
+            : 'ttsJobId' in p
+              ? await indexWorkflowNarration(ctx, j, p)
+              : {
                 fileId: await extractReferenceAudio(
                   ctx,
                   j.brandId,

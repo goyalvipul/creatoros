@@ -113,6 +113,10 @@ export const agentConfigSchema = z
       .object({ videoFileId: uuid, startSec: z.number().min(0).max(600), rightsConfirmed: z.literal(true) })
       .strict()
       .optional(),
+    ttsAudio: z
+      .object({ voice: z.literal('MehakNatural.wav'), rightsConfirmed: z.literal(true) })
+      .strict()
+      .optional(),
     h3Audio: z
       .object({
         audioFileId: uuid,
@@ -164,6 +168,8 @@ export const agentConfigSchema = z
         message:
           'Research reference audio requires a V2 H3 workflow with authorized vidIQ research and no other audio source.',
       });
+    if (c.ttsAudio && (c.h3Audio || c.referenceAudio || c.referenceFromResearch || c.workflow !== 'H3_SHORT' || !c.dag))
+      ctx.addIssue({ code: 'custom', message: 'Original TTS requires a V2 H3 workflow and no other audio source.' });
     if (c.referenceAudio && c.h3Audio)
       ctx.addIssue({
         code: 'custom',
@@ -308,7 +314,7 @@ export function plannedResources(c: AgentConfig): AgentResources {
   return {
     tasks: n * (creative + extra + (c.research === 'VIDIQ' ? 1 : 0)) + c.retrySlots,
     images: n * (images + extraImages) + (images || extraImages ? c.retrySlots : 0),
-    renders: video ? n * (1 + c.maxRegenerations) : 0,
+    renders: video ? n * (1 + c.maxRegenerations + (c.ttsAudio ? 1 : 0)) : 0,
     credits: c.research === 'VIDIQ' ? n * (1 + extraResearch) * (c.vidiqWatch ? 15 : 5) : 0,
   };
 }
@@ -340,7 +346,8 @@ export function defaultWorkflowStages(config: AgentConfig): WorkflowStage[] {
                 'FINALIZE',
               ];
   if (config.assetQuality) stages.splice(stages.indexOf('IMAGE_GENERATION'), 0, 'ASSET_PLANNING');
-  if (config.h3Audio || config.referenceAudio || config.referenceFromResearch)
+  if (config.ttsAudio) stages.unshift('CONTENT_STRATEGY', 'SCRIPT_GENERATION');
+  if (config.h3Audio || config.referenceAudio || config.referenceFromResearch || config.ttsAudio)
     stages.splice(stages.indexOf('RENDER'), 0, 'AUDIO_PREPARATION');
   return config.research === 'VIDIQ'
     ? ['RESEARCH', ...(config.referenceFromResearch ? ['REFERENCE_INGESTION' as const] : []), ...stages]

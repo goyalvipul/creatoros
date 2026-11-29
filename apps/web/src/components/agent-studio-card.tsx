@@ -62,6 +62,7 @@ export type Config = {
   imageReviewInstructions?: string;
   referenceAudio?: { videoFileId: string; startSec: number; rightsConfirmed: true };
   h3Audio?: { audioFileId: string; audioStartSec: number; rightsConfirmed: true };
+  ttsAudio?: { voice: 'MehakNatural.wav'; rightsConfirmed: true };
   sharedSkills?: SkillRef[];
   learningIds?: string[];
   analyticsDays?: number;

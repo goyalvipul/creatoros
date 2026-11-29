@@ -39,6 +39,7 @@ export function defaultStages(
   assetQuality: boolean,
   h3Audio = false,
   researchMedia = false,
+  ttsAudio = false,
 ): WorkflowStage[] {
   const stages: WorkflowStage[] =
     workflow === 'STRATEGY'
@@ -60,7 +61,8 @@ export function defaultStages(
               ];
   if (assetQuality && ['H3_SHORT', 'LTX_SHORT'].includes(workflow))
     stages.splice(stages.indexOf('IMAGE_GENERATION'), 0, 'ASSET_PLANNING');
-  if (h3Audio && workflow === 'H3_SHORT') stages.splice(stages.indexOf('RENDER'), 0, 'AUDIO_PREPARATION');
+  if (ttsAudio && workflow === 'H3_SHORT') stages.unshift('CONTENT_STRATEGY', 'SCRIPT_GENERATION');
+  if ((h3Audio || ttsAudio) && workflow === 'H3_SHORT') stages.splice(stages.indexOf('RENDER'), 0, 'AUDIO_PREPARATION');
   return research === 'VIDIQ'
     ? ['RESEARCH', ...(researchMedia ? ['REFERENCE_INGESTION' as const] : []), ...stages]
     : stages;

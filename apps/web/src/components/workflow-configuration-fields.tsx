@@ -40,8 +40,8 @@ export function WorkflowConfigurationFields({
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [requestId, setRequestId] = useState<string | null>(null);
-  const [audioMode, setAudioMode] = useState<'NONE' | 'LIBRARY' | 'REFERENCE' | 'RESEARCH'>(
-    c.referenceFromResearch ? 'RESEARCH' : c.referenceAudio ? 'REFERENCE' : c.h3Audio ? 'LIBRARY' : 'NONE',
+  const [audioMode, setAudioMode] = useState<'NONE' | 'LIBRARY' | 'REFERENCE' | 'RESEARCH' | 'TTS'>(
+    c.ttsAudio ? 'TTS' : c.referenceFromResearch ? 'RESEARCH' : c.referenceAudio ? 'REFERENCE' : c.h3Audio ? 'LIBRARY' : 'NONE',
   );
   const {
     data: refs,
@@ -348,12 +348,14 @@ export function WorkflowConfigurationFields({
                       ...graphReset,
                       h3Audio: undefined,
                       referenceAudio: undefined,
+                      ttsAudio: undefined,
                       referenceFromResearch:
                         mode === 'RESEARCH' ? { startSec: 0, rightsConfirmed: true } : undefined,
                     });
                   }}
                 >
                   <option value="NONE">No attached audio</option>
+                  {c.dag && <option value="TTS">Original narration (Qwen TTS)</option>}
                   <option value="LIBRARY">Creator audio library</option>
                   <option value="REFERENCE">Extract from authorized reference MP4</option>
                   {c.dag && c.research === 'VIDIQ' && (
@@ -361,6 +363,35 @@ export function WorkflowConfigurationFields({
                   )}
                 </select>
               </label>
+              {audioMode === 'TTS' && (
+                <div className="space-y-2">
+                  <label className="block text-sm">
+                    Voice preset
+                    <select className={field} value="MehakNatural.wav" aria-label="Narration voice preset">
+                      <option value="MehakNatural.wav">MehakNatural.wav</option>
+                    </select>
+                  </label>
+                  <label className="flex items-start gap-2 text-sm">
+                    <input
+                      type="checkbox"
+                      checked={!!c.ttsAudio}
+                      onChange={(e) => update({
+                        ttsAudio: e.target.checked
+                          ? { voice: 'MehakNatural.wav', rightsConfirmed: true }
+                          : undefined,
+                        ...graphReset,
+                      })}
+                    />
+                    I have permission to synthesize new speech with this voice for this creator.
+                  </label>
+                  <p className="text-xs text-muted">
+                    The script node supplies new dialogue on each run. Qwen uses the stored transcript,
+                    measures the audio and pads silence to the video duration. Longer narration blocks
+                    instead of cutting speech. Reserves one additional GPU generation per video.
+                    Bind the strategy, script and audio preparation nodes before saving.
+                  </p>
+                </div>
+              )}
               {audioMode === 'RESEARCH' && (
                 <div className="space-y-2">
                   <p className="text-xs text-muted">

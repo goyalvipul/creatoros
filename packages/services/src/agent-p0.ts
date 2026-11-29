@@ -39,7 +39,7 @@ export async function resourceHeadroom(ctx: Ctx): Promise<AgentResources> {
          and not exists(select 1 from agent_tasks t where t.upload_request_id=q.id)))::int as images,
       (coalesce((select sum(1+coalesce((payload->>'maxRegenerations')::int,0)) from production_plans
          where org_id=${ctx.orgId} and created_at>=${start}),0)
-       +(select count(*) from generation_jobs where org_id=${ctx.orgId} and provider in ('comfyui-h3','comfyui-ltx')
+       +(select count(*) from generation_jobs where org_id=${ctx.orgId} and (provider in ('comfyui-h3','comfyui-ltx') or (provider='comfyui-qwen-tts' and settings->>'narrationRunId' is not null))
          and settings->>'productionPlanId' is null and created_at>=${start}))::int as renders,
       coalesce((select sum((input->>'reservedCredits')::int) from agent_tasks where org_id=${ctx.orgId}
         and task_type='RESEARCH' and created_at>=${start}),0)::int as credits

@@ -20,10 +20,23 @@ const MEHAK_DEEP_TEXT =
 const MEHAK_NORMAL_TEXT =
   "Here are three ways to get what you want by using the same vocal techniques I use as a voice actor. So, I'm a full-time voice actor and my job is literally to make people feel things with my voice, whether that's trust, excitement, urgency, comfort, power, or literally anything else you can think of. And you can use the same techniques I do in my job in your everyday life. Because what most people don't realize is what kind of voice you have actually matters 0%. It's what you do with your voice that makes a message effective. your tone, pace, and even the pitch of your voice triggers psychological responses. We're wired to respond emotionally even before we process the words. Okay, so we're going to start with what to do if you want to be taken seriously. People perceive lower voices as more confident and trustworthy because we associate a lower pitch with authority. So, if you want to be taken seriously, like in a negotiation or conflict, drop your pitch just slightly and speak from your diaphragm. Here's an example in voice over. Leadership isn't about volume. It's about vision, clarity, and calm conviction. In real life, it might sound like this. We won't be entertaining offers any lower than 2.5. Now, if you want to sound like you're in control, speak at a slower pace. Fast talkers sound nervous. Slow your speech by 10 to 15% and you'll come across as more thoughtful, more powerful, and way more in control. So, for example, in voice acting, that might sound like, \"The onboarding process is simple. Your dashboard is intuitive and everything you need is right at your fingertips.\" And in real life, you might say something like, \"I understand the way you're feeling, and we can talk about this later.\" But if you want to ask for a favor or you're trying to deescalate tension, warmth and vocal smile actually matter more than confidence. Add just a touch of softness and upward inflection and you're good to go. In voice acting, you might hear it in something like this. Hey, I totally get it. Things have been a lot lately. But if you've been considering donating to the Dyslexic Dalmatian Foundation, this might be your sign. And in real life, you might say something like, \"Thank you so much for all of your hard work. Can you come to our next event, too?\" And you don't have to be a provoice actor to do this. You just have to be intentional. And if you're already doing this naturally, you're actually using performance psychology.";
 
+const MEHAK_NATURAL_TEXT = `Welcome to the weekly deep dive of everything you need to know that's happened in the world of AI this week. Let's start with the new image model out of OpenAI. This week they introduced Images 2.6. It's available in both ChatGPT and in the API, and apparently it's faster and more professional visuals. We could see in a little demo here, it does go, you know, almost twice as fast.
+
+But the big sort of magic trick of this new model is that it can make animated GIFs for you or animated GIFs, whatever you prefer. So if I jump into ChatGPT here, I could give it a prompt like, make an animated GIF of a monkey roller skating. And like 20 seconds later, we got our monkey roller skating here. Let's see if I click on it, I do have an option to edit it. So it actually looks like it tried to put it in San Diego, which is probably based on the memory that it knows I'm in San Diego.
+
+But what happens if I go like, make him wearing a baseball hat and Make him roller skate in the street. So I'll give those 2 edit prompts, send them both in, and another 30 seconds or so later, he's now got a baseball hat and he's in the street instead of the sidewalk. So it seems like the editing works just fine even on animated GIFs. It does feel a bit faster. A GIF, which means it's probably making, I don't know, 8 different images or something and then stitching them all together.
+
+And it did it all in about 30 seconds or less. So let me test how long it takes to make just a regular image. Create an image of the San Diego skyline at sunset with sailboats on the water. So I'm going to submit it and I'm going to start my timer here. Ready?
+
+Submit. So this is what it generated. It looks pretty solid and it did it in 20 seconds, 20.4 seconds. So not too bad. Definitely a speed improvement from what we used to get out of the previous image model.
+
+We got another image model this week that I think is worth mentioning real quick. This company Prune Luna AI released a model called PH3 Image. Now they actually took the MiniMax H3 model, which is a state-of-the-art video model, and turned it into an efficient image model. But not any image model, an actual Open Image Model.`;
+
 export const QWEN_CLIPS = [
   { file: 'mehakdeepvoice.wav', label: 'mehakdeepvoice.wav' },
   { file: 'MehakDeep.wav', label: 'MehakDeep.wav' },
   { file: 'MehakNormal.wav', label: 'MehakNormal.wav' },
+  { file: 'MehakNatural.wav', label: 'MehakNatural.wav' },
 ] as const;
 
 export type QwenClipFile = (typeof QWEN_CLIPS)[number]['file'];
@@ -31,6 +44,7 @@ export type QwenClipFile = (typeof QWEN_CLIPS)[number]['file'];
 const CLIP_TEXT: Partial<Record<QwenClipFile, string>> = {
   'MehakDeep.wav': MEHAK_DEEP_TEXT,
   'MehakNormal.wav': MEHAK_NORMAL_TEXT,
+  'MehakNatural.wav': MEHAK_NATURAL_TEXT,
 };
 
 function isClip(file: string): file is QwenClipFile {

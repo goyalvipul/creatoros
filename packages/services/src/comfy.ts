@@ -877,37 +877,62 @@ async function failJob(db: Db, id: string, message: string) {
 
 /** Uploads the chosen files and posts the API prompt. Safe to call twice: a claimed job is not posted again. */
 export async function submitLtxJob(db: Db, env: ServiceEnv, jobId: string) {
-  const claimed = await db.transaction(async tx=>{
-    const candidate=rowsOf<{orgId:string;workerId:string|null;status:string}>(await tx.execute(sql`
+  const claimed = await db.transaction(async (tx) => {
+    const candidate = rowsOf<{ orgId: string; workerId: string | null; status: string }>(
+      await tx.execute(sql`
       select org_id as "orgId",settings->>'workerId' as "workerId",status from generation_jobs where id=${jobId} and provider='comfyui-ltx'
-    `))[0];
-    if(!candidate||candidate.status!=='QUEUED')return null;
-    const worker=rowsOf<{id:string;baseUrl:string;enabled:boolean}>(await tx.execute(sql`
+    `),
+    )[0];
+    if (!candidate || candidate.status !== 'QUEUED') return null;
+    const worker = rowsOf<{ id: string; baseUrl: string; enabled: boolean }>(
+      await tx.execute(sql`
       select id,base_url as "baseUrl",enabled from gpu_workers where org_id=${candidate.orgId} and id::text=${candidate.workerId} for update
-    `))[0];
-    if(!worker?.enabled){await failJob(tx,jobId,'The selected GPU is disabled or removed.');return null;}
-    const blocked=rowsOf<{id:string}>(await tx.execute(sql`
+    `),
+    )[0];
+    if (!worker?.enabled) {
+      await failJob(tx, jobId, 'The selected GPU is disabled or removed.');
+      return null;
+    }
+    const blocked = rowsOf<{ id: string }>(
+      await tx.execute(sql`
       select j.id from generation_jobs j join production_runs r on r.id::text=j.settings->>'productionRunId' and r.org_id=j.org_id
       join organizations o on o.id=r.org_id where j.id=${jobId} and (r.state<>'ACTIVE' or o.settings->'productionAutomation'->(r.brand_id::text)->>'paused'='true')
-    `))[0];
-    if(blocked||rowsOf(await tx.execute(sql`select org_id from workflow_resource_settings where org_id=${candidate.orgId} and paused`)).length)return null;
-    const busy=rowsOf<{id:string}>(await tx.execute(sql`
+    `),
+    )[0];
+    if (
+      blocked ||
+      rowsOf(
+        await tx.execute(
+          sql`select org_id from workflow_resource_settings where org_id=${candidate.orgId} and paused`,
+        ),
+      ).length
+    )
+      return null;
+    const busy = rowsOf<{ id: string }>(
+      await tx.execute(sql`
       select id from generation_jobs where org_id=${candidate.orgId} and settings->>'workerId'=${worker.id} and status='RUNNING'
       union all select id from local_image_jobs where org_id=${candidate.orgId} and worker_id=${worker.id} and state in ('SUBMITTING','RENDERING') limit 1
-    `))[0];
-    if(busy||await readWorkerQueue(worker.baseUrl)!=='free')return null;
-    const next=rowsOf<{id:string}>(await tx.execute(sql`
+    `),
+    )[0];
+    if (busy || (await readWorkerQueue(worker.baseUrl)) !== 'free') return null;
+    const next = rowsOf<{ id: string }>(
+      await tx.execute(sql`
       select id from generation_jobs where org_id=${candidate.orgId} and settings->>'workerId'=${worker.id}
         and status='QUEUED' and provider in ('comfyui-h3','comfyui-ltx') and coalesce(settings->>'dispatchPaused','false')<>'true'
         and not exists(select 1 from production_runs r join organizations o on o.id=r.org_id where r.id::text=generation_jobs.settings->>'productionRunId' and r.org_id=generation_jobs.org_id and (r.state<>'ACTIVE' or o.settings->'productionAutomation'->(r.brand_id::text)->>'paused'='true'))
         order by created_at,id limit 1
-    `))[0];
-    if(next?.id!==jobId)return null;
-    return rowsOf<ClaimedJob>(await tx.execute(sql`
+    `),
+    )[0];
+    if (next?.id !== jobId) return null;
+    return (
+      rowsOf<ClaimedJob>(
+        await tx.execute(sql`
       update generation_jobs set status='RUNNING',started_at=now(),updated_at=now(),error=null
       where id=${jobId} and provider='comfyui-ltx' and status='QUEUED' and coalesce(settings->>'dispatchPaused','false')<>'true'
       returning id,org_id as "orgId",prompt_id as "promptId",project_id as "projectId",settings,started_at as "startedAt"
-    `))[0]??null;
+    `),
+      )[0] ?? null
+    );
   });
   if (!claimed) return { skipped: true };
   try {

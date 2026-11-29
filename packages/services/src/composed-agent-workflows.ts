@@ -33,7 +33,10 @@ export const reusableAgentInput = z
   })
   .strict()
   .superRefine((v, ctx) => {
-    if (['RENDER', 'FINALIZE', 'AUDIO_PREPARATION','REFERENCE_INGESTION'].includes(v.stage) && v.instructions)
+    if (
+      ['RENDER', 'FINALIZE', 'AUDIO_PREPARATION', 'REFERENCE_INGESTION'].includes(v.stage) &&
+      v.instructions
+    )
       ctx.addIssue({ code: 'custom', message: 'Native operations do not accept AI instructions.' });
   });
 export const reusableAgentEnvelope = z
@@ -41,7 +44,7 @@ export const reusableAgentEnvelope = z
   .strict();
 export const composedWorkflowInput = z
   .object({
-    schemaVersion: z.union([z.literal(1),z.literal(2)]),
+    schemaVersion: z.union([z.literal(1), z.literal(2)]),
     kind: z.literal('workflow'),
     config: agentConfigSchema,
     bindings: z
@@ -142,19 +145,35 @@ export async function composedExecutor(ctx: Ctx, id: string) {
 /** Compile immutable role revisions into the existing protected production graph. */
 export function compileComposedWorkflow(input: ComposedWorkflow, roles: RoleVersion[]): AgentConfig {
   const w = composedWorkflowInput.parse(input);
-  if (w.schemaVersion===2) {
+  if (w.schemaVersion === 2) {
     if (!w.config.dag) throw badRequest('V2 workflow requires a DAG.');
-    if (w.bindings.length !== (w.config.assetQuality ? 1 : 0)) throw badRequest('V2 binds roles on nodes; only the scene image review binding is separate.');
-    const dag = w.config.dag.map(node => {
-      const role=roles.find(r=>r.id===node.agentId&&r.revision===node.revision&&r.stage===node.stage);
-      if (!role) throw badRequest('Missing or incompatible pinned role for '+node.id);
-      return {...node,instructions:[role.instructions,node.instructions].filter(Boolean).join('\n\n')};
+    if (w.bindings.length !== (w.config.assetQuality ? 1 : 0))
+      throw badRequest('V2 binds roles on nodes; only the scene image review binding is separate.');
+    const dag = w.config.dag.map((node) => {
+      const role = roles.find(
+        (r) => r.id === node.agentId && r.revision === node.revision && r.stage === node.stage,
+      );
+      if (!role) throw badRequest('Missing or incompatible pinned role for ' + node.id);
+      return { ...node, instructions: [role.instructions, node.instructions].filter(Boolean).join('\n\n') };
     });
-    const review=w.config.assetQuality ? roles.find(r=>w.bindings.some(b=>b.stage==='IMAGE_REVIEW'&&b.agentId===r.id&&b.revision===r.revision)&&r.stage==='IMAGE_REVIEW') : undefined;
-    if(w.config.assetQuality&&!review) throw badRequest('Bind the mandatory image review role.');
-    return agentConfigSchema.parse({...w.config,dag,imageReviewInstructions:review?[review.instructions,w.config.imageReviewInstructions].filter(Boolean).join('\n\n'):undefined});
+    const review = w.config.assetQuality
+      ? roles.find(
+          (r) =>
+            w.bindings.some(
+              (b) => b.stage === 'IMAGE_REVIEW' && b.agentId === r.id && b.revision === r.revision,
+            ) && r.stage === 'IMAGE_REVIEW',
+        )
+      : undefined;
+    if (w.config.assetQuality && !review) throw badRequest('Bind the mandatory image review role.');
+    return agentConfigSchema.parse({
+      ...w.config,
+      dag,
+      imageReviewInstructions: review
+        ? [review.instructions, w.config.imageReviewInstructions].filter(Boolean).join('\n\n')
+        : undefined,
+    });
   }
-  if(w.config.dag) throw badRequest('V2 DAG requires schemaVersion 2.');
+  if (w.config.dag) throw badRequest('V2 DAG requires schemaVersion 2.');
   const graph =
     w.config.graph ??
     defaultWorkflowStages(w.config).map((stage, i, all) => ({
@@ -253,12 +272,25 @@ export async function saveComposedWorkflow(
 
 const bundleRole = z.object({ key: z.string().trim().min(1).max(80), agent: reusableAgentInput }).strict();
 const bundleBinding = z.union([
-  z.object({ stage: reusableStage, nodeId:z.string().max(64).optional(), agentKey: z.string().trim().min(1).max(80) }).strict(),
-  z.object({ stage: reusableStage, nodeId:z.string().max(64).optional(), agentId: z.uuid(), revision: z.number().int().positive() }).strict(),
+  z
+    .object({
+      stage: reusableStage,
+      nodeId: z.string().max(64).optional(),
+      agentKey: z.string().trim().min(1).max(80),
+    })
+    .strict(),
+  z
+    .object({
+      stage: reusableStage,
+      nodeId: z.string().max(64).optional(),
+      agentId: z.uuid(),
+      revision: z.number().int().positive(),
+    })
+    .strict(),
 ]);
 export const workflowBundleInput = z
   .object({
-    schemaVersion: z.union([z.literal(1),z.literal(2)]),
+    schemaVersion: z.union([z.literal(1), z.literal(2)]),
     kind: z.literal('workflow-bundle'),
     agents: z.array(bundleRole).max(33),
     workflow: z
@@ -270,30 +302,41 @@ type Bundle = z.infer<typeof workflowBundleInput>;
 
 function resolveBundle(input: Bundle, local: Map<string, RoleVersion>): ComposedWorkflow {
   if (local.size !== input.agents.length) throw badRequest('Duplicate reusable agent key in bundle.');
-  const bindings=input.workflow.bindings.map(binding=>{
-    if(!('agentKey' in binding))return binding;
-    const role=local.get(binding.agentKey);
-    if(!role)throw badRequest('Unknown reusable agent key: '+binding.agentKey);
-    return {stage:binding.stage,nodeId:binding.nodeId,agentId:role.id,revision:role.revision};
+  const bindings = input.workflow.bindings.map((binding) => {
+    if (!('agentKey' in binding)) return binding;
+    const role = local.get(binding.agentKey);
+    if (!role) throw badRequest('Unknown reusable agent key: ' + binding.agentKey);
+    return { stage: binding.stage, nodeId: binding.nodeId, agentId: role.id, revision: role.revision };
   });
-  if(input.schemaVersion===2){
-    const dag=input.workflow.config.dag;
-    if(!dag)throw badRequest('V2 bundle requires a DAG.');
-    const nodeBindings=bindings.filter(b=>b.nodeId!==undefined);
-    if(nodeBindings.length!==dag.length||new Set(nodeBindings.map(b=>b.nodeId)).size!==dag.length)
+  if (input.schemaVersion === 2) {
+    const dag = input.workflow.config.dag;
+    if (!dag) throw badRequest('V2 bundle requires a DAG.');
+    const nodeBindings = bindings.filter((b) => b.nodeId !== undefined);
+    if (nodeBindings.length !== dag.length || new Set(nodeBindings.map((b) => b.nodeId)).size !== dag.length)
       throw badRequest('Bind exactly one role to each DAG node.');
-    return composedWorkflowInput.parse({schemaVersion:2,kind:'workflow',config:{
-      ...input.workflow.config,dag:dag.map(n=>{
-        const binding=nodeBindings.find(b=>b.nodeId===n.id&&b.stage===n.stage);
-        if(!binding)throw badRequest('Missing node binding: '+n.id);
-        return {...n,agentId:binding.agentId,revision:binding.revision};
-      }),
-    },bindings:bindings.filter(b=>b.nodeId===undefined).map(b=>({stage:b.stage,agentId:b.agentId,revision:b.revision}))});
+    return composedWorkflowInput.parse({
+      schemaVersion: 2,
+      kind: 'workflow',
+      config: {
+        ...input.workflow.config,
+        dag: dag.map((n) => {
+          const binding = nodeBindings.find((b) => b.nodeId === n.id && b.stage === n.stage);
+          if (!binding) throw badRequest('Missing node binding: ' + n.id);
+          return { ...n, agentId: binding.agentId, revision: binding.revision };
+        }),
+      },
+      bindings: bindings
+        .filter((b) => b.nodeId === undefined)
+        .map((b) => ({ stage: b.stage, agentId: b.agentId, revision: b.revision })),
+    });
   }
-  if(bindings.some(b=>b.nodeId!==undefined))throw badRequest('Node bindings require a V2 bundle.');
-  return composedWorkflowInput.parse({schemaVersion:1,kind:'workflow',config:input.workflow.config,
-    bindings:bindings.map(b=>({stage:b.stage,agentId:b.agentId,revision:b.revision}))});
-
+  if (bindings.some((b) => b.nodeId !== undefined)) throw badRequest('Node bindings require a V2 bundle.');
+  return composedWorkflowInput.parse({
+    schemaVersion: 1,
+    kind: 'workflow',
+    config: input.workflow.config,
+    bindings: bindings.map((b) => ({ stage: b.stage, agentId: b.agentId, revision: b.revision })),
+  });
 }
 
 export async function previewWorkflowBundle(ctx: Ctx, raw: Bundle) {
@@ -304,7 +347,11 @@ export async function previewWorkflowBundle(ctx: Ctx, raw: Bundle) {
   const w = resolveBundle(input, local);
   const compiled = compileComposedWorkflow(w, [...(await listReusableAgents(ctx)), ...local.values()]);
   await previewAgentDefinition(ctx, compiled);
-  return { name: input.workflow.config.name, roles: input.agents.length, stages: (w.config.dag?.length??0)+w.bindings.length };
+  return {
+    name: input.workflow.config.name,
+    roles: input.agents.length,
+    stages: (w.config.dag?.length ?? 0) + w.bindings.length,
+  };
 }
 
 export async function saveWorkflowBundle(ctx: Ctx, raw: Bundle) {

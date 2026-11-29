@@ -326,15 +326,106 @@ export function registerAgentStudio(app: FastifyInstance, deps: AppDeps) {
     },
     async ({ ctx, params, body }) => reviewAgentLearning(ctx, params.id, body.decision),
   );
-  route({method:'GET',url:base+'/queue',tag:'AI Gateway',summary:'Resource queues and durable workflow nodes',role:'OWNER'},async({ctx})=>workflowQueue(ctx));
-  route({method:'POST',url:base+'/queue/settings',tag:'AI Gateway',summary:'Configure execution pool capacity',role:'OWNER',body:workflowResourceSettingsInput},async({ctx,body})=>saveWorkflowResourceSettings(ctx,body));
-  route({method:'POST',url:base+'/queue/workers/:id',tag:'AI Gateway',summary:'Configure GPU priority and compatible duration',role:'OWNER',params,body:gpuPolicyInput},async({ctx,params,body})=>saveWorkflowWorkerPolicy(ctx,params.id,body));
-  route({method:'GET',url:base+'/reference-sources/:id',tag:'AI Gateway',summary:'List owner-approved research media sources',role:'OWNER',params},async({ctx,params})=>listReferenceSources(ctx,params.id));
-  route({method:'POST',url:base+'/reference-sources',tag:'AI Gateway',summary:'Approve research video media',role:'OWNER',body:referenceSourceInput},async({ctx,body})=>saveReferenceSource(ctx,body));
-  route({method:'POST',url:base+'/reference-sources/:id/revoke',tag:'AI Gateway',summary:'Revoke research media source',role:'OWNER',params,body:z.object({videoId:z.string().regex(/^[A-Za-z0-9_-]{11}$/)}).strict()},async({ctx,params,body})=>revokeReferenceSource(ctx,params.id,body.videoId));
-  route({method:'GET',url:base+'/playground',tag:'AI Gateway',summary:'Live agent test history',role:'OWNER'},async({ctx})=>listPlayground(ctx));
-  route({method:'POST',url:base+'/playground/:id',tag:'AI Gateway',summary:'Queue live reusable agent test',role:'OWNER',params,body:playgroundInput},async({ctx,params,body})=>queuePlayground(ctx,params.id,body));
-  route({method:'POST',url:base+'/playground/:id/cancel',tag:'AI Gateway',summary:'Cancel isolated live agent test',role:'OWNER',params},async({ctx,params})=>cancelPlayground(ctx,params.id));
+  route(
+    {
+      method: 'GET',
+      url: base + '/queue',
+      tag: 'AI Gateway',
+      summary: 'Resource queues and durable workflow nodes',
+      role: 'OWNER',
+    },
+    async ({ ctx }) => workflowQueue(ctx),
+  );
+  route(
+    {
+      method: 'POST',
+      url: base + '/queue/settings',
+      tag: 'AI Gateway',
+      summary: 'Configure execution pool capacity',
+      role: 'OWNER',
+      body: workflowResourceSettingsInput,
+    },
+    async ({ ctx, body }) => saveWorkflowResourceSettings(ctx, body),
+  );
+  route(
+    {
+      method: 'POST',
+      url: base + '/queue/workers/:id',
+      tag: 'AI Gateway',
+      summary: 'Configure GPU priority and compatible duration',
+      role: 'OWNER',
+      params,
+      body: gpuPolicyInput,
+    },
+    async ({ ctx, params, body }) => saveWorkflowWorkerPolicy(ctx, params.id, body),
+  );
+  route(
+    {
+      method: 'GET',
+      url: base + '/reference-sources/:id',
+      tag: 'AI Gateway',
+      summary: 'List owner-approved research media sources',
+      role: 'OWNER',
+      params,
+    },
+    async ({ ctx, params }) => listReferenceSources(ctx, params.id),
+  );
+  route(
+    {
+      method: 'POST',
+      url: base + '/reference-sources',
+      tag: 'AI Gateway',
+      summary: 'Approve research video media',
+      role: 'OWNER',
+      body: referenceSourceInput,
+    },
+    async ({ ctx, body }) => saveReferenceSource(ctx, body),
+  );
+  route(
+    {
+      method: 'POST',
+      url: base + '/reference-sources/:id/revoke',
+      tag: 'AI Gateway',
+      summary: 'Revoke research media source',
+      role: 'OWNER',
+      params,
+      body: z.object({ videoId: z.string().regex(/^[A-Za-z0-9_-]{11}$/) }).strict(),
+    },
+    async ({ ctx, params, body }) => revokeReferenceSource(ctx, params.id, body.videoId),
+  );
+  route(
+    {
+      method: 'GET',
+      url: base + '/playground',
+      tag: 'AI Gateway',
+      summary: 'Live agent test history',
+      role: 'OWNER',
+    },
+    async ({ ctx }) => listPlayground(ctx),
+  );
+  route(
+    {
+      method: 'POST',
+      url: base + '/playground/:id',
+      tag: 'AI Gateway',
+      summary: 'Queue live reusable agent test',
+      role: 'OWNER',
+      params,
+      body: playgroundInput,
+    },
+    async ({ ctx, params, body }) => queuePlayground(ctx, params.id, body),
+  );
+  route(
+    {
+      method: 'POST',
+      url: base + '/playground/:id/cancel',
+      tag: 'AI Gateway',
+      summary: 'Cancel isolated live agent test',
+      role: 'OWNER',
+      params,
+    },
+    async ({ ctx, params }) => cancelPlayground(ctx, params.id),
+  );
   route(
     {
       method: 'POST',

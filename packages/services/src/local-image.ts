@@ -421,7 +421,15 @@ export async function runDueLocalImages(db: Db, env: ServiceEnv) {
             sql`select id from gpu_workers where id=${job.workerId} and org_id=${job.orgId} and enabled for update`,
           ),
         );
-        if (!w || rows(await tx.execute(sql`select org_id from workflow_resource_settings where org_id=${job.orgId} and paused`)).length) return false;
+        if (
+          !w ||
+          rows(
+            await tx.execute(
+              sql`select org_id from workflow_resource_settings where org_id=${job.orgId} and paused`,
+            ),
+          ).length
+        )
+          return false;
         if (
           job.runId &&
           !rows(

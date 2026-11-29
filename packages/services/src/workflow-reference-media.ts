@@ -245,38 +245,79 @@ export async function extractReferenceAudio(
   }
 }
 
-export const referenceSourceInput=z.object({
-  brandId:z.uuid(),videoId:z.string().regex(/^[A-Za-z0-9_-]{11}$/),
-  fileId:z.uuid().nullable(),originPath:referenceImportInput.shape.path.nullable(),rightsConfirmed:z.literal(true),
-}).strict().refine(v=>(v.fileId!==null)!==(v.originPath!==null),'Choose exactly one authorized source.');
-export async function saveReferenceSource(ctx:Ctx,raw:z.infer<typeof referenceSourceInput>) {
-  const p=referenceSourceInput.parse(raw);
-  if(!rows(await ctx.db.execute(sql`select id from brands where id=${p.brandId} and org_id=${ctx.orgId} and active and deleted_at is null`)).length)throw notFound('Creator');
-  if(p.fileId)await verifyReferenceAudio(ctx,p.brandId,{videoFileId:p.fileId,startSec:0,rightsConfirmed:true},0);
+export const referenceSourceInput = z
+  .object({
+    brandId: z.uuid(),
+    videoId: z.string().regex(/^[A-Za-z0-9_-]{11}$/),
+    fileId: z.uuid().nullable(),
+    originPath: referenceImportInput.shape.path.nullable(),
+    rightsConfirmed: z.literal(true),
+  })
+  .strict()
+  .refine((v) => (v.fileId !== null) !== (v.originPath !== null), 'Choose exactly one authorized source.');
+export async function saveReferenceSource(ctx: Ctx, raw: z.infer<typeof referenceSourceInput>) {
+  const p = referenceSourceInput.parse(raw);
+  if (
+    !rows(
+      await ctx.db.execute(
+        sql`select id from brands where id=${p.brandId} and org_id=${ctx.orgId} and active and deleted_at is null`,
+      ),
+    ).length
+  )
+    throw notFound('Creator');
+  if (p.fileId)
+    await verifyReferenceAudio(
+      ctx,
+      p.brandId,
+      { videoFileId: p.fileId, startSec: 0, rightsConfirmed: true },
+      0,
+    );
   else referenceOrigin(ctx.env.processEnv.AI_GATEWAY_REFERENCE_MEDIA_ORIGIN);
-  await ctx.db.execute(sql`insert into workflow_reference_sources(org_id,brand_id,video_id,file_id,origin_path,approved_by)
+  await ctx.db
+    .execute(sql`insert into workflow_reference_sources(org_id,brand_id,video_id,file_id,origin_path,approved_by)
     values(${ctx.orgId},${p.brandId},${p.videoId},${p.fileId},${p.originPath},${ctx.userId})
     on conflict(org_id,brand_id,video_id) do update set file_id=excluded.file_id,origin_path=excluded.origin_path,approved_by=excluded.approved_by,approved_at=now()`);
   return p;
 }
-export async function listReferenceSources(ctx:Ctx,brandId:string) {
-  return rows<{videoId:string;fileId:string|null;originPath:string|null}>(await ctx.db.execute(sql`
+export async function listReferenceSources(ctx: Ctx, brandId: string) {
+  return rows<{ videoId: string; fileId: string | null; originPath: string | null }>(
+    await ctx.db.execute(sql`
     select video_id as "videoId",file_id as "fileId",origin_path as "originPath" from workflow_reference_sources
     where org_id=${ctx.orgId} and brand_id=${brandId} order by approved_at desc limit 200
-  `));
+  `),
+  );
 }
-export async function revokeReferenceSource(ctx:Ctx,brandId:string,videoId:string) {
-  await ctx.db.execute(sql`delete from workflow_reference_sources where org_id=${ctx.orgId} and brand_id=${brandId} and video_id=${videoId}`);
-  return {videoId,revoked:true};
+export async function revokeReferenceSource(ctx: Ctx, brandId: string, videoId: string) {
+  await ctx.db.execute(
+    sql`delete from workflow_reference_sources where org_id=${ctx.orgId} and brand_id=${brandId} and video_id=${videoId}`,
+  );
+  return { videoId, revoked: true };
 }
-export async function ingestResearchReference(ctx:Ctx,brandId:string,projectId:string,videoId:string,requestId:string) {
-  const source=(await listReferenceSources(ctx,brandId)).find(s=>s.videoId===videoId);
-  if(!source)throw conflict('No owner-approved downloadable media for researched video '+videoId+'.');
-  if(source.fileId) {
-    await verifyReferenceAudio(ctx,brandId,{videoFileId:source.fileId,startSec:0,rightsConfirmed:true},0);
-    return {videoId,fileId:source.fileId};
+export async function ingestResearchReference(
+  ctx: Ctx,
+  brandId: string,
+  projectId: string,
+  videoId: string,
+  requestId: string,
+) {
+  const source = (await listReferenceSources(ctx, brandId)).find((s) => s.videoId === videoId);
+  if (!source) throw conflict('No owner-approved downloadable media for researched video ' + videoId + '.');
+  if (source.fileId) {
+    await verifyReferenceAudio(
+      ctx,
+      brandId,
+      { videoFileId: source.fileId, startSec: 0, rightsConfirmed: true },
+      0,
+    );
+    return { videoId, fileId: source.fileId };
   }
-  if(!source.originPath)throw conflict('Reference approval has no media path.');
-  const result=await ingestAuthorizedReference(ctx,{brandId,projectId,requestId,path:source.originPath,rightsConfirmed:true});
-  return {videoId,fileId:result.fileId};
+  if (!source.originPath) throw conflict('Reference approval has no media path.');
+  const result = await ingestAuthorizedReference(ctx, {
+    brandId,
+    projectId,
+    requestId,
+    path: source.originPath,
+    rightsConfirmed: true,
+  });
+  return { videoId, fileId: result.fileId };
 }

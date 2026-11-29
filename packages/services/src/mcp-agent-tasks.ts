@@ -144,13 +144,14 @@ export async function createAgentTask(
         throw conflict('Agent daily task or image reservation exhausted.');
     }
     if (input.taskType === 'RESEARCH') {
-      if (!binding && !playground?.acceptResearch) throw badRequest('vidIQ research requires an owner-authorized run or explicit live test.');
+      if (!binding && !playground?.acceptResearch)
+        throw badRequest('vidIQ research requires an owner-authorized run or explicit live test.');
       const rawLimit = ctx.env.processEnv.AI_GATEWAY_AGENT_VIDIQ_DAILY_LIMIT;
       const limit = agentLimit(rawLimit, 20);
       const [credits] = rows<{ global: number; agent: number }>(
         await tx.execute(sql`
         select coalesce(sum((t.input->>'reservedCredits')::int),0)::int as global,
-         coalesce(sum((t.input->>'reservedCredits')::int) filter(where r.agent_id=(select agent_id from agent_runs where id=${binding?.runId??null})),0)::int as agent
+         coalesce(sum((t.input->>'reservedCredits')::int) filter(where r.agent_id=(select agent_id from agent_runs where id=${binding?.runId ?? null})),0)::int as agent
         from agent_tasks t left join agent_runs r on r.id=t.agent_run_id where t.org_id=${ctx.orgId} and t.task_type='RESEARCH'
         and t.created_at>=date_trunc('day',now() at time zone 'America/Vancouver') at time zone 'America/Vancouver'
       `),
@@ -181,7 +182,7 @@ export async function createAgentTask(
     if (input.taskType === 'IMAGE_REVIEW') {
       if (!binding && !playground) throw badRequest('Image review requires an assigned agent run.');
       if (
-        !(binding && await isRunImage(scoped, binding.runId, input.projectId, input.fileId)) &&
+        !(binding && (await isRunImage(scoped, binding.runId, input.projectId, input.fileId))) &&
         !(await isApprovedAgentAsset(scoped, input.brandId, input.fileId))
       )
         throw badRequest(
@@ -287,7 +288,7 @@ export async function createAgentTask(
     );
     if ((count?.daily ?? 0) >= agentLimit(ctx.env.processEnv.AI_GATEWAY_AGENT_DAILY_TASK_LIMIT, 12))
       throw conflict('Daily agent task safety limit reached.', undefined, 'AGENT_DAILY_LIMIT');
-    const capacity=await workflowResourceSettings(scoped);
+    const capacity = await workflowResourceSettings(scoped);
     if (capacity.paused || (count?.active ?? 0) >= capacity.mcpConcurrency)
       throw conflict('Active agent task capacity is temporarily full.', undefined, 'AGENT_ACTIVE_CAPACITY');
     await spendAgentReservation(scoped, binding?.runId, {

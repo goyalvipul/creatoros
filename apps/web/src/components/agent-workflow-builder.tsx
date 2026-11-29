@@ -61,7 +61,9 @@ export function defaultStages(
   if (assetQuality && ['H3_SHORT', 'LTX_SHORT'].includes(workflow))
     stages.splice(stages.indexOf('IMAGE_GENERATION'), 0, 'ASSET_PLANNING');
   if (h3Audio && workflow === 'H3_SHORT') stages.splice(stages.indexOf('RENDER'), 0, 'AUDIO_PREPARATION');
-  return research === 'VIDIQ' ? ['RESEARCH', ...(researchMedia ? ['REFERENCE_INGESTION' as const] : []), ...stages] : stages;
+  return research === 'VIDIQ'
+    ? ['RESEARCH', ...(researchMedia ? ['REFERENCE_INGESTION' as const] : []), ...stages]
+    : stages;
 }
 function chain(stages: WorkflowStage[]): WorkflowNode[] {
   return stages.map((stage, i) => ({ stage, dependsOn: i ? [stages[i - 1]!] : [] }));

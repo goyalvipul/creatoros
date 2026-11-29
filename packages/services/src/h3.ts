@@ -979,7 +979,15 @@ export async function submitH3Job(db: Db, env: ServiceEnv, jobId: string) {
         sql`select j.id from generation_jobs j join production_runs r on r.id::text=j.settings->>'productionRunId' and r.org_id=j.org_id join organizations o on o.id=r.org_id where j.id=${jobId} and (r.state<>'ACTIVE' or o.settings->'productionAutomation'->(r.brand_id::text)->>'paused'='true')`,
       ),
     );
-    if (blocked || rowsOf(await tx.execute(sql`select org_id from workflow_resource_settings where org_id=${candidate.orgId} and paused`)).length) return null;
+    if (
+      blocked ||
+      rowsOf(
+        await tx.execute(
+          sql`select org_id from workflow_resource_settings where org_id=${candidate.orgId} and paused`,
+        ),
+      ).length
+    )
+      return null;
     // All H3 dispatch paths (periodic and on-demand) take the same worker lock.
     const worker = rowsOf<{ id: string; baseUrl: string; enabled: boolean }>(
       await tx.execute(sql`

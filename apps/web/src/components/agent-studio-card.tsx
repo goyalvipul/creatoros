@@ -55,8 +55,8 @@ export type Config = {
   };
   graph?: WorkflowNode[];
   dag?: DagNode[];
-  workerMode?: 'PINNED'|'AUTO';
-  referenceFromResearch?: {startSec:number;rightsConfirmed:true};
+  workerMode?: 'PINNED' | 'AUTO';
+  referenceFromResearch?: { startSec: number; rightsConfirmed: true };
   parallelCreative?: boolean;
   skipOptionalAnalytics?: boolean;
   imageReviewInstructions?: string;
@@ -1659,8 +1659,16 @@ export function AgentStudioCard() {
             />
           )}
           {tab === 'Assets' && <AgentAssetCatalogue brands={data.brands} />}
-          {tab === 'Queue' && <WorkflowExecutionQueue brands={data.brands}/>}
-          {tab === 'Playground' && <WorkflowPlayground roles={data.reusableAgents??[]} brands={data.brands} projects={data.projects} subscriptions={data.subscriptions} exclusive={data.exclusive}/>}
+          {tab === 'Queue' && <WorkflowExecutionQueue brands={data.brands} />}
+          {tab === 'Playground' && (
+            <WorkflowPlayground
+              roles={data.reusableAgents ?? []}
+              brands={data.brands}
+              projects={data.projects}
+              subscriptions={data.subscriptions}
+              exclusive={data.exclusive}
+            />
+          )}
           {tab === 'Runs' && (
             <>
               <div className="flex flex-wrap items-center gap-3">

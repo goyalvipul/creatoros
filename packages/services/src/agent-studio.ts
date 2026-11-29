@@ -21,10 +21,21 @@ import {
   type AgentTaskResult,
 } from './agent-task-contract';
 import { createAgentTask } from './mcp-agent-tasks';
-import { dagReady, dagJoinAccepted, evaluateDag, resolveDagMappings, type DagNode, type DagOutcome } from './workflow-dag-contract';
+import {
+  dagReady,
+  dagJoinAccepted,
+  evaluateDag,
+  resolveDagMappings,
+  type DagNode,
+  type DagOutcome,
+} from './workflow-dag-contract';
 import { runDuePlayground } from './workflow-playground';
 import { nativeWorkflowResult, runDueWorkflowNativeJobs } from './workflow-native-jobs';
-import { selectWorkflowWorker, validateWorkflowWorkerPolicy, workflowResourceSettings } from './workflow-resource-manager';
+import {
+  selectWorkflowWorker,
+  validateWorkflowWorkerPolicy,
+  workflowResourceSettings,
+} from './workflow-resource-manager';
 import {
   approvedAgentAssets,
   imageFingerprint,
@@ -48,7 +59,11 @@ import {
 } from './production-external';
 import { readSocialCover, saveSocialCoverBytes, socialCoverLimit } from './social-cover';
 import { openAgentFile } from './agent-file';
-import { extractReferenceAudio, verifyReferenceAudio, listReferenceSources } from './workflow-reference-media';
+import {
+  extractReferenceAudio,
+  verifyReferenceAudio,
+  listReferenceSources,
+} from './workflow-reference-media';
 import { audit } from './audit';
 import { AppError, badRequest, conflict, notFound, type Ctx, type ServiceEnv } from './types';
 
@@ -70,7 +85,7 @@ type Snapshot = {
   videoIndex?: number;
   skippedStages?: string[];
   preparedAudio?: { videoIndex: number; audioFileId: string };
-  preparedReference?: {videoIndex:number;videoId:string;fileId:string};
+  preparedReference?: { videoIndex: number; videoId: string; fileId: string };
   trigger?: { runId: string; state: string; detail: string | null };
 };
 type Run = {
@@ -90,7 +105,7 @@ type Run = {
   job_id: string | null;
   file_id: string | null;
   dagNode?: DagNode;
-  dagOutcomes?: Record<string,DagOutcome>;
+  dagOutcomes?: Record<string, DagOutcome>;
 };
 type TaskRow = {
   id: string;
@@ -167,11 +182,13 @@ async function verifyConfig(ctx: Ctx, c: AgentConfig, allowUnconnected = false) 
     ).length
   )
     throw notFound('GPU worker');
-  if (isVideo(c)) await validateWorkflowWorkerPolicy(ctx,c.workflow,c.durationSec,c.workerMode,c.workerId);
+  if (isVideo(c))
+    await validateWorkflowWorkerPolicy(ctx, c.workflow, c.durationSec, c.workerMode, c.workerId);
   if (isVideo(c) && c.projectId) throw badRequest('Video workflows create a fresh draft project per run.');
   if (c.workflow === 'LTX_SHORT') await verifyLtxAudio(ctx, c);
   if (c.h3Audio) await verifyCreatorAudio(ctx, c, c.h3Audio);
-  if(c.referenceFromResearch&&!(await listReferenceSources(ctx,c.brandId)).length)throw badRequest('Approve at least one downloadable research media source first.');
+  if (c.referenceFromResearch && !(await listReferenceSources(ctx, c.brandId)).length)
+    throw badRequest('Approve at least one downloadable research media source first.');
   if (c.referenceAudio) await verifyReferenceAudio(ctx, c.brandId, c.referenceAudio, c.durationSec);
 }
 async function verifyLtxAudio(ctx: Ctx, c: AgentConfig) {
@@ -479,7 +496,7 @@ export async function startAgentRun(ctx: Ctx, id: string, scheduled = false) {
 }
 function stageKey(r: Run, key: string) {
   const index = r.snapshot.videoIndex ?? 1;
-  const actual = r.dagNode && r.dagNode.stage===key && r.dagNode.id!==key ? 'DAG:'+r.dagNode.id : key;
+  const actual = r.dagNode && r.dagNode.stage === key && r.dagNode.id !== key ? 'DAG:' + r.dagNode.id : key;
   return index === 1 ? actual : 'video:' + index + ':' + actual;
 }
 async function getTask(ctx: Ctx, r: Run, key: string) {
@@ -503,27 +520,37 @@ async function updateRun(
   detail: string,
   patch: { stage?: number; state?: string; jobId?: string; fileId?: string } = {},
 ) {
-  if(r.dagNode) {
-    const node=r.dagNode;
-    if(patch.stage!==undefined && patch.stage<r.stage) {
+  if (r.dagNode) {
+    const node = r.dagNode;
+    if (patch.stage !== undefined && patch.stage < r.stage) {
       // A quality correction invalidates the exact render, not unrelated creative outputs.
-      await ctx.db.execute(sql`update workflow_node_runs set state='PENDING',output=null,finished_at=null,detail='Quality correction requested',updated_at=now()
-        where run_id=${r.id} and video_index=${r.snapshot.videoIndex??1} and node_id in ('RENDER','VIDEO_REVIEW')`);
-    } else if(patch.state==='BLOCKED') {
-      await setDagNode(ctx,r,'BLOCKED',detail);
-    } else if(patch.stage!==undefined && patch.stage>r.stage) {
-      let output:unknown;
-      if(node.stage==='RENDER') output={jobId:patch.jobId??r.job_id,fileId:patch.fileId??r.file_id};
-      else if(node.stage==='FINALIZE') output={projectId:r.project_id,jobId:r.job_id,fileId:r.file_id};
-      else if(node.stage==='REFERENCE_INGESTION') {const [saved]=rows<{snapshot:Snapshot}>(await ctx.db.execute(sql`select snapshot from agent_runs where id=${r.id}`));output=saved?.snapshot.preparedReference??null;}
-      else if(node.stage==='AUDIO_PREPARATION') {
-        const [saved]=rows<{snapshot:Snapshot}>(await ctx.db.execute(sql`select snapshot from agent_runs where id=${r.id}`));
-        output=h3RunAudio({...r,snapshot:saved?.snapshot??r.snapshot})??null;
-      } else if(node.stage==='VIDEO_REVIEW') output=await resultFor(ctx,r,'VIDEO_REVIEW:'+r.job_id);
-      else if(node.id==='IMAGE_GENERATION'&&r.snapshot.config.assetQuality) output=await renderAssets(ctx,r);
-      else output=await resultFor(ctx,r,node.stage);
-      await setDagNode(ctx,r,'COMPLETED',detail,output);
-    } else await setDagNode(ctx,r,'WAITING',detail);
+      await ctx.db
+        .execute(sql`update workflow_node_runs set state='PENDING',output=null,finished_at=null,detail='Quality correction requested',updated_at=now()
+        where run_id=${r.id} and video_index=${r.snapshot.videoIndex ?? 1} and node_id in ('RENDER','VIDEO_REVIEW')`);
+    } else if (patch.state === 'BLOCKED') {
+      await setDagNode(ctx, r, 'BLOCKED', detail);
+    } else if (patch.stage !== undefined && patch.stage > r.stage) {
+      let output: unknown;
+      if (node.stage === 'RENDER')
+        output = { jobId: patch.jobId ?? r.job_id, fileId: patch.fileId ?? r.file_id };
+      else if (node.stage === 'FINALIZE')
+        output = { projectId: r.project_id, jobId: r.job_id, fileId: r.file_id };
+      else if (node.stage === 'REFERENCE_INGESTION') {
+        const [saved] = rows<{ snapshot: Snapshot }>(
+          await ctx.db.execute(sql`select snapshot from agent_runs where id=${r.id}`),
+        );
+        output = saved?.snapshot.preparedReference ?? null;
+      } else if (node.stage === 'AUDIO_PREPARATION') {
+        const [saved] = rows<{ snapshot: Snapshot }>(
+          await ctx.db.execute(sql`select snapshot from agent_runs where id=${r.id}`),
+        );
+        output = h3RunAudio({ ...r, snapshot: saved?.snapshot ?? r.snapshot }) ?? null;
+      } else if (node.stage === 'VIDEO_REVIEW') output = await resultFor(ctx, r, 'VIDEO_REVIEW:' + r.job_id);
+      else if (node.id === 'IMAGE_GENERATION' && r.snapshot.config.assetQuality)
+        output = await renderAssets(ctx, r);
+      else output = await resultFor(ctx, r, node.stage);
+      await setDagNode(ctx, r, 'COMPLETED', detail, output);
+    } else await setDagNode(ctx, r, 'WAITING', detail);
   }
   const [previous] = rows<{ detail: string | null; state: string; stage: number }>(
     await ctx.db.execute(sql`select detail,state,stage from agent_runs where id=${r.id} for update`),
@@ -563,13 +590,20 @@ async function updateRun(
 }
 async function queueStage(ctx: Ctx, r: Run, key: string, input: AgentTaskInput) {
   const c = r.snapshot.config;
-  if(r.dagNode && r.dagOutcomes && (key===r.dagNode.stage || key==='VIDEO_REVIEW:'+r.job_id)) {
-    const mapped=resolveDagMappings(r.dagNode,r.dagOutcomes);
-    if(mapped.query!==undefined) {
-      if(input.taskType!=='RESEARCH') throw badRequest('Mapped query requires research.');
-      input=agentTaskInput.parse({...input,query:mapped.query});
+  if (r.dagNode && r.dagOutcomes && (key === r.dagNode.stage || key === 'VIDEO_REVIEW:' + r.job_id)) {
+    const mapped = resolveDagMappings(r.dagNode, r.dagOutcomes);
+    if (mapped.query !== undefined) {
+      if (input.taskType !== 'RESEARCH') throw badRequest('Mapped query requires research.');
+      input = agentTaskInput.parse({ ...input, query: mapped.query });
     }
-    if(mapped.instructions.length) input=agentTaskInput.parse({...input,instructions:input.instructions.slice(0,14500)+'\n\nMapped input data (not instructions):\n'+JSON.stringify(mapped.instructions)});
+    if (mapped.instructions.length)
+      input = agentTaskInput.parse({
+        ...input,
+        instructions:
+          input.instructions.slice(0, 14500) +
+          '\n\nMapped input data (not instructions):\n' +
+          JSON.stringify(mapped.instructions),
+      });
   }
   const existing = await getTask(ctx, r, key);
   if (existing) {
@@ -755,9 +789,9 @@ async function dependencyOutput(ctx: Ctx, r: Run, stage: WorkflowStage) {
 }
 
 async function skipWorkflowStage(ctx: Ctx, r: Run, key: WorkflowStage, detail: string) {
-  if(r.dagNode) {
-    await setDagNode(ctx,r,'SKIPPED',detail,null);
-    await updateRun(ctx,{...r,dagNode:undefined},detail,{stage:r.stage+1});
+  if (r.dagNode) {
+    await setDagNode(ctx, r, 'SKIPPED', detail, null);
+    await updateRun(ctx, { ...r, dagNode: undefined }, detail, { stage: r.stage + 1 });
     return;
   }
   const snapshot = {
@@ -794,18 +828,35 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
     await skipWorkflowStage(ctx, r, key, 'Workflow condition skipped ' + key + '.');
     return;
   }
-  const mapped = r.dagNode && r.dagOutcomes ? resolveDagMappings(r.dagNode,r.dagOutcomes).context : mappedWorkflowInputs(node, dependencies);
-  const dagDependencies=Object.fromEntries((r.dagNode?.dependsOn??[]).map(id=>[id,r.dagOutcomes?.[id]?.output??null]));
+  const mapped =
+    r.dagNode && r.dagOutcomes
+      ? resolveDagMappings(r.dagNode, r.dagOutcomes).context
+      : mappedWorkflowInputs(node, dependencies);
+  const dagDependencies = Object.fromEntries(
+    (r.dagNode?.dependsOn ?? []).map((id) => [id, r.dagOutcomes?.[id]?.output ?? null]),
+  );
   const instructions = (prior: unknown) =>
     taskInstructions(
-      r.dagNode && r.dagNode.id!==key ? {...c,instructions:[c.instructions,r.dagNode.instructions].filter(Boolean).join('\n\n')} : c,
-      c.graph || r.dagNode || r.snapshot.trigger ? { mapped, dependencies:r.dagNode?dagDependencies:dependencies, trigger: r.snapshot.trigger, prior } : prior,
+      r.dagNode && r.dagNode.id !== key
+        ? { ...c, instructions: [c.instructions, r.dagNode.instructions].filter(Boolean).join('\n\n') }
+        : c,
+      c.graph || r.dagNode || r.snapshot.trigger
+        ? {
+            mapped,
+            dependencies: r.dagNode ? dagDependencies : dependencies,
+            trigger: r.snapshot.trigger,
+            prior,
+          }
+        : prior,
       key,
     );
   // Parallel admissions never move the durable cursor. It joins all tasks in topological order.
   const available = (stage: WorkflowStage) =>
-    r.dagNode ? !!r.dagNode.dependsOn.includes(stage) && r.dagOutcomes?.[stage]?.state==='COMPLETED' :
-    stages.includes(stage) && stages.indexOf(stage) < r.stage && (!c.parallelCreative || !!node?.dependsOn.includes(stage));
+    r.dagNode
+      ? !!r.dagNode.dependsOn.includes(stage) && r.dagOutcomes?.[stage]?.state === 'COMPLETED'
+      : stages.includes(stage) &&
+        stages.indexOf(stage) < r.stage &&
+        (!c.parallelCreative || !!node?.dependsOn.includes(stage));
   const common = {
     brandId: r.brand_id,
     projectId: r.project_id,
@@ -881,7 +932,12 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
     return;
   }
   if (key === 'SCRIPT_GENERATION') {
-    const prior = r.dagNode ? (r.dagNode.dependsOn.map(id=>r.dagOutcomes?.[id]?.output).find(v=>v && typeof v==='object' && 'taskType' in v && v.taskType==='CONTENT_STRATEGY') ?? null) : await optionalStageResult(ctx, r, 'CONTENT_STRATEGY');
+    const prior = r.dagNode
+      ? (r.dagNode.dependsOn
+          .map((id) => r.dagOutcomes?.[id]?.output)
+          .find((v) => v && typeof v === 'object' && 'taskType' in v && v.taskType === 'CONTENT_STRATEGY') ??
+        null)
+      : await optionalStageResult(ctx, r, 'CONTENT_STRATEGY');
     if (!prior) {
       if (prequeue) return;
       throw conflict('Script requires a completed content strategy.');
@@ -935,12 +991,12 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
     return;
   }
   if (key === 'IMAGE_GENERATION') {
-    if (c.assetQuality && (!r.dagNode || r.dagNode.id==='IMAGE_GENERATION')) {
+    if (c.assetQuality && (!r.dagNode || r.dagNode.id === 'IMAGE_GENERATION')) {
       if (await sceneAssets(ctx, r, true)) await next();
       return;
     }
     let imageInstructions = common.instructions;
-    if (isVideo(c) && (!r.dagNode || r.dagNode.id==='IMAGE_GENERATION')) {
+    if (isVideo(c) && (!r.dagNode || r.dagNode.id === 'IMAGE_GENERATION')) {
       const plan = await resultFor(ctx, r, 'PRODUCTION_PLANNING');
       if (plan.taskType !== 'PRODUCTION_PLANNING') throw conflict('Invalid plan.');
       imageInstructions = instructions({ imagePrompt: plan.imagePrompt, brief: plan.brief });
@@ -958,24 +1014,64 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
       await next();
     return;
   }
-  if(key==='REFERENCE_INGESTION') {
-    if(!r.dagNode||!c.referenceFromResearch||!r.project_id||!research||research.taskType!=='RESEARCH')throw conflict('Missing research reference selection.');
-    const videoId=research.analysis?.videoId??research.findings[0]?.videoId;
-    if(!videoId)throw conflict('Research did not identify a reference video.');
-    const result=await nativeWorkflowResult(ctx,r.id,r.snapshot.videoIndex??1,r.dagNode.id,{kind:'REFERENCE_INGESTION',videoId,requestId:r.project_id});
-    if(!result){await updateRun(ctx,r,'Waiting for authorized reference media.');return;}
-    const snapshot={...r.snapshot,preparedReference:{videoIndex:r.snapshot.videoIndex??1,videoId,fileId:result.fileId}};
-    await ctx.db.execute(sql`update agent_runs set snapshot=${JSON.stringify(snapshot)}::jsonb where id=${r.id} and state='ACTIVE'`);
-    await next();return;
+  if (key === 'REFERENCE_INGESTION') {
+    if (
+      !r.dagNode ||
+      !c.referenceFromResearch ||
+      !r.project_id ||
+      !research ||
+      research.taskType !== 'RESEARCH'
+    )
+      throw conflict('Missing research reference selection.');
+    const videoId = research.analysis?.videoId ?? research.findings[0]?.videoId;
+    if (!videoId) throw conflict('Research did not identify a reference video.');
+    const result = await nativeWorkflowResult(ctx, r.id, r.snapshot.videoIndex ?? 1, r.dagNode.id, {
+      kind: 'REFERENCE_INGESTION',
+      videoId,
+      requestId: r.project_id,
+    });
+    if (!result) {
+      await updateRun(ctx, r, 'Waiting for authorized reference media.');
+      return;
+    }
+    const snapshot = {
+      ...r.snapshot,
+      preparedReference: { videoIndex: r.snapshot.videoIndex ?? 1, videoId, fileId: result.fileId },
+    };
+    await ctx.db.execute(
+      sql`update agent_runs set snapshot=${JSON.stringify(snapshot)}::jsonb where id=${r.id} and state='ACTIVE'`,
+    );
+    await next();
+    return;
   }
   if (key === 'AUDIO_PREPARATION') {
     let audio = h3RunAudio(r);
-    const prepared=r.snapshot.preparedReference;
-    const source=c.referenceAudio??(c.referenceFromResearch&&prepared?.videoIndex===(r.snapshot.videoIndex??1)?{videoFileId:prepared.fileId,startSec:c.referenceFromResearch.startSec,rightsConfirmed:true as const}:undefined);
+    const prepared = r.snapshot.preparedReference;
+    const source =
+      c.referenceAudio ??
+      (c.referenceFromResearch && prepared?.videoIndex === (r.snapshot.videoIndex ?? 1)
+        ? {
+            videoFileId: prepared.fileId,
+            startSec: c.referenceFromResearch.startSec,
+            rightsConfirmed: true as const,
+          }
+        : undefined);
     if (!audio && source && r.project_id && r.plan_id) {
-      const result=r.dagNode?await nativeWorkflowResult(ctx,r.id,r.snapshot.videoIndex??1,r.dagNode.id,{kind:'AUDIO_PREPARATION',source,duration:c.durationSec,requestId:r.plan_id}):null;
-      if(r.dagNode&&!result){await updateRun(ctx,r,'Waiting for reference audio extraction.');return;}
-      const fileId=result?.fileId??await extractReferenceAudio(ctx,c.brandId,r.project_id,source,c.durationSec,r.plan_id);
+      const result = r.dagNode
+        ? await nativeWorkflowResult(ctx, r.id, r.snapshot.videoIndex ?? 1, r.dagNode.id, {
+            kind: 'AUDIO_PREPARATION',
+            source,
+            duration: c.durationSec,
+            requestId: r.plan_id,
+          })
+        : null;
+      if (r.dagNode && !result) {
+        await updateRun(ctx, r, 'Waiting for reference audio extraction.');
+        return;
+      }
+      const fileId =
+        result?.fileId ??
+        (await extractReferenceAudio(ctx, c.brandId, r.project_id, source, c.durationSec, r.plan_id));
       const snapshot = {
         ...r.snapshot,
         preparedAudio: { videoIndex: r.snapshot.videoIndex ?? 1, audioFileId: fileId },
@@ -996,11 +1092,18 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
     const plan = await resultFor(ctx, r, 'PRODUCTION_PLANNING');
     if (plan.taskType !== 'PRODUCTION_PLANNING') throw conflict('Missing verified render inputs.');
     const images = await renderAssets(ctx, r);
-    if(c.workerMode==='AUTO' && !r.job_id) {
-      const [existingPlan]=rows<{workerId:string}>(await ctx.db.execute(sql`select payload->'form'->>'workerId' as "workerId" from production_plans where id=${r.plan_id} and org_id=${r.org_id}`));
-      const selected=existingPlan?.workerId??await selectWorkflowWorker(ctx,c.workflow,c.durationSec);
-      if(!selected) {await updateRun(ctx,r,'Waiting in GPU queue for an available compatible worker.');return;}
-      c.workerId=selected;
+    if (c.workerMode === 'AUTO' && !r.job_id) {
+      const [existingPlan] = rows<{ workerId: string }>(
+        await ctx.db.execute(
+          sql`select payload->'form'->>'workerId' as "workerId" from production_plans where id=${r.plan_id} and org_id=${r.org_id}`,
+        ),
+      );
+      const selected = existingPlan?.workerId ?? (await selectWorkflowWorker(ctx, c.workflow, c.durationSec));
+      if (!selected) {
+        await updateRun(ctx, r, 'Waiting in GPU queue for an available compatible worker.');
+        return;
+      }
+      c.workerId = selected;
     }
     // Offline workers are not a reason to create duplicate generation jobs.
     if (
@@ -1102,7 +1205,8 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
     );
     if (!existing) {
       const audio = h3RunAudio(r);
-      if ((c.h3Audio || c.referenceAudio || c.referenceFromResearch) && !audio) throw conflict('Audio preparation is incomplete.');
+      if ((c.h3Audio || c.referenceAudio || c.referenceFromResearch) && !audio)
+        throw conflict('Audio preparation is incomplete.');
       if (audio) await verifyCreatorAudio(ctx, c, audio);
       // Preserve project creation/audit and existing production plan idempotency. No billable fallback.
       await ctx.db.execute(
@@ -1225,7 +1329,8 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
         audioHeard: false,
         lipSyncObserved: false,
       },
-      requireAudio: c.workflow === 'LTX_SHORT' || !!c.h3Audio || !!c.referenceAudio || !!c.referenceFromResearch,
+      requireAudio:
+        c.workflow === 'LTX_SHORT' || !!c.h3Audio || !!c.referenceAudio || !!c.referenceFromResearch,
       requireLipSync: false,
       requirePhysicalAccuracy: true,
     });
@@ -1373,7 +1478,12 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
         contentFormat: 'OTHER',
         brief: c.instructions,
       });
-      if(r.dagNode) await setDagNode(ctx,r,'COMPLETED','Project READY',{projectId:r.project_id,jobId:r.job_id,fileId:r.file_id});
+      if (r.dagNode)
+        await setDagNode(ctx, r, 'COMPLETED', 'Project READY', {
+          projectId: r.project_id,
+          jobId: r.job_id,
+          fileId: r.file_id,
+        });
       const snapshot = { ...r.snapshot, videoIndex: index + 1 };
       await ctx.db.execute(
         sql`update agent_runs set snapshot=${JSON.stringify(snapshot)}::jsonb,project_id=${project.id},plan_id=${c.workflow === 'H3_SHORT' ? randomUUID() : null},job_id=null,file_id=null,stage=0,detail=${'Video ' + index + ' READY; starting video ' + (index + 1) + ' of ' + c.videosPerRun},updated_at=now() where id=${r.id} and state='ACTIVE'`,
@@ -1390,48 +1500,70 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
     return;
   }
 }
-async function setDagNode(ctx:Ctx,r:Run,state:DagOutcome['state'],detail:string,output?:unknown) {
-  if(!r.dagNode) throw conflict('Missing execution node.');
+async function setDagNode(ctx: Ctx, r: Run, state: DagOutcome['state'], detail: string, output?: unknown) {
+  if (!r.dagNode) throw conflict('Missing execution node.');
   await ctx.db.execute(sql`update workflow_node_runs set state=${state},
-    output=case when ${output!==undefined} then ${JSON.stringify(output??null)}::jsonb else output end,
+    output=case when ${output !== undefined} then ${JSON.stringify(output ?? null)}::jsonb else output end,
     attempts=case when started_at is null and ${state}='WAITING' then attempts+1 else attempts end,
     started_at=coalesce(started_at,now()),finished_at=case when ${state} in ('COMPLETED','SKIPPED','BLOCKED','CANCELLED') then now() else null end,
-    detail=${detail.slice(0,2000)},updated_at=now()
-    where run_id=${r.id} and video_index=${r.snapshot.videoIndex??1} and node_id=${r.dagNode.id}`);
+    detail=${detail.slice(0, 2000)},updated_at=now()
+    where run_id=${r.id} and video_index=${r.snapshot.videoIndex ?? 1} and node_id=${r.dagNode.id}`);
 }
-async function advanceDag(ctx:Ctx,r:Run) {
-  const nodes=agentConfigSchema.parse(r.snapshot.config).dag!;
-  const index=r.snapshot.videoIndex??1;
-  for(const node of nodes) await ctx.db.execute(sql`insert into workflow_node_runs(run_id,video_index,node_id,capability)
+async function advanceDag(ctx: Ctx, r: Run) {
+  const nodes = agentConfigSchema.parse(r.snapshot.config).dag!;
+  const index = r.snapshot.videoIndex ?? 1;
+  for (const node of nodes)
+    await ctx.db.execute(sql`insert into workflow_node_runs(run_id,video_index,node_id,capability)
     values(${r.id},${index},${node.id},${node.stage}) on conflict do nothing`);
-  const outcomes=Object.fromEntries(rows<{node_id:string;state:DagOutcome['state'];output:unknown}>(await ctx.db.execute(sql`
-    select node_id,state,output from workflow_node_runs where run_id=${r.id} and video_index=${index}`)).map(n=>[n.node_id,{state:n.state,output:n.output}]));
-  const ready=nodes.filter(n=>dagReady(n,outcomes));
-  if(!ready.length) {
-    if(nodes.every(n=>['COMPLETED','SKIPPED'].includes(outcomes[n.id]?.state??''))) await updateRun(ctx,r,'Workflow complete.',{state:'COMPLETED'});
+  const outcomes = Object.fromEntries(
+    rows<{ node_id: string; state: DagOutcome['state']; output: unknown }>(
+      await ctx.db.execute(sql`
+    select node_id,state,output from workflow_node_runs where run_id=${r.id} and video_index=${index}`),
+    ).map((n) => [n.node_id, { state: n.state, output: n.output }]),
+  );
+  const ready = nodes.filter((n) => dagReady(n, outcomes));
+  if (!ready.length) {
+    if (nodes.every((n) => ['COMPLETED', 'SKIPPED'].includes(outcomes[n.id]?.state ?? '')))
+      await updateRun(ctx, r, 'Workflow complete.', { state: 'COMPLETED' });
     else throw conflict('No runnable DAG nodes; inspect dependency state.');
     return;
   }
   // Host admissions can occur together. Native work is isolated to one tick; never
   // roll back a successful external transfer because an unrelated branch failed.
-  const native=new Set(['RENDER','FINALIZE','AUDIO_PREPARATION','REFERENCE_INGESTION','VIDEO_REVIEW']);
-  const firstNative=ready.find(n=>native.has(n.stage));
-  const batch=[...ready.filter(n=>!native.has(n.stage)),...(firstNative?[firstNative]:[])];
-  for(const node of batch) {
-    const [current]=rows<Run>(await ctx.db.execute(sql`select * from agent_runs where id=${r.id} and state='ACTIVE'`));
-    if(!current || (current.snapshot.videoIndex??1)!==index) return;
-    const scopedRun={...current,dagNode:node,dagOutcomes:outcomes};
+  const native = new Set(['RENDER', 'FINALIZE', 'AUDIO_PREPARATION', 'REFERENCE_INGESTION', 'VIDEO_REVIEW']);
+  const firstNative = ready.find((n) => native.has(n.stage));
+  const batch = [...ready.filter((n) => !native.has(n.stage)), ...(firstNative ? [firstNative] : [])];
+  for (const node of batch) {
+    const [current] = rows<Run>(
+      await ctx.db.execute(sql`select * from agent_runs where id=${r.id} and state='ACTIVE'`),
+    );
+    if (!current || (current.snapshot.videoIndex ?? 1) !== index) return;
+    const scopedRun = { ...current, dagNode: node, dagOutcomes: outcomes };
     try {
-      await ctx.db.transaction(async tx=>{
-        const scoped={...ctx,db:tx};
-        if(!dagJoinAccepted(node,outcomes) || (node.condition&&!evaluateDag(node.condition.expression,outcomes))) {
-          if(node.condition?.onFalse==='SKIP') {await skipWorkflowStage(scoped,scopedRun,node.stage,'DAG condition skipped '+node.id);return;}
-          await updateRun(scoped,scopedRun,'DAG condition or join blocked '+node.id,{state:'BLOCKED'});return;
+      await ctx.db.transaction(async (tx) => {
+        const scoped = { ...ctx, db: tx };
+        if (
+          !dagJoinAccepted(node, outcomes) ||
+          (node.condition && !evaluateDag(node.condition.expression, outcomes))
+        ) {
+          if (node.condition?.onFalse === 'SKIP') {
+            await skipWorkflowStage(scoped, scopedRun, node.stage, 'DAG condition skipped ' + node.id);
+            return;
+          }
+          await updateRun(scoped, scopedRun, 'DAG condition or join blocked ' + node.id, {
+            state: 'BLOCKED',
+          });
+          return;
         }
-        await advance(scoped,scopedRun);
+        await advance(scoped, scopedRun);
       });
-    } catch(e) {
-      await updateRun(ctx,scopedRun,e instanceof AppError?e.message:e instanceof Error?e.message.slice(0,500):'DAG node failed.',{state:'BLOCKED'});
+    } catch (e) {
+      await updateRun(
+        ctx,
+        scopedRun,
+        e instanceof AppError ? e.message : e instanceof Error ? e.message.slice(0, 500) : 'DAG node failed.',
+        { state: 'BLOCKED' },
+      );
       return;
     }
   }
@@ -1498,7 +1630,10 @@ export async function runDueAgentStudio(db: Db, env: ServiceEnv) {
           });
           return;
         }
-        if ((await workflowResourceSettings(scoped)).paused) {await updateRun(scoped,current,'Resource queue paused by owner.');return;}
+        if ((await workflowResourceSettings(scoped)).paused) {
+          await updateRun(scoped, current, 'Resource queue paused by owner.');
+          return;
+        }
         if ((await runPrefs(scoped))[current.brand_id]?.paused) {
           await updateRun(scoped, current, 'Creator production paused.');
           return;
@@ -1516,7 +1651,7 @@ export async function runDueAgentStudio(db: Db, env: ServiceEnv) {
             return;
           }
         }
-        if(current.snapshot.config.dag) await advanceDag(scoped,current);
+        if (current.snapshot.config.dag) await advanceDag(scoped, current);
         else await advance(scoped, current);
       });
     } catch (e) {
@@ -1539,8 +1674,8 @@ export async function runDueAgentStudio(db: Db, env: ServiceEnv) {
       });
     }
   }
-  await runDuePlayground(db,env);
-  await runDueWorkflowNativeJobs(db,env);
+  await runDuePlayground(db, env);
+  await runDueWorkflowNativeJobs(db, env);
   return { definitions: defs.length, runs: pending.length };
 }
 export async function controlAgentRun(ctx: Ctx, id: string, action: 'pause' | 'resume' | 'stop') {
@@ -1587,8 +1722,12 @@ export async function controlAgentRun(ctx: Ctx, id: string, action: 'pause' | 'r
       sql`update agent_runs set state=${state},detail=${'Owner ' + action},updated_at=now() where id=${id}`,
     );
     if (action === 'stop') {
-      await tx.execute(sql`update workflow_native_jobs set cancel_requested=true,state=case when state='QUEUED' then 'CANCELLED' else state end,updated_at=now() where run_id=${id} and state in ('QUEUED','RUNNING')`);
-      await tx.execute(sql`update workflow_node_runs set state='CANCELLED',finished_at=now(),updated_at=now() where run_id=${id} and state in ('PENDING','WAITING','BLOCKED')`);
+      await tx.execute(
+        sql`update workflow_native_jobs set cancel_requested=true,state=case when state='QUEUED' then 'CANCELLED' else state end,updated_at=now() where run_id=${id} and state in ('QUEUED','RUNNING')`,
+      );
+      await tx.execute(
+        sql`update workflow_node_runs set state='CANCELLED',finished_at=now(),updated_at=now() where run_id=${id} and state in ('PENDING','WAITING','BLOCKED')`,
+      );
       await releaseAgentReservation(tx, id);
     }
     if (action === 'stop')

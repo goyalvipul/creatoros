@@ -288,6 +288,9 @@ it('previews actual pinned role, creator and workflow context without admitting 
   expect(r.status).toBe(200);
   expect(r.body.data.input.instructions).toContain('Actual role instructions for preview');
   expect(r.body.data.creatorContext.brandName).toBe('First creator');
+  expect(r.body.data.previewHash).toMatch(/^[a-f0-9]{64}$/);
+  const stale = await post('/playground/' + id, {revision:1,input:{...input,instructions:'Changed brief'},previewHash:r.body.data.previewHash,subscriptionId:'a'.repeat(64),requestId:randomUUID(),confirmLive:true});
+  expect(stale.status).toBe(409);
   expect(r.body.data.reservation).toEqual({ tasks: 1, images: 0, renders: 0, credits: 0 });
   const workflow = { id: saved.body.data.id, revision: 1, nodeId: 'CONTENT_STRATEGY' };
   const contextual = await post(path, { revision: 1, input, workflow });

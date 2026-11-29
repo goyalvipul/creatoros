@@ -10,6 +10,7 @@ import { badRequest, conflict, notFound, type Ctx } from './types';
 const rows = <T>(v: unknown) => (v as { rows: T[] }).rows;
 export const reusableStage = z.enum([
   'RESEARCH',
+  'REFERENCE_INGESTION',
   'CONTENT_STRATEGY',
   'SCRIPT_GENERATION',
   'PRODUCTION_PLANNING',
@@ -32,7 +33,7 @@ export const reusableAgentInput = z
   })
   .strict()
   .superRefine((v, ctx) => {
-    if (['RENDER', 'FINALIZE', 'AUDIO_PREPARATION'].includes(v.stage) && v.instructions)
+    if (['RENDER', 'FINALIZE', 'AUDIO_PREPARATION','REFERENCE_INGESTION'].includes(v.stage) && v.instructions)
       ctx.addIssue({ code: 'custom', message: 'Native operations do not accept AI instructions.' });
   });
 export const reusableAgentEnvelope = z

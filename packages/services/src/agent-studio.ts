@@ -22,7 +22,7 @@ import {
 } from './agent-task-contract';
 import { createAgentTask } from './mcp-agent-tasks';
 import { dagReady, dagJoinAccepted, evaluateDag, resolveDagMappings, type DagNode, type DagOutcome } from './workflow-dag-contract';
-import { selectWorkflowWorker } from './workflow-resource-manager';
+import { selectWorkflowWorker, validateWorkflowWorkerPolicy } from './workflow-resource-manager';
 import {
   approvedAgentAssets,
   imageFingerprint,
@@ -164,6 +164,7 @@ async function verifyConfig(ctx: Ctx, c: AgentConfig, allowUnconnected = false) 
     ).length
   )
     throw notFound('GPU worker');
+  if (isVideo(c)) await validateWorkflowWorkerPolicy(ctx,c.workflow,c.durationSec,c.workerMode,c.workerId);
   if (isVideo(c) && c.projectId) throw badRequest('Video workflows create a fresh draft project per run.');
   if (c.workflow === 'LTX_SHORT') await verifyLtxAudio(ctx, c);
   if (c.h3Audio) await verifyCreatorAudio(ctx, c, c.h3Audio);
@@ -1403,7 +1404,7 @@ async function advanceDag(ctx:Ctx,r:Run) {
   // roll back a successful external transfer because an unrelated branch failed.
   const native=new Set(['RENDER','FINALIZE','AUDIO_PREPARATION','VIDEO_REVIEW']);
   const firstNative=ready.find(n=>native.has(n.stage));
-  const batch=firstNative?[firstNative]:ready;
+  const batch=[...ready.filter(n=>!native.has(n.stage)),...(firstNative?[firstNative]:[])];
   for(const node of batch) {
     const [current]=rows<Run>(await ctx.db.execute(sql`select * from agent_runs where id=${r.id} and state='ACTIVE'`));
     if(!current || (current.snapshot.videoIndex??1)!==index) return;

@@ -307,7 +307,7 @@ export async function testReusableAgent(ctx: Ctx, id: string, raw: z.infer<typeo
   if (input.taskType !== expectedType) throw badRequest('Fixture task type is incompatible with this reusable agent.');
   const instructions = [role.instructions, input.instructions].filter(Boolean).join('\n\n');
   const resolved = agentTaskInput.parse({ ...input, instructions });
-  let result = null;
+  let result: ReturnType<typeof validateAgentResult> | null = null;
   try { result = p.expectedResult === undefined ? null : validateAgentResult(resolved, p.expectedResult); }
   catch { throw badRequest('Fixture result does not match the assigned task contract.'); }
   return { mode: 'FIXTURE_VALIDATION', input: resolved, result, providerCalled: false };

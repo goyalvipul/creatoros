@@ -66,3 +66,45 @@ test('Agent Studio imports and exports a disabled agent with its workflow', asyn
   await expectNoHorizontalOverflow(page);
   expect(problems).toEqual([]);
 });
+
+test('Skills imports portable JSON only after review and preserves immutable versions', async ({ page }, testInfo) => {
+  await signIn(page);
+  const problems = watchProblems(page);
+  await page.goto('/agents');
+  await page.getByRole('button', { name: 'Skills', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Skills library' })).toBeVisible();
+  const file = page.getByLabel('Skill JSON file');
+  const upload = (body: string) =>
+    file.setInputFiles({
+      name: 'skill.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from(body),
+    });
+  const name = 'Imported skill ' + testInfo.project.name + ' ' + Date.now();
+  const skill = { name, instructions: 'Use original references. Review motion.' };
+  await upload('not json');
+  await expect(page.getByRole('alert')).toContainText('Invalid skill JSON');
+  await upload(JSON.stringify({ ...skill, skillId: 'unexpected' }));
+  await expect(page.getByRole('alert')).toContainText('only name and instructions');
+  await upload(JSON.stringify(skill));
+  await expect(page.getByRole('status').filter({ hasText: 'JSON validated' })).toBeVisible();
+  await expect(page.getByLabel('Name', { exact: true })).toHaveValue(name);
+  await expect(page.getByLabel('Instructions', { exact: true })).toHaveValue(skill.instructions);
+  const card = page.getByRole('button', { name: new RegExp(name) });
+  await expect(card).toHaveCount(0);
+  await page.getByRole('button', { name: 'Create skill', exact: true }).click();
+  await expect(card).toContainText('Latest v1');
+  await upload(JSON.stringify({ ...skill, instructions: 'Updated guidance.' }));
+  await expect(page.getByRole('button', { name: 'Create new immutable version' })).toBeVisible();
+  await expect(card).toContainText('Latest v1');
+  await page.getByRole('button', { name: 'Create new immutable version' }).click();
+  await expect(card).toContainText('Latest v2');
+  await card.click();
+  await page.getByLabel('Version history').selectOption('1');
+  await expect(page.getByLabel('Instructions', { exact: true })).toHaveValue(skill.instructions);
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Export JSON', exact: true }).click();
+  expect((await download).suggestedFilename()).toBe('kemokem-skill.json');
+  await expectNoHorizontalOverflow(page);
+  expect(problems).toEqual([]);
+});

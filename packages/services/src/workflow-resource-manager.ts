@@ -60,7 +60,7 @@ export async function saveWorkflowWorkerPolicy(ctx: Ctx, id: string, raw: Policy
   return ctx.db.transaction(async (tx) => {
     await tx.execute(sql`select id from organizations where id=${ctx.orgId} for update`);
     if (
-      !rows(await tx.execute(sql`select id from gpu_workers where id=${id} and org_id=${ctx.orgId}`)).length
+      !rows(await tx.execute(sql`select id from gpu_workers where id=${id} and org_id=${ctx.orgId} for update`)).length
     )
       throw notFound('GPU worker');
     await tx.execute(sql`insert into workflow_gpu_policies(worker_id,org_id,priority,h3_max_seconds,ltx_enabled)
@@ -93,6 +93,13 @@ export async function validateWorkflowWorkerPolicy(
       throw badRequest('The pinned worker is incompatible with this generation type or duration.');
   }
 }
+/** Draft creation never depends on capacity. Check the current policy just before a new render. */
+export async function workflowWorkerCompatible(ctx: Ctx, workflow: string, duration: number, id: string | null) {
+  const w = (await listWorkflowWorkers(ctx)).find(worker => worker.id === id);
+  if (!w?.enabled) return false;
+  // Preserve explicitly pinned legacy workers without a policy; Auto always needs an approved policy.
+  return !w.configured || (workflow === 'H3_SHORT' ? w.h3MaxSeconds !== null && duration <= w.h3MaxSeconds : workflow === 'LTX_SHORT' && w.ltxEnabled);
+}
 export async function selectWorkflowWorker(ctx: Ctx, workflow: string, duration: number) {
   const workers = await listWorkflowWorkers(ctx);
   const compatible = workers.filter(
@@ -103,8 +110,7 @@ export async function selectWorkflowWorker(ctx: Ctx, workflow: string, duration:
         ? w.h3MaxSeconds !== null && duration <= w.h3MaxSeconds
         : workflow === 'LTX_SHORT' && w.ltxEnabled),
   );
-  if (!compatible.length)
-    throw badRequest('Configure at least one compatible GPU worker for automatic assignment.');
+  if (!compatible.length) return null;
   // The historical model inventory check is not a live connectivity signal.
   // Only a fresh, valid ComfyUI queue response admits a worker; the dispatcher
   // still locks the worker and checks again before submitting any work.
@@ -174,13 +180,14 @@ export const workflowResourceSettingsInput = z
   .object({
     mcpConcurrency: z.number().int().min(1).max(16),
     nativeConcurrency: z.number().int().min(1).max(8),
+    h3SegmentSeconds: z.number().int().min(4).max(9).optional(),
     paused: z.boolean(),
   })
   .strict();
 export async function workflowResourceSettings(ctx: Ctx) {
   const [v] = rows<z.infer<typeof workflowResourceSettingsInput>>(
     await ctx.db.execute(
-      sql`select mcp_concurrency as "mcpConcurrency",native_concurrency as "nativeConcurrency",paused from workflow_resource_settings where org_id=${ctx.orgId}`,
+      sql`select mcp_concurrency as "mcpConcurrency",native_concurrency as "nativeConcurrency",h3_segment_seconds as "h3SegmentSeconds",paused from workflow_resource_settings where org_id=${ctx.orgId}`,
     ),
   );
   const cap = ctx.env.processEnv.AI_GATEWAY_AGENT_ACTIVE_TASK_LIMIT;
@@ -190,6 +197,7 @@ export async function workflowResourceSettings(ctx: Ctx) {
   return {
     ...(v ?? { mcpConcurrency: fallback, nativeConcurrency: 2, paused: false }),
     mcpConcurrency: Math.min(v?.mcpConcurrency ?? fallback, cap && /^\d+$/.test(cap) ? Number(cap) : 16),
+    h3SegmentSeconds: v?.h3SegmentSeconds ?? 8,
   };
 }
 export async function saveWorkflowResourceSettings(
@@ -206,9 +214,9 @@ export async function saveWorkflowResourceSettings(
       await tx.execute(
         sql`update agent_tasks set deadline_at=now()+interval '30 minutes',next_attempt_at=now() where org_id=${ctx.orgId} and state='QUEUED' and attempts=0 and exists(select 1 from workflow_resource_settings q where q.org_id=${ctx.orgId} and q.paused)`,
       );
-    await tx.execute(sql`insert into workflow_resource_settings(org_id,mcp_concurrency,native_concurrency,paused)
-      values(${ctx.orgId},${v.mcpConcurrency},${v.nativeConcurrency},${v.paused})
-      on conflict(org_id) do update set mcp_concurrency=excluded.mcp_concurrency,native_concurrency=excluded.native_concurrency,paused=excluded.paused,updated_at=now()`);
+    await tx.execute(sql`insert into workflow_resource_settings(org_id,mcp_concurrency,native_concurrency,paused,h3_segment_seconds)
+      values(${ctx.orgId},${v.mcpConcurrency},${v.nativeConcurrency},${v.paused},coalesce(${v.h3SegmentSeconds ?? null},8))
+      on conflict(org_id) do update set mcp_concurrency=excluded.mcp_concurrency,native_concurrency=excluded.native_concurrency,paused=excluded.paused,h3_segment_seconds=coalesce(${v.h3SegmentSeconds ?? null},workflow_resource_settings.h3_segment_seconds),updated_at=now()`);
   });
   return workflowResourceSettings(ctx);
 }

@@ -72,6 +72,7 @@ export type Config = {
   workerId: string | null;
   aspect: '9:16' | '16:9' | '1:1';
   durationSec: number;
+  h3SegmentSeconds?: number;
   videosPerRun?: number;
   research: 'NONE' | 'VIDIQ';
   researchQuery?: string;

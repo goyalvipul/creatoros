@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { sql, publishDrafts, type Db } from '@creatoros/db';
 import {
   agentConfigSchema,
+  h3SegmentDurations,
+  assertH3SegmentDurations,
   scheduleDue,
   taskInstructions,
   workflowStages,
@@ -34,7 +36,7 @@ import { nativeWorkflowResult, runDueWorkflowNativeJobs } from './workflow-nativ
 import {
   selectWorkflowWorker,
   workflowWorkerReachable,
-  validateWorkflowWorkerPolicy,
+  workflowWorkerCompatible,
   workflowResourceSettings,
 } from './workflow-resource-manager';
 import {
@@ -178,13 +180,11 @@ async function verifyConfig(ctx: Ctx, c: AgentConfig, allowUnconnected = false) 
     c.workerId &&
     !rows(
       await ctx.db.execute(
-        sql`select id from gpu_workers where id=${c.workerId} and org_id=${ctx.orgId} and enabled`,
+        sql`select id from gpu_workers where id=${c.workerId} and org_id=${ctx.orgId}`,
       ),
     ).length
   )
     throw notFound('GPU worker');
-  if (isVideo(c))
-    await validateWorkflowWorkerPolicy(ctx, c.workflow, c.durationSec, c.workerMode, c.workerId);
   if (isVideo(c) && c.projectId) throw badRequest('Video workflows create a fresh draft project per run.');
   if (c.workflow === 'LTX_SHORT') await verifyLtxAudio(ctx, c);
   if (c.h3Audio) await verifyCreatorAudio(ctx, c, c.h3Audio);
@@ -389,6 +389,8 @@ export async function startAgentRun(ctx: Ctx, id: string, scheduled = false) {
     );
     if (existing) return existing;
     const c = await resolveAgentContext(scoped, rawConfig);
+    // Snapshot the timing policy once. Later resource edits affect new runs, not in-flight prompts.
+    if (c.workflow === 'H3_SHORT') c.h3SegmentSeconds ??= (await workflowResourceSettings(scoped)).h3SegmentSeconds;
     if (
       rows(
         await tx.execute(
@@ -948,6 +950,9 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
     return;
   }
   if (key === 'PRODUCTION_PLANNING') {
+    const timing = c.workflow === 'H3_SHORT' && c.h3SegmentSeconds !== undefined
+      ? 'Authoritative workflow timing: exactly ' + h3SegmentDurations(c.durationSec, c.h3SegmentSeconds).join(' + ') + ' seconds in order. This overrides any illustrative timing in agent, skill, memory or imported workflow instructions. Preserve total duration and continuity.\n\n'
+      : '';
     if (
       await queueStage(ctx, r, key, {
         ...common,
@@ -955,7 +960,7 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
         taskType: key,
         durationSec: c.durationSec,
         aspect: c.aspect,
-        instructions: instructions({
+        instructions: (timing + instructions({
           research,
           strategy: available('CONTENT_STRATEGY')
             ? await optionalStageResult(ctx, r, 'CONTENT_STRATEGY')
@@ -966,10 +971,14 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
           insights: available('ANALYTICS_REVIEW')
             ? await optionalStageResult(ctx, r, 'ANALYTICS_REVIEW')
             : null,
-        }),
+        })).slice(0, 19000),
       })
-    )
+    ) {
+      const plan = await resultFor(ctx, r, 'PRODUCTION_PLANNING');
+      if (plan.taskType !== 'PRODUCTION_PLANNING') throw conflict('Invalid production plan.');
+      assertH3SegmentDurations(c, plan.segments);
       await next();
+    }
     return;
   }
   if (key === 'ASSET_PLANNING') {
@@ -1093,21 +1102,25 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
     const plan = await resultFor(ctx, r, 'PRODUCTION_PLANNING');
     if (plan.taskType !== 'PRODUCTION_PLANNING') throw conflict('Missing verified render inputs.');
     const images = await renderAssets(ctx, r);
-    if (c.workerMode === 'AUTO' && !r.job_id) {
-      const [existingPlan] = rows<{ workerId: string }>(
-        await ctx.db.execute(
-          sql`select payload->'form'->>'workerId' as "workerId" from production_plans where id=${r.plan_id} and org_id=${r.org_id}`,
-        ),
-      );
-      const selected = existingPlan?.workerId ?? (await selectWorkflowWorker(ctx, c.workflow, c.durationSec));
+    assertH3SegmentDurations(c, plan.segments);
+    const requiredSeconds = c.workflow === 'H3_SHORT' ? Math.max(...plan.segments.map(segment => segment.durationSec)) : c.durationSec;
+    const [existingPlan] = c.workflow === 'H3_SHORT' ? rows<{ workerId: string }>(
+      await ctx.db.execute(sql`select payload->'form'->>'workerId' as "workerId" from production_plans where id=${r.plan_id} and org_id=${r.org_id}`),
+    ) : [];
+    if (c.workerMode === 'AUTO' && !r.job_id && !existingPlan) {
+      const selected = await selectWorkflowWorker(ctx, c.workflow, requiredSeconds);
       if (!selected) {
-        await updateRun(ctx, r, 'Waiting in GPU queue for an available compatible worker.');
+        await updateRun(ctx, r, 'Waiting in GPU queue for an available compatible worker (' + requiredSeconds + ' seconds per generation).');
         return;
       }
       c.workerId = selected;
     }
+    if (!r.job_id && !existingPlan && !(await workflowWorkerCompatible(ctx, c.workflow, requiredSeconds, c.workerId))) {
+      await updateRun(ctx, r, 'Waiting in GPU queue: assigned worker policy does not support ' + requiredSeconds + ' seconds per generation. Adjust the worker policy or use Auto on a new run.');
+      return;
+    }
     // Offline workers are not a reason to create duplicate generation jobs.
-    if (!r.job_id && !(await workflowWorkerReachable(ctx, c.workerId))) {
+    if (!r.job_id && !existingPlan && !(await workflowWorkerReachable(ctx, c.workerId))) {
       await updateRun(ctx, r, 'Assigned ComfyUI queue is unreachable; waiting for a live response.');
       await notify(ctx.db, {
         orgId: ctx.orgId,

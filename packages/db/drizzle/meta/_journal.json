@@ -484,6 +484,13 @@
       "when": 1797200000014,
       "tag": "0068_workflow_dag_nodes",
       "breakpoints": true
+    },
+    {
+      "idx": 69,
+      "version": "7",
+      "when": 1797200000015,
+      "tag": "0069_workflow_segment_duration",
+      "breakpoints": true
     }
   ]
 }

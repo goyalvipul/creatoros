@@ -92,7 +92,16 @@ export function WorkflowConfigurationFields({
               ))}
             </select>
           </label>
-          {number('durationSec', 'Duration (seconds)', 3, 30, 12)}
+          {number('durationSec', 'Total video duration (seconds)', 3, 30, 12)}
+          {c.workflow === 'H3_SHORT' && (
+            <label className="block text-sm">Minimax segment duration
+              <select className={field} value={c.h3SegmentSeconds ?? ''} onChange={e => update({ h3SegmentSeconds: e.target.value ? Number(e.target.value) : undefined })}>
+                <option value="">Inherit Queue default</option>
+                {[4,5,6,7,8,9].map(seconds => <option key={seconds} value={seconds}>{seconds} seconds</option>)}
+              </select>
+              <span className="text-xs text-muted">Final segment may be shorter. The total video duration is unchanged.</span>
+            </label>
+          )}
           {video && number('videosPerRun', 'Videos per run', 1, 100, 1)}
           {number('dailyTasks', 'Reserved tasks', 1, 1000, 6)}
           {number('dailyImages', 'Reserved images', 0, 1000, 2)}

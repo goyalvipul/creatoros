@@ -4,6 +4,8 @@ PR #27 candidate. Migration 0068 is additive; existing workflows retain their v1
 
 ## Configuration
 
+Draft workflow and bundle imports validate scoped worker identity, not current GPU compatibility. New H3 runs snapshot the Queue default segment duration (8 seconds, configurable 4–9) unless overridden in the workflow; final remainder may be shorter. Planning instructions override illustrative imported timing and the plan is validated before assets/render. GPU allocation evaluates the longest actual H3 segment, not the assembled video duration. An unavailable or incompatible worker leaves the render waiting; saved worker limits are not changed automatically. Existing run snapshots without the new timing field retain legacy timing. Migration 0069 is additive.
+
 Agent Studio Queue reuses the existing MachineOverview and machine-monitor service, Windows task restart route, worker registry and live ComfyUI queue. Never use last_ok (a historical model inventory check) for automatic or pinned render admission. Policies default to suggested values based on existing primary/secondary roles; explicit Save is required, and LTX compatibility must be confirmed. One GPU job per worker remains fixed. No new Windows agent, device pairing, credentials or migration.
 
 Open Agent Studio → Queue. Configure the RTX 3090 priority 1, Minimax maximum 30 seconds; RTX 3060 priority 2, maximum 5 seconds. Enable LTX only on a compatible worker. Auto assignment prefers the available compatible worker with lowest priority number. No GPU name heuristic is used. Worker locks protect H3/LTX/local image submissions, including manual jobs. MCP and native media pools have separate configurable caps. Global pause stops new admission/dispatch, not already running GPU work.

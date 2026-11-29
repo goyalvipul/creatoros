@@ -5,6 +5,7 @@ import { Button } from '@/components/ui';
 import { ChevronDown, ShieldCheck, Settings2 } from 'lucide-react';
 export type WorkflowStage =
   | 'RESEARCH'
+  | 'REFERENCE_INGESTION'
   | 'CONTENT_STRATEGY'
   | 'SCRIPT_GENERATION'
   | 'IMAGE_GENERATION'
@@ -37,6 +38,7 @@ export function defaultStages(
   research: string,
   assetQuality: boolean,
   h3Audio = false,
+  researchMedia = false,
 ): WorkflowStage[] {
   const stages: WorkflowStage[] =
     workflow === 'STRATEGY'
@@ -59,7 +61,7 @@ export function defaultStages(
   if (assetQuality && ['H3_SHORT', 'LTX_SHORT'].includes(workflow))
     stages.splice(stages.indexOf('IMAGE_GENERATION'), 0, 'ASSET_PLANNING');
   if (h3Audio && workflow === 'H3_SHORT') stages.splice(stages.indexOf('RENDER'), 0, 'AUDIO_PREPARATION');
-  return research === 'VIDIQ' ? ['RESEARCH', ...stages] : stages;
+  return research === 'VIDIQ' ? ['RESEARCH', ...(researchMedia ? ['REFERENCE_INGESTION' as const] : []), ...stages] : stages;
 }
 function chain(stages: WorkflowStage[]): WorkflowNode[] {
   return stages.map((stage, i) => ({ stage, dependsOn: i ? [stages[i - 1]!] : [] }));

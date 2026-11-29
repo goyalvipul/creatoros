@@ -992,7 +992,7 @@ export async function submitH3Job(db: Db, env: ServiceEnv, jobId: string) {
     }
     const queued = rowsOf<{ id: string; settings: Record<string, unknown> }>(
       await tx.execute(sql`
-      select id,settings from generation_jobs where org_id=${candidate.orgId} and provider=${PROVIDER}
+      select id,settings from generation_jobs where org_id=${candidate.orgId} and provider in ('comfyui-h3','comfyui-ltx')
         and settings->>'workerId'=${worker.id} and status='QUEUED'
         and coalesce(settings->>'dispatchPaused','false')<>'true'
         and not exists(select 1 from production_runs r join organizations o on o.id=r.org_id where r.id::text=generation_jobs.settings->>'productionRunId' and r.org_id=generation_jobs.org_id and (r.state<>'ACTIVE' or o.settings->'productionAutomation'->(r.brand_id::text)->>'paused'='true'))
@@ -1232,8 +1232,7 @@ export async function submitQueuedH3(db: Db, env: ServiceEnv) {
   for (const job of waiting) {
     const result = await submitH3Job(db, env, job.id);
     out.push(result);
-    // Limit one actual transfer/submission per worker tick; blocked queues do not starve other workers.
-    if (!('skipped' in result)) break;
+    // Per-worker dispatch locks prevent duplicate work; continue to other workers.
   }
   return out;
 }

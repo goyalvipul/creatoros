@@ -75,5 +75,30 @@ export async function workflowQueue(ctx:Ctx) {
   const hosted=rows(await ctx.db.execute(sql`select id,task_type as "taskType",state,agent_run_id as "runId",stage_key as "stageKey"
     from agent_tasks where org_id=${ctx.orgId} and owner_id=${ctx.userId} and state in ('QUEUED','DISPATCHED','DELIVERED','CLAIMED','RUNNING')
     order by created_at,id limit 100`));
-  return {workers,nodes,gpuJobs,hosted};
+  const native=rows(await ctx.db.execute(sql`select n.id,n.run_id as "runId",n.node_id as "nodeId",n.kind,n.state,n.detail,n.created_at as "createdAt" from workflow_native_jobs n join agent_runs r on r.id=n.run_id where r.org_id=${ctx.orgId} and r.owner_id=${ctx.userId} order by n.created_at desc limit 100`));
+  return {workers,nodes,gpuJobs,hosted,native,settings:await workflowResourceSettings(ctx)};
+}
+
+export const workflowResourceSettingsInput=z.object({
+  mcpConcurrency:z.number().int().min(1).max(16),
+  nativeConcurrency:z.number().int().min(1).max(8),
+  paused:z.boolean(),
+}).strict();
+export async function workflowResourceSettings(ctx:Ctx) {
+  const [v]=rows<z.infer<typeof workflowResourceSettingsInput>>(await ctx.db.execute(sql`select mcp_concurrency as "mcpConcurrency",native_concurrency as "nativeConcurrency",paused from workflow_resource_settings where org_id=${ctx.orgId}`));
+  const cap=ctx.env.processEnv.AI_GATEWAY_AGENT_ACTIVE_TASK_LIMIT;
+  const fallback=cap&&/^\d+$/.test(cap)?Math.min(16,Number(cap)):2;
+  return {...(v??{mcpConcurrency:fallback,nativeConcurrency:2,paused:false}),mcpConcurrency:Math.min(v?.mcpConcurrency??fallback,cap&&/^\d+$/.test(cap)?Number(cap):16)};
+}
+export async function saveWorkflowResourceSettings(ctx:Ctx,raw:z.infer<typeof workflowResourceSettingsInput>) {
+  const v=workflowResourceSettingsInput.parse(raw);
+  const cap=ctx.env.processEnv.AI_GATEWAY_AGENT_ACTIVE_TASK_LIMIT;
+  if(cap&&/^\d+$/.test(cap)&&v.mcpConcurrency>Number(cap))throw badRequest('MCP capacity exceeds administrator environment ceiling.');
+  await ctx.db.transaction(async tx=>{
+    await tx.execute(sql`select id from organizations where id=${ctx.orgId} for update`);
+    await tx.execute(sql`insert into workflow_resource_settings(org_id,mcp_concurrency,native_concurrency,paused)
+      values(${ctx.orgId},${v.mcpConcurrency},${v.nativeConcurrency},${v.paused})
+      on conflict(org_id) do update set mcp_concurrency=excluded.mcp_concurrency,native_concurrency=excluded.native_concurrency,paused=excluded.paused,updated_at=now()`);
+  });
+  return workflowResourceSettings(ctx);
 }

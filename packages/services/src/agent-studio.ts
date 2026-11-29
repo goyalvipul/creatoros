@@ -441,15 +441,6 @@ export async function startAgentRun(ctx: Ctx, id: string, scheduled = false) {
       if (required.some((scope) => !connection?.hosted_scopes.includes(scope)))
         throw conflict('Missing required hosted image or frame scopes.');
     }
-    if (
-      isVideo(c) &&
-      !rows(
-        await tx.execute(
-          sql`select a.id from social_accounts a join channels c on c.id=a.channel_id and c.org_id=a.org_id where a.org_id=${ctx.orgId} and c.brand_id=${c.brandId} and a.active and a.deleted_at is null and c.deleted_at is null limit 1`,
-        ),
-      ).length
-    )
-      throw conflict('Configure a creator publishing account before starting video production.');
     if (isVideo(c) && (refs.length < 1 || refs.length > 3))
       throw badRequest('H3 needs one to three approved canonical reference images.');
     const referenceFingerprints: Record<string, string> = {};
@@ -1474,8 +1465,7 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
   }
   if (key === 'SEO_GENERATION') {
     const readiness = await productionReadiness(ctx, { jobId: r.job_id!, fileId: r.file_id! });
-    if (!readiness.itemId || !readiness.accounts.length)
-      throw conflict('Exact publishing item or creator accounts unavailable.');
+    if (!readiness.itemId) throw conflict('Exact publishing item unavailable.');
     const accounts = readiness.accounts.map((a) => ({ accountId: a.accountId, platform: a.platform }));
     if (
       await queueStage(ctx, r, key, {
@@ -1485,7 +1475,12 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
         jobId: r.job_id!,
         fileId: r.file_id!,
         accounts,
-        instructions: instructions(await resultFor(ctx, r, 'PRODUCTION_PLANNING')),
+        instructions: (
+          (accounts.length
+            ? ''
+            : 'No social accounts are connected. Return drafts: [] and standalone: {title, caption, hashtags} with useful original metadata for this video, plus thumbnailPrompt. Do not invent account IDs.\n\n') +
+          instructions(await resultFor(ctx, r, 'PRODUCTION_PLANNING'))
+        ).slice(0, 19000),
       })
     )
       await next();
@@ -1515,11 +1510,13 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
       throw conflict('Missing publishing package.');
     const target = { jobId: r.job_id!, fileId: r.file_id! };
     const readiness = await productionReadiness(ctx, target);
-    if (!readiness.eligible || !readiness.itemId || !readiness.accounts.length)
+    if (!readiness.eligible || !readiness.itemId)
       throw conflict('Publishing readiness changed.');
     const expected = readiness.accounts.map((a) => a.accountId).sort();
     if (JSON.stringify(expected) !== JSON.stringify(seo.drafts.map((d) => d.accountId).sort()))
       throw conflict('Creator accounts changed; regenerate metadata.');
+    if (!(await isRunImage(ctx, r.id, r.project_id!, thumb.fileId)))
+      throw conflict('Exact indexed thumbnail for this run is unavailable.');
     const source = await openAgentFile(ctx.db, ctx.env, ctx.orgId, thumb.fileId, (url, init) =>
       fetch(url, { ...init, signal: AbortSignal.timeout(30000) }),
     );
@@ -1572,6 +1569,18 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
      ai_use=coalesce(ai_use,'YES'),updated_at=now() where org_id=${ctx.orgId} and item_id=${readiness.itemId} and social_account_id=${d.accountId} and upload_state='DRAFT'`);
       if (!(await readSocialCover(ctx, ctx.orgId, readiness.itemId, d.accountId)))
         await saveSocialCoverBytes(ctx, r.project_id!, readiness.itemId, d.accountId, bytes);
+    }
+    if (!readiness.accounts.length) {
+      if (!seo.standalone || !bytes.length) throw conflict('Standalone publishing metadata or thumbnail is missing.');
+      await ctx.db.execute(sql`update generation_jobs set settings=settings||${JSON.stringify({
+        standalonePublishingPackage: {
+          fileId: target.fileId,
+          thumbnailFileId: thumb.fileId,
+          metadata: seo.standalone,
+          runId: r.id,
+        },
+      })}::jsonb,updated_at=now()
+        where id=${target.jobId} and org_id=${ctx.orgId} and project_id=${r.project_id}`);
     }
     const result = await finalizeChatGPTProduction(ctx, target);
     if (!result.ready) throw conflict('Authoritative readiness gate: ' + result.missing.join(', '));

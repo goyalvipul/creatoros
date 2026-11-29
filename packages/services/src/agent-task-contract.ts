@@ -78,7 +78,7 @@ const seo = base
     projectId: uuid,
     jobId: uuid,
     fileId: uuid,
-    accounts: z.array(account).min(1).max(20),
+    accounts: z.array(account).max(20),
   })
   .strict();
 const reviewCriterion = z.enum(['identity', 'wardrobe', 'equipment', 'setting', 'anatomy', 'artifacts']);
@@ -250,6 +250,13 @@ const videoResult = z
     frameSeconds: z.array(z.number().min(0).max(30)).min(1).max(4),
   })
   .strict();
+export const standaloneSeoSchema = z
+  .object({
+    title: z.string().trim().min(1).max(100),
+    caption: z.string().trim().min(1).max(5000),
+    hashtags: z.array(z.string().trim().min(1).max(100)).min(1).max(30),
+  })
+  .strict();
 const seoResult = z
   .object({
     taskType: z.literal('SEO_GENERATION'),
@@ -264,8 +271,8 @@ const seoResult = z
           })
           .strict(),
       )
-      .min(1)
       .max(20),
+    standalone: standaloneSeoSchema.optional(),
     thumbnailPrompt: z.string().trim().min(1).max(4000),
   })
   .strict();
@@ -473,6 +480,7 @@ export function validateAgentResult(input: AgentTaskInput, result: unknown): Age
     const expected = input.accounts.map((a) => a.accountId).sort(),
       actual = parsed.drafts.map((a) => a.accountId).sort();
     if (JSON.stringify(expected) !== JSON.stringify(actual)) throw new Error('agent_account_mismatch');
+    if (!expected.length && !parsed.standalone) throw new Error('agent_standalone_seo_required');
   }
   if (input.taskType === 'RESEARCH' && parsed.taskType === 'RESEARCH') {
     const charges = parsed.creditEvidence.charges;

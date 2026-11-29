@@ -172,6 +172,11 @@ describe('Agent task version 2', () => {
       thumbnailPrompt: 'Thumbnail',
     };
     expect(validateAgentResult(input, result).taskType).toBe('SEO_GENERATION');
+    const offline = agentTaskInput.parse({ ...input, accounts: [] });
+    const standalone = { title: 'Title', caption: 'Caption', hashtags: ['fitness'] };
+    expect(validateAgentResult(offline, { ...result, drafts: [], standalone })).toMatchObject({ standalone });
+    expect(() => validateAgentResult(offline, { ...result, drafts: [] })).toThrow('agent_standalone_seo_required');
+    expect(() => validateAgentResult(offline, { ...result, standalone })).toThrow('agent_account_mismatch');
     expect(() =>
       validateAgentResult(input, { ...result, drafts: [{ ...result.drafts[0], accountId: other }] }),
     ).toThrow('agent_account_mismatch');

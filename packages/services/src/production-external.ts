@@ -11,6 +11,8 @@ import {
 } from './production-quality';
 import { runEvent, runPrefs, runPlatforms, setAutomatedProjectStage } from './production-run';
 import { readSocialCover } from './social-cover';
+import { standaloneSeoSchema } from './agent-task-contract';
+import { isRunImage } from './agent-p0';
 import { audit } from './audit';
 import { badRequest, conflict, notFound, type Ctx } from './types';
 
@@ -327,7 +329,16 @@ async function inspectReadiness(ctx: Ctx, o: Output) {
     left join publish_drafts d on d.social_account_id=a.id and d.org_id=a.org_id and d.item_id=${itemId}
     where a.org_id=${ctx.orgId} and c.brand_id=${o.brandId} and a.active and a.deleted_at is null and c.deleted_at is null and a.platform::text in ('youtube','instagram','facebook','tiktok','threads','x') order by a.id`),
   );
-  if (!accounts.length) missing.push('ELIGIBLE_ACCOUNTS');
+  const standalone = z
+    .object({ fileId: z.uuid(), thumbnailFileId: z.uuid(), metadata: standaloneSeoSchema, runId: z.uuid() })
+    .strict()
+    .safeParse(o.settings.standalonePublishingPackage);
+  const standaloneVerified =
+    !accounts.length &&
+    standalone.success &&
+    standalone.data.fileId === o.fileId &&
+    (await isRunImage(ctx, standalone.data.runId, o.projectId, standalone.data.thumbnailFileId));
+  if (!accounts.length && !standaloneVerified) missing.push('STANDALONE_PUBLISHING_PACKAGE');
   const results = [];
   for (const a of accounts) {
     const draft =
@@ -354,6 +365,8 @@ async function inspectReadiness(ctx: Ctx, o: Output) {
     qualityVerdict: report?.verdict ?? null,
     qualityReport: o.settings.qualityReport ?? null,
     accounts: results,
+    publishingAccountsPending: !accounts.length,
+    standalonePackage: standaloneVerified && standalone.success ? standalone.data : null,
     unconnectedPlatforms: runPlatforms.filter((p) => !accounts.some((a) => a.platform === p)),
   };
 }
@@ -371,7 +384,9 @@ export async function finalizeChatGPTProduction(ctx: Ctx, p: Target) {
       ctx.orgId,
       o.projectId,
       'READY',
-      'Verified ChatGPT quality report, indexed output, connected drafts and saved covers; human review before publication.',
+      status.publishingAccountsPending
+        ? 'Verified quality report, indexed output, standalone metadata and thumbnail; connect publishing accounts before publication.'
+        : 'Verified ChatGPT quality report, indexed output, connected drafts and saved covers; human review before publication.',
     );
     const [project] = rows<{ stage: string }>(
       await tx.execute(
@@ -380,7 +395,7 @@ export async function finalizeChatGPTProduction(ctx: Ctx, p: Target) {
     );
     if (project?.stage !== 'READY') throw conflict('Project stage changed before finalization.');
     await tx.execute(
-      sql`update generation_jobs set settings=settings||${JSON.stringify({ creativeOwner: 'chatgpt', postProduction: { phase: 'READY', fileId: o.fileId, itemId: status.itemId, prefilled: status.accounts.map((a) => a.accountId), covers: status.accounts.map((a) => a.platform), detail: status.unresolvedChecks.length ? 'Ready for human review; unresolved quality checks: ' + status.unresolvedChecks.join(', ') : 'Ready for human review; publishing package verified.', humanReviewRequired: true, unresolvedChecks: status.unresolvedChecks, qualityVerdict: status.qualityVerdict, verification: status.accounts } })}::jsonb,updated_at=now() where id=${o.jobId} and org_id=${ctx.orgId}`,
+      sql`update generation_jobs set settings=settings||${JSON.stringify({ creativeOwner: 'chatgpt', postProduction: { phase: 'READY', fileId: o.fileId, itemId: status.itemId, prefilled: status.accounts.map((a) => a.accountId), covers: status.accounts.map((a) => a.platform), detail: status.unresolvedChecks.length ? 'Ready for human review; unresolved quality checks: ' + status.unresolvedChecks.join(', ') : 'Ready for human review; publishing package verified.', humanReviewRequired: true, publishingAccountsPending: status.publishingAccountsPending, unresolvedChecks: status.unresolvedChecks, qualityVerdict: status.qualityVerdict, verification: status.accounts } })}::jsonb,updated_at=now() where id=${o.jobId} and org_id=${ctx.orgId}`,
     );
     await runEvent(
       tx,

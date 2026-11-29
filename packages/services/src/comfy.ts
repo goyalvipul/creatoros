@@ -913,7 +913,9 @@ export async function submitLtxJob(db: Db, env: ServiceEnv, jobId: string) {
     )
       return null;
     if (!(await nativeRenderPolicyAllows(tx, candidate.orgId, jobId, worker.id, 'LTX'))) {
-      await tx.execute(sql`update generation_jobs set settings=settings||${JSON.stringify({ progress: { phase: 'waiting', detail: 'Waiting for a compatible GPU allocation policy.' } })}::jsonb,updated_at=now() where id=${jobId} and org_id=${candidate.orgId} and status='QUEUED'`);
+      await tx.execute(
+        sql`update generation_jobs set settings=settings||${JSON.stringify({ progress: { phase: 'waiting', detail: 'Waiting for a compatible GPU allocation policy.' } })}::jsonb,updated_at=now() where id=${jobId} and org_id=${candidate.orgId} and status='QUEUED'`,
+      );
       return null;
     }
     const busy = rowsOf<{ id: string }>(

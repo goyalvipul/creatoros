@@ -175,35 +175,88 @@ it('rejects arbitrary reference URLs and returns only creator-owned media', asyn
 });
 
 it('imports an unchanged video bundle despite a conflicting GPU policy and keeps the shared roles immutable', async () => {
-  const [org] = (await fresh.handle.db.execute(sql`select id from organizations limit 1`)).rows as {id:string}[];
-  const [gpu] = await fresh.handle.db.insert(gpuWorkers).values({
-    orgId:org!.id,label:'Import worker',role:'secondary',baseUrl:'http://100.64.1.9:8188',enabled:true,
-  }).returning({id:gpuWorkers.id});
-  expect((await post('/queue/workers/'+gpu!.id,{priority:2,h3MaxSeconds:5,ltxEnabled:false})).status).toBe(200);
-  const stages = ['PRODUCTION_PLANNING','IMAGE_GENERATION','RENDER','VIDEO_REVIEW','SEO_GENERATION','THUMBNAIL','FINALIZE'];
+  const [org] = (await fresh.handle.db.execute(sql`select id from organizations limit 1`)).rows as {
+    id: string;
+  }[];
+  const [gpu] = await fresh.handle.db
+    .insert(gpuWorkers)
+    .values({
+      orgId: org!.id,
+      label: 'Import worker',
+      role: 'secondary',
+      baseUrl: 'http://100.64.1.9:8188',
+      enabled: true,
+    })
+    .returning({ id: gpuWorkers.id });
+  expect(
+    (await post('/queue/workers/' + gpu!.id, { priority: 2, h3MaxSeconds: 5, ltxEnabled: false })).status,
+  ).toBe(200);
+  const stages = [
+    'PRODUCTION_PLANNING',
+    'IMAGE_GENERATION',
+    'RENDER',
+    'VIDEO_REVIEW',
+    'SEO_GENERATION',
+    'THUMBNAIL',
+    'FINALIZE',
+  ];
   const bundle = {
-    schemaVersion:2,kind:'workflow-bundle',
-    agents:stages.map(stage=>({key:stage,agent:{name:'Import '+stage,stage,instructions:['RENDER','FINALIZE'].includes(stage)?'':'Reusable creative task.'}})),
-    workflow:{
-      config:{...config(creators[0]!,'Video bundle'),workflow:'H3_SHORT',workerId:gpu!.id,durationSec:24,dailyTasks:5,dailyImages:2,
-        dag:stages.map((stage,i)=>({id:stage,stage,dependsOn:i?[stages[i-1]]:[],join:'ALL_SETTLED'}))},
-      bindings:stages.map(stage=>({stage,nodeId:stage,agentKey:stage})),
+    schemaVersion: 2,
+    kind: 'workflow-bundle',
+    agents: stages.map((stage) => ({
+      key: stage,
+      agent: {
+        name: 'Import ' + stage,
+        stage,
+        instructions: ['RENDER', 'FINALIZE'].includes(stage) ? '' : 'Reusable creative task.',
+      },
+    })),
+    workflow: {
+      config: {
+        ...config(creators[0]!, 'Video bundle'),
+        workflow: 'H3_SHORT',
+        workerId: gpu!.id,
+        durationSec: 24,
+        dailyTasks: 5,
+        dailyImages: 2,
+        dag: stages.map((stage, i) => ({
+          id: stage,
+          stage,
+          dependsOn: i ? [stages[i - 1]] : [],
+          join: 'ALL_SETTLED',
+        })),
+      },
+      bindings: stages.map((stage) => ({ stage, nodeId: stage, agentKey: stage })),
     },
   };
-  const before=await board();
-  const preview=await post('/workflow-bundles/import-preview',bundle);
+  const before = await board();
+  const preview = await post('/workflow-bundles/import-preview', bundle);
   expect(preview.status).toBe(200);
   expect((await board()).reusableAgents).toHaveLength(before.reusableAgents.length);
-  const saved=await post('/workflow-bundles',bundle);
+  const saved = await post('/workflow-bundles', bundle);
   expect(saved.status).toBe(200);
-  const after=await board();
-  expect(after.reusableAgents).toHaveLength(before.reusableAgents.length+stages.length);
-  const workflow=after.composedWorkflows.find((w:{id:string})=>w.id===saved.body.data.id);
+  const after = await board();
+  expect(after.reusableAgents).toHaveLength(before.reusableAgents.length + stages.length);
+  const workflow = after.composedWorkflows.find((w: { id: string }) => w.id === saved.body.data.id);
   expect(workflow.definition.config.h3SegmentSeconds).toBeUndefined();
-  const changed={...workflow.definition,config:{...workflow.definition.config,durationSec:16,h3SegmentSeconds:8}};
-  expect((await post('/workflows/'+workflow.id,changed)).status).toBe(200);
+  const changed = {
+    ...workflow.definition,
+    config: { ...workflow.definition.config, durationSec: 16, h3SegmentSeconds: 8 },
+  };
+  expect((await post('/workflows/' + workflow.id, changed)).status).toBe(200);
   expect((await board()).reusableAgents).toEqual(after.reusableAgents);
   expect((await board()).runs).toHaveLength(before.runs.length);
-  expect((await post('/queue/workers/'+gpu!.id,{priority:2,h3MaxSeconds:8,ltxEnabled:false})).status).toBe(200);
-  expect((await post('/queue/settings',{mcpConcurrency:2,nativeConcurrency:2,paused:false,h3SegmentSeconds:8})).status).toBe(200);
+  expect(
+    (await post('/queue/workers/' + gpu!.id, { priority: 2, h3MaxSeconds: 8, ltxEnabled: false })).status,
+  ).toBe(200);
+  expect(
+    (
+      await post('/queue/settings', {
+        mcpConcurrency: 2,
+        nativeConcurrency: 2,
+        paused: false,
+        h3SegmentSeconds: 8,
+      })
+    ).status,
+  ).toBe(200);
 });

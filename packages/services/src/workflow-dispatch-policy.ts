@@ -4,7 +4,11 @@ import { sql, type Executor } from '@creatoros/db';
  * a queued native render. Running jobs are never modified. Manual jobs retain their
  * separate explicit execution contract. */
 export async function nativeRenderPolicyAllows(
-  db: Executor, orgId: string, jobId: string, workerId: string, kind: 'H3' | 'LTX',
+  db: Executor,
+  orgId: string,
+  jobId: string,
+  workerId: string,
+  kind: 'H3' | 'LTX',
 ) {
   const result = await db.execute(sql`
     select exists(

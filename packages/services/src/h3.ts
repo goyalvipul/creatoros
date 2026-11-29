@@ -1000,7 +1000,9 @@ export async function submitH3Job(db: Db, env: ServiceEnv, jobId: string) {
       return null;
     }
     if (!(await nativeRenderPolicyAllows(tx, candidate.orgId, jobId, worker.id, 'H3'))) {
-      await tx.execute(sql`update generation_jobs set settings=settings||${JSON.stringify({ progress: { phase: 'waiting', detail: 'Waiting for a compatible GPU allocation policy.' } })}::jsonb,updated_at=now() where id=${jobId} and org_id=${candidate.orgId} and status='QUEUED'`);
+      await tx.execute(
+        sql`update generation_jobs set settings=settings||${JSON.stringify({ progress: { phase: 'waiting', detail: 'Waiting for a compatible GPU allocation policy.' } })}::jsonb,updated_at=now() where id=${jobId} and org_id=${candidate.orgId} and status='QUEUED'`,
+      );
       return null;
     }
     const queued = rowsOf<{ id: string; settings: Record<string, unknown> }>(

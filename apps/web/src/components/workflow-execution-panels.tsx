@@ -22,7 +22,12 @@ type Worker = {
   h3MaxSeconds: number | null;
   ltxEnabled: boolean;
 };
-type Settings = { mcpConcurrency: number; nativeConcurrency: number; paused: boolean; h3SegmentSeconds?: number };
+type Settings = {
+  mcpConcurrency: number;
+  nativeConcurrency: number;
+  paused: boolean;
+  h3SegmentSeconds?: number;
+};
 type NodeRun = {
   runId: string;
   videoIndex: number;
@@ -181,10 +186,21 @@ function Capacity({ value, onSaved }: { value: Settings; onSaved: () => Promise<
           />
         </label>
       </div>
-      <label className="block text-sm">Default Minimax segment duration (seconds)
-        <input className={field} type="number" min={4} max={9} value={segmentSeconds} onChange={e => setSegmentSeconds(Number(e.target.value))} />
+      <label className="block text-sm">
+        Default Minimax segment duration (seconds)
+        <input
+          className={field}
+          type="number"
+          min={4}
+          max={9}
+          value={segmentSeconds}
+          onChange={(e) => setSegmentSeconds(Number(e.target.value))}
+        />
       </label>
-      <p className="text-xs text-muted">Used by new H3 runs unless a workflow overrides it. This is separate from each GPU's maximum supported duration.</p>
+      <p className="text-xs text-muted">
+        Used by new H3 runs unless a workflow overrides it. This is separate from each GPU's maximum supported
+        duration.
+      </p>
       <label className="flex gap-2 text-sm">
         <input type="checkbox" checked={paused} onChange={(e) => setPaused(e.target.checked)} />
         Pause new queue dispatch (running work can finish)
@@ -199,7 +215,12 @@ function Capacity({ value, onSaved }: { value: Settings; onSaved: () => Promise<
           setBusy(true);
           setError('');
           try {
-            await post(base + '/queue/settings', { mcpConcurrency: mcp, nativeConcurrency: native, paused, h3SegmentSeconds: segmentSeconds });
+            await post(base + '/queue/settings', {
+              mcpConcurrency: mcp,
+              nativeConcurrency: native,
+              paused,
+              h3SegmentSeconds: segmentSeconds,
+            });
             await onSaved();
           } catch (e) {
             setError(e instanceof Error ? e.message : 'Could not save queue settings.');

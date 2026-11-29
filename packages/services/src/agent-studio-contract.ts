@@ -263,15 +263,26 @@ export type AgentConfig = z.infer<typeof agentConfigSchema>;
 
 /** Full configured segments followed by a shorter remainder, without changing total duration. */
 export function h3SegmentDurations(total: number, segment: number): number[] {
-  if (!Number.isInteger(total) || total < 3 || total > 30 || !Number.isInteger(segment) || segment < 4 || segment > 9)
+  if (
+    !Number.isInteger(total) ||
+    total < 3 ||
+    total > 30 ||
+    !Number.isInteger(segment) ||
+    segment < 4 ||
+    segment > 9
+  )
     throw new Error('Invalid H3 duration or segment length.');
   return Array.from({ length: Math.ceil(total / segment) }, (_, i) => Math.min(segment, total - i * segment));
 }
 export function assertH3SegmentDurations(c: AgentConfig, segments: { durationSec: number }[]) {
   if (c.workflow !== 'H3_SHORT' || c.h3SegmentSeconds === undefined) return;
   const expected = h3SegmentDurations(c.durationSec, c.h3SegmentSeconds);
-  if (JSON.stringify(segments.map(s => s.durationSec)) !== JSON.stringify(expected))
-    throw new Error('Production plan must use the configured Minimax segment durations: ' + expected.join(' + ') + ' seconds.');
+  if (JSON.stringify(segments.map((s) => s.durationSec)) !== JSON.stringify(expected))
+    throw new Error(
+      'Production plan must use the configured Minimax segment durations: ' +
+        expected.join(' + ') +
+        ' seconds.',
+    );
 }
 export type AgentResources = { tasks: number; images: number; renders: number; credits: number };
 

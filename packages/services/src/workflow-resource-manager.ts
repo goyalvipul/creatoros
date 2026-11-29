@@ -60,7 +60,9 @@ export async function saveWorkflowWorkerPolicy(ctx: Ctx, id: string, raw: Policy
   return ctx.db.transaction(async (tx) => {
     await tx.execute(sql`select id from organizations where id=${ctx.orgId} for update`);
     if (
-      !rows(await tx.execute(sql`select id from gpu_workers where id=${id} and org_id=${ctx.orgId} for update`)).length
+      !rows(
+        await tx.execute(sql`select id from gpu_workers where id=${id} and org_id=${ctx.orgId} for update`),
+      ).length
     )
       throw notFound('GPU worker');
     await tx.execute(sql`insert into workflow_gpu_policies(worker_id,org_id,priority,h3_max_seconds,ltx_enabled)
@@ -94,11 +96,21 @@ export async function validateWorkflowWorkerPolicy(
   }
 }
 /** Draft creation never depends on capacity. Check the current policy just before a new render. */
-export async function workflowWorkerCompatible(ctx: Ctx, workflow: string, duration: number, id: string | null) {
-  const w = (await listWorkflowWorkers(ctx)).find(worker => worker.id === id);
+export async function workflowWorkerCompatible(
+  ctx: Ctx,
+  workflow: string,
+  duration: number,
+  id: string | null,
+) {
+  const w = (await listWorkflowWorkers(ctx)).find((worker) => worker.id === id);
   if (!w?.enabled) return false;
   // Preserve explicitly pinned legacy workers without a policy; Auto always needs an approved policy.
-  return !w.configured || (workflow === 'H3_SHORT' ? w.h3MaxSeconds !== null && duration <= w.h3MaxSeconds : workflow === 'LTX_SHORT' && w.ltxEnabled);
+  return (
+    !w.configured ||
+    (workflow === 'H3_SHORT'
+      ? w.h3MaxSeconds !== null && duration <= w.h3MaxSeconds
+      : workflow === 'LTX_SHORT' && w.ltxEnabled)
+  );
 }
 export async function selectWorkflowWorker(ctx: Ctx, workflow: string, duration: number) {
   const workers = await listWorkflowWorkers(ctx);

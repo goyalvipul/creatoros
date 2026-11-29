@@ -432,7 +432,7 @@ export async function finishAgentTask(
       );
       if (timing?.workflow === 'H3_SHORT' && timing.segment !== null) {
         const expected = h3SegmentDurations(timing.duration, timing.segment);
-        if (JSON.stringify(result.segments.map(s => s.durationSec)) !== JSON.stringify(expected))
+        if (JSON.stringify(result.segments.map((s) => s.durationSec)) !== JSON.stringify(expected))
           throw badRequest('Use the exact workflow segment timing: ' + expected.join(' + ') + ' seconds.');
       }
     }

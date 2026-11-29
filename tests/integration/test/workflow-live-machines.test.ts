@@ -120,9 +120,14 @@ it('uses current shared ComfyUI readings instead of failed cached health checks'
 
 it('stores a separate default segment duration, preserving old client payloads', async () => {
   expect((await workflowResourceSettings(owner.ctx)).h3SegmentSeconds).toBe(8);
-  await saveWorkflowResourceSettings(owner.ctx, {mcpConcurrency:2,nativeConcurrency:2,paused:false,h3SegmentSeconds:7});
+  await saveWorkflowResourceSettings(owner.ctx, {
+    mcpConcurrency: 2,
+    nativeConcurrency: 2,
+    paused: false,
+    h3SegmentSeconds: 7,
+  });
   expect((await workflowResourceSettings(owner.ctx)).h3SegmentSeconds).toBe(7);
-  await saveWorkflowResourceSettings(owner.ctx, {mcpConcurrency:2,nativeConcurrency:2,paused:false});
+  await saveWorkflowResourceSettings(owner.ctx, { mcpConcurrency: 2, nativeConcurrency: 2, paused: false });
   expect((await workflowResourceSettings(owner.ctx)).h3SegmentSeconds).toBe(7);
   const other = await makeOrg(fresh.handle);
   expect((await workflowResourceSettings(other.ctx)).h3SegmentSeconds).toBe(8);

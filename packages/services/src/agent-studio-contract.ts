@@ -5,6 +5,7 @@ const uuid = z.uuid();
 const note = z.string().trim().min(1).max(4000);
 const stageType = z.enum([
   'RESEARCH',
+  'REFERENCE_INGESTION',
   'CONTENT_STRATEGY',
   'SCRIPT_GENERATION',
   'IMAGE_GENERATION',
@@ -103,6 +104,7 @@ export const agentConfigSchema = z
     videosPerRun: z.number().int().positive().optional().default(1),
     research: z.enum(['NONE', 'VIDIQ']),
     imageReviewInstructions: z.string().trim().max(2000).optional(),
+    referenceFromResearch: z.object({startSec:z.number().min(0).max(600),rightsConfirmed:z.literal(true)}).strict().optional(),
     referenceAudio: z
       .object({ videoFileId: uuid, startSec: z.number().min(0).max(600), rightsConfirmed: z.literal(true) })
       .strict()
@@ -149,6 +151,7 @@ export const agentConfigSchema = z
       ctx.addIssue({ code: 'custom', message: 'Image workflow requires a project.' });
     if ((c.workflow === 'H3_SHORT' || c.workflow === 'LTX_SHORT') && !c.workerId && c.workerMode !== 'AUTO')
       ctx.addIssue({ code: 'custom', message: 'Video workflows require an assigned worker.' });
+    if(c.referenceFromResearch && (c.referenceAudio||c.h3Audio||c.research!=='VIDIQ'||c.workflow!=='H3_SHORT'||!c.dag)) ctx.addIssue({code:'custom',message:'Research reference audio requires a V2 H3 workflow with authorized vidIQ research and no other audio source.'});
     if (c.referenceAudio && c.h3Audio)
       ctx.addIssue({
         code: 'custom',
@@ -292,9 +295,9 @@ export function defaultWorkflowStages(config: AgentConfig): WorkflowStage[] {
                 'FINALIZE',
               ];
   if (config.assetQuality) stages.splice(stages.indexOf('IMAGE_GENERATION'), 0, 'ASSET_PLANNING');
-  if (config.h3Audio || config.referenceAudio)
+  if (config.h3Audio || config.referenceAudio || config.referenceFromResearch)
     stages.splice(stages.indexOf('RENDER'), 0, 'AUDIO_PREPARATION');
-  return config.research === 'VIDIQ' ? ['RESEARCH', ...stages] : stages;
+  return config.research === 'VIDIQ' ? ['RESEARCH', ...(config.referenceFromResearch ? ['REFERENCE_INGESTION' as const] : []), ...stages] : stages;
 }
 /** Compile an owner-defined DAG into a deterministic serial order. Dependencies and protected stages cannot be removed. */
 export function validateWorkflowGraph(c: AgentConfig): WorkflowStage[] {
@@ -318,7 +321,7 @@ export function validateWorkflowGraph(c: AgentConfig): WorkflowStage[] {
     if (n.mappings && new Set(n.mappings.map((m) => m.name)).size !== n.mappings.length)
       throw new Error('Duplicate mapping name.');
     if (
-      ['RENDER', 'FINALIZE', 'AUDIO_PREPARATION'].includes(n.stage) &&
+      ['RENDER', 'FINALIZE', 'AUDIO_PREPARATION','REFERENCE_INGESTION'].includes(n.stage) &&
       (n.instructions || n.mappings?.length)
     )
       throw new Error('Native render and finalization are not AI prompt stages.');

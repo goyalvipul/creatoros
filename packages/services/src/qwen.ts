@@ -343,7 +343,8 @@ export async function queueQwenPreset(ctx: Ctx, raw: QwenPresetInput, narrationR
     await ctx.db.execute(sql`select id,status,settings->>'presetFingerprint' as fingerprint
       from generation_jobs where id=${p.requestId} and org_id=${ctx.orgId} and provider=${PROVIDER}`),
   );
-  if (!saved || saved.fingerprint !== fingerprint) throw conflict('Request ID is already assigned to different audio.');
+  if (!saved || saved.fingerprint !== fingerprint)
+    throw conflict('Request ID is already assigned to different audio.');
   return { job: { id: saved.id, status: saved.status } };
 }
 

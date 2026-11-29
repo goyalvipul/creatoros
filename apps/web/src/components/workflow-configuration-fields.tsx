@@ -367,7 +367,7 @@ export function WorkflowConfigurationFields({
                 <div className="space-y-2">
                   <label className="block text-sm">
                     Voice preset
-                    <select className={field} value="MehakNatural.wav" aria-label="Narration voice preset">
+                    <select className={field} value="MehakNatural.wav" aria-label="Narration voice preset" disabled>
                       <option value="MehakNatural.wav">MehakNatural.wav</option>
                     </select>
                   </label>

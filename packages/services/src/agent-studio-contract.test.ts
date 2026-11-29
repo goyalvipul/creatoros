@@ -196,3 +196,54 @@ it('accepts an unconnected disabled configuration but rejects a malformed subscr
   expect(agentConfigSchema.safeParse({ ...base, subscriptionId: '' }).success).toBe(true);
   expect(agentConfigSchema.safeParse({ ...base, subscriptionId: 'fake' }).success).toBe(false);
 });
+
+it('requires a protected script-to-narration chain and reserves both GPU jobs', () => {
+  const stages = [
+    'CONTENT_STRATEGY',
+    'SCRIPT_GENERATION',
+    'PRODUCTION_PLANNING',
+    'ASSET_PLANNING',
+    'IMAGE_GENERATION',
+    'AUDIO_PREPARATION',
+    'RENDER',
+    'VIDEO_REVIEW',
+    'SEO_GENERATION',
+    'THUMBNAIL',
+    'FINALIZE',
+  ];
+  const config = {
+    ...base,
+    workflow: 'H3_SHORT',
+    workerId: id,
+    assetQuality: true,
+    maxSceneAssets: 1,
+    imageCorrections: 0,
+    dailyTasks: 9,
+    dailyImages: 2,
+    ttsAudio: { voice: 'MehakNatural.wav', rightsConfirmed: true },
+    dag: stages.map((stage, i) => ({
+      id: stage,
+      stage,
+      dependsOn: i ? [stages[i - 1]!] : [],
+    })),
+  };
+  const parsed = agentConfigSchema.parse(config);
+  expect(plannedResources(parsed)).toEqual({ tasks: 9, images: 2, renders: 2, credits: 0 });
+  expect(workflowStages(parsed)).toEqual(stages);
+  expect(agentConfigSchema.safeParse({ ...config, dailyTasks: 8 }).success).toBe(false);
+  expect(agentConfigSchema.safeParse({ ...config, dag: undefined }).success).toBe(false);
+  expect(agentConfigSchema.safeParse({
+    ...config,
+    ttsAudio: { voice: 'MehakNatural.wav', rightsConfirmed: false },
+  }).success).toBe(false);
+  expect(agentConfigSchema.safeParse({
+    ...config,
+    h3Audio: { audioFileId: id, audioStartSec: 0, rightsConfirmed: true },
+  }).success).toBe(false);
+  expect(agentConfigSchema.safeParse({
+    ...config,
+    dag: config.dag.map((node) =>
+      node.id === 'RENDER' ? { ...node, dependsOn: ['IMAGE_GENERATION'] } : node,
+    ),
+  }).success).toBe(false);
+});

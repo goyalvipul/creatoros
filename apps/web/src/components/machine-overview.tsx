@@ -1,6 +1,7 @@
 'use client';
 
 import Link from 'next/link';
+import type { ReactNode } from 'react';
 import {
   Activity,
   ChevronDown,
@@ -56,7 +57,7 @@ type Machine = {
     canRestart: boolean;
   } | null;
 };
-type Monitor = {
+export type MachineMonitorData = {
   machines: Machine[];
   storageAgents: { id: string; name: string; online: boolean; seenAt: string | null; scanning: boolean }[];
   unassignedJobCount: number;
@@ -177,15 +178,28 @@ function JobRow({ job }: { job: Job }) {
   );
 }
 export function MachineOverview({ enabled }: { enabled: boolean }) {
-  const monitor = useApi<Monitor>(enabled ? path : null, {
+  const monitor = useApi<MachineMonitorData>(enabled ? path : null, {
     refreshInterval: 10000,
     revalidateOnFocus: true,
     refreshWhenHidden: false,
     keepPreviousData: false,
   });
   if (!enabled) return null;
-  const d = monitor.data;
-  const stale = !!monitor.error || !!(d && Date.now() - Date.parse(d.sampledAt) > 30000);
+  return <MachineOverviewPanel data={monitor.data} error={monitor.error} onRefresh={monitor.mutate} />;
+}
+/** Same machine cards, telemetry and restart operation in Dashboard and Agent Studio. */
+export function MachineOverviewPanel({
+  data: d,
+  error,
+  onRefresh,
+  renderPolicy,
+}: {
+  data: MachineMonitorData | undefined;
+  error?: { message: string };
+  onRefresh: () => Promise<unknown>;
+  renderPolicy?: (workerId: string) => ReactNode;
+}) {
+  const stale = !!error || !!(d && Date.now() - Date.parse(d.sampledAt) > 30000);
   const active = d?.machines.reduce((n, m) => n + m.jobCount, 0) ?? 0;
   return (
     <section
@@ -214,7 +228,7 @@ export function MachineOverview({ enabled }: { enabled: boolean }) {
             size="sm"
             aria-label="Refresh machine readings"
             onAction={async () => {
-              await monitor.mutate();
+              await onRefresh();
             }}
           >
             <RefreshCw className="size-4" aria-hidden />
@@ -233,14 +247,14 @@ export function MachineOverview({ enabled }: { enabled: boolean }) {
           confirming.
         </p>
       )}
-      {!d && !monitor.error && (
+      {!d && !error && (
         <div className="mt-4 grid gap-3 sm:grid-cols-2">
           {[0, 1].map((i) => (
             <div key={i} className="h-32 animate-pulse rounded-xl bg-panel2" />
           ))}
         </div>
       )}
-      {!d && monitor.error && <p className="mt-3 text-sm text-muted">{monitor.error.message}</p>}
+      {!d && error && <p className="mt-3 text-sm text-muted">{error.message}</p>}
       {d && d.machines.length === 0 && (
         <p className="mt-3 text-sm text-muted">
           No GPU workers configured.{' '}
@@ -278,8 +292,9 @@ export function MachineOverview({ enabled }: { enabled: boolean }) {
                     <h3 className="font-semibold">{m.label}</h3>
                     <p className="mt-0.5 text-xs text-muted">
                       {m.expectedVramGb ? m.expectedVramGb + ' GB · ' : ''}
+                      {m.role === 'primary' ? 'Primary · ' : m.role === 'secondary' ? 'Secondary · ' : ''}
                       {m.agent
-                        ? m.agent.name + ' · agent ' + (m.agent.online ? 'online' : 'offline')
+                        ? m.agent.name + ' · Windows agent ' + (stale ? 'unknown' : m.agent.online ? 'online' : 'offline')
                         : 'No verified agent match'}
                     </p>
                   </div>
@@ -292,6 +307,9 @@ export function MachineOverview({ enabled }: { enabled: boolean }) {
                     {restarting ? 'Restarting' : stale ? 'Stale' : labels[m.state]}
                   </span>
                 </div>
+                <p className="mt-2 text-xs text-muted">
+                  ComfyUI: {stale ? 'readings stale' : m.state === 'disabled' ? 'disabled' : m.counts ? 'connected' : m.state === 'unreachable' ? 'unreachable' : 'queue response unavailable'}
+                </p>
                 <div className="mt-3 grid grid-cols-2 gap-x-4 gap-y-3">
                   <Utilization label="CPU" value={hardware?.cpuPct ?? null} />
                   <Utilization label="GPU" value={hardware?.gpuPct ?? null} />
@@ -365,7 +383,7 @@ export function MachineOverview({ enabled }: { enabled: boolean }) {
                       }
                       onAction={async () => {
                         await post(path + '/' + m.id + '/restart', { taskId: m.restart!.taskId });
-                        await Promise.all([monitor.mutate(), refresh('/comfy/windows-tasks')]);
+                        await Promise.all([onRefresh(), refresh('/comfy/windows-tasks')]);
                       }}
                       success="Restart request accepted. Waiting for the Windows agent."
                     >
@@ -393,6 +411,7 @@ export function MachineOverview({ enabled }: { enabled: boolean }) {
                     ComfyUI is unreachable. Restart through the Windows task.
                   </p>
                 )}
+                {renderPolicy && <div className="mt-4 border-t border-border pt-3">{renderPolicy(m.id)}</div>}
               </article>
             );
           })}
@@ -434,7 +453,7 @@ export function MachineOverview({ enabled }: { enabled: boolean }) {
         </details>
       )}
       <p className="mt-2 text-[10px] text-muted">
-        Queue refreshes every 10 seconds; hardware samples arrive with agent heartbeats (normally 30 seconds).
+        Live queue refreshes periodically; hardware samples arrive with agent heartbeats (normally 30 seconds).
         GPU temperature is core temperature. Queue free does not guarantee system idle.
       </p>
     </section>

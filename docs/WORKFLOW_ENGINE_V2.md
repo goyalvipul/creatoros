@@ -4,6 +4,8 @@ PR #27 candidate. Migration 0068 is additive; existing workflows retain their v1
 
 ## Configuration
 
+Agent Studio Queue reuses the existing MachineOverview and machine-monitor service, Windows task restart route, worker registry and live ComfyUI queue. Never use last_ok (a historical model inventory check) for automatic or pinned render admission. Policies default to suggested values based on existing primary/secondary roles; explicit Save is required, and LTX compatibility must be confirmed. One GPU job per worker remains fixed. No new Windows agent, device pairing, credentials or migration.
+
 Open Agent Studio → Queue. Configure the RTX 3090 priority 1, Minimax maximum 30 seconds; RTX 3060 priority 2, maximum 5 seconds. Enable LTX only on a compatible worker. Auto assignment prefers the available compatible worker with lowest priority number. No GPU name heuristic is used. Worker locks protect H3/LTX/local image submissions, including manual jobs. MCP and native media pools have separate configurable caps. Global pause stops new admission/dispatch, not already running GPU work.
 
 V2 builder supports placement, graph connections, repeated roles, zoom/pan, conditions and mapping controls. Legacy definitions can be explicitly upgraded. Playground requires explicit live confirmation and an isolated active subscription. Paid research requires additional consent. Real image tests require a draft project. Test results do not finalize or publish production projects.

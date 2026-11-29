@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { Button, Badge } from '@/components/ui';
+import { MachineOverviewPanel, type MachineMonitorData } from '@/components/machine-overview';
 import { post, useApi } from '@/lib/api';
 import type { ReusableRole } from '@/components/independent-agent-workflows';
 
@@ -10,6 +11,8 @@ const field = 'block w-full min-w-0 rounded-lg border border-border bg-panel p-2
 type Worker = {
   id: string;
   name: string;
+  role: string;
+  maxConcurrentGpuJobs: 1;
   enabled: boolean;
   online: boolean;
   busy: boolean;
@@ -31,6 +34,7 @@ type NodeRun = {
 };
 type Queue = {
   workers: Worker[];
+  monitor: MachineMonitorData;
   settings: Settings;
   nodes: NodeRun[];
   gpuJobs: { id: string; provider: string; status: string; workerId: string; title: string | null }[];
@@ -44,7 +48,7 @@ function Status({ state }: { state: string }) {
   return (
     <Badge
       tone={
-        ['COMPLETED', 'SUCCEEDED', 'ADMITTED'].includes(state)
+        ['COMPLETED', 'SUCCEEDED', 'ADMITTED', 'CONFIGURED'].includes(state)
           ? 'ok'
           : ['BLOCKED', 'FAILED', 'CANCELLED', 'TIMED_OUT'].includes(state)
             ? 'bad'
@@ -57,24 +61,24 @@ function Status({ state }: { state: string }) {
 }
 function WorkerPolicy({ worker, onSaved }: { worker: Worker; onSaved: () => Promise<unknown> }) {
   const [priority, setPriority] = useState(worker.priority);
-  const [seconds, setSeconds] = useState(worker.h3MaxSeconds === null ? '' : String(worker.h3MaxSeconds));
+  const [seconds, setSeconds] = useState(
+    worker.configured ? (worker.h3MaxSeconds === null ? '' : String(worker.h3MaxSeconds)) : worker.role === 'primary' ? '30' : '5',
+  );
   const [ltx, setLtx] = useState(worker.ltxEnabled);
   const [busy, setBusy] = useState(false),
     [error, setError] = useState('');
   return (
-    <article className="rounded-lg border border-border p-3 space-y-2 min-w-0">
+    <section aria-label={worker.name + ' allocation policy'} className="space-y-2 min-w-0">
       <div className="flex flex-wrap gap-2 justify-between">
-        <h4 className="font-medium">{worker.name}</h4>
-        <Status
-          state={
-            !worker.enabled ? 'DISABLED' : !worker.online ? 'OFFLINE' : worker.busy ? 'RUNNING' : 'AVAILABLE'
-          }
-        />
+        <h4 className="font-medium">Workflow allocation policy</h4>
+        <Status state={worker.configured ? 'CONFIGURED' : 'NOT CONFIGURED'} />
       </div>
-      <p className="text-xs text-muted">
-        One concurrent GPU job. {worker.queued} queued.{' '}
-        {worker.configured ? 'Auto policy configured.' : 'Configure before Auto can use this worker.'}
-      </p>
+      <label className="block text-sm">
+        Maximum concurrent GPU jobs
+        <input className={field} value={worker.maxConcurrentGpuJobs} readOnly aria-readonly="true" />
+      </label>
+      <p className="text-xs text-muted">{worker.queued} persisted queued jobs. One GPU job per existing worker.</p>
+      {!worker.configured && <p className="text-xs text-muted">Suggested priority and Minimax limit use the existing primary/secondary role. Save to authorize automatic assignment; LTX remains disabled until compatibility is confirmed.</p>}
       <label className="block text-sm">
         Priority (1 is primary)
         <input
@@ -87,7 +91,7 @@ function WorkerPolicy({ worker, onSaved }: { worker: Worker; onSaved: () => Prom
         />
       </label>
       <label className="block text-sm">
-        Maximum Minimax seconds (blank = incompatible)
+        Maximum Minimax duration (seconds; blank = incompatible)
         <input
           className={field}
           type="number"
@@ -127,7 +131,7 @@ function WorkerPolicy({ worker, onSaved }: { worker: Worker; onSaved: () => Prom
           {error}
         </p>
       )}
-    </article>
+    </section>
   );
 }
 function Capacity({ value, onSaved }: { value: Settings; onSaved: () => Promise<unknown> }) {
@@ -339,7 +343,7 @@ function ReferenceSources({ brands }: { brands: Brand[] }) {
   );
 }
 export function WorkflowExecutionQueue({ brands = [] }: { brands?: Brand[] }) {
-  const { data, error, mutate } = useApi<Queue>(base + '/queue', { refreshInterval: 5000 });
+  const { data, error, mutate } = useApi<Queue>(base + '/queue', { refreshInterval: 10000, refreshWhenHidden: false });
   const [runFilter, setRunFilter] = useState(''),
     [message, setMessage] = useState(''),
     [busy, setBusy] = useState(false);
@@ -354,18 +358,13 @@ export function WorkflowExecutionQueue({ brands = [] }: { brands?: Brand[] }) {
     <div className="space-y-4">
       <div>
         <h2 className="text-lg font-semibold">Resource queue</h2>
-        <p className="text-sm text-muted">Live persisted queue and node states, not estimated activity.</p>
+        <p className="text-sm text-muted">Existing Windows agents and live ComfyUI queues, plus persisted workflow allocation and node state.</p>
       </div>
       <Capacity key={JSON.stringify(data.settings)} value={data.settings} onSaved={mutate} />
-      <div className="grid gap-2 lg:grid-cols-2">
-        {data.workers.map((w) => (
-          <WorkerPolicy
-            key={w.id + ':' + w.priority + ':' + w.h3MaxSeconds + ':' + w.ltxEnabled}
-            worker={w}
-            onSaved={mutate}
-          />
-        ))}
-      </div>
+      <MachineOverviewPanel data={data.monitor} error={error} onRefresh={mutate} renderPolicy={(id) => {
+        const w = data.workers.find((worker) => worker.id === id);
+        return w ? <WorkerPolicy key={w.id + ':' + w.configured + ':' + w.priority + ':' + w.h3MaxSeconds + ':' + w.ltxEnabled} worker={w} onSaved={mutate} /> : null;
+      }} />
       <section className="rounded-lg border border-border p-3 space-y-2">
         <h4 className="font-medium">GPU jobs</h4>
         {!data.gpuJobs.length && <p className="text-sm text-muted">No queued or running video jobs.</p>}

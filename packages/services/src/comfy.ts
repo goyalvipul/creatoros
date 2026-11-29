@@ -299,7 +299,7 @@ async function ensureDefaultMachines(ctx: Ctx) {
 /** One look at ComfyUI’s queue. The LTX page asks again when that PC is chosen. */
 export async function readWorkerQueue(baseUrl: string): Promise<'busy' | 'free' | 'offline'> {
   try {
-    const res = await fetch(new URL('/queue', baseUrl), { signal: AbortSignal.timeout(5_000) });
+    const res = await fetch(new URL('/queue', baseUrl), { signal: AbortSignal.timeout(5_000), redirect: 'error' });
     if (!res.ok) return 'offline';
     const body = (await res.json()) as { queue_running?: unknown[]; queue_pending?: unknown[] };
     if (!Array.isArray(body.queue_running) || !Array.isArray(body.queue_pending)) return 'offline';

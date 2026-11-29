@@ -112,14 +112,13 @@ async function inspectWorker(w: Worker, jobs: Job[]) {
     readJson(w.baseUrl, '/system_stats'),
   ]);
   const counts = queueCounts(queue.body);
-  const state: QueueState =
-    jobs.length || (counts && counts.running + counts.pending > 0)
+  const state: QueueState = counts
+    ? jobs.length || counts.running + counts.pending > 0
       ? 'busy'
-      : counts
-        ? 'available'
-        : queue.status === 'unreachable'
-          ? 'unreachable'
-          : 'unknown';
+      : 'available'
+    : queue.status === 'unreachable'
+      ? 'unreachable'
+      : 'unknown';
   const devices = stats.body?.devices;
   const system = stats.body?.system as Record<string, unknown> | undefined;
   const gpu = Array.isArray(devices)

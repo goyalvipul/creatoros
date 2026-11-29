@@ -1,6 +1,7 @@
 import { sql } from '@creatoros/db';
 import { z } from 'zod';
 import { readWorkerQueue } from './comfy';
+import { machineMonitor } from './machine-monitor';
 import { badRequest, notFound, type Ctx } from './types';
 
 const rows = <T>(v: unknown) => (v as { rows: T[] }).rows;
@@ -39,10 +40,10 @@ export function rankWorkflowWorkers<T extends WorkerCapacity>(
     .sort((a, b) => a.priority - b.priority || a.id.localeCompare(b.id));
 }
 export async function listWorkflowWorkers(ctx: Ctx) {
-  return rows<WorkerCapacity & { configured: boolean; baseUrl: string }>(
+  return rows<Omit<WorkerCapacity, 'online'> & { configured: boolean; baseUrl: string; role: string }>(
     await ctx.db.execute(sql`
-    select w.id,w.label as name,w.base_url as "baseUrl",w.enabled,w.last_ok is distinct from false as online,
-      p.worker_id is not null as configured,coalesce(p.priority,100)::int as priority,
+    select w.id,w.label as name,w.base_url as "baseUrl",w.enabled,w.role,
+      p.worker_id is not null as configured,coalesce(p.priority,case when w.role='primary' then 1 else 2 end)::int as priority,
       p.h3_max_seconds as "h3MaxSeconds",coalesce(p.ltx_enabled,false) as "ltxEnabled",
       exists(select 1 from generation_jobs j where j.org_id=w.org_id and j.settings->>'workerId'=w.id::text and j.status='RUNNING')
         or exists(select 1 from local_image_jobs j where j.org_id=w.org_id and j.worker_id=w.id and j.state in ('SUBMITTING','RENDERING')) as busy,
@@ -50,7 +51,7 @@ export async function listWorkflowWorkers(ctx: Ctx) {
        +(select count(*) from local_image_jobs j where j.org_id=w.org_id and j.worker_id=w.id and j.state='QUEUED')
        +(select count(*) from production_plans p where p.org_id=w.org_id and p.payload->'form'->>'workerId'=w.id::text and p.state in ('PREPARING','WAIT_IMAGES','QUEUE_VIDEO','REGENERATE')))::int as queued
     from gpu_workers w left join workflow_gpu_policies p on p.worker_id=w.id and p.org_id=w.org_id
-    where w.org_id=${ctx.orgId} order by coalesce(p.priority,100),w.label
+    where w.org_id=${ctx.orgId} order by coalesce(p.priority,case when w.role='primary' then 1 else 2 end),w.label
   `),
   );
 }
@@ -78,7 +79,7 @@ export async function validateWorkflowWorkerPolicy(
   id: string | null,
 ) {
   const workers = await listWorkflowWorkers(ctx);
-  const compatible = (w: WorkerCapacity) =>
+  const compatible = (w: Omit<WorkerCapacity, 'online'>) =>
     w.enabled &&
     (workflow === 'H3_SHORT'
       ? w.h3MaxSeconds !== null && duration <= w.h3MaxSeconds
@@ -104,24 +105,40 @@ export async function selectWorkflowWorker(ctx: Ctx, workflow: string, duration:
   );
   if (!compatible.length)
     throw badRequest('Configure at least one compatible GPU worker for automatic assignment.');
-  for (const worker of rankWorkflowWorkers(compatible, workflow, duration)) {
+  // The historical model inventory check is not a live connectivity signal.
+  // Only a fresh, valid ComfyUI queue response admits a worker; the dispatcher
+  // still locks the worker and checks again before submitting any work.
+  const candidates = rankWorkflowWorkers(compatible.map((w) => ({ ...w, online: true })), workflow, duration);
+  for (const worker of candidates) {
     if ((await readWorkerQueue(worker.baseUrl)) === 'free') return worker.id;
   }
   return null;
 }
+/** Pinned and recovered render runs use the same live queue as automatic allocation.
+ * A busy but reachable worker may accept a persisted job; dispatch remains serialized. */
+export async function workflowWorkerReachable(ctx: Ctx, id: string | null) {
+  const worker = (await listWorkflowWorkers(ctx)).find((w) => w.id === id && w.enabled);
+  return !!worker && (await readWorkerQueue(worker.baseUrl)) !== 'offline';
+}
 export async function workflowQueue(ctx: Ctx) {
-  const workers = (await listWorkflowWorkers(ctx)).map((w) => ({
-    id: w.id,
-    name: w.name,
-    enabled: w.enabled,
-    online: w.online,
-    busy: w.busy,
-    queued: w.queued,
-    configured: w.configured,
-    priority: w.priority,
-    h3MaxSeconds: w.h3MaxSeconds,
-    ltxEnabled: w.ltxEnabled,
-  }));
+  const [stored, monitor] = await Promise.all([listWorkflowWorkers(ctx), machineMonitor(ctx)]);
+  const workers = stored.map((w) => {
+    const machine = monitor.machines.find((m) => m.id === w.id);
+    return {
+      id: w.id,
+      name: w.name,
+      role: w.role,
+      enabled: w.enabled,
+      online: !!machine?.counts,
+      busy: w.busy || !!(machine?.counts && machine.counts.running + machine.counts.pending > 0),
+      queued: w.queued,
+      configured: w.configured,
+      priority: w.priority,
+      h3MaxSeconds: w.h3MaxSeconds,
+      ltxEnabled: w.ltxEnabled,
+      maxConcurrentGpuJobs: 1 as const,
+    };
+  });
   const nodes = rows(
     await ctx.db
       .execute(sql`select n.run_id as "runId",n.video_index as "videoIndex",n.node_id as "nodeId",n.capability,n.state,n.detail,n.started_at as "startedAt",n.finished_at as "finishedAt",n.output
@@ -146,7 +163,7 @@ export async function workflowQueue(ctx: Ctx) {
       sql`select n.id,n.run_id as "runId",n.node_id as "nodeId",n.kind,n.state,n.detail,n.created_at as "createdAt" from workflow_native_jobs n join agent_runs r on r.id=n.run_id where r.org_id=${ctx.orgId} and r.owner_id=${ctx.userId} order by n.created_at desc limit 100`,
     ),
   );
-  return { workers, nodes, gpuJobs, hosted, native, settings: await workflowResourceSettings(ctx) };
+  return { workers, monitor, nodes, gpuJobs, hosted, native, settings: await workflowResourceSettings(ctx) };
 }
 
 export const workflowResourceSettingsInput = z

@@ -33,6 +33,7 @@ import { runDuePlayground } from './workflow-playground';
 import { nativeWorkflowResult, runDueWorkflowNativeJobs } from './workflow-native-jobs';
 import {
   selectWorkflowWorker,
+  workflowWorkerReachable,
   validateWorkflowWorkerPolicy,
   workflowResourceSettings,
 } from './workflow-resource-manager';
@@ -1106,22 +1107,15 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
       c.workerId = selected;
     }
     // Offline workers are not a reason to create duplicate generation jobs.
-    if (
-      !r.job_id &&
-      !rows(
-        await ctx.db.execute(sql`
-      select id from gpu_workers where id=${c.workerId} and org_id=${r.org_id} and enabled and last_ok is distinct from false
-    `),
-      ).length
-    ) {
-      await updateRun(ctx, r, 'Assigned GPU worker is offline; waiting for its health check.');
+    if (!r.job_id && !(await workflowWorkerReachable(ctx, c.workerId))) {
+      await updateRun(ctx, r, 'Assigned ComfyUI queue is unreachable; waiting for a live response.');
       await notify(ctx.db, {
         orgId: ctx.orgId,
         userId: r.owner_id,
         type: 'agent.run.admission',
         dedupeKey: 'agent-worker-offline:' + r.id,
         title: 'Agent waiting for GPU',
-        body: 'The assigned GPU worker is offline; no new render has been submitted.',
+        body: 'The assigned ComfyUI queue is unreachable; no new render has been submitted.',
         severity: 'WARNING',
         deepLink: '/agents',
       });

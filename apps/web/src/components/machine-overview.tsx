@@ -294,7 +294,9 @@ export function MachineOverviewPanel({
                       {m.expectedVramGb ? m.expectedVramGb + ' GB · ' : ''}
                       {m.role === 'primary' ? 'Primary · ' : m.role === 'secondary' ? 'Secondary · ' : ''}
                       {m.agent
-                        ? m.agent.name + ' · Windows agent ' + (stale ? 'unknown' : m.agent.online ? 'online' : 'offline')
+                        ? m.agent.name +
+                          ' · Windows agent ' +
+                          (stale ? 'unknown' : m.agent.online ? 'online' : 'offline')
                         : 'No verified agent match'}
                     </p>
                   </div>
@@ -308,7 +310,16 @@ export function MachineOverviewPanel({
                   </span>
                 </div>
                 <p className="mt-2 text-xs text-muted">
-                  ComfyUI: {stale ? 'readings stale' : m.state === 'disabled' ? 'disabled' : m.counts ? 'connected' : m.state === 'unreachable' ? 'unreachable' : 'queue response unavailable'}
+                  ComfyUI:{' '}
+                  {stale
+                    ? 'readings stale'
+                    : m.state === 'disabled'
+                      ? 'disabled'
+                      : m.counts
+                        ? 'connected'
+                        : m.state === 'unreachable'
+                          ? 'unreachable'
+                          : 'queue response unavailable'}
                 </p>
                 <div className="mt-3 grid grid-cols-2 gap-x-4 gap-y-3">
                   <Utilization label="CPU" value={hardware?.cpuPct ?? null} />
@@ -453,8 +464,8 @@ export function MachineOverviewPanel({
         </details>
       )}
       <p className="mt-2 text-[10px] text-muted">
-        Live queue refreshes periodically; hardware samples arrive with agent heartbeats (normally 30 seconds).
-        GPU temperature is core temperature. Queue free does not guarantee system idle.
+        Live queue refreshes periodically; hardware samples arrive with agent heartbeats (normally 30
+        seconds). GPU temperature is core temperature. Queue free does not guarantee system idle.
       </p>
     </section>
   );

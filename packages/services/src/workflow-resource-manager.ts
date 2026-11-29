@@ -108,7 +108,11 @@ export async function selectWorkflowWorker(ctx: Ctx, workflow: string, duration:
   // The historical model inventory check is not a live connectivity signal.
   // Only a fresh, valid ComfyUI queue response admits a worker; the dispatcher
   // still locks the worker and checks again before submitting any work.
-  const candidates = rankWorkflowWorkers(compatible.map((w) => ({ ...w, online: true })), workflow, duration);
+  const candidates = rankWorkflowWorkers(
+    compatible.map((w) => ({ ...w, online: true })),
+    workflow,
+    duration,
+  );
   for (const worker of candidates) {
     if ((await readWorkerQueue(worker.baseUrl)) === 'free') return worker.id;
   }

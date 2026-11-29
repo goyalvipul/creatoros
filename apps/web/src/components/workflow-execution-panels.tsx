@@ -62,7 +62,13 @@ function Status({ state }: { state: string }) {
 function WorkerPolicy({ worker, onSaved }: { worker: Worker; onSaved: () => Promise<unknown> }) {
   const [priority, setPriority] = useState(worker.priority);
   const [seconds, setSeconds] = useState(
-    worker.configured ? (worker.h3MaxSeconds === null ? '' : String(worker.h3MaxSeconds)) : worker.role === 'primary' ? '30' : '5',
+    worker.configured
+      ? worker.h3MaxSeconds === null
+        ? ''
+        : String(worker.h3MaxSeconds)
+      : worker.role === 'primary'
+        ? '30'
+        : '5',
   );
   const [ltx, setLtx] = useState(worker.ltxEnabled);
   const [busy, setBusy] = useState(false),
@@ -77,8 +83,15 @@ function WorkerPolicy({ worker, onSaved }: { worker: Worker; onSaved: () => Prom
         Maximum concurrent GPU jobs
         <input className={field} value={worker.maxConcurrentGpuJobs} readOnly aria-readonly="true" />
       </label>
-      <p className="text-xs text-muted">{worker.queued} persisted queued jobs. One GPU job per existing worker.</p>
-      {!worker.configured && <p className="text-xs text-muted">Suggested priority and Minimax limit use the existing primary/secondary role. Save to authorize automatic assignment; LTX remains disabled until compatibility is confirmed.</p>}
+      <p className="text-xs text-muted">
+        {worker.queued} persisted queued jobs. One GPU job per existing worker.
+      </p>
+      {!worker.configured && (
+        <p className="text-xs text-muted">
+          Suggested priority and Minimax limit use the existing primary/secondary role. Save to authorize
+          automatic assignment; LTX remains disabled until compatibility is confirmed.
+        </p>
+      )}
       <label className="block text-sm">
         Priority (1 is primary)
         <input
@@ -343,7 +356,10 @@ function ReferenceSources({ brands }: { brands: Brand[] }) {
   );
 }
 export function WorkflowExecutionQueue({ brands = [] }: { brands?: Brand[] }) {
-  const { data, error, mutate } = useApi<Queue>(base + '/queue', { refreshInterval: 10000, refreshWhenHidden: false });
+  const { data, error, mutate } = useApi<Queue>(base + '/queue', {
+    refreshInterval: 10000,
+    refreshWhenHidden: false,
+  });
   const [runFilter, setRunFilter] = useState(''),
     [message, setMessage] = useState(''),
     [busy, setBusy] = useState(false);
@@ -358,13 +374,26 @@ export function WorkflowExecutionQueue({ brands = [] }: { brands?: Brand[] }) {
     <div className="space-y-4">
       <div>
         <h2 className="text-lg font-semibold">Resource queue</h2>
-        <p className="text-sm text-muted">Existing Windows agents and live ComfyUI queues, plus persisted workflow allocation and node state.</p>
+        <p className="text-sm text-muted">
+          Existing Windows agents and live ComfyUI queues, plus persisted workflow allocation and node state.
+        </p>
       </div>
       <Capacity key={JSON.stringify(data.settings)} value={data.settings} onSaved={mutate} />
-      <MachineOverviewPanel data={data.monitor} error={error} onRefresh={mutate} renderPolicy={(id) => {
-        const w = data.workers.find((worker) => worker.id === id);
-        return w ? <WorkerPolicy key={w.id + ':' + w.configured + ':' + w.priority + ':' + w.h3MaxSeconds + ':' + w.ltxEnabled} worker={w} onSaved={mutate} /> : null;
-      }} />
+      <MachineOverviewPanel
+        data={data.monitor}
+        error={error}
+        onRefresh={mutate}
+        renderPolicy={(id) => {
+          const w = data.workers.find((worker) => worker.id === id);
+          return w ? (
+            <WorkerPolicy
+              key={w.id + ':' + w.configured + ':' + w.priority + ':' + w.h3MaxSeconds + ':' + w.ltxEnabled}
+              worker={w}
+              onSaved={mutate}
+            />
+          ) : null;
+        }}
+      />
       <section className="rounded-lg border border-border p-3 space-y-2">
         <h4 className="font-medium">GPU jobs</h4>
         {!data.gpuJobs.length && <p className="text-sm text-muted">No queued or running video jobs.</p>}

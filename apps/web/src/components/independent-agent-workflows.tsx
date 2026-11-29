@@ -687,7 +687,13 @@ export function IndependentWorkflows({
   const [creator, setCreator] = useState('');
   const [status, setStatus] = useState('ALL');
   const [selectedId, setSelectedId] = useState('');
-  const [view, setView] = useState<'Stages' | 'Configuration'>('Stages');
+  const [view, setView] = useState<'Canvas' | 'Configuration'>('Canvas');
+  const [canvasDraft, setCanvasDraft] = useState<{
+    id: string;
+    revision: number;
+    definition: Definition;
+  } | null>(null);
+  const canvasDirty = !!canvasDraft;
   const visible = workflows.filter(
     (w) =>
       (!creator || w.definition.config.brandId === creator) &&
@@ -698,6 +704,7 @@ export function IndependentWorkflows({
           .includes(search.trim().toLowerCase())),
   );
   const selected = visible.find((w) => w.id === selectedId) ?? visible[0];
+  const canvasDefinition = canvasDraft?.id === selected?.id ? canvasDraft?.definition : selected?.definition;
   const [adoptId, setAdoptId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -823,11 +830,43 @@ export function IndependentWorkflows({
         setAdoptId(null);
       }
       setNotice('Changes saved.');
+      return true;
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Workflow request failed.');
+      return false;
     } finally {
       setBusy(false);
     }
+  }
+  function editCanvas(w: ComposedWorkflow, patch: Partial<Config>) {
+    if (w.enabled || busy) return;
+    setCanvasDraft((old) => {
+      const definition = old?.id === w.id ? old.definition : w.definition;
+      return {
+        id: w.id,
+        revision: old?.id === w.id ? old.revision : w.revision,
+        definition: { ...definition, config: { ...definition.config, ...patch } },
+      };
+    });
+    setNotice('');
+  }
+  async function saveCanvas(w: ComposedWorkflow) {
+    if (!canvasDraft || canvasDraft.id !== w.id || w.enabled || busy) return;
+    if (w.revision !== canvasDraft.revision) {
+      setError('The saved revision changed. Discard this canvas draft and reload the latest workflow.');
+      return;
+    }
+    const definition = canvasDraft.definition;
+    const stageSet = new Set<RoleStage>([
+      ...(definition.schemaVersion === 2
+        ? []
+        : (definition.config.graph?.map((n) => n.stage) ?? requiredFor(definition.config))),
+      ...(definition.config.assetQuality ? ['IMAGE_REVIEW' as const] : []),
+    ]);
+    if (await action('/workflows/' + w.id, {
+      ...definition,
+      bindings: definition.bindings.filter((b) => stageSet.has(b.stage)),
+    })) setCanvasDraft(null);
   }
   function newDraft(adopt = false, version: 1 | 2 = 2, from = source) {
     const selected = legacy.find((a) => a.id === from);
@@ -864,13 +903,13 @@ export function IndependentWorkflows({
           </p>
         </div>
         {!draft && (
-          <Button variant="primary" disabled={busy} onClick={() => newDraft(false, 2, '')}>
+          <Button variant="primary" disabled={busy || canvasDirty} onClick={() => newDraft(false, 2, '')}>
             <Plus className="size-4" />
             New workflow
           </Button>
         )}
       </div>
-      {!draft && (
+      {!draft && !canvasDirty && (
         <details className="rounded-lg border border-border p-3">
           <summary className="cursor-pointer text-sm font-medium">Import &amp; workflow templates</summary>
           <div className="mt-3 space-y-3">
@@ -957,7 +996,7 @@ export function IndependentWorkflows({
           </div>
         </details>
       )}
-      {bundle && (
+      {bundle && !canvasDirty && (
         <div className="rounded-lg border border-border p-3 space-y-2">
           <p className="font-medium">{bundle.name}</p>
           <p className="text-sm text-muted">
@@ -1019,6 +1058,59 @@ export function IndependentWorkflows({
               Back to workflows
             </Button>
           </div>
+          {draft.schemaVersion === 2 ? (
+            <WorkflowDagBuilder
+              nodes={draft.config.dag ?? []}
+              required={required}
+              roles={roles}
+              onChange={(dag) => updateConfig({ dag })}
+            />
+          ) : (
+            <>
+              <Button
+                onClick={() =>
+                  setDraft({
+                    ...draft,
+                    schemaVersion: 2,
+                    config: {
+                      ...draft.config,
+                      dag: upgrade(draft.config, draft.bindings),
+                      graph: undefined,
+                      parallelCreative: false,
+                    },
+                    bindings: draft.bindings.filter((b) => b.stage === 'IMAGE_REVIEW'),
+                  })
+                }
+              >
+                Upgrade to V2 DAG
+              </Button>
+              <AgentWorkflowBuilder
+                required={required}
+                graph={draft.config.graph}
+                onChange={(value) => updateConfig({ graph: value })}
+              />
+              <label className="flex items-center gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  checked={!!draft.config.parallelCreative}
+                  onChange={(e) => updateConfig({ parallelCreative: e.target.checked, graph })}
+                />
+                Allow dependency-ready creative tasks to run in parallel
+              </label>
+              <label className="flex items-center gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  checked={!!draft.config.skipOptionalAnalytics}
+                  disabled={
+                    draft.config.workflow === 'ANALYTICS' ||
+                    !graph.some((n) => n.stage === 'ANALYTICS_REVIEW')
+                  }
+                  onChange={(e) => updateConfig({ skipOptionalAnalytics: e.target.checked, graph })}
+                />
+                Skip optional analytics if verified publication data is unavailable
+              </label>
+            </>
+          )}
           <label className="block text-sm">
             Workflow name
             <input
@@ -1172,59 +1264,6 @@ export function IndependentWorkflows({
               onChange={(e) => updateConfig({ instructions: e.target.value })}
             />
           </label>
-          {draft.schemaVersion === 2 ? (
-            <WorkflowDagBuilder
-              nodes={draft.config.dag ?? []}
-              required={required}
-              roles={roles}
-              onChange={(dag) => updateConfig({ dag })}
-            />
-          ) : (
-            <>
-              <Button
-                onClick={() =>
-                  setDraft({
-                    ...draft,
-                    schemaVersion: 2,
-                    config: {
-                      ...draft.config,
-                      dag: upgrade(draft.config, draft.bindings),
-                      graph: undefined,
-                      parallelCreative: false,
-                    },
-                    bindings: draft.bindings.filter((b) => b.stage === 'IMAGE_REVIEW'),
-                  })
-                }
-              >
-                Upgrade to V2 DAG
-              </Button>
-              <AgentWorkflowBuilder
-                required={required}
-                graph={draft.config.graph}
-                onChange={(value) => updateConfig({ graph: value })}
-              />
-              <label className="flex items-center gap-2 text-sm">
-                <input
-                  type="checkbox"
-                  checked={!!draft.config.parallelCreative}
-                  onChange={(e) => updateConfig({ parallelCreative: e.target.checked, graph })}
-                />
-                Allow dependency-ready creative tasks to run in parallel
-              </label>
-              <label className="flex items-center gap-2 text-sm">
-                <input
-                  type="checkbox"
-                  checked={!!draft.config.skipOptionalAnalytics}
-                  disabled={
-                    draft.config.workflow === 'ANALYTICS' ||
-                    !graph.some((n) => n.stage === 'ANALYTICS_REVIEW')
-                  }
-                  onChange={(e) => updateConfig({ skipOptionalAnalytics: e.target.checked, graph })}
-                />
-                Skip optional analytics if verified publication data is unavailable
-              </label>
-            </>
-          )}
           <WorkflowConfigurationFields
             key={id ?? adoptId ?? draft.config.brandId}
             config={draft.config}
@@ -1393,21 +1432,22 @@ export function IndependentWorkflows({
         </div>
       )}
       {!draft && (
-        <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
+        <div className="min-w-0 space-y-4">
           <div className="min-w-0 space-y-3">
-            <label className="block text-sm">
+            <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+            <label className="block text-sm lg:col-span-2">
               Search workflows
               <input
                 className={field}
                 placeholder="Search name or creator"
+                disabled={canvasDirty}
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
               />
             </label>
-            <div className="grid gap-2 sm:grid-cols-2">
               <label className="block text-sm">
                 Creator filter
-                <select className={field} value={creator} onChange={(e) => setCreator(e.target.value)}>
+                <select className={field} value={creator} disabled={canvasDirty} onChange={(e) => setCreator(e.target.value)}>
                   <option value="">All creators</option>
                   {brands.map((b) => (
                     <option key={b.id} value={b.id}>
@@ -1418,7 +1458,7 @@ export function IndependentWorkflows({
               </label>
               <label className="block text-sm">
                 Status filter
-                <select className={field} value={status} onChange={(e) => setStatus(e.target.value)}>
+                <select className={field} value={status} disabled={canvasDirty} onChange={(e) => setStatus(e.target.value)}>
                   <option value="ALL">All statuses</option>
                   <option value="ENABLED">Enabled</option>
                   <option value="DISABLED">Disabled</option>
@@ -1426,18 +1466,19 @@ export function IndependentWorkflows({
               </label>
             </div>
             <p className="text-xs text-muted">{visible.length} matching workflows</p>
-            <div className="max-h-[36rem] space-y-2 overflow-y-auto">
+            <div className="flex gap-2 overflow-x-auto pb-1">
               {visible.map((w) => (
                 <button
                   key={w.id}
                   type="button"
                   aria-pressed={selected?.id === w.id}
+                  disabled={canvasDirty}
                   onClick={() => {
                     setSelectedId(w.id);
-                    setView('Stages');
+                    setView('Canvas');
                   }}
                   className={
-                    'w-full min-w-0 rounded-lg border p-3 text-left ' +
+                    'w-64 max-w-full shrink-0 rounded-lg border p-3 text-left ' +
                     (selected?.id === w.id ? 'border-accent bg-panel2' : 'border-border hover:bg-panel2')
                   }
                 >
@@ -1493,15 +1534,15 @@ export function IndependentWorkflows({
                 </div>
                 {w.lastError && <p className="text-sm text-bad">{w.lastError}</p>}
                 <div className="flex flex-wrap gap-2">
-                  <Button size="sm" disabled={w.enabled || busy} onClick={() => load(w, false)}>
+                  <Button size="sm" disabled={w.enabled || busy || canvasDirty} onClick={() => load(w, false)}>
                     Edit workflow
                   </Button>
-                  <Button size="sm" onClick={() => onHistory(w.executorId)}>
+                  <Button size="sm" disabled={canvasDirty} onClick={() => onHistory(w.executorId)}>
                     Run history
                   </Button>
                   <Button
                     size="sm"
-                    disabled={busy || (!w.enabled && !exclusive)}
+                    disabled={busy || canvasDirty || (!w.enabled && !exclusive)}
                     onClick={() => void action('/workflows/' + w.id + '/enable', { enabled: !w.enabled })}
                   >
                     {w.enabled ? 'Disable schedule' : 'Enable schedule'}
@@ -1511,6 +1552,7 @@ export function IndependentWorkflows({
                     variant="primary"
                     disabled={
                       busy ||
+                      canvasDirty ||
                       !exclusive ||
                       !subscriptions.some((s) => s.id === w.definition.config.subscriptionId)
                     }
@@ -1522,14 +1564,15 @@ export function IndependentWorkflows({
                 <details className="rounded-lg border border-border p-3">
                   <summary className="cursor-pointer text-sm font-medium">Clone &amp; export</summary>
                   <div className="mt-3 flex flex-wrap gap-2">
-                    <Button size="sm" onClick={() => load(w, true)}>
+                    <Button size="sm" disabled={canvasDirty} onClick={() => load(w, true)}>
                       Clone workflow
                     </Button>
-                    <Button size="sm" onClick={() => download(w.definition, 'kemokem-workflow.json')}>
+                    <Button size="sm" disabled={canvasDirty} onClick={() => download(w.definition, 'kemokem-workflow.json')}>
                       Export workflow JSON
                     </Button>
                     <Button
                       size="sm"
+                      disabled={canvasDirty}
                       onClick={() => {
                         const allBindings = [
                           ...w.definition.bindings.map((b) => ({
@@ -1589,7 +1632,7 @@ export function IndependentWorkflows({
                   </p>
                 )}
                 <div className="flex gap-2 border-b border-border pb-2">
-                  {(['Stages', 'Configuration'] as const).map((v) => (
+                  {(['Canvas', 'Configuration'] as const).map((v) => (
                     <Button
                       key={v}
                       size="sm"
@@ -1600,57 +1643,57 @@ export function IndependentWorkflows({
                     </Button>
                   ))}
                 </div>
-                {view === 'Stages' ? (
-                  <div className="space-y-2">
-                    <h4 className="text-sm font-semibold">Workflow stages</h4>
-                    {(
-                      w.definition.config.dag ??
-                      (w.definition.config.graph ??
-                        requiredFor(w.definition.config).map((stage, i, all) => ({
-                          stage,
-                          dependsOn: i ? [all[i - 1]!] : [],
-                        }))).map((n) => ({
-                        id: n.stage,
-                        stage: n.stage,
-                        dependsOn: n.dependsOn,
-                        agentId: w.definition.bindings.find((b) => b.stage === n.stage)?.agentId,
-                        revision: w.definition.bindings.find((b) => b.stage === n.stage)?.revision,
-                      }))
-                    ).map((n, i) => {
-                      const role = roles.find((r) => r.id === n.agentId && r.revision === n.revision);
-                      return (
-                        <div key={n.id} className="flex items-start gap-3 rounded-lg border border-border p-3">
-                          <span className="grid size-8 shrink-0 place-items-center rounded bg-panel2 text-xs">
-                            {i + 1}
-                          </span>
-                          <div className="min-w-0">
-                            <p className="text-sm font-medium capitalize">{label(n.stage)}</p>
-                            <p className="break-words text-xs text-muted">
-                              {role
-                                ? role.name + ' · v' + role.revision
-                                : n.agentId
-                                  ? 'Pinned role unavailable'
-                                  : nativeRoles.includes(n.stage)
-                                    ? 'Native operation'
-                                    : 'No reusable role pinned'}
+                {canvasDirty && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-accent p-3">
+                    <p className="text-sm font-medium">Unsaved canvas changes</p>
+                    <div className="flex flex-wrap gap-2">
+                      <Button disabled={busy} onClick={() => setCanvasDraft(null)}>Discard changes</Button>
+                      <Button variant="primary" busy={busy} disabled={w.enabled} onClick={() => void saveCanvas(w)}>
+                        Save canvas revision
+                      </Button>
+                    </div>
+                  </div>
+                )}
+                {view === 'Canvas' && canvasDefinition ? (
+                  <div className="min-w-0 space-y-3">
+                    {canvasDefinition.schemaVersion === 2 ? (
+                      <WorkflowDagBuilder
+                        key={w.id + ':' + w.revision}
+                        nodes={canvasDefinition.config.dag ?? []}
+                        required={requiredFor(canvasDefinition.config)}
+                        roles={roles}
+                        readOnly={w.enabled || busy}
+                        onChange={(dag) => editCanvas(w, { dag })}
+                      />
+                    ) : (
+                      <>
+                        {w.enabled && <p className="text-xs text-muted">Disable the schedule before editing.</p>}
+                        <fieldset disabled={w.enabled || busy} className="min-w-0">
+                          <AgentWorkflowBuilder
+                            key={w.id + ':' + w.revision}
+                            required={requiredFor(canvasDefinition.config)}
+                            graph={canvasDefinition.config.graph}
+                            onChange={(graph) => editCanvas(w, { graph })}
+                          />
+                        </fieldset>
+                      </>
+                    )}
+                    {canvasDefinition.bindings.length > 0 && (
+                      <details className="rounded-lg border border-border p-3">
+                        <summary className="cursor-pointer text-sm font-medium">Additional pinned roles</summary>
+                        <div className="mt-2 space-y-1">
+                          {canvasDefinition.bindings.map((b) => (
+                            <p key={b.stage} className="text-sm break-words">
+                              {label(b.stage)} ·{' '}
+                              {roles.find((r) => r.id === b.agentId && r.revision === b.revision)?.name ??
+                                'Pinned role unavailable'}{' '}
+                              · v{b.revision}
                             </p>
-                            <p className="break-words text-xs text-muted">
-                              {n.dependsOn.length ? 'After ' + n.dependsOn.join(', ') : 'Entry stage'}
-                            </p>
-                          </div>
+                          ))}
+                          <p className="text-xs text-muted">Use Edit workflow to change these bindings.</p>
                         </div>
-                      );
-                    })}
-                    {w.definition.bindings
-                      .filter((b) => b.stage === 'IMAGE_REVIEW')
-                      .map((b) => (
-                        <div key={b.stage} className="rounded-lg border border-border p-3 text-sm">
-                          Image review ·{' '}
-                          {roles.find((r) => r.id === b.agentId && r.revision === b.revision)?.name ??
-                            'Pinned role unavailable'}{' '}
-                          · v{b.revision}
-                        </div>
-                      ))}
+                      </details>
+                    )}
                   </div>
                 ) : (
                   <div className="space-y-3">

@@ -759,6 +759,7 @@ async function sceneAssets(ctx: Ctx, r: Run, prepare: boolean): Promise<Prepared
           fileId,
           referenceFileIds: refs,
           role: asset.role,
+          faceless: c.identityPolicy === 'FACELESS',
           requirements: asset.requirement,
           requiredChecks: asset.requiredChecks,
           instructions: [
@@ -780,7 +781,7 @@ async function sceneAssets(ctx: Ctx, r: Run, prepare: boolean): Promise<Prepared
       )
         throw conflict('Reviewed image changed. Do not render.');
       const failed = review.checks.some((ch) => ch.status === 'FAIL');
-      if (imageReviewAccepted(asset, review)) {
+      if (imageReviewAccepted({ ...asset, faceless: c.identityPolicy === 'FACELESS' }, review)) {
         approved = fileId;
         break;
       }
@@ -1043,9 +1044,12 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
         taskType: 'ASSET_PLANNING',
         segmentCount: plan.segments.length,
         maxAssets: c.maxSceneAssets,
+        faceless: c.identityPolicy === 'FACELESS',
         sceneRequirements: plan.segments.map((s) => s.prompt),
         candidates,
-        instructions: instructions({ brief: plan.brief, imagePrompt: plan.imagePrompt }),
+        instructions: ((c.identityPolicy === 'FACELESS'
+          ? 'No character required: for SCENE require setting and artifacts; for WARDROBE require wardrobe and artifacts. Do not require identity or anatomy unless actually relevant.\n\n'
+          : '') + instructions({ brief: plan.brief, imagePrompt: plan.imagePrompt })).slice(0, 20000),
       })
     )
       await next();
@@ -1397,7 +1401,7 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
             : 'Original owner-directed content; no external research claimed.',
           brief: plan.brief,
           assets: [],
-          qualityReferenceFileIds: refs,
+          qualityReferenceFileIds: [...new Set([...refs, images.primary])].slice(0, 4),
           requireAudio: !!audio,
           requireLipSync: false,
           requirePhysicalAccuracy: true,
@@ -1406,6 +1410,7 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
           qualityProvider: 'chatgpt',
         }),
         r.plan_id!,
+        r.id,
       );
       await updateRun(ctx, r, 'H3 production plan saved.');
       return;

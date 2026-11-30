@@ -280,6 +280,9 @@ export async function createAgentTask(
       select snapshot->'referenceFileIds' as refs,snapshot->'config'->>'identityPolicy' as policy
       from agent_runs where id=${binding.runId} and org_id=${ctx.orgId} and owner_id=${ctx.userId}
     `)) : [];
+    if (runIdentity) {
+      Object.assign(creatorContext, { reference_file_ids: runIdentity.refs, identityPolicy: runIdentity.policy ?? 'AUTO' });
+    }
     if (
       input.taskType === 'IMAGE_GENERATION' ||
       input.taskType === 'VIDEO_REVIEW' ||

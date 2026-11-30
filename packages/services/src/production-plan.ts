@@ -20,6 +20,7 @@ import {
 } from './production-quality';
 import { runEvent, runPrefs } from './production-run';
 import { audit } from './audit';
+import { isRunImage, isApprovedAgentAsset } from './agent-p0';
 import { notify } from './notifications';
 import { badRequest, conflict, notFound, systemCtx, type Ctx, type ServiceEnv } from './types';
 
@@ -168,7 +169,7 @@ export function resolvePlanForm(payload: Payload, files: string[]): Form {
   }
   return form;
 }
-export async function submitProductionPlan(ctx: Ctx, input: Input, id: string) {
+export async function submitProductionPlan(ctx: Ctx, input: Input, id: string, nativeRunId?: string) {
   input = productionPlanInputSchema.parse(input);
   validatePlanShape(input);
   const f = input.form;
@@ -188,9 +189,28 @@ export async function submitProductionPlan(ctx: Ctx, input: Input, id: string) {
     return { id: prior.id, state: prior.state };
   }
   const profile = await getAiProfile(ctx, project.brandId);
-  const reviewRefs = [...new Set([...(profile?.referenceFileIds ?? []), ...input.qualityReferenceFileIds])];
+  let reviewRefs = [...new Set([...(profile?.referenceFileIds ?? []), ...input.qualityReferenceFileIds])];
+  if (nativeRunId) {
+    // This argument is server-internal, never part of the public production-plan schema.
+    const [native] = rows<{ refs: string[] }>(await ctx.db.execute(sql`
+      select snapshot->'referenceFileIds' as refs from agent_runs
+      where id=${nativeRunId} and org_id=${ctx.orgId} and owner_id=${ctx.userId}
+        and project_id=${f.projectId} and production_run_id=${input.runId}
+        and plan_id=${id} and state='ACTIVE'
+    `));
+    if (!native) throw conflict('Missing exact active workflow render context.');
+    reviewRefs = [...new Set(input.qualityReferenceFileIds)];
+    for (const ref of reviewRefs) {
+      if (
+        !(native.refs.includes(ref) && (profile?.referenceFileIds ?? []).includes(ref)) &&
+        !(await isRunImage(ctx, nativeRunId, f.projectId!, ref)) &&
+        !(await isApprovedAgentAsset(ctx, project.brandId, ref))
+      )
+        throw badRequest('Quality reference is outside the assigned workflow and creator.');
+    }
+  }
   if (reviewRefs.length < 1 || reviewRefs.length > 4)
-    throw badRequest('Quality review requires one to four verified creator reference images.');
+    throw badRequest('Quality review requires one to four verified run or creator reference images.');
   for (const ref of reviewRefs) await available(ctx, ref, 'IMAGE');
   await available(ctx, f.imageFileId, 'IMAGE');
   for (const segment of f.segments) {

@@ -347,7 +347,7 @@ export async function authorizeCreative(ctx: Ctx, operation: string, input: unkn
     and (case when ${isGeneration} then operation=any(ARRAY['generation.h3','generation.ltx','generation.longscene','generation.autogen']::text[]) else operation=${operation} end)
     and created_at>=date_trunc('day',now() at time zone 'America/Vancouver') at time zone 'America/Vancouver'`),
   );
-  const cap = isGeneration ? generationLimit(ctx.env.processEnv) : creativeQuotas[operation]!;
+  const cap = isGeneration ? (await effectiveAgentResourceLimits(ctx)).renders : creativeQuotas[operation]!;
   if ((count?.n ?? 0) >= cap)
     throw conflict(
       'Daily creative execution limit reached. No approval request was created.',

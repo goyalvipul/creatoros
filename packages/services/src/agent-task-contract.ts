@@ -89,6 +89,7 @@ const assetPlanning = base
     projectId: uuid,
     segmentCount: z.number().int().min(1).max(8),
     maxAssets: z.number().int().min(1).max(3),
+    faceless: z.boolean().optional(),
     sceneRequirements: z.array(z.string().trim().min(1).max(6000)).min(1).max(8),
     candidates: z.array(z.object({ fileId: uuid, description: z.string().max(1000) }).strict()).max(40),
   })
@@ -101,6 +102,7 @@ const imageReview = base
     fileId: uuid,
     referenceFileIds: refs,
     role: assetRole,
+    faceless: z.boolean().optional(),
     requirements: z.string().trim().min(1).max(6000),
     requiredChecks: z
       .array(reviewCriterion)
@@ -372,7 +374,9 @@ export function agentResultSchema(type: AgentTaskInput['taskType']) {
   } satisfies Record<AgentTaskInput['taskType'], z.ZodType>;
   return z.toJSONSchema(schemas[type], { io: 'input' });
 }
-export function mandatoryAssetChecks(role: z.infer<typeof assetRole>): z.infer<typeof reviewCriterion>[] {
+export function mandatoryAssetChecks(role: z.infer<typeof assetRole>, faceless = false): z.infer<typeof reviewCriterion>[] {
+  if (faceless && role === 'SCENE') return ['setting', 'artifacts'];
+  if (faceless && role === 'WARDROBE') return ['wardrobe', 'artifacts'];
   switch (role) {
     case 'SCENE':
       return ['identity', 'anatomy', 'setting', 'artifacts'];
@@ -385,10 +389,10 @@ export function mandatoryAssetChecks(role: z.infer<typeof assetRole>): z.infer<t
   }
 }
 export function imageReviewAccepted(
-  input: { role: z.infer<typeof assetRole>; requiredChecks: z.infer<typeof reviewCriterion>[] },
+  input: { role: z.infer<typeof assetRole>; requiredChecks: z.infer<typeof reviewCriterion>[]; faceless?: boolean },
   review: z.infer<typeof imageReviewResult>,
 ) {
-  const required = [...mandatoryAssetChecks(input.role), ...input.requiredChecks];
+  const required = [...mandatoryAssetChecks(input.role, input.faceless), ...input.requiredChecks];
   return (
     !review.checks.some((c) => c.status === 'FAIL' || c.status === 'UNCERTAIN') &&
     required.every((criterion) => review.checks.some((c) => c.criterion === criterion && c.status === 'PASS'))
@@ -437,7 +441,7 @@ export function validateAgentResult(input: AgentTaskInput, result: unknown): Age
       throw new Error('agent_asset_scene_mismatch');
     if (
       parsed.assets.some((a) =>
-        mandatoryAssetChecks(a.role).some((criterion) => !a.requiredChecks.includes(criterion)),
+        mandatoryAssetChecks(a.role, input.faceless).some((criterion) => !a.requiredChecks.includes(criterion)),
       )
     )
       throw new Error('agent_required_asset_checks_missing');

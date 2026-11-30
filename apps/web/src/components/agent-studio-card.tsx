@@ -112,6 +112,9 @@ type Run = {
   fileId: string | null;
 };
 type Board = {
+  nodeRuns: { runId: string; videoIndex: number; nodeId: string; capability: string; state: string; detail: string | null }[];
+  nativeRuns: { id: string; runId: string; nodeId: string; kind: string; state: string; detail: string | null }[];
+  runGpuJobs: { id: string; runId: string; provider: string; status: string; error: string | null }[];
   exclusive: boolean;
   parallelReads: boolean;
   skills: SkillVersion[];
@@ -1860,6 +1863,20 @@ export function AgentStudioCard() {
                         </a>
                       </div>
                     )}
+                    <h4 className="font-semibold text-sm">Workflow stage progress</h4>
+                    {(data.nodeRuns ?? []).filter((n) => n.runId === run.id).map((n) => (
+                      <div key={n.videoIndex + ':' + n.nodeId} className="rounded border border-border p-2 text-sm">
+                        <div className="flex items-center justify-between gap-2"><strong>{pretty(n.capability)} · Video {n.videoIndex}</strong><Badge>{pretty(n.state)}</Badge></div>
+                        <p className="break-words text-xs text-muted">{n.detail}</p>
+                      </div>
+                    ))}
+                    <h4 className="font-semibold text-sm">Native and GPU execution</h4>
+                    {(data.nativeRuns ?? []).filter((n) => n.runId === run.id).map((n) => (
+                      <div key={n.id} className="rounded border border-border p-2 text-sm"><div className="flex justify-between gap-2"><strong>{pretty(n.kind)}</strong><Badge>{pretty(n.state)}</Badge></div><p className="break-words text-xs text-muted">{n.detail}</p></div>
+                    ))}
+                    {(data.runGpuJobs ?? []).filter((n) => n.runId === run.id).map((n) => (
+                      <div key={n.id} className="rounded border border-border p-2 text-sm"><div className="flex justify-between gap-2"><strong>{n.provider}</strong><Badge>{pretty(n.status)}</Badge></div><p className="break-all text-xs text-muted">{n.id}</p>{n.error && <p className="text-xs text-bad break-words">{n.error}</p>}</div>
+                    ))}
                     <h4 className="font-semibold text-sm">Task timeline</h4>
                     {data.tasks
                       .filter((t) => t.runId === run.id)

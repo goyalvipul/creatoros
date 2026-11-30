@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { sql, type Executor } from '@creatoros/db';
-import { conflict, forbidden, type Ctx } from '@creatoros/services';
+import { conflict, forbidden, effectiveAgentResourceLimits, type Ctx } from '@creatoros/services';
 import { h3Form, ltxForm } from './ai-gateway-forms';
 import { parseAutogenTimestamps, planGenerationGroups } from '@creatoros/domain';
 
@@ -14,7 +14,7 @@ export const productionPolicySchema = z
   .strict();
 export type ProductionPolicy = z.infer<typeof productionPolicySchema>;
 const rows = <T>(r: unknown) => (r as { rows: T[] }).rows;
-// Server-side environment is the authority; no client may override these limits.
+// Administrator environment ceilings remain authoritative; owner settings may be lower.
 export function dailyGatewayLimit(raw: string | undefined, fallback: number, name: string): number {
   if (raw === undefined || raw === '') return fallback;
   if (!/^\d{1,4}$/.test(raw) || Number(raw) > 1000)
@@ -83,7 +83,7 @@ async function checkImageUploadQuota(ctx: Ctx) {
       sql`select count(*)::int as n from ai_gateway_requests where org_id=${ctx.orgId} and policy_authorized and operation in ('media.prepareImageUpload','media.uploadImage') and created_at>=date_trunc('day',now() at time zone 'America/Vancouver') at time zone 'America/Vancouver'`,
     ),
   );
-  if ((count?.n ?? 0) >= imageUploadLimit(ctx.env.processEnv))
+  if ((count?.n ?? 0) >= (await effectiveAgentResourceLimits(ctx)).images)
     throw conflict('Daily image upload quota reached.', undefined, 'production_quota_reached');
 }
 const quotas: Record<string, number> = {
@@ -199,7 +199,7 @@ export async function authorizeProduction(ctx: Ctx, p: ProductionPolicy, operati
   }
   const isGeneration = (generationOperations as readonly string[]).includes(operation);
   const cap = isGeneration
-    ? Math.min(p.dailyVideos, generationLimit(ctx.env.processEnv))
+    ? Math.min(p.dailyVideos, (await effectiveAgentResourceLimits(ctx)).renders)
     : operation === 'projects.create'
       ? p.dailyVideos
       : quotas[operation]!;

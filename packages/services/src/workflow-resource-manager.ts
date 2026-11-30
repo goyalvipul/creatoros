@@ -2,6 +2,7 @@ import { sql } from '@creatoros/db';
 import { z } from 'zod';
 import { readWorkerQueue } from './comfy';
 import { machineMonitor } from './machine-monitor';
+import { effectiveAgentResourceLimits, resourceHeadroom, workflowDailyLimitCeilings, workflowDailyLimitsSchema } from './agent-p0';
 import { badRequest, notFound, type Ctx } from './types';
 
 const rows = <T>(v: unknown) => (v as { rows: T[] }).rows;
@@ -171,7 +172,7 @@ export async function workflowQueue(ctx: Ctx) {
     await ctx.db
       .execute(sql`select j.id,j.provider,j.status,j.settings->>'workerId' as "workerId",p.title,j.created_at as "createdAt"
     from generation_jobs j left join creative_projects p on p.id=j.project_id and p.org_id=j.org_id
-    where j.org_id=${ctx.orgId} and j.provider in ('comfyui-h3','comfyui-ltx') and j.status in ('QUEUED','RUNNING')
+    where j.org_id=${ctx.orgId} and j.provider in ('comfyui-h3','comfyui-ltx','comfyui-qwen-tts') and j.status in ('QUEUED','RUNNING')
     order by j.created_at,j.id limit 100`),
   );
   const hosted = rows(
@@ -185,7 +186,15 @@ export async function workflowQueue(ctx: Ctx) {
       sql`select n.id,n.run_id as "runId",n.node_id as "nodeId",n.kind,n.state,n.detail,n.created_at as "createdAt" from workflow_native_jobs n join agent_runs r on r.id=n.run_id where r.org_id=${ctx.orgId} and r.owner_id=${ctx.userId} order by n.created_at desc limit 100`,
     ),
   );
-  return { workers, monitor, nodes, gpuJobs, hosted, native, settings: await workflowResourceSettings(ctx) };
+  const queuedRuns = rows(await ctx.db.execute(sql`select r.id,d.name,r.detail
+    from agent_runs r join agent_definitions d on d.id=r.agent_id
+    where r.org_id=${ctx.orgId} and r.owner_id=${ctx.userId} and r.state='QUEUED' order by r.created_at limit 100`));
+  return { workers, monitor, nodes, gpuJobs, hosted, native, queuedRuns,
+    settings: await workflowResourceSettings(ctx),
+    dailyLimits: await effectiveAgentResourceLimits(ctx),
+    dailyCeilings: workflowDailyLimitCeilings(ctx),
+    headroom: await resourceHeadroom(ctx),
+  };
 }
 
 export const workflowResourceSettingsInput = z
@@ -194,6 +203,7 @@ export const workflowResourceSettingsInput = z
     nativeConcurrency: z.number().int().min(1).max(8),
     h3SegmentSeconds: z.number().int().min(4).max(9).optional(),
     paused: z.boolean(),
+    dailyLimits: workflowDailyLimitsSchema.optional(),
   })
   .strict();
 export async function workflowResourceSettings(ctx: Ctx) {
@@ -220,15 +230,21 @@ export async function saveWorkflowResourceSettings(
   const cap = ctx.env.processEnv.AI_GATEWAY_AGENT_ACTIVE_TASK_LIMIT;
   if (cap && /^\d+$/.test(cap) && v.mcpConcurrency > Number(cap))
     throw badRequest('MCP capacity exceeds administrator environment ceiling.');
+  if (v.dailyLimits) {
+    const ceilings = workflowDailyLimitCeilings(ctx);
+    for (const key of Object.keys(ceilings) as (keyof typeof ceilings)[])
+      if (v.dailyLimits[key] > ceilings[key])
+        throw badRequest('Daily ' + key + ' exceeds the administrator ceiling (' + ceilings[key] + ').');
+  }
   await ctx.db.transaction(async (tx) => {
     await tx.execute(sql`select id from organizations where id=${ctx.orgId} for update`);
     if (!v.paused)
       await tx.execute(
         sql`update agent_tasks set deadline_at=now()+interval '30 minutes',next_attempt_at=now() where org_id=${ctx.orgId} and state='QUEUED' and attempts=0 and exists(select 1 from workflow_resource_settings q where q.org_id=${ctx.orgId} and q.paused)`,
       );
-    await tx.execute(sql`insert into workflow_resource_settings(org_id,mcp_concurrency,native_concurrency,paused,h3_segment_seconds)
-      values(${ctx.orgId},${v.mcpConcurrency},${v.nativeConcurrency},${v.paused},coalesce(${v.h3SegmentSeconds ?? null},8))
-      on conflict(org_id) do update set mcp_concurrency=excluded.mcp_concurrency,native_concurrency=excluded.native_concurrency,paused=excluded.paused,h3_segment_seconds=coalesce(${v.h3SegmentSeconds ?? null},workflow_resource_settings.h3_segment_seconds),updated_at=now()`);
+    await tx.execute(sql`insert into workflow_resource_settings(org_id,mcp_concurrency,native_concurrency,paused,h3_segment_seconds,daily_limits)
+      values(${ctx.orgId},${v.mcpConcurrency},${v.nativeConcurrency},${v.paused},coalesce(${v.h3SegmentSeconds ?? null},8),${v.dailyLimits ? JSON.stringify(v.dailyLimits) : null}::jsonb)
+      on conflict(org_id) do update set mcp_concurrency=excluded.mcp_concurrency,native_concurrency=excluded.native_concurrency,paused=excluded.paused,h3_segment_seconds=coalesce(${v.h3SegmentSeconds ?? null},workflow_resource_settings.h3_segment_seconds),daily_limits=coalesce(excluded.daily_limits,workflow_resource_settings.daily_limits),updated_at=now()`);
   });
   return workflowResourceSettings(ctx);
 }

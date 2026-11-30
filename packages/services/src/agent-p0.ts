@@ -1,4 +1,5 @@
 import { sql, type Executor } from '@creatoros/db';
+import { z } from 'zod';
 import { badRequest, conflict, notFound, type Ctx } from './types';
 import {
   plannedResources,
@@ -24,6 +25,35 @@ export function agentResourceLimits(ctx: Ctx): AgentResources {
     images: agentResourceLimit(env.AI_GATEWAY_DAILY_IMAGE_UPLOAD_LIMIT, 24),
     renders: agentResourceLimit(env.AI_GATEWAY_DAILY_GENERATION_LIMIT, 2),
     credits: agentResourceLimit(env.AI_GATEWAY_AGENT_VIDIQ_DAILY_LIMIT, 20),
+  };
+}
+export const workflowDailyLimitsSchema = z.object({
+  tasks: z.number().int().min(0).max(1000),
+  images: z.number().int().min(0).max(1000),
+  renders: z.number().int().min(0).max(1000),
+  credits: z.number().int().min(0).max(1000),
+}).strict();
+export function workflowDailyLimitCeilings(ctx: Ctx): AgentResources {
+  const env = ctx.env.processEnv;
+  return {
+    tasks: Math.min(1000, agentResourceLimit(env.AI_GATEWAY_AGENT_DAILY_TASK_LIMIT, 1000)),
+    images: Math.min(1000, agentResourceLimit(env.AI_GATEWAY_DAILY_IMAGE_UPLOAD_LIMIT, 1000)),
+    renders: Math.min(1000, agentResourceLimit(env.AI_GATEWAY_DAILY_GENERATION_LIMIT, 1000)),
+    credits: Math.min(1000, agentResourceLimit(env.AI_GATEWAY_AGENT_VIDIQ_DAILY_LIMIT, 1000)),
+  };
+}
+export async function effectiveAgentResourceLimits(ctx: Ctx): Promise<AgentResources> {
+  const [row] = rows<{ dailyLimits: unknown }>(await ctx.db.execute(sql`
+    select daily_limits as "dailyLimits" from workflow_resource_settings where org_id=${ctx.orgId}
+  `));
+  const parsed = workflowDailyLimitsSchema.safeParse(row?.dailyLimits);
+  const limits = parsed.success ? parsed.data : agentResourceLimits(ctx);
+  const ceilings = workflowDailyLimitCeilings(ctx);
+  return {
+    tasks: Math.min(limits.tasks, ceilings.tasks),
+    images: Math.min(limits.images, ceilings.images),
+    renders: Math.min(limits.renders, ceilings.renders),
+    credits: Math.min(limits.credits, ceilings.credits),
   };
 }
 const zero: AgentResources = { tasks: 0, images: 0, renders: 0, credits: 0 };
@@ -52,7 +82,7 @@ export async function resourceHeadroom(ctx: Ctx): Promise<AgentResources> {
     from agent_run_budgets where org_id=${ctx.orgId} and local_day=${day}
   `),
   );
-  const cap = agentResourceLimits(ctx);
+  const cap = await effectiveAgentResourceLimits(ctx);
   return {
     tasks: cap.tasks - (used?.tasks ?? 0) - (held?.tasks ?? 0),
     images: cap.images - (used?.images ?? 0) - (held?.images ?? 0),

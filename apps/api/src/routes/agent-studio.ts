@@ -47,7 +47,7 @@ import {
   approvedAgentAssets,
   agentAssetLibrary,
   resourceHeadroom,
-  agentResourceLimits,
+  effectiveAgentResourceLimits,
   verifiedAnalytics,
   listAgentSkills,
   saveAgentSkill,
@@ -106,6 +106,9 @@ export function registerAgentStudio(app: FastifyInstance, deps: AppDeps) {
             .execute(sql`select t.id,t.agent_run_id as "runId",t.stage_key as "stageKey",t.state,t.progress,t.error_code as "errorCode",t.result
     from agent_tasks t join agent_runs r on r.id=t.agent_run_id where r.org_id=${ctx.orgId} and r.owner_id=${ctx.userId} order by t.created_at desc limit 100`),
         ),
+        nodeRuns: rows(await ctx.db.execute(sql`select n.run_id as "runId",n.video_index as "videoIndex",n.node_id as "nodeId",n.capability,n.state,n.detail from workflow_node_runs n join agent_runs r on r.id=n.run_id where r.org_id=${ctx.orgId} and r.owner_id=${ctx.userId} order by n.updated_at desc limit 300`)),
+        nativeRuns: rows(await ctx.db.execute(sql`select n.id,n.run_id as "runId",n.node_id as "nodeId",n.kind,n.state,n.detail from workflow_native_jobs n join agent_runs r on r.id=n.run_id where r.org_id=${ctx.orgId} and r.owner_id=${ctx.userId} order by n.updated_at desc limit 150`)),
+        runGpuJobs: rows(await ctx.db.execute(sql`select j.id,r.id as "runId",j.provider,j.status,j.error from generation_jobs j join agent_runs r on r.project_id=j.project_id and r.org_id=j.org_id where r.org_id=${ctx.orgId} and r.owner_id=${ctx.userId} and j.provider in ('comfyui-qwen-tts','comfyui-h3','comfyui-ltx') order by j.created_at desc limit 150`)),
         events: rows(
           await ctx.db.execute(
             sql`select e.id::text,e.run_id as "runId",e.state,e.stage,e.detail,e.created_at as "createdAt" from agent_run_events e join agent_runs r on r.id=e.run_id where r.org_id=${ctx.orgId} and r.owner_id=${ctx.userId} order by e.id desc limit 300`,
@@ -132,7 +135,7 @@ export function registerAgentStudio(app: FastifyInstance, deps: AppDeps) {
     and revoked_at is null and expires_at>now() and callback_enc is not null order by expires_at desc`),
         ),
         budgetHeadroom: await resourceHeadroom(ctx),
-        capacity: agentResourceLimits(ctx),
+        capacity: await effectiveAgentResourceLimits(ctx),
         readyProjects: rows(
           await ctx.db.execute(
             sql`select distinct p.id,p.title,p.brand_id as "brandId" from agent_runs r join creative_projects p on p.id=r.project_id and p.org_id=r.org_id where r.org_id=${ctx.orgId} and r.owner_id=${ctx.userId} and p.deleted_at is null and p.stage='READY' order by p.title`,

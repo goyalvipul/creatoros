@@ -14,6 +14,7 @@ import {
   isApprovedAgentAsset,
   isRunImage,
   spendAgentReservation,
+  effectiveAgentResourceLimits,
 } from './agent-p0';
 import {
   AGENT_SUBSCRIBE,
@@ -195,8 +196,7 @@ export async function createAgentTask(
     if (input.taskType === 'RESEARCH') {
       if (!binding && !playground?.acceptResearch)
         throw badRequest('vidIQ research requires an owner-authorized run or explicit live test.');
-      const rawLimit = ctx.env.processEnv.AI_GATEWAY_AGENT_VIDIQ_DAILY_LIMIT;
-      const limit = agentLimit(rawLimit, 20);
+      const limit = (await effectiveAgentResourceLimits({ ...ctx, db: tx })).credits;
       const [credits] = rows<{ global: number; agent: number }>(
         await tx.execute(sql`
         select coalesce(sum((t.input->>'reservedCredits')::int),0)::int as global,
@@ -324,7 +324,7 @@ export async function createAgentTask(
       from agent_tasks where org_id=${ctx.orgId}
     `),
     );
-    if ((count?.daily ?? 0) >= agentLimit(ctx.env.processEnv.AI_GATEWAY_AGENT_DAILY_TASK_LIMIT, 12))
+    if ((count?.daily ?? 0) >= (await effectiveAgentResourceLimits(scoped)).tasks)
       throw conflict('Daily agent task safety limit reached.', undefined, 'AGENT_DAILY_LIMIT');
     const capacity = await workflowResourceSettings(scoped);
     if (capacity.paused || (count?.active ?? 0) >= capacity.mcpConcurrency)

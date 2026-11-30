@@ -568,7 +568,8 @@ async function promoteQueuedRun(ctx: Ctx, r: Run): Promise<Run> {
     detail = 'Waiting: creator or resource queue paused.';
   else if (rows(await ctx.db.execute(sql`
     select id from agent_runs where org_id=${ctx.orgId} and id<>${r.id}
-    and state in ('ACTIVE','PAUSED')
+    and (state in ('ACTIVE','PAUSED') or (state='QUEUED' and (created_at,id) <
+      (select created_at,id from agent_runs where id=${r.id})))
     and (agent_id=${r.agent_id} or (${!!r.production_run_id} and brand_id=${r.brand_id} and production_run_id is not null))
     limit 1`)).length)
     detail = 'Waiting for an earlier execution of this workflow or creator.';
@@ -585,7 +586,7 @@ async function promoteQueuedRun(ctx: Ctx, r: Run): Promise<Run> {
   const [saved] = rows<Run>(await ctx.db.execute(sql`
     update agent_runs set state=${state},detail=${detail},updated_at=now()
     where id=${r.id} and state='QUEUED' returning *`));
-  if (saved && (r.state !== state || (r as Run & { detail?: string }).detail !== detail))
+  if (saved && (r.state !== state || r.detail !== detail))
     await ctx.db.execute(sql`insert into agent_run_events(run_id,state,stage,detail)
       values(${r.id},${state},${r.stage},${detail})`);
   if (saved?.production_run_id && state === 'ACTIVE')
@@ -790,11 +791,16 @@ async function sceneAssets(ctx: Ctx, r: Run, prepare: boolean): Promise<Prepared
     throw conflict('Missing scene asset plan.');
   const sceneFiles = plan.segments.map(() => [] as string[]);
   const refs = r.snapshot.referenceFileIds;
-  for (const ref of refs)
-    if (r.snapshot.referenceFingerprints?.[ref] && r.snapshot.referenceFingerprints[ref] !== (await imageFingerprint(ctx.db, ctx.orgId, ref)))
-      throw conflict(
-        'Canonical creator reference changed after run admission. Stop and review the creator profile.',
-      );
+  for (const ref of refs) {
+    const fingerprint = await imageFingerprint(ctx.db, ctx.orgId, ref);
+    if (r.snapshot.referenceFingerprints?.[ref] && r.snapshot.referenceFingerprints[ref] !== fingerprint)
+      throw conflict('Canonical creator reference changed after run admission. Stop and review the creator profile.');
+    if (!r.snapshot.referenceFingerprints?.[ref]) {
+      await ctx.db.execute(sql`update agent_runs set snapshot=jsonb_set(snapshot,'{referenceFingerprints}',
+        coalesce(snapshot->'referenceFingerprints','{}'::jsonb)||${JSON.stringify({ [ref]: fingerprint })}::jsonb)
+        where id=${r.id} and state='ACTIVE'`);
+    }
+  }
   const all: string[] = [];
   let primary: string | undefined;
   const ordered = assetPlan.assets

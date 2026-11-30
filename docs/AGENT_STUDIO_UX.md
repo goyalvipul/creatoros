@@ -37,3 +37,5 @@ Run workflow creates a new execution ID and opens its Runs inspector after admis
 ### Readiness and stage recovery
 
 Check readiness on a selected workflow returns grouped, read-only diagnostics for ownership, creator, pinned context, execution subscription, identity, media permissions, scanner, audio, GPU configuration, resources and scheduling capability evidence. Warnings identify future checks and queue waits rather than block valid admission. Runs includes durable stage, native job, GPU and task status. Temporary pre-dispatch scanner/worker/task-slot waits are rechecked for up to six hours, then require owner recovery; this never replays uncertain uploads or paid research.
+
+Regression coverage: existing integration tests now expect independently queued manual requests, scheduled deduplication separate from manual runs, resource admission after a budget increase, and read-only readiness diagnostics. These tests must pass on the full CI pipeline before release.

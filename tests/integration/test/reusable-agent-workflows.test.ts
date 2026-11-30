@@ -89,6 +89,18 @@ it('reuses one role across creators, pins revisions and preserves legacy executi
     expect(executor.config.graph[0].instructions).toBe('First role revision');
   }
   expect((await post('/agents/' + a.body.data.executor_id, config(creators[0]!, 'Bypass'))).status).toBe(409);
+  const beforePreflight = await board();
+  const readiness = await post('/workflows/' + a.body.data.id + '/preflight');
+  expect(readiness.status).toBe(200);
+  expect(readiness.body.data.canStart).toBe(false);
+  expect(readiness.body.data.checks).toEqual(expect.arrayContaining([
+    expect.objectContaining({ stage: 'Execution provider', status: 'BLOCKED' }),
+    expect.objectContaining({ stage: 'Agent context', status: 'PASS' }),
+  ]));
+  const afterPreflight = await board();
+  expect(afterPreflight.runs).toHaveLength(beforePreflight.runs.length);
+  expect(afterPreflight.tasks).toHaveLength(beforePreflight.tasks.length);
+  expect(afterPreflight.reservations).toHaveLength(beforePreflight.reservations.length);
   expect((await post('/workflows/' + a.body.data.id + '/run')).status).toBe(409);
   const legacy = await post('/agents', config(creators[0]!, 'Legacy'));
   expect(legacy.status).toBe(200);

@@ -141,7 +141,12 @@ it('runs the persisted two-stage workflow, deduplicates ticks and prevents broad
   const started = await post('/agents/' + agent + '/run');
   expect(started.status).toBe(200);
   const run = started.body.data.id;
-  expect((await post('/agents/' + agent + '/run')).body.data.id).toBe(run);
+  const queued = await post('/agents/' + agent + '/run');
+  expect(queued.status).toBe(200);
+  expect(queued.body.data.id).not.toBe(run);
+  expect(queued.body.data.state).toBe('QUEUED');
+  expect((await get()).tasks.filter((t: { runId: string }) => t.runId === queued.body.data.id)).toHaveLength(0);
+  expect((await post('/runs/' + queued.body.data.id + '/control', { action: 'stop' })).status).toBe(200);
   const tick = () => runDueAgentStudio(fresh.handle.db, api.config.env);
   await tick();
   await tick();
@@ -185,7 +190,12 @@ it('runs the persisted two-stage workflow, deduplicates ticks and prevents broad
   ).toBe(true);
   expect((await post('/agents/' + agent + '/enable', { enabled: true })).status).toBe(200);
   await tick();
-  expect((await get()).runs.filter((r: { agentId: string }) => r.agentId === agent)).toHaveLength(1);
+  await tick();
+  const executions = (await get()).runs.filter((r: { agentId: string }) => r.agentId === agent);
+  expect(executions).toHaveLength(3);
+  const scheduled = executions.find((r: { slot: string }) => r.slot.length === 10);
+  expect(scheduled).toBeDefined();
+  expect((await post('/runs/' + scheduled.id + '/control', { action: 'stop' })).status).toBe(200);
   expect((await post('/agents/' + agent, { ...config, instructions: 'New revision' })).status).toBe(409);
   expect((await post('/agents/' + agent + '/enable', { enabled: false })).status).toBe(200);
   const edited = await post('/agents/' + agent, { ...config, instructions: 'New revision' });
@@ -232,13 +242,17 @@ it('reserves the entire run, preserves failed task history and recovers only the
   }[];
   try {
     env.AI_GATEWAY_AGENT_DAILY_TASK_LIMIT = String(usage!.n + 2);
-    expect((await post('/agents/' + agent + '/run')).status).toBe(409);
-    env.AI_GATEWAY_AGENT_DAILY_TASK_LIMIT = String(usage!.n + 3);
     const started = await post('/agents/' + agent + '/run');
     expect(started.status).toBe(200);
+    expect(started.body.data.state).toBe('QUEUED');
     const run = started.body.data.id;
+    expect((await get()).tasks.filter((t: { runId: string }) => t.runId === run)).toHaveLength(0);
+    expect((await get()).reservations.some((b: { runId: string }) => b.runId === run)).toBe(false);
+    env.AI_GATEWAY_AGENT_DAILY_TASK_LIMIT = String(usage!.n + 3);
+    await runDueAgentStudio(fresh.handle.db, api.config.env);
     let board = await get();
-    expect(board.reservations.find((b: { runId: string }) => b.runId === run).tasksLeft).toBe(3);
+    expect(board.runs.find((r: { id: string }) => r.id === run).state).toBe('ACTIVE');
+    expect(board.reservations.find((b: { runId: string }) => b.runId === run).tasksLeft).toBe(2);
     expect(board.budgetHeadroom.tasks).toBe(0);
     const manual = await api.call('POST', admin + '/agent-tasks', {
       cookie,

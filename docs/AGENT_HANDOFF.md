@@ -468,3 +468,7 @@ Manual requests create an independent QUEUED run, project and production record.
 ### Queue configuration and execution visibility
 
 Agent Studio Queue exposes owner-configured daily task/image/GPU/vidIQ ceilings, remaining capacity, and durable waiting runs. Default limits remain 12/24/2/20 until explicitly changed. Explicit administrator environment settings are upper bounds; if absent, the settings form permits 0–1000. All managed reservations, task admissions, and dedicated image quota checks use effective limits. Raising local limits does not create vidIQ credits or remove provider restrictions. Runs shows durable graph node status, native operation status, Qwen/H3/LTX GPU jobs, hosted tasks and execution events. Migration 0073 adds daily_limits.
+
+### Readiness diagnostics and recovery policy
+
+POST /workflows/:id/preflight under Agent Studio is owner-scoped and read-only. It does not create projects, reserve credits or submit jobs. A valid manual request is accepted even with future-stage warnings. Pre-dispatch dependency waits are bounded at six hours per stage/reason and reset on explicit resume. Existing provider failures and uncertain writes remain owner-reviewed. The native render-plan service accepts exact generated run images as quality references, without auto-inserting unrelated creator refs.

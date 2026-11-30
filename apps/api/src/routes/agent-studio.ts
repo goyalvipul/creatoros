@@ -41,6 +41,7 @@ import {
   badRequest,
   enableAgentDefinition,
   startAgentRun,
+  preflightAgentRun,
   controlAgentRun,
   retryAgentStage,
   approveAgentAsset,
@@ -616,6 +617,17 @@ export function registerAgentStudio(app: FastifyInstance, deps: AppDeps) {
       body: composedWorkflowInput,
     },
     async ({ ctx, body, params }) => saveComposedWorkflow(ctx, body, params.id),
+  );
+  route(
+    {
+      method: 'POST',
+      url: base + '/workflows/:id/preflight',
+      tag: 'AI Gateway',
+      summary: 'Inspect workflow admission and future dependency requirements without starting it',
+      role: 'OWNER',
+      params,
+    },
+    async ({ ctx, params }) => preflightAgentRun(ctx, (await composedExecutor(ctx, params.id)).executor_id),
   );
   route(
     {

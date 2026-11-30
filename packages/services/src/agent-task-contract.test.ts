@@ -7,6 +7,7 @@ import {
   agentTaskTypes,
   validateAgentResult,
   imageReviewAccepted,
+  mandatoryAssetChecks,
 } from './agent-task-contract';
 const id = 'c17b22af-4153-4a42-abf6-f8a5934cf933';
 const other = 'c17b22af-4153-4a42-abf6-f8a5934cf934';
@@ -330,4 +331,11 @@ describe('Native event result schema', () => {
       }).success,
     ).toBe(true);
   });
+});
+
+it('requires only relevant mandatory image checks for faceless scenes without relaxing ordinary reviews', () => {
+  expect(mandatoryAssetChecks('SCENE', true)).toEqual(['setting', 'artifacts']);
+  expect(mandatoryAssetChecks('WARDROBE', true)).toEqual(['wardrobe', 'artifacts']);
+  expect(mandatoryAssetChecks('SCENE')).toContain('identity');
+  expect(mandatoryAssetChecks('SCENE')).toContain('anatomy');
 });

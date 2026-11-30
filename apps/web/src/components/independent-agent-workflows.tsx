@@ -832,6 +832,7 @@ export function IndependentWorkflows({
   const [status, setStatus] = useState('ALL');
   const [selectedId, setSelectedId] = useState(initialWorkflowId);
   const [view, setView] = useState<'Canvas' | 'Configuration'>('Canvas');
+  const [preflight, setPreflight] = useState<{ id: string; revision: number; canStart: boolean; checks: { stage: string; status: 'PASS' | 'WARNING' | 'BLOCKED'; message: string }[] } | null>(null);
   const [canvasDraft, setCanvasDraft] = useState<{
     id: string;
     revision: number;
@@ -970,6 +971,18 @@ export function IndependentWorkflows({
       return { ...old, config };
     });
     setNotice('');
+  }
+  async function inspectReadiness(w: ComposedWorkflow) {
+    setBusy(true);
+    setError('');
+    try {
+      const result = await post<Omit<NonNullable<typeof preflight>, 'id'>>(base + '/workflows/' + w.id + '/preflight', {});
+      setPreflight({ ...result, id: w.id });
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not inspect readiness.');
+    } finally {
+      setBusy(false);
+    }
   }
   async function runWorkflow(w: ComposedWorkflow) {
     setBusy(true);
@@ -1820,6 +1833,7 @@ export function IndependentWorkflows({
                   <Button size="sm" disabled={canvasDirty} onClick={() => onHistory(w.executorId)}>
                     Run history
                   </Button>
+                  <Button size="sm" disabled={busy || canvasDirty} onClick={() => void inspectReadiness(w)}>Check readiness</Button>
                   <Button
                     size="sm"
                     disabled={busy || canvasDirty || (!w.enabled && !exclusive)}
@@ -1841,6 +1855,18 @@ export function IndependentWorkflows({
                     Run workflow
                   </Button>
                 </div>
+                {preflight?.id === w.id && preflight.revision === w.revision && (
+                  <section className="rounded-lg border border-border p-3 space-y-2" aria-label="Workflow readiness">
+                    <div className="flex justify-between gap-2"><h3 className="font-medium">Workflow readiness</h3><Badge tone={preflight.canStart ? 'ok' : 'bad'}>{preflight.canStart ? 'Can accept run' : 'Admission blocked'}</Badge></div>
+                    <p className="text-xs text-muted">Snapshot of current configuration. Warnings describe future stage checks or queue waits; they do not prevent admission.</p>
+                    {preflight.checks.map((check, index) => (
+                      <div key={index} className="flex flex-wrap gap-2 items-start border-t border-border pt-2 text-sm">
+                        <Badge tone={check.status === 'PASS' ? 'ok' : check.status === 'WARNING' ? 'warn' : 'bad'}>{check.status}</Badge>
+                        <div className="min-w-0 flex-1"><strong>{check.stage}</strong><p className="text-xs break-words text-muted">{check.message}</p></div>
+                      </div>
+                    ))}
+                  </section>
+                )}
                 <details className="rounded-lg border border-border p-3">
                   <summary className="cursor-pointer text-sm font-medium">Clone &amp; export</summary>
                   <div className="mt-3 flex flex-wrap gap-2">

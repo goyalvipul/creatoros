@@ -33,3 +33,7 @@ The Agents tab defaults to a full-width categorized card catalogue with usage co
 ### Manual workflow execution
 
 Run workflow creates a new execution ID and opens its Runs inspector after admission. Multiple manual runs on the same Vancouver day are allowed, including after a completed or stopped run. Scheduled starts retain daily deduplication. Video runs have separate production records; legacy daily production and adoption retain their daily key. Existing active or paused executions and daily resource reservations still prevent unsafe overlap or overspending. Stop or resolve a prior blocked execution if its held reservation prevents a fresh run. Migration 0071 adds the manual production flag and partial daily unique index. No automatic publishing or additional scheduling is enabled.
+
+### Readiness and stage recovery
+
+Check readiness on a selected workflow returns grouped, read-only diagnostics for ownership, creator, pinned context, execution subscription, identity, media permissions, scanner, audio, GPU configuration, resources and scheduling capability evidence. Warnings identify future checks and queue waits rather than block valid admission. Runs includes durable stage, native job, GPU and task status. Temporary pre-dispatch scanner/worker/task-slot waits are rechecked for up to six hours, then require owner recovery; this never replays uncertain uploads or paid research.

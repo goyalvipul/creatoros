@@ -269,3 +269,8 @@ it('allows generated scene inputs without pre-existing canonical references', ()
   expect(workflowIdentityReferences('GENERATE', [id])).toEqual([]);
   expect(workflowIdentityReferences('FACELESS', [id])).toEqual([]);
 });
+
+it('defaults imported existing workflows to automatic identity selection', () => {
+  expect(agentConfigSchema.parse(base).identityPolicy).toBe('AUTO');
+  expect(agentConfigSchema.parse({ ...base, identityPolicy: 'FACELESS' }).identityPolicy).toBe('FACELESS');
+});

@@ -277,13 +277,20 @@ export async function createAgentTask(
       throw badRequest('Choose an active draft project belonging to the creator.');
     const { profile, creatorContext } = await agentCreatorContext(scoped, input.brandId, !!playground);
     let uploadRootId: string | null = null;
+    const [runIdentity] = binding ? rows<{ refs: string[]; policy: string | null }>(await tx.execute(sql`
+      select snapshot->'referenceFileIds' as refs,snapshot->'config'->>'identityPolicy' as policy
+      from agent_runs where id=${binding.runId} and org_id=${ctx.orgId} and owner_id=${ctx.userId}
+    `)) : [];
     if (
       input.taskType === 'IMAGE_GENERATION' ||
       input.taskType === 'VIDEO_REVIEW' ||
       input.taskType === 'IMAGE_REVIEW'
     ) {
-      const canonical = profile?.reference_file_ids ?? [];
-      if ((profile?.character_name || profile?.character_notes) && !canonical.length)
+      const currentCanonical = profile?.reference_file_ids ?? [];
+      const canonical = runIdentity?.refs ?? currentCanonical;
+      if (canonical.some((id) => !currentCanonical.includes(id)))
+        throw badRequest('A snapshotted canonical reference is no longer approved.');
+      if (!canonical.length && (runIdentity ? runIdentity.policy === 'PRESERVE' : !!(profile?.character_name || profile?.character_notes)))
         throw badRequest('Add approved canonical character reference images first.');
       if (canonical.some((id, i) => input.referenceFileIds[i] !== id))
         throw badRequest('Canonical creator references must appear first and in their approved order.');

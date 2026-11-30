@@ -7,6 +7,7 @@ import {
   scheduleDue,
   agentRunSlot,
   agentRunDay,
+  workflowIdentityReferences,
   taskInstructions,
   workflowStages,
   readyParallelStages,
@@ -152,7 +153,7 @@ async function isolated(ctx: Ctx, subscriptionId: string) {
   );
   return !!s?.ok;
 }
-async function verifyConfig(ctx: Ctx, c: AgentConfig, allowUnconnected = false) {
+async function verifyConfig(ctx: Ctx, c: AgentConfig, allowUnconnected = false, deferRuntime = false) {
   if (
     !rows(
       await ctx.db.execute(
@@ -187,6 +188,7 @@ async function verifyConfig(ctx: Ctx, c: AgentConfig, allowUnconnected = false) 
   )
     throw notFound('GPU worker');
   if (isVideo(c) && c.projectId) throw badRequest('Video workflows create a fresh draft project per run.');
+  if (deferRuntime) return;
   if (c.workflow === 'LTX_SHORT') await verifyLtxAudio(ctx, c);
   if (c.h3Audio) await verifyCreatorAudio(ctx, c, c.h3Audio);
   if (c.ttsAudio) verifyQwenPreset(c.ttsAudio.voice);
@@ -406,7 +408,7 @@ export async function startAgentRun(ctx: Ctx, id: string, scheduled = false) {
       throw conflict('This workflow already has an active or paused execution. Open Run history, then finish or stop it before starting a new run.');
     if (!(await isolated(scoped, c.subscriptionId)))
       throw conflict('Production subscription or exclusive execution mode is unavailable.');
-    await verifyConfig(scoped, c);
+    await verifyConfig(scoped, c, false, true);
     if (scheduled) {
       const missing = await missingAgentCapabilities(scoped, c);
       if (missing.length) throw conflict('Unverified or stale provider capabilities: ' + missing.join(', '));
@@ -417,35 +419,24 @@ export async function startAgentRun(ctx: Ctx, id: string, scheduled = false) {
         sql`select reference_file_ids from ai_profiles where org_id=${ctx.orgId} and brand_id=${c.brandId}`,
       ),
     );
-    const refs = profile?.reference_file_ids ?? [];
-    if (isVideo(c) || c.workflow === 'IMAGE') {
-      const root = ctx.env.processEnv.AI_GATEWAY_CHATGPT_UPLOAD_ROOT_ID;
-      if (
-        !root ||
-        !/^[0-9a-f-]{36}$/i.test(root) ||
-        !rows(
-          await tx.execute(
-            sql`select r.id from storage_roots r join devices d on d.id=r.device_id and d.org_id=r.org_id where r.id=${root} and r.org_id=${ctx.orgId} and r.state='ACTIVE' and r.retired_at is null and d.state='ONLINE'`,
-          ),
-        ).length
-      )
-        throw conflict('Dedicated image upload scanner is unavailable. No run admitted.');
-      const [connection] = rows<{ hosted_scopes: string[] }>(
-        await tx.execute(sql`select hosted_scopes from ai_gateway_connections where org_id=${ctx.orgId}`),
-      );
-      const required = [
-        'media.upload.image',
-        ...(refs.length || isVideo(c) ? ['references.read'] : []),
-        ...(isVideo(c) ? ['frames.read'] : []),
-      ];
-      if (required.some((scope) => !connection?.hosted_scopes.includes(scope)))
-        throw conflict('Missing required hosted image or frame scopes.');
-    }
-    if (isVideo(c) && (refs.length < 1 || refs.length > 3))
-      throw badRequest('H3 needs one to three approved canonical reference images.');
+    // Canonical refs are identity inputs, not a prerequisite for generating new scenes.
+    const refs = workflowIdentityReferences(c.identityPolicy, profile?.reference_file_ids ?? []);
     const referenceFingerprints: Record<string, string> = {};
-    if (c.assetQuality)
-      for (const ref of refs) referenceFingerprints[ref] = await imageFingerprint(tx, ctx.orgId, ref);
+    const warnings: string[] = [];
+    if (isVideo(c) && !refs.length)
+      warnings.push(c.identityPolicy === 'PRESERVE'
+        ? 'Identity preservation requires approved references at the image stage.'
+        : 'No canonical identity images selected; the workflow will generate its own visual references.');
+    if (c.assetQuality) {
+      for (const ref of refs) {
+        try {
+          referenceFingerprints[ref] = await imageFingerprint(tx, ctx.orgId, ref);
+        } catch (e) {
+          if (!(e instanceof AppError) || e.code !== 'NOT_FOUND') throw e;
+          warnings.push('A selected identity reference is currently unavailable: ' + ref);
+        }
+      }
+    }
     let projectId = c.projectId,
       productionRunId: string | null = null,
       planId: string | null = null;
@@ -489,7 +480,7 @@ export async function startAgentRun(ctx: Ctx, id: string, scheduled = false) {
     );
     await reserveAgentRun(scoped, run!.id, c);
     await tx.execute(
-      sql`insert into agent_run_events(run_id,state,stage,detail) values(${run!.id},'ACTIVE',0,scheduled ? 'Scheduled run admitted; complete-run capacity reserved.' : 'Manual run admitted; complete-run capacity reserved.')`,
+      sql`insert into agent_run_events(run_id,state,stage,detail) values(${run!.id},'ACTIVE',0,${(scheduled ? 'Scheduled run admitted; complete-run capacity reserved.' : 'Manual run admitted; complete-run capacity reserved.') + (warnings.length ? ' ' + warnings.join(' ') : '')})`,
     );
     await audit(scoped, 'agent.run.start', { type: 'agent_run', id: run!.id }, undefined, {
       agentId: id,
@@ -593,6 +584,32 @@ async function updateRun(
     });
   }
 }
+async function imageStageAvailable(ctx: Ctx, r: Run, input: AgentTaskInput) {
+  if (!['IMAGE_GENERATION', 'IMAGE_REVIEW', 'VIDEO_REVIEW'].includes(input.taskType)) return true;
+  const [connection] = rows<{ hosted_scopes: string[] }>(
+    await ctx.db.execute(sql`select hosted_scopes from ai_gateway_connections where org_id=${ctx.orgId}`),
+  );
+  const scopes = [
+    ...(input.taskType === 'IMAGE_GENERATION' ? ['media.upload.image'] : []),
+    ...(input.taskType === 'VIDEO_REVIEW' ? ['frames.read'] : []),
+    ...(('referenceFileIds' in input && input.referenceFileIds.length) || input.taskType === 'IMAGE_REVIEW' ? ['references.read'] : []),
+  ];
+  if (scopes.some((scope) => !connection?.hosted_scopes.includes(scope)))
+    throw conflict('Action required at ' + input.taskType + ': missing hosted permissions ' + scopes.filter((scope) => !connection?.hosted_scopes.includes(scope)).join(', '));
+  if (r.snapshot.config.identityPolicy === 'PRESERVE' && !r.snapshot.referenceFileIds.length)
+    throw conflict('Identity preservation requires approved canonical images. Configure the creator and start a new run, or select Generate from scratch.');
+  if (input.taskType === 'IMAGE_GENERATION') {
+    const root = ctx.env.processEnv.AI_GATEWAY_CHATGPT_UPLOAD_ROOT_ID;
+    if (!root || !/^[0-9a-f-]{36}$/i.test(root))
+      throw conflict('Configure the dedicated ChatGPT image upload root.');
+    if (!rows(await ctx.db.execute(sql`select r.id from storage_roots r join devices d on d.id=r.device_id and d.org_id=r.org_id
+      where r.id=${root} and r.org_id=${ctx.orgId} and r.state='ACTIVE' and r.retired_at is null and d.state='ONLINE'`)).length) {
+      await updateRun(ctx, r, 'Waiting for image upload scanner; no image generation dispatched.');
+      return false;
+    }
+  }
+  return true;
+}
 async function queueStage(ctx: Ctx, r: Run, key: string, input: AgentTaskInput) {
   const c = r.snapshot.config;
   if (r.dagNode && r.dagOutcomes && (key === r.dagNode.stage || key === 'VIDEO_REVIEW:' + r.job_id)) {
@@ -620,6 +637,7 @@ async function queueStage(ctx: Ctx, r: Run, key: string, input: AgentTaskInput) 
     await updateRun(ctx, r, key + ' · ' + (existing.error_code ?? existing.state), { state: 'BLOCKED' });
     return false;
   }
+  if (!(await imageStageAvailable(ctx, r, input))) return false;
   try {
     await createAgentTask(ctx, c.subscriptionId, randomUUID(), agentTaskInput.parse(input), {
       runId: r.id,
@@ -648,7 +666,7 @@ async function sceneAssets(ctx: Ctx, r: Run, prepare: boolean): Promise<Prepared
   const sceneFiles = plan.segments.map(() => [] as string[]);
   const refs = r.snapshot.referenceFileIds;
   for (const ref of refs)
-    if (r.snapshot.referenceFingerprints?.[ref] !== (await imageFingerprint(ctx.db, ctx.orgId, ref)))
+    if (r.snapshot.referenceFingerprints?.[ref] && r.snapshot.referenceFingerprints[ref] !== (await imageFingerprint(ctx.db, ctx.orgId, ref)))
       throw conflict(
         'Canonical creator reference changed after run admission. Stop and review the creator profile.',
       );
@@ -770,6 +788,8 @@ async function renderAssets(ctx: Ctx, r: Run): Promise<PreparedAssets> {
   const plan = await resultFor(ctx, r, 'PRODUCTION_PLANNING');
   if (image.taskType !== 'IMAGE_GENERATION' || plan.taskType !== 'PRODUCTION_PLANNING')
     throw conflict('Missing verified render inputs.');
+  if (!(await isRunImage(ctx, r.id, r.project_id!, image.fileId)))
+    throw conflict('Generated reference image is unavailable or outside this run.');
   return { primary: image.fileId, all: [image.fileId], sceneFiles: plan.segments.map(() => [image.fileId]) };
 }
 async function optionalStageResult(ctx: Ctx, r: Run, key: WorkflowStage) {
@@ -1045,6 +1065,8 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
       research.taskType !== 'RESEARCH'
     )
       throw conflict('Missing research reference selection.');
+    if (!(await listReferenceSources(ctx, c.brandId)).length)
+      throw conflict('Approve a downloadable reference source before reference ingestion.');
     const videoId = research.analysis?.videoId ?? research.findings[0]?.videoId;
     if (!videoId) throw conflict('Research did not identify a reference video.');
     const result = await nativeWorkflowResult(ctx, r.id, r.snapshot.videoIndex ?? 1, r.dagNode.id, {
@@ -1079,10 +1101,11 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
           and settings->>'narrationRunId'=${r.id}`),
       );
       if (!existing) {
+        verifyQwenPreset(c.ttsAudio.voice);
         const workerId = c.workerMode === 'AUTO'
           ? await selectWorkflowWorker(ctx, 'H3_SHORT', Math.min(c.durationSec, c.h3SegmentSeconds ?? 9))
           : c.workerId;
-        if (!workerId) {
+        if (!workerId || !(await workflowWorkerReachable(ctx, workerId))) {
           await updateRun(ctx, r, 'Waiting for a compatible narration GPU.');
           return;
         }
@@ -1133,6 +1156,7 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
           }
         : undefined);
     if (!audio && source && r.project_id && r.plan_id) {
+      await verifyReferenceAudio(ctx, c.brandId, source, c.durationSec);
       const result = r.dagNode
         ? await nativeWorkflowResult(ctx, r.id, r.snapshot.videoIndex ?? 1, r.dagNode.id, {
             kind: 'AUDIO_PREPARATION',

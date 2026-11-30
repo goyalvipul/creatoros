@@ -4,6 +4,7 @@ import {
   scheduleDue,
   agentRunSlot,
   agentRunDay,
+  workflowIdentityReferences,
   workflowStages,
   taskInstructions,
   plannedResources,
@@ -259,4 +260,12 @@ it('deduplicates scheduled slots but permits independent manual runs on the same
   expect(agentRunDay(second)).toBe(day);
   expect(agentRunSlot(day, true, 'first')).toBe(day);
   expect(agentRunSlot(day, true, 'second')).toBe(day);
+});
+
+it('allows generated scene inputs without pre-existing canonical references', () => {
+  expect(workflowIdentityReferences('AUTO', [])).toEqual([]);
+  expect(workflowIdentityReferences('AUTO', [id])).toEqual([id]);
+  expect(workflowIdentityReferences('PRESERVE', [id])).toEqual([id]);
+  expect(workflowIdentityReferences('GENERATE', [id])).toEqual([]);
+  expect(workflowIdentityReferences('FACELESS', [id])).toEqual([]);
 });

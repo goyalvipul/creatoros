@@ -56,6 +56,7 @@ export type Config = {
   graph?: WorkflowNode[];
   dag?: DagNode[];
   workerMode?: 'PINNED' | 'AUTO';
+  identityPolicy?: 'AUTO' | 'PRESERVE' | 'GENERATE' | 'FACELESS';
   referenceFromResearch?: { startSec: number; rightsConfirmed: true };
   parallelCreative?: boolean;
   skipOptionalAnalytics?: boolean;

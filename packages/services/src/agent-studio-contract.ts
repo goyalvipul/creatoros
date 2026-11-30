@@ -83,6 +83,7 @@ export const agentConfigSchema = z
     graph: z.array(graphNode).min(1).max(13).optional(),
     dag: dagSchema.optional(),
     workerMode: z.enum(['PINNED', 'AUTO']).default('PINNED'),
+    identityPolicy: z.enum(['AUTO', 'PRESERVE', 'GENERATE', 'FACELESS']).optional().default('AUTO'),
     parallelCreative: z.boolean().optional().default(false),
     skipOptionalAnalytics: z.boolean().optional().default(false),
     sharedSkills: z
@@ -325,6 +326,10 @@ export function plannedResources(c: AgentConfig): AgentResources {
   };
 }
 /** Scheduled runs share the daily slot; manual runs preserve the date but have independent identities. */
+export function workflowIdentityReferences(policy: AgentConfig['identityPolicy'], refs: string[]) {
+  if (policy === 'GENERATE' || policy === 'FACELESS') return [];
+  return refs.slice(0, 3);
+}
 export function agentRunSlot(day: string, scheduled: boolean, requestId: string): string {
   return scheduled ? day : day + ':' + requestId;
 }

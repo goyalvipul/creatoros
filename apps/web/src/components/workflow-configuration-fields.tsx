@@ -79,6 +79,18 @@ export function WorkflowConfigurationFields({
     <div className="space-y-4">
       <section className="rounded-lg border border-border p-3 space-y-2">
         <h4 className="font-medium">Production and budgets</h4>
+        {(video || c.workflow === 'IMAGE') && (
+          <label className="block text-sm">
+            Creator identity policy
+            <select className={field} value={c.identityPolicy ?? 'AUTO'} onChange={(e) => update({ identityPolicy: e.target.value as Config['identityPolicy'] })}>
+              <option value="AUTO">Use approved references when available; otherwise generate</option>
+              <option value="PRESERVE">Preserve canonical creator identity</option>
+              <option value="GENERATE">Generate from scratch</option>
+              <option value="FACELESS">No character required</option>
+            </select>
+            <span className="block text-xs text-muted">Scene images are generated during the workflow. Preserve requires approved identity images at the image stage; Auto permits original generation when none are configured.</span>
+          </label>
+        )}
         <div className="grid gap-2 sm:grid-cols-2">
           <label className="block text-sm">
             Aspect ratio

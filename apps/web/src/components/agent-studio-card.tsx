@@ -1810,7 +1810,7 @@ export function AgentStudioCard() {
                           Resume
                         </Button>
                       )}
-                      {['ACTIVE', 'PAUSED', 'BLOCKED', 'FAILED'].includes(run.state) && (
+                      {['QUEUED', 'ACTIVE', 'PAUSED', 'BLOCKED', 'FAILED'].includes(run.state) && (
                         <Button
                           variant="danger"
                           disabled={busy}

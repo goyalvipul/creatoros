@@ -78,6 +78,16 @@ export async function reserveAgentRun(ctx: Ctx, runId: string, config: AgentConf
     values(${runId},${ctx.orgId},${day},${JSON.stringify(need)}::jsonb,${need.tasks},${need.images},${need.renders},${need.credits})
   `);
 }
+/** Carry forward only unused reservations; already admitted work is not replayed or refunded. */
+export async function renewAgentReservation(ctx: Ctx, runId: string) {
+  const [held] = rows<AgentResources & { today: boolean }>(await ctx.db.execute(sql`
+    select tasks_left as tasks,images_left as images,renders_left as renders,credits_left as credits,
+      local_day=${day} as today from agent_run_budgets where run_id=${runId} and org_id=${ctx.orgId} for update`));
+  if (!held || held.today) return;
+  checkResources({ tasks: held.tasks, images: held.images, renders: held.renders, credits: held.credits }, await resourceHeadroom(ctx));
+  await ctx.db.execute(sql`update agent_run_budgets set local_day=${day}
+    where run_id=${runId} and org_id=${ctx.orgId}`);
+}
 /** Converts this run's held capacity into one actual admission in the same transaction. */
 export async function spendAgentReservation(
   ctx: Ctx,

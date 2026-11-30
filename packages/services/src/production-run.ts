@@ -256,6 +256,7 @@ export async function reconcileProductionRuns(db: Db, _env: ServiceEnv) {
     await db.execute(sql`
     update production_runs r set planning_state='BLOCKED',planning_detail='Planner stopped reporting before submitting the target videos. Resume the existing ChatGPT automation to finish the plan.',updated_at=now()
     where r.state='ACTIVE' and r.planning_state in ('RESEARCHING','PLANNED') and r.updated_at<now()-interval '30 minutes'
+      and not exists(select 1 from agent_runs ar where ar.production_run_id=r.id and ar.state in ('QUEUED','ACTIVE','PAUSED'))
       and not exists(select 1 from production_plans p where p.org_id=r.org_id and p.run_id=r.id and p.state not in ('FAILED','STOPPED','REVIEW'))
       and (select count(*) from generation_jobs j where j.org_id=r.org_id and j.settings->>'productionRunId'=r.id::text and coalesce(j.settings->>'productionSuperseded','false')<>'true')<r.target
     returning id,org_id as "orgId"`),

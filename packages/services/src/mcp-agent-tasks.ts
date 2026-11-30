@@ -183,15 +183,14 @@ export async function createAgentTask(
       const [usage] = rows<{ tasks: number; images: number }>(
         await tx.execute(sql`
         select count(*)::int as tasks,count(*) filter(where t.task_type='IMAGE_GENERATION')::int as images
-        from agent_tasks t join agent_runs r on r.id=t.agent_run_id where r.agent_id=${run.agent_id}
-          and t.created_at>=date_trunc('day',now() at time zone 'America/Vancouver') at time zone 'America/Vancouver'
+        from agent_tasks t where t.agent_run_id=${binding.runId}
       `),
       );
       if (
         (usage?.tasks ?? 0) >= binding.dailyTasks ||
         (input.taskType === 'IMAGE_GENERATION' && (usage?.images ?? 0) >= binding.dailyImages)
       )
-        throw conflict('Agent daily task or image reservation exhausted.');
+        throw conflict('Workflow run task or image reservation exhausted.');
     }
     if (input.taskType === 'RESEARCH') {
       if (!binding && !playground?.acceptResearch)
@@ -201,8 +200,8 @@ export async function createAgentTask(
       const [credits] = rows<{ global: number; agent: number }>(
         await tx.execute(sql`
         select coalesce(sum((t.input->>'reservedCredits')::int),0)::int as global,
-         coalesce(sum((t.input->>'reservedCredits')::int) filter(where r.agent_id=(select agent_id from agent_runs where id=${binding?.runId ?? null})),0)::int as agent
-        from agent_tasks t left join agent_runs r on r.id=t.agent_run_id where t.org_id=${ctx.orgId} and t.task_type='RESEARCH'
+         coalesce(sum((t.input->>'reservedCredits')::int) filter(where t.agent_run_id=${binding?.runId ?? null}),0)::int as agent
+        from agent_tasks t where t.org_id=${ctx.orgId} and t.task_type='RESEARCH'
         and t.created_at>=date_trunc('day',now() at time zone 'America/Vancouver') at time zone 'America/Vancouver'
       `),
       );

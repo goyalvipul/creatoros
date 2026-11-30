@@ -6,7 +6,6 @@ import {
   assertH3SegmentDurations,
   scheduleDue,
   agentRunSlot,
-  agentRunDay,
   workflowIdentityReferences,
   taskInstructions,
   workflowStages,
@@ -50,6 +49,7 @@ import {
   isRunImage,
   missingAgentCapabilities,
   reserveAgentRun,
+  renewAgentReservation,
   releaseAgentReservation,
   spendAgentReservation,
 } from './agent-p0';
@@ -398,14 +398,6 @@ export async function startAgentRun(ctx: Ctx, id: string, scheduled = false) {
     // Snapshot the timing policy once. Later resource edits affect new runs, not in-flight prompts.
     if (c.workflow === 'H3_SHORT')
       c.h3SegmentSeconds ??= (await workflowResourceSettings(scoped)).h3SegmentSeconds;
-    if (
-      rows(
-        await tx.execute(
-          sql`select id from agent_runs where agent_id=${id} and state in ('ACTIVE','PAUSED')`,
-        ),
-      ).length
-    )
-      throw conflict('This workflow already has an active or paused execution. Open Run history, then finish or stop it before starting a new run.');
     if (!(await isolated(scoped, c.subscriptionId)))
       throw conflict('Production subscription or exclusive execution mode is unavailable.');
     await verifyConfig(scoped, c, false, true);
@@ -441,12 +433,6 @@ export async function startAgentRun(ctx: Ctx, id: string, scheduled = false) {
       productionRunId: string | null = null,
       planId: string | null = null;
     if (isVideo(c)) {
-      const [overlap] = rows<{ id: string }>(
-        await tx.execute(sql`select id from agent_runs
-          where org_id=${ctx.orgId} and brand_id=${c.brandId} and production_run_id is not null
-          and state in ('ACTIVE','PAUSED') limit 1`),
-      );
-      if (overlap) throw conflict('Another video workflow for this creator is active or paused. Finish or stop it first.');
       const [pr] = rows<{ id: string }>(
         await tx.execute(sql`insert into production_runs(org_id,brand_id,local_day,target,manual)
      values(${ctx.orgId},${c.brandId},${clock.day}::date,${c.videosPerRun},${!scheduled}) on conflict do nothing returning id`),
@@ -475,20 +461,53 @@ export async function startAgentRun(ctx: Ctx, id: string, scheduled = false) {
       trigger,
     };
     const [run] = rows<Run>(
-      await tx.execute(sql`insert into agent_runs(agent_id,org_id,owner_id,brand_id,slot,revision,snapshot,project_id,production_run_id,plan_id,trigger_run_id)
-   values(${id},${ctx.orgId},${ctx.userId},${c.brandId},${slot},${a.revision},${JSON.stringify(snapshot)}::jsonb,${projectId},${productionRunId},${planId},${triggerRunId}) returning *`),
+      await tx.execute(sql`insert into agent_runs(agent_id,org_id,owner_id,brand_id,slot,revision,snapshot,project_id,production_run_id,plan_id,trigger_run_id,state,detail)
+   values(${id},${ctx.orgId},${ctx.userId},${c.brandId},${slot},${a.revision},${JSON.stringify(snapshot)}::jsonb,${projectId},${productionRunId},${planId},${triggerRunId},'QUEUED',${'Accepted; waiting for admission capacity. ' + warnings.join(' ')}) returning *`),
     );
-    await reserveAgentRun(scoped, run!.id, c);
     await tx.execute(
-      sql`insert into agent_run_events(run_id,state,stage,detail) values(${run!.id},'ACTIVE',0,${(scheduled ? 'Scheduled run admitted; complete-run capacity reserved.' : 'Manual run admitted; complete-run capacity reserved.') + (warnings.length ? ' ' + warnings.join(' ') : '')})`,
+      sql`insert into agent_run_events(run_id,state,stage,detail) values(${run!.id},'QUEUED',0,${'Run accepted. ' + warnings.join(' ')})`,
     );
+    const admitted = await promoteQueuedRun(scoped, run!);
     await audit(scoped, 'agent.run.start', { type: 'agent_run', id: run!.id }, undefined, {
       agentId: id,
       slot,
       scheduled,
     });
-    return run!;
+    return admitted;
   });
+}
+/** Caller holds the organization lock; promotion cannot race another run. */
+async function promoteQueuedRun(ctx: Ctx, r: Run): Promise<Run> {
+  let detail = '';
+  const c = agentConfigSchema.parse(r.snapshot.config);
+  if (!(await isolated(ctx, c.subscriptionId))) detail = 'Action required: reconnect authorized exclusive execution.';
+  else if ((await runPrefs(ctx))[r.brand_id]?.paused || (await workflowResourceSettings(ctx)).paused)
+    detail = 'Waiting: creator or resource queue paused.';
+  else if (rows(await ctx.db.execute(sql`
+    select id from agent_runs where org_id=${ctx.orgId} and id<>${r.id}
+    and state in ('ACTIVE','PAUSED')
+    and (agent_id=${r.agent_id} or (${!!r.production_run_id} and brand_id=${r.brand_id} and production_run_id is not null))
+    limit 1`)).length)
+    detail = 'Waiting for an earlier execution of this workflow or creator.';
+  else {
+    try {
+      await reserveAgentRun(ctx, r.id, c);
+    } catch (e) {
+      if (!(e instanceof AppError) || e.code !== 'AGENT_RESOURCE_LIMIT') throw e;
+      detail = 'Waiting for resources: ' + e.message;
+    }
+  }
+  if (!detail) detail = 'Run admitted; complete-run capacity reserved.';
+  const state = detail.startsWith('Run admitted') ? 'ACTIVE' : 'QUEUED';
+  const [saved] = rows<Run>(await ctx.db.execute(sql`
+    update agent_runs set state=${state},detail=${detail},updated_at=now()
+    where id=${r.id} and state='QUEUED' returning *`));
+  if (saved && (r.state !== state || (r as Run & { detail?: string }).detail !== detail))
+    await ctx.db.execute(sql`insert into agent_run_events(run_id,state,stage,detail)
+      values(${r.id},${state},${r.stage},${detail})`);
+  if (saved?.production_run_id && state === 'ACTIVE')
+    await ctx.db.execute(sql`update production_runs set updated_at=now() where id=${saved.production_run_id} and org_id=${ctx.orgId}`);
+  return saved ?? r;
 }
 function stageKey(r: Run, key: string) {
   const index = r.snapshot.videoIndex ?? 1;
@@ -1748,6 +1767,22 @@ export async function runDueAgentStudio(db: Db, env: ServiceEnv) {
         });
     }
   }
+  const queued = rows<Run>(
+    await db.execute(sql`select * from agent_runs where state='QUEUED' order by updated_at,id limit 20`),
+  );
+  for (const r of queued) {
+    try {
+      await db.transaction(async (tx) => {
+        const scoped = ownerCtx(tx as Db, env, r);
+        await lockOrg(scoped);
+        const [current] = rows<Run>(await tx.execute(sql`select * from agent_runs where id=${r.id} and state='QUEUED' for update skip locked`));
+        if (current) await promoteQueuedRun(scoped, current);
+      });
+    } catch (e) {
+      const detail = e instanceof AppError ? e.message : 'Queued admission failed; inspect worker logs.';
+      await db.execute(sql`update agent_runs set detail=${detail.slice(0, 2000)},updated_at=now() where id=${r.id} and state='QUEUED'`);
+    }
+  }
   const pending = rows<Run>(
     await db.execute(sql`select * from agent_runs where state='ACTIVE' order by updated_at,id limit 20`),
   );
@@ -1790,6 +1825,13 @@ export async function runDueAgentStudio(db: Db, env: ServiceEnv) {
             return;
           }
         }
+        try {
+          await renewAgentReservation(scoped, current.id);
+        } catch (e) {
+          if (!(e instanceof AppError) || e.code !== 'AGENT_RESOURCE_LIMIT') throw e;
+          await updateRun(scoped, current, 'Waiting for resources: ' + e.message);
+          return;
+        }
         if (current.snapshot.config.dag) await advanceDag(scoped, current);
         else await advance(scoped, current);
       });
@@ -1830,17 +1872,18 @@ export async function controlAgentRun(ctx: Ctx, id: string, action: 'pause' | 'r
     if (
       (action === 'pause' && r.state !== 'ACTIVE') ||
       (action === 'resume' && !['PAUSED', 'BLOCKED'].includes(r.state)) ||
-      (action === 'stop' && !['ACTIVE', 'PAUSED', 'BLOCKED', 'FAILED'].includes(r.state))
+      (action === 'stop' && !['QUEUED', 'ACTIVE', 'PAUSED', 'BLOCKED', 'FAILED'].includes(r.state))
     )
       throw conflict('Invalid run transition.');
     if (action === 'resume') {
       if (!(await isolated(scoped, r.snapshot.config.subscriptionId)))
         throw conflict('Reconnect isolated execution first.');
-      if (agentRunDay(r.slot) !== (await localClock(scoped)).day) throw conflict('An old daily slot cannot be resumed.');
+      await renewAgentReservation(scoped, r.id);
       if (
         rows(
           await tx.execute(
-            sql`select id from agent_runs where agent_id=${r.agent_id} and id<>${r.id} and state in ('ACTIVE','PAUSED')`,
+            sql`select id from agent_runs where org_id=${ctx.orgId} and id<>${r.id} and state in ('ACTIVE','PAUSED')
+              and (agent_id=${r.agent_id} or (${!!r.production_run_id} and brand_id=${r.brand_id} and production_run_id is not null))`,
           ),
         ).length
       )
@@ -1898,8 +1941,11 @@ export async function retryAgentStage(ctx: Ctx, runId: string, taskId: string) {
     `),
     );
     if (!r) throw notFound('Agent run');
-    if (r.state !== 'BLOCKED' || agentRunDay(r.slot) !== (await localClock(scoped)).day)
-      throw conflict('Only a blocked current-day run can recover a task.');
+    if (r.state !== 'BLOCKED') throw conflict('Only a blocked run can recover a task.');
+    if (rows(await tx.execute(sql`select id from agent_runs where org_id=${ctx.orgId} and id<>${r.id}
+      and state in ('ACTIVE','PAUSED') and (agent_id=${r.agent_id} or (${!!r.production_run_id} and brand_id=${r.brand_id} and production_run_id is not null))`)).length)
+      throw conflict('Wait for the other active execution before recovery.');
+    await renewAgentReservation(scoped, r.id);
     const c = agentConfigSchema.parse(r.snapshot.config);
     if (!(await isolated(scoped, c.subscriptionId))) throw conflict('Reconnect exclusive production first.');
     const [task] = rows<{

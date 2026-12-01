@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { voiceStudioGpuReady, voiceStudioCleanupVerified, voiceStudioInput, validateVoiceStudioWav, enhanceVoiceStudioWav } from './voicestudio';
+import {
+  voiceStudioGpuReady,
+  voiceStudioCleanupVerified,
+  voiceStudioInput,
+  validateVoiceStudioWav,
+  enhanceVoiceStudioWav,
+} from './voicestudio';
 
 describe('VoiceStudio agent contract', () => {
   it('blocks resident, unavailable and low-memory devices', () => {
@@ -17,10 +23,16 @@ describe('VoiceStudio agent contract', () => {
     expect(voiceStudioCleanupVerified(undefined, 11184, true)).toBe(false);
   });
   it('rejects URLs, unsafe profiles and missing rights', () => {
-    const input = { requestId: '00000000-0000-4000-8000-000000000001',
-      workerId: '00000000-0000-4000-8000-000000000002', projectId: null,
-      profileId: 'test-voice', profileRevision: 'a'.repeat(64), text: 'Hello.', speed: 1,
-      rightsConfirmed: true };
+    const input = {
+      requestId: '00000000-0000-4000-8000-000000000001',
+      workerId: '00000000-0000-4000-8000-000000000002',
+      projectId: null,
+      profileId: 'test-voice',
+      profileRevision: 'a'.repeat(64),
+      text: 'Hello.',
+      speed: 1,
+      rightsConfirmed: true,
+    };
     expect(voiceStudioInput.safeParse(input).success).toBe(true);
     expect(voiceStudioInput.safeParse({ ...input, url: 'http://localhost' }).success).toBe(false);
     expect(voiceStudioInput.safeParse({ ...input, profileId: '../secret' }).success).toBe(false);
@@ -29,15 +41,22 @@ describe('VoiceStudio agent contract', () => {
   it('rejects invalid or truncated WAVs', () => {
     expect(() => validateVoiceStudioWav(Buffer.from('not a wav'))).toThrow();
     const wav = Buffer.alloc(48044);
-    wav.write('RIFF', 0); wav.writeUInt32LE(wav.length - 8, 4); wav.write('WAVEfmt ', 8);
-    wav.writeUInt32LE(16, 16); wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22);
-    wav.writeUInt32LE(24000, 24); wav.writeUInt32LE(48000, 28); wav.writeUInt16LE(2, 32);
-    wav.writeUInt16LE(16, 34); wav.write('data', 36); wav.writeUInt32LE(48000, 40);
+    wav.write('RIFF', 0);
+    wav.writeUInt32LE(wav.length - 8, 4);
+    wav.write('WAVEfmt ', 8);
+    wav.writeUInt32LE(16, 16);
+    wav.writeUInt16LE(1, 20);
+    wav.writeUInt16LE(1, 22);
+    wav.writeUInt32LE(24000, 24);
+    wav.writeUInt32LE(48000, 28);
+    wav.writeUInt16LE(2, 32);
+    wav.writeUInt16LE(16, 34);
+    wav.write('data', 36);
+    wav.writeUInt32LE(48000, 40);
     expect(validateVoiceStudioWav(wav).durationMs).toBe(1000);
     expect(() => validateVoiceStudioWav(wav.subarray(0, 45))).toThrow();
   });
 });
-
 
 describe('VoiceStudio automatic noise reduction', () => {
   it('reduces low-frequency rumble while preserving WAV duration and the input', async () => {
@@ -57,8 +76,12 @@ describe('VoiceStudio automatic noise reduction', () => {
     wav.write('data', 36);
     wav.writeUInt32LE(samples * 2, 40);
     for (let i = 0; i < samples; i++) {
-      wav.writeInt16LE(Math.round(5000 * Math.sin(2 * Math.PI * 30 * i / rate) +
-        10000 * Math.sin(2 * Math.PI * 440 * i / rate)), 44 + i * 2);
+      wav.writeInt16LE(
+        Math.round(
+          5000 * Math.sin((2 * Math.PI * 30 * i) / rate) + 10000 * Math.sin((2 * Math.PI * 440 * i) / rate),
+        ),
+        44 + i * 2,
+      );
     }
     const before = Buffer.from(wav);
     const cleaned = await enhanceVoiceStudioWav(wav);
@@ -68,14 +91,15 @@ describe('VoiceStudio automatic noise reduction', () => {
     let offset = 12;
     while (offset + 8 <= cleaned.length && cleaned.toString('ascii', offset, offset + 4) !== 'data') {
       const size = cleaned.readUInt32LE(offset + 4);
-      offset += 8 + size + size % 2;
+      offset += 8 + size + (size % 2);
     }
     expect(cleaned.toString('ascii', offset, offset + 4)).toBe('data');
     const amplitude = (audio: Buffer, start: number, hz: number) => {
-      let real = 0, imaginary = 0;
+      let real = 0,
+        imaginary = 0;
       for (let i = rate; i < samples; i++) {
         const sample = audio.readInt16LE(start + i * 2);
-        const phase = 2 * Math.PI * hz * i / rate;
+        const phase = (2 * Math.PI * hz * i) / rate;
         real += sample * Math.cos(phase);
         imaginary += sample * Math.sin(phase);
       }

@@ -93,10 +93,12 @@ it('reuses one role across creators, pins revisions and preserves legacy executi
   const readiness = await post('/workflows/' + a.body.data.id + '/preflight');
   expect(readiness.status).toBe(200);
   expect(readiness.body.data.canStart).toBe(false);
-  expect(readiness.body.data.checks).toEqual(expect.arrayContaining([
-    expect.objectContaining({ stage: 'Execution provider', status: 'BLOCKED' }),
-    expect.objectContaining({ stage: 'Agent context', status: 'PASS' }),
-  ]));
+  expect(readiness.body.data.checks).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ stage: 'Execution provider', status: 'BLOCKED' }),
+      expect.objectContaining({ stage: 'Agent context', status: 'PASS' }),
+    ]),
+  );
   const afterPreflight = await board();
   expect(afterPreflight.runs).toHaveLength(beforePreflight.runs.length);
   expect(afterPreflight.tasks).toHaveLength(beforePreflight.tasks.length);

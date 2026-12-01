@@ -156,7 +156,17 @@ function WorkerPolicy({ worker, onSaved }: { worker: Worker; onSaved: () => Prom
     </section>
   );
 }
-function Capacity({ value, limits, ceilings, onSaved }: { value: Settings; limits: DailyLimits; ceilings: DailyLimits; onSaved: () => Promise<unknown> }) {
+function Capacity({
+  value,
+  limits,
+  ceilings,
+  onSaved,
+}: {
+  value: Settings;
+  limits: DailyLimits;
+  ceilings: DailyLimits;
+  onSaved: () => Promise<unknown>;
+}) {
   const [dailyLimits, setDailyLimits] = useState(limits);
   const [mcp, setMcp] = useState(value.mcpConcurrency),
     [native, setNative] = useState(value.nativeConcurrency),
@@ -171,9 +181,22 @@ function Capacity({ value, limits, ceilings, onSaved }: { value: Settings; limit
       <div className="grid gap-2 sm:grid-cols-2">
         {(['tasks', 'images', 'renders', 'credits'] as const).map((key) => (
           <label key={key} className="block text-sm">
-            {{ tasks: 'Agent tasks', images: 'Image generations/uploads', renders: 'GPU generations (audio and video)', credits: 'vidIQ reserved credits' }[key]}
-            <input className={field} type="number" min={0} max={ceilings[key]} value={dailyLimits[key]}
-              onChange={(e) => setDailyLimits((previous) => ({ ...previous, [key]: Number(e.target.value) }))} />
+            {
+              {
+                tasks: 'Agent tasks',
+                images: 'Image generations/uploads',
+                renders: 'GPU generations (audio and video)',
+                credits: 'vidIQ reserved credits',
+              }[key]
+            }
+            <input
+              className={field}
+              type="number"
+              min={0}
+              max={ceilings[key]}
+              value={dailyLimits[key]}
+              onChange={(e) => setDailyLimits((previous) => ({ ...previous, [key]: Number(e.target.value) }))}
+            />
             <span className="text-xs text-muted">Administrator maximum: {ceilings[key]}</span>
           </label>
         ))}
@@ -421,13 +444,29 @@ export function WorkflowExecutionQueue({ brands = [] }: { brands?: Brand[] }) {
           Existing Windows agents and live ComfyUI queues, plus persisted workflow allocation and node state.
         </p>
       </div>
-      <Capacity key={JSON.stringify([data.settings, data.dailyLimits])} value={data.settings} limits={data.dailyLimits} ceilings={data.dailyCeilings} onSaved={mutate} />
+      <Capacity
+        key={JSON.stringify([data.settings, data.dailyLimits])}
+        value={data.settings}
+        limits={data.dailyLimits}
+        ceilings={data.dailyCeilings}
+        onSaved={mutate}
+      />
       <section className="rounded-lg border border-border p-3 space-y-2">
         <h4 className="font-medium">Remaining capacity today</h4>
-        <p className="text-sm text-muted">{Math.max(0, data.headroom.tasks)} tasks · {Math.max(0, data.headroom.images)} images · {Math.max(0, data.headroom.renders)} GPU generations · {Math.max(0, data.headroom.credits)} vidIQ credits</p>
+        <p className="text-sm text-muted">
+          {Math.max(0, data.headroom.tasks)} tasks · {Math.max(0, data.headroom.images)} images ·{' '}
+          {Math.max(0, data.headroom.renders)} GPU generations · {Math.max(0, data.headroom.credits)} vidIQ
+          credits
+        </p>
         <h4 className="font-medium">Waiting workflow executions</h4>
         {!data.queuedRuns.length && <p className="text-sm text-muted">No waiting runs.</p>}
-        {data.queuedRuns.map((run) => <div key={run.id} className="rounded border border-border p-2 text-sm"><strong>{run.name}</strong><p className="text-xs text-muted">{run.detail}</p><p className="break-all text-xs text-muted">{run.id}</p></div>)}
+        {data.queuedRuns.map((run) => (
+          <div key={run.id} className="rounded border border-border p-2 text-sm">
+            <strong>{run.name}</strong>
+            <p className="text-xs text-muted">{run.detail}</p>
+            <p className="break-all text-xs text-muted">{run.id}</p>
+          </div>
+        ))}
       </section>
       <MachineOverviewPanel
         data={data.monitor}

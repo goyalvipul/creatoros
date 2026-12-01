@@ -473,14 +473,11 @@ Agent Studio Queue exposes owner-configured daily task/image/GPU/vidIQ ceilings,
 
 POST /workflows/:id/preflight under Agent Studio is owner-scoped and read-only. It does not create projects, reserve credits or submit jobs. A valid manual request is accepted even with future-stage warnings. Pre-dispatch dependency waits are bounded at six hours per stage/reason and reset on explicit resume. Existing provider failures and uncertain writes remain owner-reviewed. The native render-plan service accepts exact generated run images as quality references, without auto-inserting unrelated creator refs.
 
-
-
 ## VoiceStudio native Windows agent (draft)
 
 See [VoiceStudio integration](VOICESTUDIO_INTEGRATION.md). The earlier ComfyUI custom node design is superseded. VoiceStudio is the preferred manual audio provider; Qwen is explicit only. Signed existing scanner agent polling, shared GPU row lock, confirmed unloading, NVIDIA memory checks, and durable reservations protect same-machine video/audio scheduling. Ambiguous recovery and full physical tests remain release gates.
 
 VoiceStudio now has a separate Creative Studio tab and a provider choice in the existing H3 V2 Agent Studio narration configuration. All UI/API/workflow speech goes through the same device-bound queue, verified unload and persistent WAV result. See docs/VOICESTUDIO_INTEGRATION.md. Keep existing Qwen workflows backward compatible; do not silently substitute profiles or providers.
-
 
 ## OAuth state hardening
 

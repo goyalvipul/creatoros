@@ -472,12 +472,19 @@ export async function submitQwenJob(db: Db, env: ServiceEnv, jobId: string) {
       );
       if (!active) return null;
     }
-    if (rowsOf(await tx.execute(sql`select org_id from workflow_resource_settings
-      where org_id=${candidate.orgId} and paused`)).length) return null;
-    const busy = rowsOf(await tx.execute(sql`select id from generation_jobs
+    if (
+      rowsOf(
+        await tx.execute(sql`select org_id from workflow_resource_settings
+      where org_id=${candidate.orgId} and paused`),
+      ).length
+    )
+      return null;
+    const busy = rowsOf(
+      await tx.execute(sql`select id from generation_jobs
       where org_id=${candidate.orgId} and settings->>'workerId'=${worker.id} and status='RUNNING'
       union all select id from local_image_jobs where org_id=${candidate.orgId}
-        and worker_id=${worker.id} and state in ('SUBMITTING','RENDERING') limit 1`));
+        and worker_id=${worker.id} and state in ('SUBMITTING','RENDERING') limit 1`),
+    );
     if (busy.length || (await readWorkerQueue(worker.baseUrl)) !== 'free') return null;
     return rowsOf<QwenJob>(
       await tx.execute(sql`update generation_jobs set status='RUNNING',started_at=now(),updated_at=now(),error=null

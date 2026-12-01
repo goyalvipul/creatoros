@@ -505,7 +505,17 @@ const PRESET_FALLBACK = {
   upscale: { width: 1152, height: 2048, quality: 'ULTRA' },
 };
 
-const STUDIO_TABS = ['ltx', 'audio', 'voicestudio', 'h3', 'long', 'live', 'history', 'autogen', 'settings'] as const;
+const STUDIO_TABS = [
+  'ltx',
+  'audio',
+  'voicestudio',
+  'h3',
+  'long',
+  'live',
+  'history',
+  'autogen',
+  'settings',
+] as const;
 type StudioTab = (typeof STUDIO_TABS)[number];
 
 function studioTabFromHash(hash: string): StudioTab | null {
@@ -3249,14 +3259,25 @@ function LastOnMachine({
 function VoiceStudioTab() {
   const workspace = useWorkspace();
   const brandId = workspace.id;
-  const workers = useApi<{ id: string; label: string; available: boolean; ready: boolean; freeMiB: number | null;
-    reason?: string | null; reportedAt?: string | null;
-    profiles: { id: string; name: string; locked: boolean; revision: string }[] }[]>('/comfy/voicestudio/workers', { refreshInterval: 10000 });
+  const workers = useApi<
+    {
+      id: string;
+      label: string;
+      available: boolean;
+      ready: boolean;
+      freeMiB: number | null;
+      reason?: string | null;
+      reportedAt?: string | null;
+      profiles: { id: string; name: string; locked: boolean; revision: string }[];
+    }[]
+  >('/comfy/voicestudio/workers', { refreshInterval: 10000 });
   const [chosenWorker, setWorker] = useState('');
   const capableWorkers = (workers.data ?? []).filter((w) => w.available);
   const worker = chosenWorker
     ? capableWorkers.find((w) => w.id === chosenWorker)
-    : capableWorkers.length === 1 ? capableWorkers[0] : undefined;
+    : capableWorkers.length === 1
+      ? capableWorkers[0]
+      : undefined;
   const [projectId, setProjectId] = useState<string | null>(null);
   const [profileId, setProfileId] = useState('');
   const [script, setScript] = useState('');
@@ -3267,69 +3288,133 @@ function VoiceStudioTab() {
   const [message, setMessage] = useState('');
   const request = useRef<{ key: string; id: string } | null>(null);
   type VoiceJob = {
-    id: string; status: string; error: string | null; projectTitle: string | null;
-    text: string; profileName: string; profileId: string; speed: number; workerId: string;
-    createdAt: string; durationMs?: number; afterMiB?: number; beforeMiB?: number; narrationRunId?: string;
+    id: string;
+    status: string;
+    error: string | null;
+    projectTitle: string | null;
+    text: string;
+    profileName: string;
+    profileId: string;
+    speed: number;
+    workerId: string;
+    createdAt: string;
+    durationMs?: number;
+    afterMiB?: number;
+    beforeMiB?: number;
+    narrationRunId?: string;
     noiseReduction?: string | null;
     progress?: { phase: string; detail: string };
   };
-  const jobs = useApi<VoiceJob[]>(brandId ? '/comfy/voicestudio/creators/' + brandId + '/jobs' : null,
-    { keepPreviousData: false, refreshInterval: 3000 });
+  const jobs = useApi<VoiceJob[]>(brandId ? '/comfy/voicestudio/creators/' + brandId + '/jobs' : null, {
+    keepPreviousData: false,
+    refreshInterval: 3000,
+  });
   const current = jobs.data?.find((j) => j.id === selectedJob) ?? jobs.data?.[0];
   const voice = worker?.profiles.find((p) => p.id === profileId);
-  const canGenerate = !!brandId && !!worker?.available && !!voice && !!script.trim() &&
-    script.length <= 4000 && rights && Number.isFinite(speed) && speed >= 0.75 && speed <= 1.25;
+  const canGenerate =
+    !!brandId &&
+    !!worker?.available &&
+    !!voice &&
+    !!script.trim() &&
+    script.length <= 4000 &&
+    rights &&
+    Number.isFinite(speed) &&
+    speed >= 0.75 &&
+    speed <= 1.25;
   useEffect(() => {
-    setProjectId(null); setProfileId(''); setRights(false); setSelectedJob(''); setScript('');
+    setProjectId(null);
+    setProfileId('');
+    setRights(false);
+    setSelectedJob('');
+    setScript('');
   }, [brandId]);
   async function generate() {
     if (!canGenerate || !worker || !voice || !brandId || busy) return;
-    const body = { brandId, projectId, workerId: worker.id, profileId: voice.id,
-      profileRevision: voice.revision, text: script, speed, rightsConfirmed: true };
+    const body = {
+      brandId,
+      projectId,
+      workerId: worker.id,
+      profileId: voice.id,
+      profileRevision: voice.revision,
+      text: script,
+      speed,
+      rightsConfirmed: true,
+    };
     const key = JSON.stringify(body);
-    if (!request.current || request.current.key !== key)
-      request.current = { key, id: crypto.randomUUID() };
-    setBusy(true); setMessage('');
+    if (!request.current || request.current.key !== key) request.current = { key, id: crypto.randomUUID() };
+    setBusy(true);
+    setMessage('');
     try {
-      const result = await post<{ job: { id: string } }>('/comfy/audio/voicestudio', { ...body, requestId: request.current.id });
+      const result = await post<{ job: { id: string } }>('/comfy/audio/voicestudio', {
+        ...body,
+        requestId: request.current.id,
+      });
       setSelectedJob(result.job.id);
       request.current = null;
       await jobs.mutate();
       setMessage('Audio queued. GPU cleanup and background noise reduction are automatic.');
     } catch (e) {
       setMessage(e instanceof Error ? e.message : 'Could not queue audio.');
-    } finally { setBusy(false); }
+    } finally {
+      setBusy(false);
+    }
   }
   async function cancel(id: string) {
     setMessage('');
-    try { await post('/comfy/voicestudio/jobs/' + id + '/cancel'); await jobs.mutate(); }
-    catch (e) { setMessage(e instanceof Error ? e.message : 'Could not cancel queued audio.'); }
+    try {
+      await post('/comfy/voicestudio/jobs/' + id + '/cancel');
+      await jobs.mutate();
+    } catch (e) {
+      setMessage(e instanceof Error ? e.message : 'Could not cancel queued audio.');
+    }
   }
   const src = current?.status === 'SUCCEEDED' ? '/api/v1/comfy/jobs/' + current.id + '/audio' : null;
   return (
     <div className="grid gap-4 p-4 lg:grid-cols-2">
       <Card>
         <CardTitle>VoiceStudio</CardTitle>
-        <p className="mb-4 text-sm text-muted">Generate original speech with VoxCPM2 on your paired Windows GPU.
-          Video jobs have exclusive access while running. Model unloading and memory verification are mandatory.</p>
-        <Notice>Background noise reduction is applied automatically to every new VoiceStudio recording, including agent-generated audio.</Notice>
+        <p className="mb-4 text-sm text-muted">
+          Generate original speech with VoxCPM2 on your paired Windows GPU. Video jobs have exclusive access
+          while running. Model unloading and memory verification are mandatory.
+        </p>
+        <Notice>
+          Background noise reduction is applied automatically to every new VoiceStudio recording, including
+          agent-generated audio.
+        </Notice>
         <div className="space-y-4">
           <Field label="Creator">
             <Select value={brandId ?? ''} onChange={(e) => workspace.select(e.target.value)} disabled={busy}>
               <option value="">Choose a creator</option>
-              {workspace.brands.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+              {workspace.brands.map((b) => (
+                <option key={b.id} value={b.id}>
+                  {b.name}
+                </option>
+              ))}
             </Select>
           </Field>
           <ProjectPick key={brandId} value={projectId} onChange={setProjectId} />
           <Field label="VoiceStudio machine">
             {capableWorkers.length > 1 ? (
-              <Select value={worker?.id ?? ''} onChange={(e) => { setWorker(e.target.value); setProfileId(''); setRights(false); }}>
+              <Select
+                value={worker?.id ?? ''}
+                onChange={(e) => {
+                  setWorker(e.target.value);
+                  setProfileId('');
+                  setRights(false);
+                }}
+              >
                 <option value="">Choose a VoiceStudio machine</option>
-                {capableWorkers.map((w) => <option key={w.id} value={w.id}>{w.label}</option>)}
+                {capableWorkers.map((w) => (
+                  <option key={w.id} value={w.id}>
+                    {w.label}
+                  </option>
+                ))}
               </Select>
             ) : worker ? (
               <p className="text-sm font-medium">{worker.label} — VoiceStudio connected (automatic)</p>
-            ) : <p className="text-sm text-muted">No VoiceStudio machine confirmed.</p>}
+            ) : (
+              <p className="text-sm text-muted">No VoiceStudio machine confirmed.</p>
+            )}
           </Field>
           {workers.error ? <Notice tone="warn">{workers.error.message}</Notice> : null}
           {workers.isLoading ? <Spinner /> : null}
@@ -3337,34 +3422,91 @@ function VoiceStudioTab() {
             <Notice tone="warn">
               <div className="space-y-2">
                 <p>No compatible VoiceStudio agent has reported in. Check the machine diagnostics:</p>
-                {(workers.data ?? []).map((w) => <p key={w.id}>{w.label}: {w.reason ?? 'No capability report'}{w.reportedAt ? ' (last report: ' + new Date(w.reportedAt).toLocaleString() + ')' : ''}</p>)}
+                {(workers.data ?? []).map((w) => (
+                  <p key={w.id}>
+                    {w.label}: {w.reason ?? 'No capability report'}
+                    {w.reportedAt ? ' (last report: ' + new Date(w.reportedAt).toLocaleString() + ')' : ''}
+                  </p>
+                ))}
               </div>
             </Notice>
           ) : null}
           {!worker && chosenWorker && capableWorkers.length === 1 ? (
-            <Button onClick={() => { setWorker(''); setProfileId(''); setRights(false); }}>Use detected VoiceStudio machine</Button>
+            <Button
+              onClick={() => {
+                setWorker('');
+                setProfileId('');
+                setRights(false);
+              }}
+            >
+              Use detected VoiceStudio machine
+            </Button>
           ) : null}
-          {worker?.available ? <p className="text-xs text-muted">{worker.ready ? 'GPU preflight ready' : 'GPU busy or awaiting cleanup; new jobs will queue'}{worker.freeMiB !== null ? ' · ' + worker.freeMiB + ' MiB free (last report)' : ''}</p> : null}
+          {worker?.available ? (
+            <p className="text-xs text-muted">
+              {worker.ready ? 'GPU preflight ready' : 'GPU busy or awaiting cleanup; new jobs will queue'}
+              {worker.freeMiB !== null ? ' · ' + worker.freeMiB + ' MiB free (last report)' : ''}
+            </p>
+          ) : null}
           <Field label="Saved voice profile">
-            <Select value={profileId} onChange={(e) => { setProfileId(e.target.value); setRights(false); }}>
+            <Select
+              value={profileId}
+              onChange={(e) => {
+                setProfileId(e.target.value);
+                setRights(false);
+              }}
+            >
               <option value="">Select voice</option>
-              {(worker?.profiles ?? []).map((p) => <option key={p.id} value={p.id}>{p.name}{p.locked ? ' (locked)' : ' (unlocked)'}</option>)}
+              {(worker?.profiles ?? []).map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                  {p.locked ? ' (locked)' : ' (unlocked)'}
+                </option>
+              ))}
             </Select>
           </Field>
           <Button onClick={() => void workers.mutate()}>Refresh voices</Button>
-          {voice && !voice.locked ? <Notice tone="warn">This profile is unlocked. Confirm the generated voice matches your approved identity.</Notice> : null}
+          {voice && !voice.locked ? (
+            <Notice tone="warn">
+              This profile is unlocked. Confirm the generated voice matches your approved identity.
+            </Notice>
+          ) : null}
           <Field label="Script" hint={script.length + ' / 4000 characters'}>
-            <Textarea rows={9} maxLength={4000} value={script} onChange={(e) => setScript(e.target.value)} placeholder="Write the words to be spoken. Use natural punctuation and pauses." />
+            <Textarea
+              rows={9}
+              maxLength={4000}
+              value={script}
+              onChange={(e) => setScript(e.target.value)}
+              placeholder="Write the words to be spoken. Use natural punctuation and pauses."
+            />
           </Field>
           <Field label="Speaking speed">
-            <Input type="number" min={0.75} max={1.25} step={0.05} value={speed} onChange={(e) => setSpeed(Number(e.target.value))} />
+            <Input
+              type="number"
+              min={0.75}
+              max={1.25}
+              step={0.05}
+              value={speed}
+              onChange={(e) => setSpeed(Number(e.target.value))}
+            />
           </Field>
           <label className="flex items-start gap-2 text-sm">
-            <input type="checkbox" checked={rights} onChange={(e) => setRights(e.target.checked)} />
-            I approve this voice for this creator and have permission to generate this speech.
+            <input type="checkbox" checked={rights} onChange={(e) => setRights(e.target.checked)} />I approve
+            this voice for this creator and have permission to generate this speech.
           </label>
-          <Button variant="primary" busy={busy} disabled={!canGenerate || busy} onClick={() => void generate()}>Generate audio</Button>
-          {message ? <p role="status" className="text-sm">{message}</p> : null}
+          <Button
+            variant="primary"
+            busy={busy}
+            disabled={!canGenerate || busy}
+            onClick={() => void generate()}
+          >
+            Generate audio
+          </Button>
+          {message ? (
+            <p role="status" className="text-sm">
+              {message}
+            </p>
+          ) : null}
         </div>
       </Card>
       <div className="space-y-4">
@@ -3372,38 +3514,87 @@ function VoiceStudioTab() {
           <CardTitle>Audio preview</CardTitle>
           {current ? (
             <div className="space-y-3">
-              <p className="text-sm font-medium">{current.profileName} · {current.projectTitle ?? 'No project'}</p>
-              <p className="text-sm" role="status">{jobLabel(current.status, current.progress)} — {current.progress?.detail ?? current.error ?? ''}</p>
-              {current.progress?.phase === 'blocked' ? <Notice tone="warn">GPU reservation retained. Do not start a new workload on this machine until recovery.</Notice> :
-                current.status === 'RUNNING' ? <div className="flex items-center gap-2"><Spinner /> Generating / unloading model / reducing noise / saving audio</div> :
-                current.status === 'QUEUED' ? <p className="text-sm text-muted">Waiting for GPU availability.</p> : null}
+              <p className="text-sm font-medium">
+                {current.profileName} · {current.projectTitle ?? 'No project'}
+              </p>
+              <p className="text-sm" role="status">
+                {jobLabel(current.status, current.progress)} —{' '}
+                {current.progress?.detail ?? current.error ?? ''}
+              </p>
+              {current.progress?.phase === 'blocked' ? (
+                <Notice tone="warn">
+                  GPU reservation retained. Do not start a new workload on this machine until recovery.
+                </Notice>
+              ) : current.status === 'RUNNING' ? (
+                <div className="flex items-center gap-2">
+                  <Spinner /> Generating / unloading model / reducing noise / saving audio
+                </div>
+              ) : current.status === 'QUEUED' ? (
+                <p className="text-sm text-muted">Waiting for GPU availability.</p>
+              ) : null}
               {current.error ? <p className="text-sm text-bad">{current.error}</p> : null}
               {src ? (
                 <>
                   <audio className="w-full" controls src={src} />
-                  {current.noiseReduction === 'gentle-v1' ? <p className="text-xs text-muted">Automatic noise reduction applied (gentle).</p> : null}
-                  <a className="text-sm underline" href={src} download={'voicestudio-' + current.id + '.wav'}>Download WAV</a>
-                  <p className="text-xs text-muted">Duration: {current.durationMs === undefined ? 'Unknown' : (current.durationMs / 1000).toFixed(1) + 's'} · GPU free after unload: {current.afterMiB ?? 'Unknown'} MiB</p>
+                  {current.noiseReduction === 'gentle-v1' ? (
+                    <p className="text-xs text-muted">Automatic noise reduction applied (gentle).</p>
+                  ) : null}
+                  <a className="text-sm underline" href={src} download={'voicestudio-' + current.id + '.wav'}>
+                    Download WAV
+                  </a>
+                  <p className="text-xs text-muted">
+                    Duration:{' '}
+                    {current.durationMs === undefined
+                      ? 'Unknown'
+                      : (current.durationMs / 1000).toFixed(1) + 's'}{' '}
+                    · GPU free after unload: {current.afterMiB ?? 'Unknown'} MiB
+                  </p>
                 </>
               ) : null}
-              {current.status === 'QUEUED' && !current.narrationRunId ? <Button onClick={() => void cancel(current.id)}>Cancel queued job</Button> : null}
-              <Button onClick={() => { setScript(current.text ?? ''); setSpeed(current.speed ?? 1); setRights(false); }}>Reuse script</Button>
+              {current.status === 'QUEUED' && !current.narrationRunId ? (
+                <Button onClick={() => void cancel(current.id)}>Cancel queued job</Button>
+              ) : null}
+              <Button
+                onClick={() => {
+                  setScript(current.text ?? '');
+                  setSpeed(current.speed ?? 1);
+                  setRights(false);
+                }}
+              >
+                Reuse script
+              </Button>
             </div>
-          ) : <p className="text-sm text-muted">Your generated audio and progress appear here.</p>}
+          ) : (
+            <p className="text-sm text-muted">Your generated audio and progress appear here.</p>
+          )}
         </Card>
         <Card>
           <CardTitle>Creator audio history</CardTitle>
           {jobs.error ? <Notice tone="warn">{jobs.error.message}</Notice> : null}
           {jobs.isLoading ? <Spinner /> : null}
           {(jobs.data ?? []).map((job) => (
-            <button key={job.id} type="button" onClick={() => setSelectedJob(job.id)}
-              className={'block w-full rounded-lg border p-3 mb-2 text-left ' + (job.id === current?.id ? 'border-accent' : 'border-border')}>
-              <div className="flex justify-between gap-2 text-sm"><span>{job.profileName} · {job.projectTitle ?? 'No project'}</span><span>{jobLabel(job.status, job.progress)}</span></div>
+            <button
+              key={job.id}
+              type="button"
+              onClick={() => setSelectedJob(job.id)}
+              className={
+                'block w-full rounded-lg border p-3 mb-2 text-left ' +
+                (job.id === current?.id ? 'border-accent' : 'border-border')
+              }
+            >
+              <div className="flex justify-between gap-2 text-sm">
+                <span>
+                  {job.profileName} · {job.projectTitle ?? 'No project'}
+                </span>
+                <span>{jobLabel(job.status, job.progress)}</span>
+              </div>
               <p className="truncate text-xs text-muted">{job.text}</p>
               <p className="text-xs text-muted">{ago(job.createdAt)}</p>
             </button>
           ))}
-          {!jobs.isLoading && !jobs.data?.length ? <p className="text-sm text-muted">No audio generated for this creator yet.</p> : null}
+          {!jobs.isLoading && !jobs.data?.length ? (
+            <p className="text-sm text-muted">No audio generated for this creator yet.</p>
+          ) : null}
         </Card>
       </div>
     </div>

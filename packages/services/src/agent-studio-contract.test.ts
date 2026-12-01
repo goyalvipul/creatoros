@@ -235,20 +235,26 @@ it('requires a protected script-to-narration chain and reserves both GPU jobs', 
   expect(workflowStages(parsed)).toEqual(stages);
   expect(agentConfigSchema.safeParse({ ...config, dailyTasks: 8 }).success).toBe(false);
   expect(agentConfigSchema.safeParse({ ...config, dag: undefined }).success).toBe(false);
-  expect(agentConfigSchema.safeParse({
-    ...config,
-    ttsAudio: { voice: 'MehakNatural.wav', rightsConfirmed: false },
-  }).success).toBe(false);
-  expect(agentConfigSchema.safeParse({
-    ...config,
-    h3Audio: { audioFileId: id, audioStartSec: 0, rightsConfirmed: true },
-  }).success).toBe(false);
-  expect(agentConfigSchema.safeParse({
-    ...config,
-    dag: config.dag.map((node) =>
-      node.id === 'RENDER' ? { ...node, dependsOn: ['IMAGE_GENERATION'] } : node,
-    ),
-  }).success).toBe(false);
+  expect(
+    agentConfigSchema.safeParse({
+      ...config,
+      ttsAudio: { voice: 'MehakNatural.wav', rightsConfirmed: false },
+    }).success,
+  ).toBe(false);
+  expect(
+    agentConfigSchema.safeParse({
+      ...config,
+      h3Audio: { audioFileId: id, audioStartSec: 0, rightsConfirmed: true },
+    }).success,
+  ).toBe(false);
+  expect(
+    agentConfigSchema.safeParse({
+      ...config,
+      dag: config.dag.map((node) =>
+        node.id === 'RENDER' ? { ...node, dependsOn: ['IMAGE_GENERATION'] } : node,
+      ),
+    }).success,
+  ).toBe(false);
 });
 
 it('deduplicates scheduled slots but permits independent manual runs on the same day', () => {

@@ -76,6 +76,8 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - name: Media tools for VoiceStudio audio tests
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
       - name: TypeScript typecheck
         run: pnpm typecheck
       - name: Security and general unit tests

@@ -41,7 +41,15 @@ export function WorkflowConfigurationFields({
   const [busy, setBusy] = useState(false);
   const [requestId, setRequestId] = useState<string | null>(null);
   const [audioMode, setAudioMode] = useState<'NONE' | 'LIBRARY' | 'REFERENCE' | 'RESEARCH' | 'TTS'>(
-    c.ttsAudio ? 'TTS' : c.referenceFromResearch ? 'RESEARCH' : c.referenceAudio ? 'REFERENCE' : c.h3Audio ? 'LIBRARY' : 'NONE',
+    c.ttsAudio
+      ? 'TTS'
+      : c.referenceFromResearch
+        ? 'RESEARCH'
+        : c.referenceAudio
+          ? 'REFERENCE'
+          : c.h3Audio
+            ? 'LIBRARY'
+            : 'NONE',
   );
   const [ttsProvider, setTtsProvider] = useState<'VOICESTUDIO' | 'QWEN'>(
     c.ttsAudio && c.ttsAudio.provider !== 'VOICESTUDIO' ? 'QWEN' : 'VOICESTUDIO',
@@ -50,11 +58,17 @@ export function WorkflowConfigurationFields({
   const [voiceWorker, setVoiceWorker] = useState(vs?.workerId ?? '');
   const [voiceId, setVoiceId] = useState(vs?.profileId ?? '');
   const [voiceSpeed, setVoiceSpeed] = useState(vs?.speed ?? 1);
-  const voiceWorkers = useApi<{ id: string; label: string; available: boolean; reason?: string | null;
-    profiles: { id: string; name: string; revision: string; locked: boolean }[] }[]>(
-    audioMode === 'TTS' && ttsProvider === 'VOICESTUDIO' ? '/comfy/voicestudio/workers' : null,
-    { keepPreviousData: false },
-  );
+  const voiceWorkers = useApi<
+    {
+      id: string;
+      label: string;
+      available: boolean;
+      reason?: string | null;
+      profiles: { id: string; name: string; revision: string; locked: boolean }[];
+    }[]
+  >(audioMode === 'TTS' && ttsProvider === 'VOICESTUDIO' ? '/comfy/voicestudio/workers' : null, {
+    keepPreviousData: false,
+  });
   const capableVoiceWorkers = (voiceWorkers.data ?? []).filter((w) => w.available);
   const voiceWorkerId = voiceWorker || (capableVoiceWorkers.length === 1 ? capableVoiceWorkers[0]!.id : '');
   const availableVoices = capableVoiceWorkers.find((w) => w.id === voiceWorkerId)?.profiles ?? [];
@@ -98,13 +112,20 @@ export function WorkflowConfigurationFields({
         {(video || c.workflow === 'IMAGE') && (
           <label className="block text-sm">
             Creator identity policy
-            <select className={field} value={c.identityPolicy ?? 'AUTO'} onChange={(e) => update({ identityPolicy: e.target.value as Config['identityPolicy'] })}>
+            <select
+              className={field}
+              value={c.identityPolicy ?? 'AUTO'}
+              onChange={(e) => update({ identityPolicy: e.target.value as Config['identityPolicy'] })}
+            >
               <option value="AUTO">Use approved references when available; otherwise generate</option>
               <option value="PRESERVE">Preserve canonical creator identity</option>
               <option value="GENERATE">Generate from scratch</option>
               <option value="FACELESS">No character required</option>
             </select>
-            <span className="block text-xs text-muted">Scene images are generated during the workflow. Preserve requires approved identity images at the image stage; Auto permits original generation when none are configured.</span>
+            <span className="block text-xs text-muted">
+              Scene images are generated during the workflow. Preserve requires approved identity images at
+              the image stage; Auto permits original generation when none are configured.
+            </span>
           </label>
         )}
         <div className="grid gap-2 sm:grid-cols-2">
@@ -395,10 +416,14 @@ export function WorkflowConfigurationFields({
                 <div className="space-y-2">
                   <label className="block text-sm">
                     Speech provider
-                    <select className={field} value={ttsProvider} onChange={(e) => {
-                      setTtsProvider(e.target.value as typeof ttsProvider);
-                      update({ ttsAudio: undefined, ...graphReset });
-                    }}>
+                    <select
+                      className={field}
+                      value={ttsProvider}
+                      onChange={(e) => {
+                        setTtsProvider(e.target.value as typeof ttsProvider);
+                        update({ ttsAudio: undefined, ...graphReset });
+                      }}
+                    >
                       <option value="VOICESTUDIO">VoiceStudio — preferred</option>
                       <option value="QWEN">Qwen — alternative</option>
                     </select>
@@ -406,58 +431,140 @@ export function WorkflowConfigurationFields({
                   {ttsProvider === 'VOICESTUDIO' ? (
                     <>
                       {capableVoiceWorkers.length > 1 ? (
-                        <label className="block text-sm">Narration GPU
-                          <select className={field} value={voiceWorkerId} onChange={(e) => {
-                            setVoiceWorker(e.target.value); setVoiceId('');
-                            update({ ttsAudio: undefined, ...graphReset });
-                          }}>
+                        <label className="block text-sm">
+                          Narration GPU
+                          <select
+                            className={field}
+                            value={voiceWorkerId}
+                            onChange={(e) => {
+                              setVoiceWorker(e.target.value);
+                              setVoiceId('');
+                              update({ ttsAudio: undefined, ...graphReset });
+                            }}
+                          >
                             <option value="">Select a paired Windows PC</option>
-                            {capableVoiceWorkers.map((w) => <option key={w.id} value={w.id}>{w.label}</option>)}
+                            {capableVoiceWorkers.map((w) => (
+                              <option key={w.id} value={w.id}>
+                                {w.label}
+                              </option>
+                            ))}
                           </select>
                         </label>
                       ) : capableVoiceWorkers.length === 1 && voiceWorkerId === capableVoiceWorkers[0]!.id ? (
                         <p className="text-sm">Narration GPU: {capableVoiceWorkers[0]!.label} (automatic)</p>
-                      ) : <p className="text-xs text-muted">No selected VoiceStudio machine confirmed.</p>}
+                      ) : (
+                        <p className="text-xs text-muted">No selected VoiceStudio machine confirmed.</p>
+                      )}
                       {capableVoiceWorkers.length === 1 && voiceWorkerId !== capableVoiceWorkers[0]!.id ? (
-                        <Button onClick={() => { setVoiceWorker(capableVoiceWorkers[0]!.id); setVoiceId(''); update({ ttsAudio: undefined, ...graphReset }); }}>Use detected machine</Button>
+                        <Button
+                          onClick={() => {
+                            setVoiceWorker(capableVoiceWorkers[0]!.id);
+                            setVoiceId('');
+                            update({ ttsAudio: undefined, ...graphReset });
+                          }}
+                        >
+                          Use detected machine
+                        </Button>
                       ) : null}
-                      <label className="block text-sm">Saved creator voice
-                        <select className={field} value={voiceId} onChange={(e) => {
-                          setVoiceId(e.target.value); update({ ttsAudio: undefined, ...graphReset });
-                        }}>
+                      <label className="block text-sm">
+                        Saved creator voice
+                        <select
+                          className={field}
+                          value={voiceId}
+                          onChange={(e) => {
+                            setVoiceId(e.target.value);
+                            update({ ttsAudio: undefined, ...graphReset });
+                          }}
+                        >
                           <option value="">Select saved voice</option>
-                          {availableVoices.map((p) => <option key={p.id} value={p.id}>{p.name}{p.locked ? '' : ' (unlocked)'}</option>)}
+                          {availableVoices.map((p) => (
+                            <option key={p.id} value={p.id}>
+                              {p.name}
+                              {p.locked ? '' : ' (unlocked)'}
+                            </option>
+                          ))}
                         </select>
                       </label>
-                      <label className="block text-sm">Speed
-                        <input className={field} type="number" min={0.75} max={1.25} step={0.05}
-                          value={voiceSpeed} onChange={(e) => {
-                            setVoiceSpeed(Number(e.target.value)); update({ ttsAudio: undefined, ...graphReset });
-                          }} />
+                      <label className="block text-sm">
+                        Speed
+                        <input
+                          className={field}
+                          type="number"
+                          min={0.75}
+                          max={1.25}
+                          step={0.05}
+                          value={voiceSpeed}
+                          onChange={(e) => {
+                            setVoiceSpeed(Number(e.target.value));
+                            update({ ttsAudio: undefined, ...graphReset });
+                          }}
+                        />
                       </label>
-                      {voiceWorkers.error ? <p className="text-xs text-bad">{voiceWorkers.error.message}</p> : null}
+                      {voiceWorkers.error ? (
+                        <p className="text-xs text-bad">{voiceWorkers.error.message}</p>
+                      ) : null}
                       {!capableVoiceWorkers.length ? (
                         <div className="text-xs text-muted">
-                          {(voiceWorkers.data ?? []).map((w) => <p key={w.id}>{w.label}: {w.reason ?? 'No capability report'}</p>)}
+                          {(voiceWorkers.data ?? []).map((w) => (
+                            <p key={w.id}>
+                              {w.label}: {w.reason ?? 'No capability report'}
+                            </p>
+                          ))}
                         </div>
                       ) : null}
-                      {vs && (!approvedVoice || approvedVoice.revision !== vs.profileRevision || vs.creatorId !== c.brandId) ? (
-                        <p className="text-xs text-bad">Saved voice unavailable, changed, or belongs to a different creator selection. Reapprove it before running.</p>
+                      {vs &&
+                      (!approvedVoice ||
+                        approvedVoice.revision !== vs.profileRevision ||
+                        vs.creatorId !== c.brandId) ? (
+                        <p className="text-xs text-bad">
+                          Saved voice unavailable, changed, or belongs to a different creator selection.
+                          Reapprove it before running.
+                        </p>
                       ) : null}
                     </>
-                  ) : <p className="text-xs text-muted">Qwen preset: MehakNatural.wav</p>}
+                  ) : (
+                    <p className="text-xs text-muted">Qwen preset: MehakNatural.wav</p>
+                  )}
                   <label className="flex items-start gap-2 text-sm">
-                    <input type="checkbox" checked={ttsProvider === 'VOICESTUDIO'
-                        ? !!vs && vs.creatorId === c.brandId && vs.profileRevision === approvedVoice?.revision
-                        : !!c.ttsAudio && c.ttsAudio.provider !== 'VOICESTUDIO'}
-                      disabled={ttsProvider === 'VOICESTUDIO' && (!approvedVoice || !voiceWorkerId || !c.brandId || !Number.isFinite(voiceSpeed) || voiceSpeed < 0.75 || voiceSpeed > 1.25)}
-                      onChange={(e) => update({
-                        ttsAudio: !e.target.checked ? undefined :
-                          ttsProvider === 'QWEN' ? { provider: 'QWEN', voice: 'MehakNatural.wav', rightsConfirmed: true } :
-                          approvedVoice ? { provider: 'VOICESTUDIO', workerId: voiceWorkerId, profileId: approvedVoice.id,
-                            profileRevision: approvedVoice.revision, creatorId: c.brandId, speed: voiceSpeed, rightsConfirmed: true } : undefined,
-                        ...graphReset,
-                      })} />
+                    <input
+                      type="checkbox"
+                      checked={
+                        ttsProvider === 'VOICESTUDIO'
+                          ? !!vs &&
+                            vs.creatorId === c.brandId &&
+                            vs.profileRevision === approvedVoice?.revision
+                          : !!c.ttsAudio && c.ttsAudio.provider !== 'VOICESTUDIO'
+                      }
+                      disabled={
+                        ttsProvider === 'VOICESTUDIO' &&
+                        (!approvedVoice ||
+                          !voiceWorkerId ||
+                          !c.brandId ||
+                          !Number.isFinite(voiceSpeed) ||
+                          voiceSpeed < 0.75 ||
+                          voiceSpeed > 1.25)
+                      }
+                      onChange={(e) =>
+                        update({
+                          ttsAudio: !e.target.checked
+                            ? undefined
+                            : ttsProvider === 'QWEN'
+                              ? { provider: 'QWEN', voice: 'MehakNatural.wav', rightsConfirmed: true }
+                              : approvedVoice
+                                ? {
+                                    provider: 'VOICESTUDIO',
+                                    workerId: voiceWorkerId,
+                                    profileId: approvedVoice.id,
+                                    profileRevision: approvedVoice.revision,
+                                    creatorId: c.brandId,
+                                    speed: voiceSpeed,
+                                    rightsConfirmed: true,
+                                  }
+                                : undefined,
+                          ...graphReset,
+                        })
+                      }
+                    />
                     I approve this voice for this creator and have permission to synthesize original speech.
                   </label>
                   <p className="text-xs text-muted">

@@ -27,12 +27,14 @@ export function agentResourceLimits(ctx: Ctx): AgentResources {
     credits: agentResourceLimit(env.AI_GATEWAY_AGENT_VIDIQ_DAILY_LIMIT, 20),
   };
 }
-export const workflowDailyLimitsSchema = z.object({
-  tasks: z.number().int().min(0).max(1000),
-  images: z.number().int().min(0).max(1000),
-  renders: z.number().int().min(0).max(1000),
-  credits: z.number().int().min(0).max(1000),
-}).strict();
+export const workflowDailyLimitsSchema = z
+  .object({
+    tasks: z.number().int().min(0).max(1000),
+    images: z.number().int().min(0).max(1000),
+    renders: z.number().int().min(0).max(1000),
+    credits: z.number().int().min(0).max(1000),
+  })
+  .strict();
 export function workflowDailyLimitCeilings(ctx: Ctx): AgentResources {
   const env = ctx.env.processEnv;
   return {
@@ -43,9 +45,11 @@ export function workflowDailyLimitCeilings(ctx: Ctx): AgentResources {
   };
 }
 export async function effectiveAgentResourceLimits(ctx: Ctx): Promise<AgentResources> {
-  const [row] = rows<{ dailyLimits: unknown }>(await ctx.db.execute(sql`
+  const [row] = rows<{ dailyLimits: unknown }>(
+    await ctx.db.execute(sql`
     select daily_limits as "dailyLimits" from workflow_resource_settings where org_id=${ctx.orgId}
-  `));
+  `),
+  );
   const parsed = workflowDailyLimitsSchema.safeParse(row?.dailyLimits);
   const limits = parsed.success ? parsed.data : agentResourceLimits(ctx);
   const ceilings = workflowDailyLimitCeilings(ctx);
@@ -110,11 +114,16 @@ export async function reserveAgentRun(ctx: Ctx, runId: string, config: AgentConf
 }
 /** Carry forward only unused reservations; already admitted work is not replayed or refunded. */
 export async function renewAgentReservation(ctx: Ctx, runId: string) {
-  const [held] = rows<AgentResources & { today: boolean }>(await ctx.db.execute(sql`
+  const [held] = rows<AgentResources & { today: boolean }>(
+    await ctx.db.execute(sql`
     select tasks_left as tasks,images_left as images,renders_left as renders,credits_left as credits,
-      local_day=${day} as today from agent_run_budgets where run_id=${runId} and org_id=${ctx.orgId} for update`));
+      local_day=${day} as today from agent_run_budgets where run_id=${runId} and org_id=${ctx.orgId} for update`),
+  );
   if (!held || held.today) return;
-  checkResources({ tasks: held.tasks, images: held.images, renders: held.renders, credits: held.credits }, await resourceHeadroom(ctx));
+  checkResources(
+    { tasks: held.tasks, images: held.images, renders: held.renders, credits: held.credits },
+    await resourceHeadroom(ctx),
+  );
   await ctx.db.execute(sql`update agent_run_budgets set local_day=${day}
     where run_id=${runId} and org_id=${ctx.orgId}`);
 }

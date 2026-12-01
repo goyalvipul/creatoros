@@ -32,7 +32,7 @@ The stream key stays in the agent process only long enough to start FFmpeg. It i
 
 A livestream still running when this computer reboots is not started again for a fresh 11 hours. The agent asks Kemokem for the original deadline and stops if that time has passed.
 
-Command to set the agent file on task schedular on windows machine - 
+Command to set the agent file on task schedular on windows machine -
 
 ```
 $ErrorActionPreference = "Stop"

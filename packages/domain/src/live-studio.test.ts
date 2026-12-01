@@ -28,7 +28,10 @@ describe('live durations', () => {
   });
 
   it('lets a test stop sooner and skips the 10 hour notice when the stop is first', () => {
-    expect(sessionPolicy(tenHours, stopDefault, 10)).toEqual({ notifyAfterMs: null, autoStopMs: 10 * 60_000 });
+    expect(sessionPolicy(tenHours, stopDefault, 10)).toEqual({
+      notifyAfterMs: null,
+      autoStopMs: 10 * 60_000,
+    });
     expect(() => sessionPolicy(tenHours, stopDefault, 700)).toThrow(/LIVE_AUTO_STOP_MINUTES/);
   });
 

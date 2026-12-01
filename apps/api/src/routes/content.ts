@@ -128,7 +128,15 @@ export function contentRoutes(app: FastifyInstance, deps: AppDeps) {
   const route = makeRouter(app, deps);
   const { db, config } = deps;
 
-  route({method:'GET',url:'/publishing/thumbnail-limit',tag:'Publishing',summary:'Configured custom thumbnail size limit'},()=>({maxBytes:MAX_SOCIAL_COVER_BYTES}));
+  route(
+    {
+      method: 'GET',
+      url: '/publishing/thumbnail-limit',
+      tag: 'Publishing',
+      summary: 'Configured custom thumbnail size limit',
+    },
+    () => ({ maxBytes: MAX_SOCIAL_COVER_BYTES }),
+  );
 
   // ================================================================ catalog (brands / channels / accounts)
   route(
@@ -453,39 +461,86 @@ export function contentRoutes(app: FastifyInstance, deps: AppDeps) {
 
   // ================================================================ projects
   // Project Drive Sync and social metadata import never publish anything.
-  route({
-    method: 'GET', url: '/projects/:id/drive/assets', tag: 'Production', role: 'OWNER',
-    summary: 'Linked video files eligible for Google Drive Sync', params: idParam,
-  }, ({ ctx, params }) => getProjectDriveAssets(ctx, params.id));
-  route({
-    method: 'GET', url: '/projects/:id/drive', tag: 'Production', role: 'OWNER',
-    summary: 'Drive connection and latest project sync progress', params: idParam,
-  }, ({ ctx, params }) => projectDriveStatus(ctx, params.id));
-  route({
-    method: 'POST', url: '/projects/:id/drive/sync', tag: 'Production', role: 'OWNER',
-    summary: 'Queue selected linked project videos for Google Drive',
-    params: idParam, status: 202,
-    body: z.object({ itemIds: z.array(uuid).max(200).default([]) }),
-  }, ({ ctx, params, body }) => startProjectDriveSync(ctx, params.id, body.itemIds));
-  route({
-    method: 'POST', url: '/projects/:id/drive/metadata', tag: 'Production', role: 'OWNER',
-    summary: 'Write validated ChatGPT JSON into app-owned Drive metadata placeholders',
-    params: idParam, bodyLimit: 2 * 1024 * 1024,
-    body: z.object({
-      files: z.array(z.object({
-        name: z.string().regex(/^meta__[0-9a-f-]{36}__[0-9a-f-]{36}\.json$/),
-        data: z.unknown(),
-      })).min(1).max(40),
-    }),
-  }, ({ ctx, params, body }) => uploadProjectSocialMetadata(ctx, params.id, body.files));
-  route({
-    method: 'POST', url: '/projects/:id/drive/prefill', tag: 'Production', role: 'OWNER',
-    summary: 'Import validated Drive metadata into unsent per-account publishing drafts', params: idParam,
-  }, ({ ctx, params }) => prefillProjectSocials(ctx, params.id));
-  route({
-    method: 'GET', url: '/projects/:id/social-drafts', tag: 'Publishing', role: 'OWNER',
-    summary: 'Preview per-video per-social publishing drafts for owner-controlled scheduling', params: idParam,
-  }, ({ ctx, params }) => getProjectScheduleRows(ctx, params.id));
+  route(
+    {
+      method: 'GET',
+      url: '/projects/:id/drive/assets',
+      tag: 'Production',
+      role: 'OWNER',
+      summary: 'Linked video files eligible for Google Drive Sync',
+      params: idParam,
+    },
+    ({ ctx, params }) => getProjectDriveAssets(ctx, params.id),
+  );
+  route(
+    {
+      method: 'GET',
+      url: '/projects/:id/drive',
+      tag: 'Production',
+      role: 'OWNER',
+      summary: 'Drive connection and latest project sync progress',
+      params: idParam,
+    },
+    ({ ctx, params }) => projectDriveStatus(ctx, params.id),
+  );
+  route(
+    {
+      method: 'POST',
+      url: '/projects/:id/drive/sync',
+      tag: 'Production',
+      role: 'OWNER',
+      summary: 'Queue selected linked project videos for Google Drive',
+      params: idParam,
+      status: 202,
+      body: z.object({ itemIds: z.array(uuid).max(200).default([]) }),
+    },
+    ({ ctx, params, body }) => startProjectDriveSync(ctx, params.id, body.itemIds),
+  );
+  route(
+    {
+      method: 'POST',
+      url: '/projects/:id/drive/metadata',
+      tag: 'Production',
+      role: 'OWNER',
+      summary: 'Write validated ChatGPT JSON into app-owned Drive metadata placeholders',
+      params: idParam,
+      bodyLimit: 2 * 1024 * 1024,
+      body: z.object({
+        files: z
+          .array(
+            z.object({
+              name: z.string().regex(/^meta__[0-9a-f-]{36}__[0-9a-f-]{36}\.json$/),
+              data: z.unknown(),
+            }),
+          )
+          .min(1)
+          .max(40),
+      }),
+    },
+    ({ ctx, params, body }) => uploadProjectSocialMetadata(ctx, params.id, body.files),
+  );
+  route(
+    {
+      method: 'POST',
+      url: '/projects/:id/drive/prefill',
+      tag: 'Production',
+      role: 'OWNER',
+      summary: 'Import validated Drive metadata into unsent per-account publishing drafts',
+      params: idParam,
+    },
+    ({ ctx, params }) => prefillProjectSocials(ctx, params.id),
+  );
+  route(
+    {
+      method: 'GET',
+      url: '/projects/:id/social-drafts',
+      tag: 'Publishing',
+      role: 'OWNER',
+      summary: 'Preview per-video per-social publishing drafts for owner-controlled scheduling',
+      params: idParam,
+    },
+    ({ ctx, params }) => getProjectScheduleRows(ctx, params.id),
+  );
 
   const projectFields = {
     title: z.string().trim().min(1).max(200),
@@ -980,15 +1035,12 @@ export function contentRoutes(app: FastifyInstance, deps: AppDeps) {
       tag: 'Publishing',
       summary: 'Create a distribution variant',
       status: 201,
-      body: z
-        .object(variantFields)
-        .partial()
-        .extend({
-          assetId: uuid,
-          titleMaster: variantFields.titleMaster,
-          projectId: uuid.nullable().optional(),
-          brandId: uuid.nullable().optional(),
-        }),
+      body: z.object(variantFields).partial().extend({
+        assetId: uuid,
+        titleMaster: variantFields.titleMaster,
+        projectId: uuid.nullable().optional(),
+        brandId: uuid.nullable().optional(),
+      }),
     },
     ({ ctx, body }) => createVariant(ctx, body as any),
   );
@@ -1070,27 +1122,57 @@ export function contentRoutes(app: FastifyInstance, deps: AppDeps) {
     },
     ({ ctx, params }) => unlinkPublishFile(ctx, params.id, params.itemId),
   );
-  route({
-    method: 'GET', url: '/projects/:id/social-covers/:itemId/status', role: 'OWNER', tag: 'Publishing',
-    summary: 'List which custom per-account video thumbnails have been saved to Kemokem',
-    params: z.object({ id: uuid, itemId: uuid }),
-  }, ({ ctx, params }) => getProjectSocialCoverStatus(ctx, params.id, params.itemId));
-  route({
-    method: 'GET', url: '/projects/:id/social-covers/:itemId/:accountId/brief', role: 'OWNER', tag: 'Publishing',
-    summary: 'Read the analyzed ChatGPT thumbnail brief for one social video',
-    params: z.object({ id: uuid, itemId: uuid, accountId: uuid }),
-  }, ({ ctx, params }) => getProjectThumbnailBrief(ctx, params.id, params.itemId, params.accountId));
-  route({
-    method: 'POST', url: '/projects/:id/social-covers/:itemId/:accountId', role: 'OWNER', tag: 'Publishing',
-    summary: 'Save an independent custom cover for one video on one social account',
-    params: z.object({ id: uuid, itemId: uuid, accountId: uuid }), bodyLimit: MAX_SOCIAL_COVER_JSON_BYTES,
-    body: z.object({ data: z.string().min(16).max(MAX_SOCIAL_COVER_BASE64_CHARS+128) }),
-  }, ({ ctx, params, body }) => saveSocialCover(ctx, params.id, params.itemId, params.accountId, body.data));
-  route({
-    method: 'DELETE', url: '/projects/:id/social-covers/:itemId/:accountId', role: 'OWNER', tag: 'Publishing',
-    summary: 'Use the automatic video frame instead of an account-specific custom thumbnail',
-    params: z.object({ id: uuid, itemId: uuid, accountId: uuid }),
-  }, ({ ctx, params }) => deleteSocialCover(ctx, params.id, params.itemId, params.accountId));
+  route(
+    {
+      method: 'GET',
+      url: '/projects/:id/social-covers/:itemId/status',
+      role: 'OWNER',
+      tag: 'Publishing',
+      summary: 'List which custom per-account video thumbnails have been saved to Kemokem',
+      params: z.object({ id: uuid, itemId: uuid }),
+    },
+    ({ ctx, params }) => getProjectSocialCoverStatus(ctx, params.id, params.itemId),
+  );
+  route(
+    {
+      method: 'GET',
+      url: '/projects/:id/social-covers/:itemId/:accountId/brief',
+      role: 'OWNER',
+      tag: 'Publishing',
+      summary: 'Read the analyzed ChatGPT thumbnail brief for one social video',
+      params: z.object({ id: uuid, itemId: uuid, accountId: uuid }),
+    },
+    ({ ctx, params }) => getProjectThumbnailBrief(ctx, params.id, params.itemId, params.accountId),
+  );
+  route(
+    {
+      method: 'POST',
+      url: '/projects/:id/social-covers/:itemId/:accountId',
+      role: 'OWNER',
+      tag: 'Publishing',
+      summary: 'Save an independent custom cover for one video on one social account',
+      params: z.object({ id: uuid, itemId: uuid, accountId: uuid }),
+      bodyLimit: MAX_SOCIAL_COVER_JSON_BYTES,
+      body: z.object({
+        data: z
+          .string()
+          .min(16)
+          .max(MAX_SOCIAL_COVER_BASE64_CHARS + 128),
+      }),
+    },
+    ({ ctx, params, body }) => saveSocialCover(ctx, params.id, params.itemId, params.accountId, body.data),
+  );
+  route(
+    {
+      method: 'DELETE',
+      url: '/projects/:id/social-covers/:itemId/:accountId',
+      role: 'OWNER',
+      tag: 'Publishing',
+      summary: 'Use the automatic video frame instead of an account-specific custom thumbnail',
+      params: z.object({ id: uuid, itemId: uuid, accountId: uuid }),
+    },
+    ({ ctx, params }) => deleteSocialCover(ctx, params.id, params.itemId, params.accountId),
+  );
   route(
     {
       method: 'POST',
@@ -1102,7 +1184,13 @@ export function contentRoutes(app: FastifyInstance, deps: AppDeps) {
       body: z.object({
         data: z.string().min(16).max(3_000_000),
         source: z.enum(['frame', 'upload']),
-        atMs: z.number().int().min(0).max(6 * 60 * 60 * 1000).nullable().optional(),
+        atMs: z
+          .number()
+          .int()
+          .min(0)
+          .max(6 * 60 * 60 * 1000)
+          .nullable()
+          .optional(),
       }),
     },
     ({ ctx, params, body }) => savePublishCover(ctx, params.id, params.itemId, body),
@@ -1348,7 +1436,8 @@ export function contentRoutes(app: FastifyInstance, deps: AppDeps) {
     const { id, accountId } = z.object({ id: uuid, accountId: uuid }).parse(req.params);
     const token = (req.query as { token?: string }).token;
     const signed = token ? verifySocialCoverToken(deps.config.env.agentPairingSecret, token) : null;
-    if (!req.session && (!signed || signed.itemId !== id || signed.accountId !== accountId)) throw unauthorized();
+    if (!req.session && (!signed || signed.itemId !== id || signed.accountId !== accountId))
+      throw unauthorized();
     const orgId = req.session?.orgId ?? signed!.orgId;
     const file = await readSocialCover({ db, env: deps.config.env }, orgId, id, accountId);
     if (!file) return reply.status(404).send();
@@ -1376,22 +1465,24 @@ export function contentRoutes(app: FastifyInstance, deps: AppDeps) {
   app.addContentTypeParser('application/x-creatoros-file', (_req, payload, done) => {
     done(null, payload);
   });
-  app.post(
-    '/variants/:id/upload',
-    { bodyLimit: 4 * 1024 * 1024 * 1024 },
-    async (req, reply) => {
-      if (req.headers['x-requested-with'] !== 'creatoros' || !originAllowed(req, deps))
-        throw forbidden('Cross-site request blocked (CSRF protection).');
-      if (!req.session) throw unauthorized();
-      if (req.session.role !== 'OWNER') throw forbidden();
-      const { id } = idParam.parse(req.params);
-      const rootId = z.uuid().parse((req.query as { rootId?: string }).rootId);
-      const name = z.string().trim().min(1).max(240).parse((req.query as { name?: string }).name);
-      const size = Number(req.headers['content-length']);
-      const body = req.body as Readable;
-      if (!body || typeof body.pipe !== 'function') throw new AppError(400, 'BAD_REQUEST', 'Choose a video file.');
-      const saved = await uploadPublishVideo(ctxFor(deps, req), id, { rootId, fileName: name, size, body });
-      return reply.send({ data: saved, meta: { requestId: req.correlationId }, error: null });
-    },
-  );
+  app.post('/variants/:id/upload', { bodyLimit: 4 * 1024 * 1024 * 1024 }, async (req, reply) => {
+    if (req.headers['x-requested-with'] !== 'creatoros' || !originAllowed(req, deps))
+      throw forbidden('Cross-site request blocked (CSRF protection).');
+    if (!req.session) throw unauthorized();
+    if (req.session.role !== 'OWNER') throw forbidden();
+    const { id } = idParam.parse(req.params);
+    const rootId = z.uuid().parse((req.query as { rootId?: string }).rootId);
+    const name = z
+      .string()
+      .trim()
+      .min(1)
+      .max(240)
+      .parse((req.query as { name?: string }).name);
+    const size = Number(req.headers['content-length']);
+    const body = req.body as Readable;
+    if (!body || typeof body.pipe !== 'function')
+      throw new AppError(400, 'BAD_REQUEST', 'Choose a video file.');
+    const saved = await uploadPublishVideo(ctxFor(deps, req), id, { rootId, fileName: name, size, body });
+    return reply.send({ data: saved, meta: { requestId: req.correlationId }, error: null });
+  });
 }

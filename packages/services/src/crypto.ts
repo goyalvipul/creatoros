@@ -1,3 +1,4 @@
+import { trimTrailingChars } from '@creatoros/domain';
 import {
   createCipheriv,
   createDecipheriv,
@@ -14,7 +15,8 @@ export function deriveKey(secret: string): Buffer {
   if (/^[0-9a-fA-F]{64}$/.test(s)) return Buffer.from(s, 'hex');
   try {
     const b = Buffer.from(s, 'base64');
-    if (b.length === 32 && b.toString('base64').replace(/=+$/, '') === s.replace(/=+$/, '')) return b;
+    if (b.length === 32 && trimTrailingChars(b.toString('base64'), '=') === trimTrailingChars(s, '='))
+      return b;
   } catch {}
   return scryptSync(s, 'creatoros.credential.key.v1', 32);
 }
@@ -43,7 +45,16 @@ export function decryptJson<T>(payload: string, key: Buffer): T {
   return JSON.parse(decrypt(payload, key)) as T;
 }
 
+/** Unkeyed content digest and high-entropy credential fingerprint; never use for passwords. */
 export const sha256Hex = (s: string | Buffer) => createHash('sha256').update(s).digest('hex');
+
+/** OAuth state is a random, short-lived CSRF nonce, not a human password.
+ * Derive a purpose-specific MAC key so a database leak does not expose a reusable state digest.
+ */
+export function oauthStateDigest(key: Buffer, state: string): string {
+  const stateKey = createHmac('sha256', key).update('creatoros.oauth-state.v1').digest();
+  return createHmac('sha256', stateKey).update(state, 'utf8').digest('hex');
+}
 export const hmacHex = (key: string | Buffer, data: string) =>
   createHmac('sha256', key).update(data).digest('hex');
 export const randomToken = (bytes = 32) => randomBytes(bytes).toString('base64url');

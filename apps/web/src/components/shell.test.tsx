@@ -3,7 +3,12 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Shell } from './shell';
 
-const me: { data?: unknown; error?: { status: number; message: string }; isLoading: boolean; mutate: () => void } = {
+const me: {
+  data?: unknown;
+  error?: { status: number; message: string };
+  isLoading: boolean;
+  mutate: () => void;
+} = {
   data: undefined,
   error: undefined,
   isLoading: true,

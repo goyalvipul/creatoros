@@ -20,7 +20,10 @@ export const streamMachines = pgTable(
     totalBytes: int8('total_bytes'),
     roots: jsonb('roots').$type<string[]>().notNull().default([]),
     browsePath: text('browse_path'),
-    browseListing: jsonb('browse_listing').$type<{ name: string; relative: string; kind: 'dir' | 'video'; size: number }[]>(),
+    browseListing:
+      jsonb('browse_listing').$type<
+        { name: string; relative: string; kind: 'dir' | 'video'; size: number }[]
+      >(),
     currentSessionId: uuid('current_session_id'),
     lastSeenAt: ts('last_seen_at'),
     revokedAt: ts('revoked_at'),
@@ -114,6 +117,8 @@ export const liveSessions = pgTable(
   (t) => [
     index('live_sessions_org_idx').on(t.orgId, t.status),
     uniqueIndex('live_sessions_one_active_machine').on(t.machineId).where(ACTIVE),
-    uniqueIndex('live_sessions_one_active_account').on(t.socialAccountId).where(sql`${t.socialAccountId} is not null and ${ACTIVE}`),
+    uniqueIndex('live_sessions_one_active_account')
+      .on(t.socialAccountId)
+      .where(sql`${t.socialAccountId} is not null and ${ACTIVE}`),
   ],
 );

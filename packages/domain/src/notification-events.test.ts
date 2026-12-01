@@ -3,12 +3,18 @@ import { defaultDelivery, deliveryChoice, lockScreenText, safeNotificationPath }
 
 describe('notification delivery', () => {
   it('keeps push off until the user turns browser push on', () => {
-    expect(deliveryChoice({ type: 'publish.failed', channels: { publishing: 'push' }, browserPush: false })).toBe('in_app');
-    expect(deliveryChoice({ type: 'publish.failed', channels: { publishing: 'push' }, browserPush: true })).toBe('push');
+    expect(
+      deliveryChoice({ type: 'publish.failed', channels: { publishing: 'push' }, browserPush: false }),
+    ).toBe('in_app');
+    expect(
+      deliveryChoice({ type: 'publish.failed', channels: { publishing: 'push' }, browserPush: true }),
+    ).toBe('push');
   });
 
   it('lets one event or account override the category', () => {
-    expect(deliveryChoice({ type: 'task.due', rules: { 'task.due': false }, channels: { tasks: 'in_app' } })).toBe('off');
+    expect(
+      deliveryChoice({ type: 'task.due', rules: { 'task.due': false }, channels: { tasks: 'in_app' } }),
+    ).toBe('off');
     expect(
       deliveryChoice({
         type: 'publish.soon',
@@ -37,7 +43,9 @@ describe('notification delivery', () => {
     expect(deliveryChoice({ ...on, type: 'deal.reply_required' })).toBe('push');
     expect(deliveryChoice({ ...on, type: 'oauth.expired' })).toBe('push');
     expect(deliveryChoice({ ...on, type: 'briefing.weekly' })).toBe('digest');
-    expect(deliveryChoice({ type: 'publish.failed', channels: { publishing: 'off' }, browserPush: true })).toBe('off');
+    expect(
+      deliveryChoice({ type: 'publish.failed', channels: { publishing: 'off' }, browserPush: true }),
+    ).toBe('off');
   });
 });
 

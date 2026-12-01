@@ -1,7 +1,13 @@
 import { createHmac } from 'node:crypto';
 import { afterAll, describe, expect, it } from 'vitest';
 import { eq, providerConnections, providerWebhookEvents } from '@creatoros/db';
-import { completeOAuth, encryptJson, processTikTokWebhookEvents, receiveTikTokWebhook, startOAuth } from '@creatoros/services';
+import {
+  completeOAuth,
+  encryptJson,
+  processTikTokWebhookEvents,
+  receiveTikTokWebhook,
+  startOAuth,
+} from '@creatoros/services';
 import { makeOrg, openDb, testEnv } from '../src/helpers';
 
 const h = openDb();
@@ -34,9 +40,11 @@ describe('TikTok webhooks', () => {
     const second = await receiveTikTokWebhook(h.db, env, raw, header, now);
     expect(first).toEqual({ received: 1, stored: 1, duplicates: 0 });
     expect(second).toEqual({ received: 1, stored: 0, duplicates: 1 });
-    await expect(receiveTikTokWebhook(h.db, env, raw, 't=1,s=' + 'ab'.repeat(32), now)).rejects.toMatchObject({
-      code: 'UNAUTHORIZED',
-    });
+    await expect(receiveTikTokWebhook(h.db, env, raw, 't=1,s=' + 'ab'.repeat(32), now)).rejects.toMatchObject(
+      {
+        code: 'UNAUTHORIZED',
+      },
+    );
     const [row] = await h.db
       .select()
       .from(providerWebhookEvents)
@@ -101,7 +109,10 @@ describe('TikTok webhooks', () => {
         );
       if (url.includes('/user/info'))
         return new Response(
-          JSON.stringify({ data: { user: { open_id: 'oid-1', display_name: 'Mehak' } }, error: { code: 'ok' } }),
+          JSON.stringify({
+            data: { user: { open_id: 'oid-1', display_name: 'Mehak' } },
+            error: { code: 'ok' },
+          }),
           { status: 200, headers: { 'content-type': 'application/json' } },
         );
       return new Response('no', { status: 404 });
@@ -112,9 +123,17 @@ describe('TikTok webhooks', () => {
     expect(started.authorizeUrl).toContain(
       encodeURIComponent('https://os.example/api/v1/integrations/tiktok/callback'),
     );
-    const done = await completeOAuth(h.db, oauthEnv, { state: state!, code: 'auth-code' }, { fetch: fetchImpl });
+    const done = await completeOAuth(
+      h.db,
+      oauthEnv,
+      { state: state!, code: 'auth-code' },
+      { fetch: fetchImpl },
+    );
     expect(done.provider).toBe('tiktok');
-    const [saved] = await h.db.select().from(providerConnections).where(eq(providerConnections.id, done.connectionId));
+    const [saved] = await h.db
+      .select()
+      .from(providerConnections)
+      .where(eq(providerConnections.id, done.connectionId));
     expect(saved?.label).toBe('Mehak');
     expect(saved?.principalHint).toBe('oid-1');
     expect(JSON.stringify(saved?.config)).not.toContain('at-secret');

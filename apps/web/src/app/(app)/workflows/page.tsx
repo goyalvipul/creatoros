@@ -78,7 +78,10 @@ export default function WorkflowsPage() {
             <li key={w.id}>
               <Card>
                 <div className="flex items-start justify-between gap-2">
-                  <Link href={`/workflows/${w.id}`} className="font-medium hover:underline">
+                  <Link
+                    href={`/workflows/${encodeURIComponent(w.id)}`}
+                    className="font-medium hover:underline"
+                  >
                     {w.name}
                   </Link>
                   <Badge tone="warn">On this phone</Badge>
@@ -131,11 +134,17 @@ export default function WorkflowsPage() {
       <h2 className="mb-2 mt-6 font-semibold">Your own workflow</h2>
       <Card>
         <p className="mb-2 text-sm text-muted">
-          Starts as a draft that saves a reply and does not send it. You can change every step on the next page.
+          Starts as a draft that saves a reply and does not send it. You can change every step on the next
+          page.
         </p>
         <div className="flex flex-wrap items-end gap-2">
           <Field label="Name" className="min-w-60 flex-1">
-            <Input aria-label="Workflow name" value={name} placeholder="Fan asks for the song link" onChange={(e) => setName(e.target.value)} />
+            <Input
+              aria-label="Workflow name"
+              value={name}
+              placeholder="Fan asks for the song link"
+              onChange={(e) => setName(e.target.value)}
+            />
           </Field>
           <Button
             variant="primary"
@@ -152,7 +161,10 @@ export default function WorkflowsPage() {
                 await refresh('/workflows');
                 router.push(`/workflows/${created.id}`);
               } catch (e) {
-                const localId = e instanceof ApiError ? (e.details as { localId?: string } | undefined)?.localId : undefined;
+                const localId =
+                  e instanceof ApiError
+                    ? (e.details as { localId?: string } | undefined)?.localId
+                    : undefined;
                 if (e instanceof ApiError && e.code === 'OFFLINE_QUEUED' && localId) {
                   router.push(`/workflows/${localId}`);
                   return;

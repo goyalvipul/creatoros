@@ -17,14 +17,20 @@ import {
 
 const api = JSON.parse(
   readFileSync(
-    resolve(fileURLToPath(new URL('.', import.meta.url)), '../../../docs/comfy/LTX_IA2V_Production (API).json'),
+    resolve(
+      fileURLToPath(new URL('.', import.meta.url)),
+      '../../../docs/comfy/LTX_IA2V_Production (API).json',
+    ),
     'utf8',
   ),
 );
 
 const graph = JSON.parse(
   readFileSync(
-    resolve(fileURLToPath(new URL('.', import.meta.url)), '../../../docs/comfy/LTX_IA2V_Production_Shorts-2 (1).json'),
+    resolve(
+      fileURLToPath(new URL('.', import.meta.url)),
+      '../../../docs/comfy/LTX_IA2V_Production_Shorts-2 (1).json',
+    ),
     'utf8',
   ),
 );

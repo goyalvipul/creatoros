@@ -42,7 +42,13 @@ const PRIVATE_SEARCH_TYPES = new Set<SearchHit['type']>([
   'organization',
 ]);
 
-const OWNER_SEARCH_TYPES = new Set<SearchHit['type']>(['deal', 'thread', 'contact', 'organization', 'publication']);
+const OWNER_SEARCH_TYPES = new Set<SearchHit['type']>([
+  'deal',
+  'thread',
+  'contact',
+  'organization',
+  'publication',
+]);
 
 /** Viewers skip files and owner-only records. Editors skip publishing, CRM and social records. */
 export async function search(
@@ -57,7 +63,8 @@ export async function search(
   const n = perType;
   const org = ctx.orgId;
   const hidden = (type: SearchHit['type']) =>
-    (role !== 'OWNER' && OWNER_SEARCH_TYPES.has(type)) || (role === 'VIEWER' && PRIVATE_SEARCH_TYPES.has(type));
+    (role !== 'OWNER' && OWNER_SEARCH_TYPES.has(type)) ||
+    (role === 'VIEWER' && PRIVATE_SEARCH_TYPES.has(type));
   const run = async (type: SearchHit['type'], query: ReturnType<typeof sql>) =>
     hidden(type) ? [] : rowsOf<any>(await ctx.db.execute(query)).map((r) => ({ type, ...r }) as SearchHit);
   const parts = await Promise.all([

@@ -5,17 +5,14 @@ import clsx from 'clsx';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
-import { CreativeFields, RichEditor, creativeFrom, creativePayload, type CreativeForm } from '@/components/creative-fields';
 import {
-  Async,
-  Button,
-  Dialog,
-  Field,
-  FormDialog,
-  Input,
-  Options,
-  Select,
-} from '@/components/ui';
+  CreativeFields,
+  RichEditor,
+  creativeFrom,
+  creativePayload,
+  type CreativeForm,
+} from '@/components/creative-fields';
+import { Async, Button, Dialog, Field, FormDialog, Input, Options, Select } from '@/components/ui';
 import { del, patch, post, refresh, useApi } from '@/lib/api';
 import { useWorkspace } from '@/lib/workspace';
 import { title as titleCase } from '@/lib/format';
@@ -37,20 +34,21 @@ type IdeaRow = {
   createdAt?: string | null;
 };
 
-type IdeaDetail = IdeaRow & CreativeForm & {
-  contentPillars?: string[] | null;
-  score?: number | null;
-  language?: string | null;
-  channelId?: string | null;
-  notes?: string | null;
-  genre?: string | null;
-  tags?: string[] | null;
-  lyricsDraft?: string | null;
-  storyboard?: string | null;
-  creativeBrief?: string | null;
-  referenceLinks?: string[] | null;
-  effortHours?: number | null;
-};
+type IdeaDetail = IdeaRow &
+  CreativeForm & {
+    contentPillars?: string[] | null;
+    score?: number | null;
+    language?: string | null;
+    channelId?: string | null;
+    notes?: string | null;
+    genre?: string | null;
+    tags?: string[] | null;
+    lyricsDraft?: string | null;
+    storyboard?: string | null;
+    creativeBrief?: string | null;
+    referenceLinks?: string[] | null;
+    effortHours?: number | null;
+  };
 
 const COLORS = ['#fff0ca', '#e6eddf', '#f8e2dd'];
 const COLOR_PREFIX = 'sticky:';
@@ -102,8 +100,10 @@ function statusTone(status: string) {
 function statusChoices(idea: { status: string; archivedFrom?: string | null }) {
   const choices: { status: string; label: string }[] = [];
   if (idea.status === 'NEW') choices.push({ status: 'RESEARCHING', label: 'Start researching' });
-  if (idea.status === 'NEW' || idea.status === 'RESEARCHING') choices.push({ status: 'APPROVED', label: 'Approve' });
-  if (idea.status !== 'REJECTED' && idea.status !== 'ARCHIVED') choices.push({ status: 'REJECTED', label: 'Reject' });
+  if (idea.status === 'NEW' || idea.status === 'RESEARCHING')
+    choices.push({ status: 'APPROVED', label: 'Approve' });
+  if (idea.status !== 'REJECTED' && idea.status !== 'ARCHIVED')
+    choices.push({ status: 'REJECTED', label: 'Reject' });
   if (idea.status === 'REJECTED') choices.push({ status: 'NEW', label: 'Bring back' });
   if (idea.status !== 'ARCHIVED') choices.push({ status: 'ARCHIVED', label: 'Archive' });
   else choices.push({ status: idea.archivedFrom || 'NEW', label: 'Bring back' });
@@ -162,7 +162,9 @@ export function ContentPlayground() {
   useEffect(() => {
     const id = workspaceId || (brands.length === 1 ? brands[0]?.id : null);
     if (selectedId !== 'new' || !id) return;
-    setDraft((current) => (current && current.id === 'new' && !current.brandId ? { ...current, brandId: id } : current));
+    setDraft((current) =>
+      current && current.id === 'new' && !current.brandId ? { ...current, brandId: id } : current,
+    );
   }, [selectedId, brands, workspaceId]);
 
   useEffect(() => {
@@ -198,7 +200,7 @@ export function ContentPlayground() {
         format: 'OTHER',
         priority: 'NORMAL',
         language: 'en',
-        brandId: workspaceId ?? (brands.length === 1 ? brands[0]?.id ?? null : null),
+        brandId: workspaceId ?? (brands.length === 1 ? (brands[0]?.id ?? null) : null),
         contentPillars: [],
         score: null,
         ...creativeFrom({}),
@@ -266,7 +268,10 @@ export function ContentPlayground() {
         score: current.score ?? null,
         notes: current.notes ?? null,
         genre: current.genre ?? null,
-        tags: [...(current.tags ?? []).filter((tag) => !tag.startsWith(COLOR_PREFIX)), `${COLOR_PREFIX}${color}`],
+        tags: [
+          ...(current.tags ?? []).filter((tag) => !tag.startsWith(COLOR_PREFIX)),
+          `${COLOR_PREFIX}${color}`,
+        ],
         lyricsDraft: current.lyricsDraft ?? null,
         storyboard: current.storyboard ?? null,
         creativeBrief: current.creativeBrief ?? null,
@@ -336,30 +341,47 @@ export function ContentPlayground() {
     <div>
       <div className="mb-4">
         <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-accent">
-            Creative sandbox · separate from Production
-          </p>
-          <h1 className="mt-1 font-serif text-3xl tracking-tight">Content playground</h1>
-        </div>
-        <div className="flex gap-2">
-          <Button variant="primary" onClick={() => openNote('new', freshColor())}>
-            + Capture idea
-          </Button>
-          <Button onClick={() => setTemplatesOpen(true)}>Templates</Button>
-        </div>
+          <div>
+            <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-accent">
+              Creative sandbox · separate from Production
+            </p>
+            <h1 className="mt-1 font-serif text-3xl tracking-tight">Content playground</h1>
+          </div>
+          <div className="flex gap-2">
+            <Button variant="primary" onClick={() => openNote('new', freshColor())}>
+              + Capture idea
+            </Button>
+            <Button onClick={() => setTemplatesOpen(true)}>Templates</Button>
+          </div>
         </div>
         <p className="mt-1 whitespace-nowrap text-[12px] leading-none text-muted">
-          An intentionally unstructured space for ideas, lyrics, links, rough notes and experiments. Nothing becomes a project until you decide.
+          An intentionally unstructured space for ideas, lyrics, links, rough notes and experiments. Nothing
+          becomes a project until you decide.
         </p>
       </div>
 
       <div className="mb-4 flex flex-nowrap items-center gap-2">
-        <Input aria-label="Search ideas" placeholder="Search ideas" className="!w-auto min-w-0 flex-1" value={q} onChange={(e) => setQ(e.target.value)} />
-        <Select aria-label="Status" value={status} onChange={(e) => setStatus(e.target.value)} className="!w-auto min-w-36 shrink-0">
+        <Input
+          aria-label="Search ideas"
+          placeholder="Search ideas"
+          className="!w-auto min-w-0 flex-1"
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+        />
+        <Select
+          aria-label="Status"
+          value={status}
+          onChange={(e) => setStatus(e.target.value)}
+          className="!w-auto min-w-36 shrink-0"
+        >
           <Options values={IDEA_STATUSES} none="Any status" />
         </Select>
-        <Select aria-label="Brand" value={brandId} onChange={(e) => setBrandId(e.target.value)} className="!w-auto min-w-36 shrink-0">
+        <Select
+          aria-label="Brand"
+          value={brandId}
+          onChange={(e) => setBrandId(e.target.value)}
+          className="!w-auto min-w-36 shrink-0"
+        >
           <option value="">Any brand</option>
           {brands.map((b) => (
             <option key={b.id} value={b.id}>
@@ -376,7 +398,9 @@ export function ContentPlayground() {
               <h2 className="font-semibold">Your idea wall</h2>
               <p className="text-xs text-muted">Explore before committing. Select any note to refine it.</p>
             </div>
-            <span className="rounded-full bg-panel2 px-2 py-1 text-xs text-muted">{ideas.data?.length ?? 0} ideas</span>
+            <span className="rounded-full bg-panel2 px-2 py-1 text-xs text-muted">
+              {ideas.data?.length ?? 0} ideas
+            </span>
           </div>
           <Async res={ideas}>
             {(rows) => (
@@ -419,7 +443,12 @@ export function ContentPlayground() {
                           className="absolute right-3 top-3 grid size-7 place-items-center rounded-full text-base leading-none text-[#1c1916]/60 hover:bg-black/10"
                           onClick={(e) => {
                             e.stopPropagation();
-                            if (!window.confirm('Remove this idea? A project already made from it stays in Production.')) return;
+                            if (
+                              !window.confirm(
+                                'Remove this idea? A project already made from it stays in Production.',
+                              )
+                            )
+                              return;
                             void (async () => {
                               if (selectedId === idea.id) {
                                 dismissToken.current += 1;
@@ -434,7 +463,10 @@ export function ContentPlayground() {
                         >
                           ×
                         </button>
-                        <div className="mt-3 flex flex-wrap items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
+                        <div
+                          className="mt-3 flex flex-wrap items-center gap-1.5"
+                          onClick={(e) => e.stopPropagation()}
+                        >
                           <div className="relative">
                             <button
                               type="button"
@@ -443,16 +475,25 @@ export function ContentPlayground() {
                               disabled={cardBusy === idea.id}
                               onClick={() =>
                                 setPicker((current) =>
-                                  current?.id === idea.id && current.kind === 'status' ? null : { id: idea.id, kind: 'status' },
+                                  current?.id === idea.id && current.kind === 'status'
+                                    ? null
+                                    : { id: idea.id, kind: 'status' },
                                 )
                               }
                               className="rounded-full px-2 py-0.5 text-[10px] font-bold"
-                              style={{ background: statusTone(idea.status).bg, color: statusTone(idea.status).fg }}
+                              style={{
+                                background: statusTone(idea.status).bg,
+                                color: statusTone(idea.status).fg,
+                              }}
                             >
                               {titleCase(idea.status)}
                             </button>
                             {picker?.id === idea.id && picker.kind === 'status' && (
-                              <div role="menu" aria-label="Idea status" className="absolute left-0 top-full z-20 mt-1 flex w-52 flex-wrap gap-1.5 rounded-xl border border-black/10 bg-white p-2 shadow-lg">
+                              <div
+                                role="menu"
+                                aria-label="Idea status"
+                                className="absolute left-0 top-full z-20 mt-1 flex w-52 flex-wrap gap-1.5 rounded-xl border border-black/10 bg-white p-2 shadow-lg"
+                              >
                                 {statusChoices(idea).map((choice) => (
                                   <button
                                     key={`${choice.label}-${choice.status}`}
@@ -461,13 +502,19 @@ export function ContentPlayground() {
                                     aria-checked={idea.status === choice.status}
                                     className={clsx(
                                       'inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium leading-5 whitespace-nowrap',
-                                      idea.status === choice.status && 'ring-2 ring-[#233f36] ring-offset-1 ring-offset-white',
+                                      idea.status === choice.status &&
+                                        'ring-2 ring-[#233f36] ring-offset-1 ring-offset-white',
                                     )}
-                                    style={{ background: statusTone(choice.status).bg, color: statusTone(choice.status).fg }}
+                                    style={{
+                                      background: statusTone(choice.status).bg,
+                                      color: statusTone(choice.status).fg,
+                                    }}
                                     onClick={() => {
                                       if (
                                         choice.status === 'REJECTED' &&
-                                        !window.confirm('Reject this idea? You can still find it under the Rejected filter.')
+                                        !window.confirm(
+                                          'Reject this idea? You can still find it under the Rejected filter.',
+                                        )
                                       ) {
                                         return;
                                       }
@@ -490,7 +537,9 @@ export function ContentPlayground() {
                                 disabled={cardBusy === idea.id}
                                 onClick={() =>
                                   setPicker((current) =>
-                                    current?.id === idea.id && current.kind === 'brand' ? null : { id: idea.id, kind: 'brand' },
+                                    current?.id === idea.id && current.kind === 'brand'
+                                      ? null
+                                      : { id: idea.id, kind: 'brand' },
                                   )
                                 }
                                 className="rounded-full bg-white/70 px-2 py-0.5 text-[10px] font-bold"
@@ -503,7 +552,11 @@ export function ContentPlayground() {
                               </span>
                             )}
                             {picker?.id === idea.id && picker.kind === 'brand' && brands.length > 1 && (
-                              <div role="menu" aria-label="Brand" className="absolute left-0 top-full z-20 mt-1 flex w-52 flex-wrap gap-1.5 rounded-xl border border-black/10 bg-white p-2 shadow-lg">
+                              <div
+                                role="menu"
+                                aria-label="Brand"
+                                className="absolute left-0 top-full z-20 mt-1 flex w-52 flex-wrap gap-1.5 rounded-xl border border-black/10 bg-white p-2 shadow-lg"
+                              >
                                 {brands.map((brand) => (
                                   <button
                                     key={brand.id}
@@ -512,7 +565,9 @@ export function ContentPlayground() {
                                     aria-checked={idea.brandId === brand.id}
                                     className={clsx(
                                       'inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium leading-5 whitespace-nowrap',
-                                      idea.brandId === brand.id ? 'bg-[#d7f0df] ring-2 ring-[#233f36] ring-offset-1 ring-offset-white' : 'bg-[#f3f1ea]',
+                                      idea.brandId === brand.id
+                                        ? 'bg-[#d7f0df] ring-2 ring-[#233f36] ring-offset-1 ring-offset-white'
+                                        : 'bg-[#f3f1ea]',
                                     )}
                                     onClick={() => {
                                       setPicker(null);
@@ -526,30 +581,35 @@ export function ContentPlayground() {
                             )}
                           </div>
                         </div>
-                        {blurb(idea) && <p className="mt-3 line-clamp-4 text-sm leading-relaxed opacity-80">{blurb(idea)}</p>}
+                        {blurb(idea) && (
+                          <p className="mt-3 line-clamp-4 text-sm leading-relaxed opacity-80">
+                            {blurb(idea)}
+                          </p>
+                        )}
                         <p className="mt-auto pt-4 text-xs opacity-70">
                           {capturedAgo(idea.createdAt)}
                           {idea.convertedProjectId ? ' · has a project' : ''}
                         </p>
-                        {(idea.convertedProjectId || (idea.status !== 'REJECTED' && idea.status !== 'ARCHIVED')) && (
-                        <div className="mt-2 flex flex-wrap gap-1" onClick={(e) => e.stopPropagation()}>
-                          {idea.convertedProjectId ? (
-                            <Link
-                              href={`/production/${idea.convertedProjectId}`}
-                              className="rounded-lg bg-[#233f36] px-2 py-1 text-[11px] font-semibold text-white"
-                            >
-                              Open project
-                            </Link>
-                          ) : (
-                            <button
-                              type="button"
-                              className="rounded-lg bg-[#233f36] px-2 py-1 text-[11px] font-semibold text-white"
-                              onClick={() => startConvert(idea.id, idea.title)}
-                            >
-                              Make a project
-                            </button>
-                          )}
-                        </div>
+                        {(idea.convertedProjectId ||
+                          (idea.status !== 'REJECTED' && idea.status !== 'ARCHIVED')) && (
+                          <div className="mt-2 flex flex-wrap gap-1" onClick={(e) => e.stopPropagation()}>
+                            {idea.convertedProjectId ? (
+                              <Link
+                                href={`/production/${idea.convertedProjectId}`}
+                                className="rounded-lg bg-[#233f36] px-2 py-1 text-[11px] font-semibold text-white"
+                              >
+                                Open project
+                              </Link>
+                            ) : (
+                              <button
+                                type="button"
+                                className="rounded-lg bg-[#233f36] px-2 py-1 text-[11px] font-semibold text-white"
+                                onClick={() => startConvert(idea.id, idea.title)}
+                              >
+                                Make a project
+                              </button>
+                            )}
+                          </div>
                         )}
                       </article>
                     </li>
@@ -587,7 +647,12 @@ export function ContentPlayground() {
                     Convert to project
                   </Button>
                 )}
-                <Button onClick={() => void save()} busy={busy} disabled={!draft.title.trim()} className="!bg-[#233f36] !text-[#fffaf6]">
+                <Button
+                  onClick={() => void save()}
+                  busy={busy}
+                  disabled={!draft.title.trim()}
+                  className="!bg-[#233f36] !text-[#fffaf6]"
+                >
                   Save idea
                 </Button>
               </>
@@ -641,9 +706,13 @@ export function ContentPlayground() {
                 <Field label="Score">
                   <Select
                     value={
-                      draft.score == null ? '' : String(draft.score > 10 ? Math.round(draft.score / 10) : draft.score)
+                      draft.score == null
+                        ? ''
+                        : String(draft.score > 10 ? Math.round(draft.score / 10) : draft.score)
                     }
-                    onChange={(e) => setDraft({ ...draft, score: e.target.value ? Number(e.target.value) : null })}
+                    onChange={(e) =>
+                      setDraft({ ...draft, score: e.target.value ? Number(e.target.value) : null })
+                    }
                   >
                     <option value="">—</option>
                     {Array.from({ length: 11 }, (_, n) => (
@@ -682,12 +751,18 @@ export function ContentPlayground() {
               </Field>
               <div className="grid grid-cols-2 gap-2">
                 <Field label="Format">
-                  <Select value={draft.format} onChange={(e) => setDraft({ ...draft, format: e.target.value })}>
+                  <Select
+                    value={draft.format}
+                    onChange={(e) => setDraft({ ...draft, format: e.target.value })}
+                  >
                     <Options values={IDEA_FORMATS} />
                   </Select>
                 </Field>
                 <Field label="Priority">
-                  <Select value={draft.priority} onChange={(e) => setDraft({ ...draft, priority: e.target.value })}>
+                  <Select
+                    value={draft.priority}
+                    onChange={(e) => setDraft({ ...draft, priority: e.target.value })}
+                  >
                     <Options values={PRIORITIES} />
                   </Select>
                 </Field>
@@ -717,7 +792,10 @@ export function ContentPlayground() {
                 onChange={(next) => setDraft({ ...draft, ...next })}
               />
               <Field label="Lyrics draft">
-                <Input value={draft.lyricsDraft ?? ''} onChange={(e) => setDraft({ ...draft, lyricsDraft: e.target.value })} />
+                <Input
+                  value={draft.lyricsDraft ?? ''}
+                  onChange={(e) => setDraft({ ...draft, lyricsDraft: e.target.value })}
+                />
               </Field>
               <Field label="References" hint="One URL per line.">
                 <Input
@@ -725,14 +803,20 @@ export function ContentPlayground() {
                   onChange={(e) =>
                     setDraft({
                       ...draft,
-                      referenceLinks: e.target.value.split(/\s+/).map((u) => u.trim()).filter(Boolean),
+                      referenceLinks: e.target.value
+                        .split(/\s+/)
+                        .map((u) => u.trim())
+                        .filter(Boolean),
                     })
                   }
                 />
               </Field>
               {error && <p className="text-sm text-bad">{error}</p>}
               {draft.convertedProjectId && (
-                <Link className="block text-sm font-bold text-[#1f634f]" href={`/production/${draft.convertedProjectId}`}>
+                <Link
+                  className="block text-sm font-bold text-[#1f634f]"
+                  href={`/production/${draft.convertedProjectId}`}
+                >
                   Open the Production project
                 </Link>
               )}
@@ -767,7 +851,9 @@ export function ContentPlayground() {
             ))}
           </Select>
         </Field>
-        <p className="text-xs text-muted">The template builds the Production checklist. It does not create a project by itself.</p>
+        <p className="text-xs text-muted">
+          The template builds the Production checklist. It does not create a project by itself.
+        </p>
       </FormDialog>
 
       <FormDialog
@@ -800,8 +886,8 @@ export function ContentPlayground() {
           </Select>
         </Field>
         <p className="text-xs text-muted">
-          Checklist template: {BUILT_IN_TEMPLATES.find((t) => t.key === templateKey)?.name}. Converting twice returns the
-          same project.
+          Checklist template: {BUILT_IN_TEMPLATES.find((t) => t.key === templateKey)?.name}. Converting twice
+          returns the same project.
         </p>
       </FormDialog>
     </div>

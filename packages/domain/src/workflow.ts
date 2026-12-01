@@ -1,3 +1,4 @@
+import { RE2JS } from 're2js';
 import { z } from 'zod';
 
 /**
@@ -116,14 +117,14 @@ export const definitionSchema = z.object({
 });
 export type WorkflowDefinition = z.infer<typeof definitionSchema>;
 
-/** Conservative guard against catastrophic backtracking: no nested quantifiers, no backreferences, bounded size. */
+/** Keep the existing pattern policy; use a non-backtracking engine for both validation and evaluation. */
 export function isSafeRegex(pattern: string): boolean {
   if (!pattern || pattern.length > MAX_REGEX_LENGTH) return false;
   if (/\\[1-9]/.test(pattern)) return false;
   if (/\([^)]*[+*{][^)]*\)\s*[+*{]/.test(pattern)) return false; // (a+)+  (a*)*  (a{2,})+
   if (/\(\?[<=!]/.test(pattern)) return false; // lookaround
   try {
-    new RegExp(pattern, 'i');
+    RE2JS.compile(pattern, RE2JS.CASE_INSENSITIVE);
     return true;
   } catch {
     return false;
@@ -155,7 +156,12 @@ export function validateDefinition(
     if (ids.has(s.id)) issues.push({ stepId: s.id, message: `Duplicate step id "${s.id}"` });
     ids.add(s.id);
     if (stopped) issues.push({ stepId: s.id, message: 'Step comes after a Stop step and can never run' });
-    if (s.kind === 'condition' && s.condition.type === 'emoji' && s.condition.mode === 'includes' && !s.condition.emojis?.length)
+    if (
+      s.kind === 'condition' &&
+      s.condition.type === 'emoji' &&
+      s.condition.mode === 'includes' &&
+      !s.condition.emojis?.length
+    )
       issues.push({ stepId: s.id, message: 'Choose at least one emoji' });
     if (s.kind === 'condition' && s.condition.type === 'regex' && !isSafeRegex(s.condition.pattern))
       issues.push({
@@ -265,18 +271,26 @@ export function evaluateCondition(c: Condition, e: EventForMatch): { pass: boole
     case 'text_equals': {
       const t = norm(text.trim());
       const hit = c.phrases.find((p) => norm(p.trim()) === t);
-      return { pass: Boolean(hit), reason: hit ? `message is exactly "${hit}"` : 'message is not an exact match' };
+      return {
+        pass: Boolean(hit),
+        reason: hit ? `message is exactly "${hit}"` : 'message is not an exact match',
+      };
     }
     case 'emoji': {
       const found = hasEmoji(text);
-      if (c.mode === 'any') return { pass: found, reason: found ? 'message has an emoji' : 'message has no emoji' };
-      if (c.mode === 'none') return { pass: !found, reason: found ? 'message has an emoji' : 'message has no emoji' };
+      if (c.mode === 'any')
+        return { pass: found, reason: found ? 'message has an emoji' : 'message has no emoji' };
+      if (c.mode === 'none')
+        return { pass: !found, reason: found ? 'message has an emoji' : 'message has no emoji' };
       const hit = (c.emojis ?? []).find((emoji) => text.includes(emoji));
       return { pass: Boolean(hit), reason: hit ? `contains ${hit}` : 'none of the chosen emoji' };
     }
     case 'regex': {
       if (!isSafeRegex(c.pattern)) return { pass: false, reason: 'unsafe pattern refused' };
-      return { pass: new RegExp(c.pattern, 'i').test(text), reason: `pattern /${c.pattern}/i` };
+      return {
+        pass: RE2JS.compile(c.pattern, RE2JS.CASE_INSENSITIVE).matcher(text).find(),
+        reason: `pattern /${c.pattern}/i`,
+      };
     }
     case 'has_media':
       return { pass: e.hasMedia === c.value, reason: `has media = ${e.hasMedia}` };

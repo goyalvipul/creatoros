@@ -2,12 +2,34 @@
 
 import { useRef, useState } from 'react';
 import { useMe } from '@/components/shell';
-import { ActionButton, Async, Button, EmptyState, Field, Input, Select, Stat, Table, Td, Textarea } from '@/components/ui';
+import {
+  ActionButton,
+  Async,
+  Button,
+  EmptyState,
+  Field,
+  Input,
+  Select,
+  Stat,
+  Table,
+  Td,
+  Textarea,
+} from '@/components/ui';
 import { del, patch, post, refresh, useApi } from '@/lib/api';
 import { dateInput, money, title as titleCase, toMinor, when } from '@/lib/format';
 
 const BUSINESS = ['SOFTWARE', 'GPU_COMPUTE', 'MUSIC', 'TALENT', 'ADS', 'TRAVEL', 'OTHER'] as const;
-const PERSONAL = ['MEDICAL', 'CHARITY', 'HOME_OFFICE', 'EDUCATION', 'PROFESSIONAL', 'CHILDCARE', 'TRANSIT', 'SUPPLIES', 'OTHER'] as const;
+const PERSONAL = [
+  'MEDICAL',
+  'CHARITY',
+  'HOME_OFFICE',
+  'EDUCATION',
+  'PROFESSIONAL',
+  'CHILDCARE',
+  'TRANSIT',
+  'SUPPLIES',
+  'OTHER',
+] as const;
 
 type Row = {
   id: string;
@@ -44,13 +66,25 @@ export function ExpensesTab() {
             <section aria-label="Earnings" className="grid grid-cols-1 gap-3 sm:grid-cols-3">
               <Stat label="Paid" value={paid != null ? money(paid, cur) : 'Add exchange rates'} tone="ok" />
               <Stat label="Expenses" value={spent != null ? money(spent, cur) : '—'} />
-              <Stat label="Earnings" value={earnings != null ? money(earnings, cur) : '—'} tone={earnings != null && earnings < 0 ? 'bad' : 'ok'} />
+              <Stat
+                label="Earnings"
+                value={earnings != null ? money(earnings, cur) : '—'}
+                tone={earnings != null && earnings < 0 ? 'bad' : 'ok'}
+              />
             </section>
           );
         }}
       </Async>
-      <p className="text-sm text-muted">Paid is every invoice marked Paid. Earnings are that amount minus these business expenses. Personal tax entries are not included.</p>
-      <ExpenseForm key={editing?.id ?? 'new'} scope="BUSINESS" editing={editing} onDone={() => setEditing(null)} />
+      <p className="text-sm text-muted">
+        Paid is every invoice marked Paid. Earnings are that amount minus these business expenses. Personal
+        tax entries are not included.
+      </p>
+      <ExpenseForm
+        key={editing?.id ?? 'new'}
+        scope="BUSINESS"
+        editing={editing}
+        onDone={() => setEditing(null)}
+      />
       <ExpenseTable rows={rows} kind="BUSINESS" onEdit={setEditing} />
     </div>
   );
@@ -70,7 +104,11 @@ export function PersonalTaxesTab() {
           Personal costs for year-end taxes. These stay off the business earnings total.
         </p>
         <Field label="Year">
-          <Select aria-label="Tax year" value={String(year)} onChange={(e) => setYear(Number(e.target.value))}>
+          <Select
+            aria-label="Tax year"
+            value={String(year)}
+            onChange={(e) => setYear(Number(e.target.value))}
+          >
             {years.map((y) => (
               <option key={y} value={y}>
                 {y}
@@ -108,7 +146,13 @@ export function PersonalTaxesTab() {
           );
         }}
       </Async>
-      <ExpenseForm key={editing?.id ?? 'new'} scope="PERSONAL" year={year} editing={editing} onDone={() => setEditing(null)} />
+      <ExpenseForm
+        key={editing?.id ?? 'new'}
+        scope="PERSONAL"
+        year={year}
+        editing={editing}
+        onDone={() => setEditing(null)}
+      />
       <ExpenseTable rows={rows} kind="PERSONAL" onEdit={setEditing} />
     </div>
   );
@@ -132,10 +176,14 @@ function ExpenseForm({
   const [category, setCategory] = useState<string>(
     editing ? (scope === 'PERSONAL' ? editing.taxCategory || 'OTHER' : editing.category) : categories[0],
   );
-  const [incurredAt, setIncurredAt] = useState(editing ? dateInput(editing.incurredAt) : dateInput(new Date()));
+  const [incurredAt, setIncurredAt] = useState(
+    editing ? dateInput(editing.incurredAt) : dateInput(new Date()),
+  );
   const [notes, setNotes] = useState(editing?.notes ?? '');
   const [photo, setPhoto] = useState<{ type: string; base64: string; preview: string } | null>(
-    editing?.hasReceipt ? { type: 'image/jpeg', base64: '', preview: `/api/v1/expenses/${editing.id}/receipt` } : null,
+    editing?.hasReceipt
+      ? { type: 'image/jpeg', base64: '', preview: `/api/v1/expenses/${editing.id}/receipt` }
+      : null,
   );
   const [removeReceipt, setRemoveReceipt] = useState(false);
   const [error, setError] = useState('');
@@ -231,8 +279,21 @@ function ExpenseForm({
         <Textarea rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} />
       </Field>
       <div className="flex flex-wrap items-center gap-2">
-        <input ref={camera} className="sr-only" type="file" accept="image/*" capture="environment" onChange={(e) => take(e.target.files?.[0])} />
-        <input ref={library} className="sr-only" type="file" accept="image/*" onChange={(e) => take(e.target.files?.[0])} />
+        <input
+          ref={camera}
+          className="sr-only"
+          type="file"
+          accept="image/*"
+          capture="environment"
+          onChange={(e) => take(e.target.files?.[0])}
+        />
+        <input
+          ref={library}
+          className="sr-only"
+          type="file"
+          accept="image/*"
+          onChange={(e) => take(e.target.files?.[0])}
+        />
         <Button type="button" onClick={() => camera.current?.click()}>
           Take a photo
         </Button>
@@ -263,7 +324,9 @@ function ExpenseForm({
             Remove photo
           </Button>
         ) : null}
-        {year && !editing ? <span className="text-xs text-muted">Saved in {year} when the date is in that year.</span> : null}
+        {year && !editing ? (
+          <span className="text-xs text-muted">Saved in {year} when the date is in that year.</span>
+        ) : null}
       </div>
       {photo ? <img src={photo.preview} alt="Receipt" className="h-24 w-24 rounded object-cover" /> : null}
       {error ? <p className="text-sm text-bad">{error}</p> : null}
@@ -283,7 +346,9 @@ function ExpenseTable({
   return (
     <Async
       res={rows}
-      empty={<EmptyState title="Nothing logged yet">Add an amount, or attach a photo of the receipt.</EmptyState>}
+      empty={
+        <EmptyState title="Nothing logged yet">Add an amount, or attach a photo of the receipt.</EmptyState>
+      }
     >
       {(items) => (
         <Table head={['Date', 'What', 'Category', 'Amount', 'Receipt', '']}>
@@ -298,12 +363,19 @@ function ExpenseTable({
               <Td>
                 {money(row.amountMinor, row.currency)}
                 {row.baseAmountMinor != null && row.currency !== row.baseCurrency ? (
-                  <span className="block text-xs text-muted">{money(row.baseAmountMinor, row.baseCurrency)}</span>
+                  <span className="block text-xs text-muted">
+                    {money(row.baseAmountMinor, row.baseCurrency)}
+                  </span>
                 ) : null}
               </Td>
               <Td>
                 {row.hasReceipt ? (
-                  <a className="text-accent" href={`/api/v1/expenses/${row.id}/receipt`} target="_blank" rel="noreferrer">
+                  <a
+                    className="text-accent"
+                    href={`/api/v1/expenses/${row.id}/receipt`}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
                     Photo
                   </a>
                 ) : (
@@ -312,20 +384,20 @@ function ExpenseTable({
               </Td>
               <Td>
                 <div className="flex justify-end gap-1.5">
-                <Button size="sm" onClick={() => onEdit(row)}>
-                  Edit
-                </Button>
-                <ActionButton
-                  size="sm"
-                  variant="danger"
-                  confirm="Remove this expense?"
-                  onAction={async () => {
-                    await del(`/expenses/${row.id}`);
-                    await refresh('/expenses', '/finance');
-                  }}
-                >
-                  Delete
-                </ActionButton>
+                  <Button size="sm" onClick={() => onEdit(row)}>
+                    Edit
+                  </Button>
+                  <ActionButton
+                    size="sm"
+                    variant="danger"
+                    confirm="Remove this expense?"
+                    onAction={async () => {
+                      await del(`/expenses/${row.id}`);
+                      await refresh('/expenses', '/finance');
+                    }}
+                  >
+                    Delete
+                  </ActionButton>
                 </div>
               </Td>
             </tr>

@@ -38,22 +38,24 @@ function owner(req: FastifyRequest, deps: AppDeps) {
   if (req.session!.role !== 'OWNER') throw forbidden('Only the owner can change AI settings.');
 }
 
-const sceneContext = z.object({
-  brandId: z.string().uuid().nullable().optional(),
-  projectTitle: z.string().max(160).optional(),
-  songTitle: z.string().max(160).optional(),
-  sceneNumber: z.number().int().optional(),
-  timeRange: z.string().max(40).optional(),
-  mode: z.enum(['vocal', 'broll']).optional(),
-  idea: z.string().max(4000).optional(),
-  lyrics: z.string().max(4000).optional(),
-  style: z.string().max(500).optional(),
-  camera: z.string().max(500).optional(),
-  motion: z.string().max(500).optional(),
-  instructions: z.string().max(1000).optional(),
-  currentPrompt: z.string().max(4000).optional(),
-  characterName: z.string().max(120).optional(),
-}).optional();
+const sceneContext = z
+  .object({
+    brandId: z.string().uuid().nullable().optional(),
+    projectTitle: z.string().max(160).optional(),
+    songTitle: z.string().max(160).optional(),
+    sceneNumber: z.number().int().optional(),
+    timeRange: z.string().max(40).optional(),
+    mode: z.enum(['vocal', 'broll']).optional(),
+    idea: z.string().max(4000).optional(),
+    lyrics: z.string().max(4000).optional(),
+    style: z.string().max(500).optional(),
+    camera: z.string().max(500).optional(),
+    motion: z.string().max(500).optional(),
+    instructions: z.string().max(1000).optional(),
+    currentPrompt: z.string().max(4000).optional(),
+    characterName: z.string().max(120).optional(),
+  })
+  .optional();
 
 export function aiRoutes(app: FastifyInstance, deps: AppDeps) {
   app.get('/ai/status', async (req) => {
@@ -70,116 +72,185 @@ export function aiRoutes(app: FastifyInstance, deps: AppDeps) {
   app.post('/ai/providers/test', async (req) => {
     owner(req, deps);
     const body = z.object({ provider: z.enum(['openai', 'gemini']) }).parse(req.body);
-    return { data: await testAiProvider(ctxFor(deps, req), body.provider), meta: { requestId: req.correlationId }, error: null };
+    return {
+      data: await testAiProvider(ctxFor(deps, req), body.provider),
+      meta: { requestId: req.correlationId },
+      error: null,
+    };
   });
 
   app.get('/ai/profile', async (req) => {
     signed(req);
-    const brandId = z.string().uuid().optional().parse((req.query as { brandId?: string }).brandId) ?? null;
-    return { data: await getAiProfile(ctxFor(deps, req), brandId), meta: { requestId: req.correlationId }, error: null };
+    const brandId =
+      z
+        .string()
+        .uuid()
+        .optional()
+        .parse((req.query as { brandId?: string }).brandId) ?? null;
+    return {
+      data: await getAiProfile(ctxFor(deps, req), brandId),
+      meta: { requestId: req.correlationId },
+      error: null,
+    };
   });
 
   app.put('/ai/profile', async (req) => {
     owner(req, deps);
-    const body = z.object({
-      brandId: z.string().uuid().nullable().optional(),
-      name: z.string().max(120).optional(),
-      niche: z.string().max(1000).optional(),
-      languages: z.string().max(200).optional(),
-      tone: z.string().max(1000).optional(),
-      voice: z.string().max(1000).optional(),
-      themes: z.string().max(1000).optional(),
-      visualNotes: z.string().max(1000).optional(),
-      avoid: z.string().max(1000).optional(),
-      hashtags: z.string().max(1000).optional(),
-      links: z.string().max(1000).optional(),
-      disclosure: z.string().max(1000).optional(),
-      characterName: z.string().max(120).optional(),
-      characterNotes: z.string().max(1000).optional(),
-      referenceFileIds: z.array(z.string().uuid()).max(8).optional(),
-    }).parse(req.body);
-    return { data: await saveAiProfile(ctxFor(deps, req), body), meta: { requestId: req.correlationId }, error: null };
+    const body = z
+      .object({
+        brandId: z.string().uuid().nullable().optional(),
+        name: z.string().max(120).optional(),
+        niche: z.string().max(1000).optional(),
+        languages: z.string().max(200).optional(),
+        tone: z.string().max(1000).optional(),
+        voice: z.string().max(1000).optional(),
+        themes: z.string().max(1000).optional(),
+        visualNotes: z.string().max(1000).optional(),
+        avoid: z.string().max(1000).optional(),
+        hashtags: z.string().max(1000).optional(),
+        links: z.string().max(1000).optional(),
+        disclosure: z.string().max(1000).optional(),
+        characterName: z.string().max(120).optional(),
+        characterNotes: z.string().max(1000).optional(),
+        referenceFileIds: z.array(z.string().uuid()).max(8).optional(),
+      })
+      .parse(req.body);
+    return {
+      data: await saveAiProfile(ctxFor(deps, req), body),
+      meta: { requestId: req.correlationId },
+      error: null,
+    };
   });
 
   app.post('/ai/prompts', async (req) => {
     editor(req, deps);
-    const body = z.object({
-      task: z.enum(['scene_prompt_generate', 'scene_prompt_improve', 'scene_prompt_variations']),
-      targetType: z.enum(['long_scene', 'h3']),
-      targetId: z.string().min(1).max(80),
-      acceptBillable: z.literal(true),
-      idempotencyKey: z.string().max(80).optional(),
-      scene: sceneContext,
-    }).parse(req.body);
-    return { data: await createScenePrompt(ctxFor(deps, req), body), meta: { requestId: req.correlationId }, error: null };
+    const body = z
+      .object({
+        task: z.enum(['scene_prompt_generate', 'scene_prompt_improve', 'scene_prompt_variations']),
+        targetType: z.enum(['long_scene', 'h3']),
+        targetId: z.string().min(1).max(80),
+        acceptBillable: z.literal(true),
+        idempotencyKey: z.string().max(80).optional(),
+        scene: sceneContext,
+      })
+      .parse(req.body);
+    return {
+      data: await createScenePrompt(ctxFor(deps, req), body),
+      meta: { requestId: req.correlationId },
+      error: null,
+    };
   });
 
   app.get('/ai/prompts', async (req) => {
     signed(req);
     const query = z.object({ targetType: z.string().max(40), targetId: z.string().max(80) }).parse(req.query);
-    return { data: await listPromptVersions(ctxFor(deps, req), query.targetType, query.targetId), meta: { requestId: req.correlationId }, error: null };
+    return {
+      data: await listPromptVersions(ctxFor(deps, req), query.targetType, query.targetId),
+      meta: { requestId: req.correlationId },
+      error: null,
+    };
   });
 
   app.post('/ai/prompts/:id/apply', async (req) => {
     editor(req, deps);
     const { id } = z.object({ id: z.string().uuid() }).parse(req.params);
-    return { data: await markPromptApplied(ctxFor(deps, req), id), meta: { requestId: req.correlationId }, error: null };
+    return {
+      data: await markPromptApplied(ctxFor(deps, req), id),
+      meta: { requestId: req.correlationId },
+      error: null,
+    };
   });
 
   app.post('/ai/images', async (req) => {
     editor(req, deps);
-    const body = z.object({
-      projectId: z.string().uuid(),
-      sceneId: z.string().uuid(),
-      mode: z.enum(['generate', 'edit', 'variation']),
-      prompt: z.string().max(4000),
-      instruction: z.string().max(1000).optional(),
-      sourceAssetId: z.string().uuid().nullable().optional(),
-      acceptBillable: z.literal(true),
-      idempotencyKey: z.string().max(80).optional(),
-    }).parse(req.body);
-    return { data: await queueSceneImage(ctxFor(deps, req), body), meta: { requestId: req.correlationId }, error: null };
+    const body = z
+      .object({
+        projectId: z.string().uuid(),
+        sceneId: z.string().uuid(),
+        mode: z.enum(['generate', 'edit', 'variation']),
+        prompt: z.string().max(4000),
+        instruction: z.string().max(1000).optional(),
+        sourceAssetId: z.string().uuid().nullable().optional(),
+        acceptBillable: z.literal(true),
+        idempotencyKey: z.string().max(80).optional(),
+      })
+      .parse(req.body);
+    return {
+      data: await queueSceneImage(ctxFor(deps, req), body),
+      meta: { requestId: req.correlationId },
+      error: null,
+    };
   });
 
   app.post('/ai/images/missing', async (req) => {
     editor(req, deps);
     const body = z.object({ projectId: z.string().uuid(), acceptBillable: z.literal(true) }).parse(req.body);
-    return { data: await queueMissingSceneImages(ctxFor(deps, req), body.projectId, true), meta: { requestId: req.correlationId }, error: null };
+    return {
+      data: await queueMissingSceneImages(ctxFor(deps, req), body.projectId, true),
+      meta: { requestId: req.correlationId },
+      error: null,
+    };
   });
 
   app.post('/ai/analyze', async (req) => {
     editor(req, deps);
-    const body = z.object({
-      fileId: z.string().uuid().nullable().optional(),
-      projectId: z.string().uuid().nullable().optional(),
-      acceptBillable: z.literal(true),
-      idempotencyKey: z.string().max(80).optional(),
-    }).parse(req.body);
-    return { data: await queueVideoAnalysis(ctxFor(deps, req), body), meta: { requestId: req.correlationId }, error: null };
+    const body = z
+      .object({
+        fileId: z.string().uuid().nullable().optional(),
+        projectId: z.string().uuid().nullable().optional(),
+        acceptBillable: z.literal(true),
+        idempotencyKey: z.string().max(80).optional(),
+      })
+      .parse(req.body);
+    return {
+      data: await queueVideoAnalysis(ctxFor(deps, req), body),
+      meta: { requestId: req.correlationId },
+      error: null,
+    };
   });
 
   app.post('/ai/metadata', async (req) => {
     editor(req, deps);
-    const body = z.object({
-      fileId: z.string().uuid(),
-      accountId: z.string().uuid().optional(),
-      platform: z.string().max(40),
-      notes: z.string().max(1000).optional(),
-      acceptBillable: z.literal(true),
-    }).parse(req.body);
-    return { data: await createMetadataDraft(ctxFor(deps, req), body), meta: { requestId: req.correlationId }, error: null };
+    const body = z
+      .object({
+        fileId: z.string().uuid(),
+        accountId: z.string().uuid().optional(),
+        platform: z.string().max(40),
+        notes: z.string().max(1000).optional(),
+        acceptBillable: z.literal(true),
+      })
+      .parse(req.body);
+    return {
+      data: await createMetadataDraft(ctxFor(deps, req), body),
+      meta: { requestId: req.correlationId },
+      error: null,
+    };
   });
 
   app.get('/ai/jobs', async (req) => {
     signed(req);
-    const query = z.object({ targetType: z.string().max(40).optional(), targetId: z.string().max(80).optional(), sceneId: z.string().uuid().optional() }).parse(req.query);
-    return { data: await listAiJobs(ctxFor(deps, req), query), meta: { requestId: req.correlationId }, error: null };
+    const query = z
+      .object({
+        targetType: z.string().max(40).optional(),
+        targetId: z.string().max(80).optional(),
+        sceneId: z.string().uuid().optional(),
+      })
+      .parse(req.query);
+    return {
+      data: await listAiJobs(ctxFor(deps, req), query),
+      meta: { requestId: req.correlationId },
+      error: null,
+    };
   });
 
   app.get('/ai/assets', async (req) => {
     signed(req);
     const query = z.object({ sceneId: z.string().uuid() }).parse(req.query);
-    return { data: await listAiAssets(ctxFor(deps, req), query.sceneId), meta: { requestId: req.correlationId }, error: null };
+    return {
+      data: await listAiAssets(ctxFor(deps, req), query.sceneId),
+      meta: { requestId: req.correlationId },
+      error: null,
+    };
   });
 
   app.get('/ai/assets/:id/file', async (req, reply) => {
@@ -196,6 +267,10 @@ export function aiRoutes(app: FastifyInstance, deps: AppDeps) {
   app.post('/ai/assets/:id/attach', async (req) => {
     editor(req, deps);
     const { id } = z.object({ id: z.string().uuid() }).parse(req.params);
-    return { data: await attachAiAsset(ctxFor(deps, req), id), meta: { requestId: req.correlationId }, error: null };
+    return {
+      data: await attachAiAsset(ctxFor(deps, req), id),
+      meta: { requestId: req.correlationId },
+      error: null,
+    };
   });
 }

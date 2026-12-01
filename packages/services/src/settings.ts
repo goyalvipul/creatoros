@@ -245,7 +245,9 @@ export async function deleteMember(ctx: Ctx, userId: string) {
       await tx
         .delete(organizationMemberships)
         .where(and(eq(organizationMemberships.orgId, ctx.orgId), eq(organizationMemberships.userId, userId)));
-      await tx.execute(sql`update sessions set revoked_at = now() where user_id = ${userId} and org_id = ${ctx.orgId}`);
+      await tx.execute(
+        sql`update sessions set revoked_at = now() where user_id = ${userId} and org_id = ${ctx.orgId}`,
+      );
       return;
     }
     await tx.delete(users).where(eq(users.id, userId));

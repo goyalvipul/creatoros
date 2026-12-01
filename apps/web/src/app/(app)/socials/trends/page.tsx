@@ -67,8 +67,8 @@ export default function TrendsPage() {
       {error ? <Notice tone="bad">{error}</Notice> : null}
       {!report ? (
         <EmptyState title="Press Analyse when you want a fresh read">
-          Sync an account in Integrations first if the inbox is empty or old. Each group opens on its own page so
-          you can read the messages, then decide whether to create a workflow.
+          Sync an account in Integrations first if the inbox is empty or old. Each group opens on its own page
+          so you can read the messages, then decide whether to create a workflow.
         </EmptyState>
       ) : report.accounts.length === 0 ? (
         <EmptyState

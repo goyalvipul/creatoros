@@ -215,7 +215,12 @@ export async function fetchFacebookPostEngagement(ctx: ConnectorContext, postId:
 
 /** Latest numeric insight. A missing metric stays null. */
 export function parseFacebookInsightNumber(data: unknown, metric: string): number | null {
-  const rows = (data as { data?: { name?: string; values?: { value?: unknown }[]; total_value?: { value?: unknown } }[] })?.data ?? [];
+  const rows =
+    (
+      data as {
+        data?: { name?: string; values?: { value?: unknown }[]; total_value?: { value?: unknown } }[];
+      }
+    )?.data ?? [];
   const row = rows.find((r) => r.name === metric) ?? rows[0];
   const values = row?.values ?? [];
   const raw = values.length ? values[values.length - 1]?.value : row?.total_value?.value;
@@ -223,7 +228,11 @@ export function parseFacebookInsightNumber(data: unknown, metric: string): numbe
 }
 
 /** Country or city map on the latest insight value. */
-export function parseFacebookInsightMap(data: unknown, metric: string, dimension: string): DemographicSlice[] {
+export function parseFacebookInsightMap(
+  data: unknown,
+  metric: string,
+  dimension: string,
+): DemographicSlice[] {
   const rows = (data as { data?: { name?: string; values?: { value?: unknown }[] }[] })?.data ?? [];
   const row = rows.find((r) => r.name === metric) ?? rows[0];
   const values = row?.values ?? [];
@@ -236,11 +245,15 @@ export function parseFacebookInsightMap(data: unknown, metric: string, dimension
 
 async function facebookInsight(ctx: ConnectorContext, id: string, metric: string, period: string) {
   const version = (ctx.config.facebookClient as FacebookClientConfig | undefined)?.graphVersion ?? 'v23.0';
-  const { data } = await http<unknown>(ctx, `${FACEBOOK_GRAPH}/${version}/${encodeURIComponent(id)}/insights`, {
-    headers: bearer(ctx.credentials.accessToken),
-    query: { metric, period },
-    maxAttempts: 2,
-  });
+  const { data } = await http<unknown>(
+    ctx,
+    `${FACEBOOK_GRAPH}/${version}/${encodeURIComponent(id)}/insights`,
+    {
+      headers: bearer(ctx.credentials.accessToken),
+      query: { metric, period },
+      maxAttempts: 2,
+    },
+  );
   return data;
 }
 
@@ -285,7 +298,12 @@ export async function fetchFacebookPostInsights(
   postId: string,
 ): Promise<Record<string, number | null>> {
   const out: Record<string, number | null> = {};
-  for (const metric of ['post_media_view', 'post_clicks', 'post_video_views', 'post_video_avg_time_watched']) {
+  for (const metric of [
+    'post_media_view',
+    'post_clicks',
+    'post_video_views',
+    'post_video_avg_time_watched',
+  ]) {
     try {
       const data = await facebookInsight(ctx, postId, metric, 'lifetime');
       const value = parseFacebookInsightNumber(data, metric);
@@ -322,13 +340,19 @@ export async function fetchFacebookPageMetrics(
 }
 
 /** Latest daily Page follows. `page_fans` was removed from the insights API. */
-export async function fetchFacebookPageFollows(ctx: ConnectorContext, pageId: string): Promise<number | null> {
+export async function fetchFacebookPageFollows(
+  ctx: ConnectorContext,
+  pageId: string,
+): Promise<number | null> {
   const data = await facebookInsight(ctx, pageId, 'page_follows', 'day');
   return parseFacebookInsightNumber(data, 'page_follows');
 }
 
 /** Country and city follower maps. An empty list means the API returned no breakdown. */
-export async function fetchFacebookAudience(ctx: ConnectorContext, pageId: string): Promise<DemographicSlice[]> {
+export async function fetchFacebookAudience(
+  ctx: ConnectorContext,
+  pageId: string,
+): Promise<DemographicSlice[]> {
   const slices: DemographicSlice[] = [];
   let lastError: unknown;
   for (const [metric, dimension] of [

@@ -84,7 +84,13 @@ export async function unlinkPublishFile(ctx: Ctx, variantId: string, itemId: str
   const [item] = await ctx.db
     .select()
     .from(publishItems)
-    .where(and(eq(publishItems.id, itemId), eq(publishItems.variantId, variantId), eq(publishItems.orgId, ctx.orgId)));
+    .where(
+      and(
+        eq(publishItems.id, itemId),
+        eq(publishItems.variantId, variantId),
+        eq(publishItems.orgId, ctx.orgId),
+      ),
+    );
   if (!item) throw notFound('Attached file');
   await ctx.db.delete(publishItems).where(eq(publishItems.id, itemId));
   await audit(ctx, 'publish.file.unlink', { type: 'variant', id: variantId }, undefined, {
@@ -132,16 +138,22 @@ export async function getPublishTitle(ctx: Ctx, variantId: string) {
     if (draft.platform === 'instagram' && posts.length === 0 && draft.uploadState === 'PUBLISHED') {
       return {
         ...draft,
-        sentPosts: [{ form: instagramKind(draft.contentForm), url: draft.url ?? null, publicationId: draft.publicationId }],
+        sentPosts: [
+          {
+            form: instagramKind(draft.contentForm),
+            url: draft.url ?? null,
+            publicationId: draft.publicationId,
+          },
+        ],
       };
     }
     return { ...draft, sentPosts: posts };
   });
-  const accounts = await publishAccounts(ctx,v.brandId??null);
-  return { ...v, items, drafts: drafts.filter(d=>accounts.some(a=>a.id===d.accountId)), accounts };
+  const accounts = await publishAccounts(ctx, v.brandId ?? null);
+  return { ...v, items, drafts: drafts.filter((d) => accounts.some((a) => a.id === d.accountId)), accounts };
 }
 
-async function publishAccounts(ctx: Ctx,brandId:string|null=null) {
+async function publishAccounts(ctx: Ctx, brandId: string | null = null) {
   const rows = rowsOf<any>(
     await ctx.db.execute(sql`
       select sa.id, sa.platform, sa.handle, sa.provider_connection_id as "connectionId",
@@ -160,16 +172,22 @@ async function publishAccounts(ctx: Ctx,brandId:string|null=null) {
       reason = 'Connect this account in Integrations first.';
     else if (a.platform === 'tiktok') {
       canPublish = scopes.includes(TIKTOK_PUBLISH);
-      reason = canPublish ? '' : 'Reconnect TikTok and check Publish. This login only has the permissions it asked for.';
+      reason = canPublish
+        ? ''
+        : 'Reconnect TikTok and check Publish. This login only has the permissions it asked for.';
     } else if (a.platform === 'instagram') {
       canPublish = scopes.includes(IG_PUBLISH);
-      reason = canPublish ? '' : 'Instagram publish permission is missing. Reconnect and allow content publishing.';
+      reason = canPublish
+        ? ''
+        : 'Instagram publish permission is missing. Reconnect and allow content publishing.';
     } else if (a.platform === 'youtube') {
       canPublish = scopes.includes(YT_UPLOAD);
       reason = canPublish ? '' : 'YouTube uploads need an extra permission. Integrations → Enable uploads.';
-    }     else if (a.platform === 'facebook') {
+    } else if (a.platform === 'facebook') {
       canPublish = scopes.includes(FB_VIDEO);
-      reason = canPublish ? '' : 'Page video posting needs pages_manage_posts. Integrations → Enable Page videos.';
+      reason = canPublish
+        ? ''
+        : 'Page video posting needs pages_manage_posts. Integrations → Enable Page videos.';
     } else if (a.platform === 'threads') {
       canPublish = scopes.includes(THREADS_PUBLISH);
       reason = canPublish ? '' : 'Reconnect Threads and check Publish.';
@@ -216,7 +234,7 @@ function youtubeChoices(
   input: { playlistIds?: string[]; aiUse?: 'YES' | 'NO' | null },
   existing?: { playlistIds: string[] | null; aiUse: string | null } | null,
 ) {
-  const ai = input.aiUse === undefined ? existing?.aiUse ?? null : input.aiUse;
+  const ai = input.aiUse === undefined ? (existing?.aiUse ?? null) : input.aiUse;
   if (ai !== 'YES' && ai !== 'NO') throw badRequest('Choose whether this post is AI.');
   if (platform !== 'youtube') return { playlistIds: [] as string[], aiUse: ai };
   const playlistIds =
@@ -224,7 +242,10 @@ function youtubeChoices(
   return { playlistIds, aiUse: ai };
 }
 
-function recordPrivacy(platform: string, privacy: string | null | undefined): 'PUBLIC' | 'UNLISTED' | 'PRIVATE' {
+function recordPrivacy(
+  platform: string,
+  privacy: string | null | undefined,
+): 'PUBLIC' | 'UNLISTED' | 'PRIVATE' {
   if (platform === 'threads') return 'PUBLIC';
   if (platform === 'tiktok') return privacy === 'PUBLIC_TO_EVERYONE' ? 'PUBLIC' : 'PRIVATE';
   if (privacy === 'PRIVATE' || privacy === 'UNLISTED' || privacy === 'PUBLIC') return privacy;
@@ -232,12 +253,18 @@ function recordPrivacy(platform: string, privacy: string | null | undefined): 'P
 }
 
 function tiktokDraft(input: PublishRequest) {
-  const hashtags = (input.hashtags ?? []).map((t) => t.replace(/^#/, '').trim()).filter(Boolean).slice(0, 30);
+  const hashtags = (input.hashtags ?? [])
+    .map((t) => t.replace(/^#/, '').trim())
+    .filter(Boolean)
+    .slice(0, 30);
   const err = tiktokPostError({ caption: input.caption, hashtags, privacy: input.privacy });
   if (err) throw badRequest(err);
   const form = (input.contentForm ?? '').trim();
   if (form && form !== 'VIDEO' && form !== 'SHORT') {
-    const parts = form.split(',').map((part) => part.trim()).filter(Boolean);
+    const parts = form
+      .split(',')
+      .map((part) => part.trim())
+      .filter(Boolean);
     if (parts.some((part) => part !== 'comments' && part !== 'duet' && part !== 'stitch'))
       throw badRequest('Choose comments, duet, and stitch only.');
   }
@@ -259,7 +286,13 @@ function threadsKind(mime: string, name: string): 'IMAGE' | 'VIDEO' {
   const file = name.toLowerCase();
   const image = type.startsWith('image/') || /\.(jpe?g|png)$/.test(file);
   if (image) {
-    if (type.includes('png') || file.endsWith('.png') || type.includes('jpeg') || type.includes('jpg') || /\.jpe?g$/.test(file))
+    if (
+      type.includes('png') ||
+      file.endsWith('.png') ||
+      type.includes('jpeg') ||
+      type.includes('jpg') ||
+      /\.jpe?g$/.test(file)
+    )
       return 'IMAGE';
     throw new UploadOutcome('Threads images must be JPEG or PNG.', false);
   }
@@ -279,14 +312,21 @@ function parseSentPosts(value: unknown): SentPost[] {
     if (!row || typeof row !== 'object') return [];
     const form = (row as SentPost).form;
     if (form !== 'REEL' && form !== 'TRIAL') return [];
-    return [{ form, url: (row as SentPost).url ?? null, publicationId: (row as SentPost).publicationId ?? null }];
+    return [
+      { form, url: (row as SentPost).url ?? null, publicationId: (row as SentPost).publicationId ?? null },
+    ];
   });
 }
 
 /** A published Instagram draft from before sent_posts still counts as the reel, or the trial, it already sent. */
 async function rememberedInstagramPosts(
   db: Ctx['db'],
-  existing: { sentPosts: unknown; uploadState: string; contentForm: string | null; publicationId: string | null },
+  existing: {
+    sentPosts: unknown;
+    uploadState: string;
+    contentForm: string | null;
+    publicationId: string | null;
+  },
 ): Promise<SentPost[]> {
   const saved = parseSentPosts(existing.sentPosts);
   if (saved.length) return saved;
@@ -334,7 +374,8 @@ export async function requestPublish(
   if (!account.canPublish) throw conflict(account.reason, undefined, 'CANNOT_PUBLISH');
   if (account.platform === 'youtube' && !input.privacy)
     throw badRequest('Choose a privacy setting. Nothing is published as public unless you pick Public.');
-  if (account.platform === 'youtube' && !input.title?.trim()) throw badRequest('A YouTube title is required.');
+  if (account.platform === 'youtube' && !input.title?.trim())
+    throw badRequest('A YouTube title is required.');
   if (account.platform === 'youtube' && input.contentForm !== 'VIDEO' && input.contentForm !== 'SHORT')
     throw badRequest('Choose Video or Short.');
   if (
@@ -361,14 +402,25 @@ export async function requestPublish(
     if (existing.uploadState === 'SCHEDULED')
       throw conflict('This upload is already scheduled.', undefined, 'ALREADY_PUBLISHING');
     if (existing.uploadState === 'UNCERTAIN')
-      throw conflict('This upload may already have been sent. Check Instagram before trying again.', undefined, 'ALREADY_PUBLISHING');
-    if (sentPosts.some((post) => post.form === kind))
       throw conflict(
-        kind === 'TRIAL' ? 'This file is already published as a trial reel.' : 'This file is already published to that account.',
+        'This upload may already have been sent. Check Instagram before trying again.',
         undefined,
         'ALREADY_PUBLISHING',
       );
-  } else if (existing && (existing.uploadState === 'QUEUED' || existing.uploadState === 'UPLOADING' || existing.uploadState === 'PUBLISHED'))
+    if (sentPosts.some((post) => post.form === kind))
+      throw conflict(
+        kind === 'TRIAL'
+          ? 'This file is already published as a trial reel.'
+          : 'This file is already published to that account.',
+        undefined,
+        'ALREADY_PUBLISHING',
+      );
+  } else if (
+    existing &&
+    (existing.uploadState === 'QUEUED' ||
+      existing.uploadState === 'UPLOADING' ||
+      existing.uploadState === 'PUBLISHED')
+  )
     throw conflict(
       existing.uploadState === 'PUBLISHED'
         ? 'This file is already published to that account.'
@@ -382,7 +434,14 @@ export async function requestPublish(
   const values = {
     title: input.title?.trim() || null,
     caption: input.caption?.trim() || null,
-    hashtags: threads ? threads.hashtags : tiktok ? tiktok.hashtags : (input.hashtags ?? []).map((t) => t.replace(/^#/, '').trim()).filter(Boolean).slice(0, 30),
+    hashtags: threads
+      ? threads.hashtags
+      : tiktok
+        ? tiktok.hashtags
+        : (input.hashtags ?? [])
+            .map((t) => t.replace(/^#/, '').trim())
+            .filter(Boolean)
+            .slice(0, 30),
     privacy: threads ? threads.reply : (input.privacy ?? null),
     contentForm: tiktok ? tiktok.contentForm : (input.contentForm ?? null),
     playlistIds: extra.playlistIds,
@@ -396,7 +455,11 @@ export async function requestPublish(
   };
   let draft = existing;
   if (existing) {
-    const [u] = await ctx.db.update(publishDrafts).set(values).where(eq(publishDrafts.id, existing.id)).returning();
+    const [u] = await ctx.db
+      .update(publishDrafts)
+      .set(values)
+      .where(eq(publishDrafts.id, existing.id))
+      .returning();
     draft = u!;
   } else {
     const [c] = await ctx.db
@@ -410,7 +473,11 @@ export async function requestPublish(
   });
   if (opts.runNow) return executePublish(ctx, draft!.id, opts);
   if (!opts.enqueue)
-    throw new AppError(503, 'QUEUE_UNAVAILABLE', 'The background worker is not available, so the video was not sent.');
+    throw new AppError(
+      503,
+      'QUEUE_UNAVAILABLE',
+      'The background worker is not available, so the video was not sent.',
+    );
   try {
     await opts.enqueue('publish', 'publish', { draftId: draft!.id });
   } catch (e) {
@@ -457,7 +524,8 @@ export async function schedulePublish(ctx: Ctx, input: ScheduleRequest) {
   if (!account.canPublish) throw conflict(account.reason, undefined, 'CANNOT_PUBLISH');
   if (account.platform === 'youtube' && !input.privacy)
     throw badRequest('Choose a privacy setting. Nothing is published as public unless you pick Public.');
-  if (account.platform === 'youtube' && !input.title?.trim()) throw badRequest('A YouTube title is required.');
+  if (account.platform === 'youtube' && !input.title?.trim())
+    throw badRequest('A YouTube title is required.');
   if (account.platform === 'youtube' && input.contentForm !== 'VIDEO' && input.contentForm !== 'SHORT')
     throw badRequest('Choose Video or Short.');
   if (
@@ -480,7 +548,8 @@ export async function schedulePublish(ctx: Ctx, input: ScheduleRequest) {
     throw badRequest('Enter a date and time.');
   }
   if (Number.isNaN(scheduledAt.getTime())) throw badRequest('Enter a date and time.');
-  if (scheduledAt.getTime() < Date.now() - 60_000) throw badRequest('Pick a time that has not already passed.');
+  if (scheduledAt.getTime() < Date.now() - 60_000)
+    throw badRequest('Pick a time that has not already passed.');
 
   const [existing] = await ctx.db
     .select()
@@ -490,17 +559,29 @@ export async function schedulePublish(ctx: Ctx, input: ScheduleRequest) {
   const kind = instagramKind(input.contentForm);
   const sentPosts = instagram && existing ? await rememberedInstagramPosts(ctx.db, existing) : [];
   if (instagram && existing) {
-    if (existing.uploadState === 'QUEUED' || existing.uploadState === 'UPLOADING' || existing.uploadState === 'SCHEDULED')
+    if (
+      existing.uploadState === 'QUEUED' ||
+      existing.uploadState === 'UPLOADING' ||
+      existing.uploadState === 'SCHEDULED'
+    )
       throw conflict(
-        existing.uploadState === 'SCHEDULED' ? 'This upload is already scheduled.' : 'This upload is already in progress.',
+        existing.uploadState === 'SCHEDULED'
+          ? 'This upload is already scheduled.'
+          : 'This upload is already in progress.',
         undefined,
         'ALREADY_PUBLISHING',
       );
     if (existing.uploadState === 'UNCERTAIN')
-      throw conflict('This upload may already have been sent. Check Instagram before trying again.', undefined, 'ALREADY_PUBLISHING');
+      throw conflict(
+        'This upload may already have been sent. Check Instagram before trying again.',
+        undefined,
+        'ALREADY_PUBLISHING',
+      );
     if (sentPosts.some((post) => post.form === kind))
       throw conflict(
-        kind === 'TRIAL' ? 'This file is already published as a trial reel.' : 'This file is already published to that account.',
+        kind === 'TRIAL'
+          ? 'This file is already published as a trial reel.'
+          : 'This file is already published to that account.',
         undefined,
         'ALREADY_PUBLISHING',
       );
@@ -523,7 +604,14 @@ export async function schedulePublish(ctx: Ctx, input: ScheduleRequest) {
   const text = {
     title: input.title?.trim() || null,
     caption: input.caption?.trim() || null,
-    hashtags: threads ? threads.hashtags : tiktok ? tiktok.hashtags : (input.hashtags ?? []).map((t) => t.replace(/^#/, '').trim()).filter(Boolean).slice(0, 30),
+    hashtags: threads
+      ? threads.hashtags
+      : tiktok
+        ? tiktok.hashtags
+        : (input.hashtags ?? [])
+            .map((t) => t.replace(/^#/, '').trim())
+            .filter(Boolean)
+            .slice(0, 30),
     privacy: recordPrivacy(account.platform, input.privacy),
   };
   return ctx.db.transaction(async (tx) => {
@@ -600,7 +688,11 @@ export async function schedulePublish(ctx: Ctx, input: ScheduleRequest) {
     };
     let draft = existing;
     if (existing) {
-      const [u] = await tx.update(publishDrafts).set(values).where(eq(publishDrafts.id, existing.id)).returning();
+      const [u] = await tx
+        .update(publishDrafts)
+        .set(values)
+        .where(eq(publishDrafts.id, existing.id))
+        .returning();
       draft = u!;
     } else {
       const [c] = await tx
@@ -609,10 +701,16 @@ export async function schedulePublish(ctx: Ctx, input: ScheduleRequest) {
         .returning();
       draft = c!;
     }
-    await audit({ ...ctx, db: tx }, 'publish.scheduled', { type: 'publish_draft', id: draft!.id }, undefined, {
-      platform: account.platform,
-      scheduledAt: scheduledAt.toISOString(),
-    });
+    await audit(
+      { ...ctx, db: tx },
+      'publish.scheduled',
+      { type: 'publish_draft', id: draft!.id },
+      undefined,
+      {
+        platform: account.platform,
+        scheduledAt: scheduledAt.toISOString(),
+      },
+    );
     return { ...draftView(draft!), scheduledAt };
   });
 }
@@ -655,7 +753,13 @@ export async function executePublish(
   const [claimed] = await ctx.db
     .update(publishDrafts)
     .set({ uploadState: 'UPLOADING', updatedAt: new Date() })
-    .where(and(eq(publishDrafts.id, draftId), eq(publishDrafts.orgId, ctx.orgId), eq(publishDrafts.uploadState, 'QUEUED')))
+    .where(
+      and(
+        eq(publishDrafts.id, draftId),
+        eq(publishDrafts.orgId, ctx.orgId),
+        eq(publishDrafts.uploadState, 'QUEUED'),
+      ),
+    )
     .returning();
   if (!claimed) {
     const [cur] = await ctx.db
@@ -712,7 +816,13 @@ export async function executePublish(
     const fetchImpl = opts.fetch ?? fetch;
     let file;
     try {
-      file = await (opts.loadFile ?? openAgentFile)(ctx.db, ctx.env, ctx.orgId, item.fileInstanceId, fetchImpl);
+      file = await (opts.loadFile ?? openAgentFile)(
+        ctx.db,
+        ctx.env,
+        ctx.orgId,
+        item.fileInstanceId,
+        fetchImpl,
+      );
     } catch (e) {
       return fail('FAILED', (e as Error).message);
     }
@@ -725,18 +835,25 @@ export async function executePublish(
     } else if (account.platform === 'threads') {
       const fresh = await refreshThreadsToken(cctx).catch(() => creds);
       token = fresh.accessToken ?? token;
-    } else if (account.platform === 'tiktok' && creds.refreshToken && (!creds.expiresAt || creds.expiresAt - 120_000 <= Date.now())) {
+    } else if (
+      account.platform === 'tiktok' &&
+      creds.refreshToken &&
+      (!creds.expiresAt || creds.expiresAt - 120_000 <= Date.now())
+    ) {
       const fresh = await tiktokConnector.refreshCredentials(cctx).catch(() => creds);
       token = fresh.accessToken ?? token;
       if (fresh.accessToken && fresh.accessToken !== creds.accessToken) await cctx.onCredentials?.(fresh);
     }
-    const caption = [claimed.caption, ...(claimed.hashtags ?? []).map((h) => `#${h}`)].filter(Boolean).join('\n');
+    const caption = [claimed.caption, ...(claimed.hashtags ?? []).map((h) => `#${h}`)]
+      .filter(Boolean)
+      .join('\n');
     const coverRow = rowsOf<{ source: string | null; atMs: number | null }>(
       await ctx.db.execute(sql`
         select cover_source as source, cover_offset_ms as "atMs" from publish_items where id = ${item.id}`),
     )[0];
     const socialCover = await readSocialCover(ctx, ctx.orgId, item.id, account.id);
-    const coverFile = socialCover ?? (coverRow?.source ? await readPublishCover(ctx, item.id, ctx.orgId) : null);
+    const coverFile =
+      socialCover ?? (coverRow?.source ? await readPublishCover(ctx, item.id, ctx.orgId) : null);
     const coverBytes = coverFile ? new Uint8Array(coverFile.bytes) : null;
     const youtube =
       account.platform === 'youtube'
@@ -751,7 +868,10 @@ export async function executePublish(
     if (account.platform === 'instagram') {
       const base = ctx.env.appBaseUrl.replace(/\/$/, '');
       if (!base.startsWith('https://'))
-        return fail('FAILED', 'Instagram downloads the video from this site. APP_BASE_URL must be the public https address.');
+        return fail(
+          'FAILED',
+          'Instagram downloads the video from this site. APP_BASE_URL must be the public https address.',
+        );
       const exp = Date.now() + 30 * 60_000;
       const mediaToken = signMediaToken(ctx.env.agentPairingSecret, {
         instanceId: item.fileInstanceId,
@@ -779,7 +899,8 @@ export async function executePublish(
         aiGenerated: claimed.aiUse === 'YES',
       });
     } else if (account.platform === 'youtube') {
-      const privacy = claimed.privacy === 'PUBLIC' ? 'public' : claimed.privacy === 'PRIVATE' ? 'private' : 'unlisted';
+      const privacy =
+        claimed.privacy === 'PUBLIC' ? 'public' : claimed.privacy === 'PRIVATE' ? 'private' : 'unlisted';
       result = await uploadYoutubeVideo(fetchImpl, {
         accessToken: token,
         title: youtube!.title,
@@ -801,7 +922,10 @@ export async function executePublish(
     } else if (account.platform === 'threads') {
       const base = ctx.env.appBaseUrl.replace(/\/$/, '');
       if (!base.startsWith('https://'))
-        return fail('FAILED', 'Threads downloads the file from this site. APP_BASE_URL must be the public https address.');
+        return fail(
+          'FAILED',
+          'Threads downloads the file from this site. APP_BASE_URL must be the public https address.',
+        );
       if (!conn.principalHint) return fail('FAILED', 'Reconnect Threads. The account id was not saved.');
       const kind = threadsKind(file.mime, file.name);
       const exp = Date.now() + 30 * 60_000;
@@ -840,7 +964,10 @@ export async function executePublish(
           'TikTok does not allow that audience for this app. Choose one of the options in Who can watch. An unaudited app is often limited to Only me.',
         );
       const flags = tiktokInteractions(claimed.contentForm);
-      const title = tiktokCaption(claimed.caption, claimed.hashtags ?? []) || file.name.replace(/\.[^.]+$/, '') || 'Video';
+      const title =
+        tiktokCaption(claimed.caption, claimed.hashtags ?? []) ||
+        file.name.replace(/\.[^.]+$/, '') ||
+        'Video';
       result = await uploadTikTokVideo(fetchImpl, {
         accessToken: token,
         file,
@@ -865,7 +992,10 @@ export async function executePublish(
           mime: coverFile!.mime,
         });
       } catch (e) {
-        playlistNote = `The video is on YouTube. The thumbnail was not set. ${(e as Error).message}`.slice(0, 500);
+        playlistNote = `The video is on YouTube. The thumbnail was not set. ${(e as Error).message}`.slice(
+          0,
+          500,
+        );
       }
     }
     if (coverBytes && account.platform === 'facebook') {
@@ -878,16 +1008,25 @@ export async function executePublish(
           mime: coverFile!.mime,
         });
       } catch (e) {
-        playlistNote = `The video is on the Page. The thumbnail was not set. ${(e as Error).message}`.slice(0, 500);
+        playlistNote = `The video is on the Page. The thumbnail was not set. ${(e as Error).message}`.slice(
+          0,
+          500,
+        );
       }
     }
     if (account.platform === 'youtube' && claimed.playlistIds.length) {
       try {
         const missed = await placeVideoOnPlaylists(token, result.externalId, claimed.playlistIds);
         if (missed.length)
-          playlistNote = [playlistNote, `It was not added to every playlist. ${missed.join(' ')}`].filter(Boolean).join(' ').slice(0, 500);
+          playlistNote = [playlistNote, `It was not added to every playlist. ${missed.join(' ')}`]
+            .filter(Boolean)
+            .join(' ')
+            .slice(0, 500);
       } catch (e) {
-        playlistNote = [playlistNote, `The playlists were not updated. ${(e as Error).message}`].filter(Boolean).join(' ').slice(0, 500);
+        playlistNote = [playlistNote, `The playlists were not updated. ${(e as Error).message}`]
+          .filter(Boolean)
+          .join(' ')
+          .slice(0, 500);
       }
     }
 
@@ -944,7 +1083,9 @@ export async function executePublish(
     const sentPosts =
       account.platform === 'instagram'
         ? [
-            ...parseSentPosts(claimed.sentPosts).filter((post) => post.form !== instagramKind(claimed.contentForm)),
+            ...parseSentPosts(claimed.sentPosts).filter(
+              (post) => post.form !== instagramKind(claimed.contentForm),
+            ),
             { form: instagramKind(claimed.contentForm), url: result.url, publicationId: rec!.id },
           ]
         : undefined;
@@ -974,7 +1115,10 @@ export async function executePublish(
       sourceId: claimed.id,
       accountId: claimed.socialAccountId,
     });
-    return { ...draftView({ ...claimed, uploadState: 'PUBLISHED', publicationId: rec!.id, error: null }), url: result.url };
+    return {
+      ...draftView({ ...claimed, uploadState: 'PUBLISHED', publicationId: rec!.id, error: null }),
+      url: result.url,
+    };
   } catch (e) {
     const sent = e instanceof UploadOutcome && e.sent;
     return fail(sent ? 'UNCERTAIN' : 'FAILED', (e as Error).message);

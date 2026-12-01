@@ -177,7 +177,13 @@ export function PageHeader({
   return (
     <header className="mb-5 flex flex-wrap items-start justify-between gap-5">
       <div className="min-w-0">
-        <h1 className={v5 ? 'font-serif text-[33px] leading-tight font-medium tracking-tight' : 'text-xl font-semibold tracking-tight md:text-2xl'}>
+        <h1
+          className={
+            v5
+              ? 'font-serif text-[33px] leading-tight font-medium tracking-tight'
+              : 'text-xl font-semibold tracking-tight md:text-2xl'
+          }
+        >
           {title}
         </h1>
         {subtitle && <p className="mt-2 max-w-3xl text-[13px] leading-relaxed text-muted">{subtitle}</p>}
@@ -464,9 +470,7 @@ export function Tabs<T extends string>({
           onClick={() => onChange(t.id)}
           className={clsx(
             'flex shrink-0 cursor-pointer items-center gap-1.5 font-medium',
-            v5
-              ? 'border-b-2 px-3 py-2.5 text-xs'
-              : 'min-h-9 rounded-md px-3 text-sm',
+            v5 ? 'border-b-2 px-3 py-2.5 text-xs' : 'min-h-9 rounded-md px-3 text-sm',
             value === t.id
               ? v5
                 ? 'border-accent text-text'
@@ -510,6 +514,7 @@ export function Dialog({
   wide,
   footer,
   surface,
+  drawer = false,
   nonce = 0,
 }: {
   open: boolean;
@@ -519,6 +524,7 @@ export function Dialog({
   wide?: boolean;
   footer?: ReactNode;
   surface?: string;
+  drawer?: boolean;
   /** Changes on every open request so showModal runs again after a native close. */
   nonce?: number;
 }) {
@@ -584,11 +590,15 @@ export function Dialog({
       className={clsx(
         'm-auto w-[calc(100vw-1.5rem)] rounded-2xl border border-border p-0 text-text shadow-2xl backdrop:backdrop-blur-sm',
         surface ? 'bg-transparent' : 'bg-panel',
-        wide ? 'max-w-3xl' : 'max-w-lg',
+        drawer
+          ? 'fixed inset-y-0 right-0 left-auto m-0 h-dvh max-h-dvh w-full max-w-xl rounded-none sm:rounded-l-2xl'
+          : wide
+            ? 'max-w-3xl'
+            : 'max-w-lg',
       )}
     >
       {open && (
-        <div className="flex max-h-[90dvh] flex-col">
+        <div className={drawer ? 'flex h-dvh flex-col' : 'flex max-h-[90dvh] flex-col'}>
           <div className="flex items-center justify-between gap-2 border-b border-black/10 px-4 py-3">
             <h2 className="text-base font-semibold">{title}</h2>
             <button
@@ -599,7 +609,7 @@ export function Dialog({
               <X className="size-4" />
             </button>
           </div>
-          <div className="overflow-y-auto p-4">{children}</div>
+          <div className={clsx('overflow-y-auto p-4', drawer && 'min-h-0 flex-1')}>{children}</div>
           {footer && (
             <div
               className={clsx(

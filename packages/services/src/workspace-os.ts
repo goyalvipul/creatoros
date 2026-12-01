@@ -1,4 +1,12 @@
-import { and, eq, internalActions, providerConnections, taskIntegrations, taskLinks, webhookReceipts } from '@creatoros/db';
+import {
+  and,
+  eq,
+  internalActions,
+  providerConnections,
+  taskIntegrations,
+  taskLinks,
+  webhookReceipts,
+} from '@creatoros/db';
 import {
   ConnectorError,
   createWorkspaceTask,
@@ -21,9 +29,7 @@ type Action = typeof internalActions.$inferSelect;
 type Link = typeof taskLinks.$inferSelect;
 
 const snapshot = (a: Pick<Action, 'title' | 'description' | 'dueAt' | 'priority' | 'state'>) =>
-  sha256Hex(
-    [a.title, a.description ?? '', a.dueAt?.toISOString() ?? '', a.priority, a.state].join('\u0000'),
-  );
+  sha256Hex([a.title, a.description ?? '', a.dueAt?.toISOString() ?? '', a.priority, a.state].join('\u0000'));
 
 function priorityIn(n: number | null): 'LOW' | 'NORMAL' | 'HIGH' | 'URGENT' {
   if (n === 1) return 'URGENT';
@@ -52,10 +58,18 @@ function dueOf(task: WorkspaceTask): Date | null {
   return Number.isNaN(d.getTime()) ? null : d;
 }
 
-function localState(task: WorkspaceTask): { state: 'OPEN' | 'DONE' | 'DISMISSED'; completedAt: Date | null; dismissedAt: Date | null } {
+function localState(task: WorkspaceTask): {
+  state: 'OPEN' | 'DONE' | 'DISMISSED';
+  completedAt: Date | null;
+  dismissedAt: Date | null;
+} {
   if (task.deletedAt) return { state: 'DISMISSED', completedAt: null, dismissedAt: new Date(task.deletedAt) };
   if (task.status === 'completed')
-    return { state: 'DONE', completedAt: task.completedAt ? new Date(task.completedAt) : new Date(), dismissedAt: null };
+    return {
+      state: 'DONE',
+      completedAt: task.completedAt ? new Date(task.completedAt) : new Date(),
+      dismissedAt: null,
+    };
   if (task.status === 'archived') return { state: 'DISMISSED', completedAt: null, dismissedAt: new Date() };
   return { state: 'OPEN', completedAt: null, dismissedAt: null };
 }
@@ -224,7 +238,8 @@ export async function receiveWorkspaceWebhook(
   const eventId = header(headers, 'x-wos-event-id');
   const timestamp = header(headers, 'x-wos-timestamp');
   const signature = header(headers, 'x-wos-signature');
-  if (!eventId) return { status: 401, body: { error: { code: 'UNAUTHORIZED', message: 'Missing event id.' } } };
+  if (!eventId)
+    return { status: 401, body: { error: { code: 'UNAUTHORIZED', message: 'Missing event id.' } } };
 
   const conns = await workspaceConnections(db);
   const matched = conns.find((c) => {
@@ -234,7 +249,10 @@ export async function receiveWorkspaceWebhook(
   if (!matched)
     return { status: 401, body: { error: { code: 'UNAUTHORIZED', message: 'Signature was not accepted.' } } };
   if (matched.state === 'PAUSED' || matched.state === 'DISABLED')
-    return { status: 503, body: { error: { code: 'PAUSED', message: 'Creator OS has this connection paused.' } } };
+    return {
+      status: 503,
+      body: { error: { code: 'PAUSED', message: 'Creator OS has this connection paused.' } },
+    };
 
   let msg: any;
   try {
@@ -301,7 +319,12 @@ export async function receiveWorkspaceWebhook(
 function dueFields(a: Action) {
   if (!a.dueAt) return { dueAtUtc: null, dueDate: null };
   const zone = (a.metadata as { dueTimezone?: string } | null)?.dueTimezone || 'America/Vancouver';
-  const dueDate = new Intl.DateTimeFormat('en-CA', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(a.dueAt);
+  const dueDate = new Intl.DateTimeFormat('en-CA', {
+    timeZone: zone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(a.dueAt);
   return { dueAtUtc: a.dueAt.toISOString(), dueDate, dueTimezone: zone };
 }
 
@@ -367,11 +390,13 @@ export async function syncWorkspaceLink(
           if (!cursor) break;
         }
       }
-      if (!task) throw new ConnectorError('SERVER', 'Workspace OS accepted the task but did not return its id.');
+      if (!task)
+        throw new ConnectorError('SERVER', 'Workspace OS accepted the task but did not return its id.');
       await remember(db, link, task, action);
     } else {
       const patch = outbound(action);
-      if (link.remoteRevision && Number.isFinite(Number(link.remoteRevision))) patch.baseVersion = Number(link.remoteRevision);
+      if (link.remoteRevision && Number.isFinite(Number(link.remoteRevision)))
+        patch.baseVersion = Number(link.remoteRevision);
       const task = await patchWorkspaceTask(ctx, baseUrl, link.remoteTaskId, patch);
       await remember(db, link, task, action);
     }
@@ -391,9 +416,17 @@ export async function syncWorkspaceLink(
       const message = (e as Error).message;
       await db
         .update(taskLinks)
-        .set({ syncState: 'PENDING', lastError: message, nextAttemptAt: new Date(Date.now() + 60_000), updatedAt: new Date() })
+        .set({
+          syncState: 'PENDING',
+          lastError: message,
+          nextAttemptAt: new Date(Date.now() + 60_000),
+          updatedAt: new Date(),
+        })
         .where(eq(taskLinks.id, link.id));
-      await db.update(taskIntegrations).set({ lastError: message }).where(eq(taskIntegrations.orgId, link.orgId));
+      await db
+        .update(taskIntegrations)
+        .set({ lastError: message })
+        .where(eq(taskIntegrations.orgId, link.orgId));
     }
   }
   return (await db.select().from(taskLinks).where(eq(taskLinks.id, linkId)))[0]!;
@@ -416,7 +449,8 @@ export async function resolveWorkspaceConflict(
   const cctx = connectorContext(ctx.db, ctx.env, todoConn, overrides);
   if (resolution === 'USE_REMOTE') {
     const task = (link.conflictData as { task?: WorkspaceTask } | null)?.task;
-    if (!task?.id) throw badRequest('Workspace OS did not send the current task. Press Retry after Sync now.');
+    if (!task?.id)
+      throw badRequest('Workspace OS did not send the current task. Press Retry after Sync now.');
     await applyWorkspaceTask(ctx.db, ctx.orgId, todoConn.id, task);
     return;
   }
@@ -449,7 +483,10 @@ export async function reconcileWorkspaceTasks(
         cursor = listed.nextCursor;
         if (!cursor) break;
       }
-      await db.update(taskIntegrations).set({ lastError: null, lastReconcileAt: new Date() }).where(eq(taskIntegrations.orgId, conn.orgId));
+      await db
+        .update(taskIntegrations)
+        .set({ lastError: null, lastReconcileAt: new Date() })
+        .where(eq(taskIntegrations.orgId, conn.orgId));
     } catch (e) {
       await db
         .update(taskIntegrations)

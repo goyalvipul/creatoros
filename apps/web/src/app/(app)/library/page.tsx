@@ -179,11 +179,23 @@ function Library() {
           onChange={setTab}
         />
         {uxV5() && tab === 'files' && (
-          <div className="mb-4 flex rounded-lg border border-border p-0.5" role="group" aria-label="File layout">
-            <Button size="sm" variant={fileView === 'table' ? 'primary' : 'ghost'} onClick={() => setFileView('table')}>
+          <div
+            className="mb-4 flex rounded-lg border border-border p-0.5"
+            role="group"
+            aria-label="File layout"
+          >
+            <Button
+              size="sm"
+              variant={fileView === 'table' ? 'primary' : 'ghost'}
+              onClick={() => setFileView('table')}
+            >
               Table
             </Button>
-            <Button size="sm" variant={fileView === 'gallery' ? 'primary' : 'ghost'} onClick={() => setFileView('gallery')}>
+            <Button
+              size="sm"
+              variant={fileView === 'gallery' ? 'primary' : 'ghost'}
+              onClick={() => setFileView('gallery')}
+            >
               Gallery
             </Button>
           </div>
@@ -315,7 +327,9 @@ function FilePage({
             {page.items.length > 0 && (
               <ul
                 className={clsx(
-                  view === 'gallery' ? 'flex flex-wrap items-start gap-3' : 'divide-y divide-border overflow-hidden rounded-xl border border-border bg-panel',
+                  view === 'gallery'
+                    ? 'flex flex-wrap items-start gap-3'
+                    : 'divide-y divide-border overflow-hidden rounded-xl border border-border bg-panel',
                   !first && view !== 'gallery' && 'mt-px',
                   !first && view === 'gallery' && 'mt-3',
                 )}
@@ -325,14 +339,19 @@ function FilePage({
                   const platforms = ['youtube', 'instagram', 'facebook', 'tiktok'] as const;
                   const tags: { name?: string }[] = Array.isArray(f.tags) ? f.tags : [];
                   const published = new Set(
-                    (Array.isArray(f.publishedPlatforms) ? f.publishedPlatforms : []).map((name: string) => String(name).toLowerCase()),
+                    (Array.isArray(f.publishedPlatforms) ? f.publishedPlatforms : []).map((name: string) =>
+                      String(name).toLowerCase(),
+                    ),
                   );
-                  const places = (Array.isArray(f.places) ? f.places : []) as { kind?: string; id: string; title: string }[];
+                  const places = (Array.isArray(f.places) ? f.places : []) as {
+                    kind?: string;
+                    id: string;
+                    title: string;
+                  }[];
                   const hasMark = (platform: string) =>
                     tags.some((t) => t.name?.toLowerCase() === `uploaded:${platform}`);
                   const isExtra = tags.some((t) => t.name?.toLowerCase() === 'extra');
-                  const canSwipeDelete =
-                    isOwner && f.effectiveAvailability !== 'CONFIRMED_MISSING';
+                  const canSwipeDelete = isOwner && f.effectiveAvailability !== 'CONFIRMED_MISSING';
                   return (
                     <li key={f.id}>
                       <SwipeDeleteRow
@@ -346,116 +365,135 @@ function FilePage({
                           })
                         }
                       >
-                        <div className={clsx(view === 'gallery' ? 'w-max overflow-hidden rounded-xl border border-border bg-panel' : 'flex items-stretch')}>
-                        <button
-                          type="button"
+                        <div
                           className={clsx(
-                            'min-w-0 text-left hover:bg-panel2',
-                            view === 'gallery' ? 'grid w-max gap-2 p-2' : 'flex flex-1 items-center gap-3 px-3 py-2.5',
+                            view === 'gallery'
+                              ? 'w-max overflow-hidden rounded-xl border border-border bg-panel'
+                              : 'flex items-stretch',
                           )}
-                          onClick={() => onOpen(f.id)}
                         >
-                          {f.fileType === 'VIDEO' || f.fileType === 'IMAGE' ? (
-                            view === 'gallery' ? (
-                              <SizedFrame
-                                fileId={f.id}
-                                kind={f.fileType}
-                                online={f.effectiveAvailability === 'AVAILABLE'}
-                              />
+                          <button
+                            type="button"
+                            className={clsx(
+                              'min-w-0 text-left hover:bg-panel2',
+                              view === 'gallery'
+                                ? 'grid w-max gap-2 p-2'
+                                : 'flex flex-1 items-center gap-3 px-3 py-2.5',
+                            )}
+                            onClick={() => onOpen(f.id)}
+                          >
+                            {f.fileType === 'VIDEO' || f.fileType === 'IMAGE' ? (
+                              view === 'gallery' ? (
+                                <SizedFrame
+                                  fileId={f.id}
+                                  kind={f.fileType}
+                                  online={f.effectiveAvailability === 'AVAILABLE'}
+                                />
+                              ) : (
+                                <span className="relative inline-block size-16 shrink-0 overflow-hidden rounded bg-panel2">
+                                  {f.fileType === 'IMAGE' && f.effectiveAvailability === 'AVAILABLE' ? (
+                                    <img
+                                      alt=""
+                                      src={`/api/v1/files/${f.id}/stream`}
+                                      className="size-16 object-cover"
+                                    />
+                                  ) : f.fileType === 'VIDEO' ? (
+                                    <VideoThumb
+                                      fileId={f.id}
+                                      online={f.effectiveAvailability === 'AVAILABLE'}
+                                      interactive={false}
+                                      compact
+                                      className="size-16"
+                                    />
+                                  ) : (
+                                    <span className="grid size-16 place-items-center text-muted">
+                                      <Icon className="size-5" />
+                                    </span>
+                                  )}
+                                </span>
+                              )
                             ) : (
-                              <span className="relative inline-block size-16 shrink-0 overflow-hidden rounded bg-panel2">
-                                {f.fileType === 'IMAGE' && f.effectiveAvailability === 'AVAILABLE' ? (
-                                  <img
-                                    alt=""
-                                    src={`/api/v1/files/${f.id}/stream`}
-                                    className="size-16 object-cover"
-                                  />
-                                ) : f.fileType === 'VIDEO' ? (
-                                  <VideoThumb
-                                    fileId={f.id}
-                                    online={f.effectiveAvailability === 'AVAILABLE'}
-                                    interactive={false}
-                                    compact
-                                    className="size-16"
-                                  />
-                                ) : (
-                                  <span className="grid size-16 place-items-center text-muted">
-                                    <Icon className="size-5" />
-                                  </span>
+                              <span
+                                className={clsx(
+                                  'grid shrink-0 place-items-center rounded bg-panel2 text-muted',
+                                  view === 'gallery' ? 'size-16' : 'size-10',
                                 )}
+                              >
+                                <Icon className="size-5" />
                               </span>
-                            )
-                          ) : (
+                            )}
                             <span
                               className={clsx(
-                                'grid shrink-0 place-items-center rounded bg-panel2 text-muted',
-                                view === 'gallery' ? 'size-16' : 'size-10',
+                                'min-w-0',
+                                view === 'gallery' ? 'w-full overflow-hidden' : 'flex-1',
                               )}
                             >
-                              <Icon className="size-5" />
-                            </span>
-                          )}
-                          <span className={clsx('min-w-0', view === 'gallery' ? 'w-full overflow-hidden' : 'flex-1')}>
-                            <span className="block truncate text-sm font-medium">{f.fileName}</span>
-                            <span className="block truncate text-xs text-muted">
-                              {f.deviceName} · {f.rootLabel} · {bytes(f.size)} · {when(f.mtime, tz, false)}
-                            </span>
-                            <span className="mt-1 flex flex-wrap gap-1">
-                              {f.orientation && f.orientation !== 'UNKNOWN' && (
-                                <Badge tone="info" className="text-xs">
-                                  {f.width}×{f.height}{' '}
-                                  {f.orientation === 'LANDSCAPE'
-                                    ? '16:9'
-                                    : f.orientation === 'PORTRAIT'
-                                      ? '9:16'
-                                      : '1:1'}
-                                </Badge>
-                              )}
-                              {platforms.map((p) => {
-                                const posted = published.has(p);
-                                const on = posted || hasMark(p);
-                                const className = `rounded border px-2 py-1 text-xs ${
-                                  on ? 'border-accent bg-accent text-white' : 'border-border bg-panel2 text-muted hover:border-accent'
-                                }`;
-                                if (posted) {
+                              <span className="block truncate text-sm font-medium">{f.fileName}</span>
+                              <span className="block truncate text-xs text-muted">
+                                {f.deviceName} · {f.rootLabel} · {bytes(f.size)} · {when(f.mtime, tz, false)}
+                              </span>
+                              <span className="mt-1 flex flex-wrap gap-1">
+                                {f.orientation && f.orientation !== 'UNKNOWN' && (
+                                  <Badge tone="info" className="text-xs">
+                                    {f.width}×{f.height}{' '}
+                                    {f.orientation === 'LANDSCAPE'
+                                      ? '16:9'
+                                      : f.orientation === 'PORTRAIT'
+                                        ? '9:16'
+                                        : '1:1'}
+                                  </Badge>
+                                )}
+                                {platforms.map((p) => {
+                                  const posted = published.has(p);
+                                  const on = posted || hasMark(p);
+                                  const className = `rounded border px-2 py-1 text-xs ${
+                                    on
+                                      ? 'border-accent bg-accent text-white'
+                                      : 'border-border bg-panel2 text-muted hover:border-accent'
+                                  }`;
+                                  if (posted) {
+                                    return (
+                                      <span key={p} className={className} title="Published">
+                                        {p}
+                                      </span>
+                                    );
+                                  }
                                   return (
-                                    <span key={p} className={className} title="Published">
+                                    <button
+                                      key={p}
+                                      type="button"
+                                      className={className}
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        put(`/library/marks`, {
+                                          fileInstanceId: f.id,
+                                          tag: `uploaded:${p}`,
+                                          on: !hasMark(p),
+                                        })
+                                          .then(() => refresh('/library'))
+                                          .catch((err) => console.error(err));
+                                      }}
+                                      title="Manual mark: I uploaded it"
+                                    >
                                       {p}
-                                    </span>
+                                    </button>
                                   );
-                                }
-                                return (
-                                  <button
-                                    key={p}
-                                    type="button"
-                                    className={className}
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      put(`/library/marks`, {
-                                        fileInstanceId: f.id,
-                                        tag: `uploaded:${p}`,
-                                        on: !hasMark(p),
-                                      })
-                                        .then(() => refresh('/library'))
-                                        .catch((err) => console.error(err));
-                                    }}
-                                    title="Manual mark: I uploaded it"
-                                  >
-                                    {p}
-                                  </button>
-                                );
-                              })}
-                              {isExtra && <Badge tone="warn">Extra</Badge>}
+                                })}
+                                {isExtra && <Badge tone="warn">Extra</Badge>}
+                              </span>
                             </span>
-                          </span>
-                        </button>
-                        <span className="flex shrink-0 flex-col items-end gap-1 px-2 py-2">
+                          </button>
+                          <span className="flex shrink-0 flex-col items-end gap-1 px-2 py-2">
                             <StateBadge state={f.effectiveAvailability} />
                             {f.otherCopies > 0 && <Badge tone="info">{f.otherCopies + 1} copies</Badge>}
                             {places.map((place) => (
                               <Link
                                 key={`${place.kind}-${place.id}`}
-                                href={place.kind === 'project' ? `/production/${place.id}` : `/publishing/${place.id}`}
+                                href={
+                                  place.kind === 'project'
+                                    ? `/production/${place.id}`
+                                    : `/publishing/${place.id}`
+                                }
                                 className="max-w-36 truncate rounded border border-accent bg-accent px-2 py-1 text-xs text-white"
                                 title={place.title}
                               >
@@ -471,12 +509,15 @@ function FilePage({
                                 Add to title
                               </button>
                             )}
-                        </span>
-                        {f.effectiveAvailability === 'AVAILABLE' && (
-                          <span className="pr-2">
-                            <FileDownload href={`/api/v1/files/${f.id}/stream?download=1`} name={f.fileName} />
                           </span>
-                        )}
+                          {f.effectiveAvailability === 'AVAILABLE' && (
+                            <span className="pr-2">
+                              <FileDownload
+                                href={`/api/v1/files/${f.id}/stream?download=1`}
+                                name={f.fileName}
+                              />
+                            </span>
+                          )}
                         </div>
                       </SwipeDeleteRow>
                     </li>
@@ -510,7 +551,9 @@ function FilePage({
           It does not go to the Recycle Bin. Posts that already went out stay.
           {confirmDelete?.deviceName ? ` Runs on ${confirmDelete.deviceName}.` : ''}
         </Notice>
-        <p className="break-all font-mono text-xs text-muted">{confirmDelete?.displayPath || confirmDelete?.fileName}</p>
+        <p className="break-all font-mono text-xs text-muted">
+          {confirmDelete?.displayPath || confirmDelete?.fileName}
+        </p>
       </FormDialog>
     </>
   );
@@ -526,7 +569,14 @@ function FileOnDisk({ file, fileId, onChanged }: { file: any; fileId: string; on
   const toast = useToast();
   const owner = me.data?.user?.role === 'OWNER';
   const pending = file.pendingOp as
-    | { id: string; kind: string; status: string; fromPath: string; toPath: string | null; error: string | null }
+    | {
+        id: string;
+        kind: string;
+        status: string;
+        fromPath: string;
+        toPath: string | null;
+        error: string | null;
+      }
     | null
     | undefined;
   const waiting = pending?.status === 'PENDING' || pending?.status === 'RUNNING';
@@ -553,7 +603,9 @@ function FileOnDisk({ file, fileId, onChanged }: { file: any; fileId: string; on
     );
   }
   const path = file.copyPaths?.local || file.displayPath;
-  const submit = async (body: { kind: 'RENAME'; name: string } | { kind: 'MOVE'; folder: string } | { kind: 'DELETE' }) => {
+  const submit = async (
+    body: { kind: 'RENAME'; name: string } | { kind: 'MOVE'; folder: string } | { kind: 'DELETE' },
+  ) => {
     await post(`/files/${fileId}/operations`, body);
     setMode(null);
     onChanged();
@@ -563,14 +615,17 @@ function FileOnDisk({ file, fileId, onChanged }: { file: any; fileId: string; on
       <CardTitle>On this PC</CardTitle>
       <p className="text-sm text-muted">
         {file.deviceName} keeps the original. A move stays on the same drive, in a folder this PC is already
-        indexing. Delete removes the file from that disk. It does not go to the Recycle Bin. Posts that already
-        went out stay.
+        indexing. Delete removes the file from that disk. It does not go to the Recycle Bin. Posts that
+        already went out stay.
       </p>
       {waiting && (
-        <Notice tone="info" title={pending?.status === 'RUNNING' ? 'This PC is changing the file' : 'Waiting for this PC'}>
+        <Notice
+          tone="info"
+          title={pending?.status === 'RUNNING' ? 'This PC is changing the file' : 'Waiting for this PC'}
+        >
           {pending?.kind === 'DELETE' ? 'Delete' : pending?.kind === 'MOVE' ? 'Move' : 'Rename'} is queued
-          {pending?.toPath ? ` to ${pending.toPath}` : ''}. It runs when {file.deviceName} is on and its agent is the
-          updated one.
+          {pending?.toPath ? ` to ${pending.toPath}` : ''}. It runs when {file.deviceName} is on and its agent
+          is the updated one.
           {pending?.status === 'PENDING' && (
             <div className="mt-2">
               <ActionButton
@@ -594,10 +649,22 @@ function FileOnDisk({ file, fileId, onChanged }: { file: any; fileId: string; on
       )}
       {!waiting && mode === null && (
         <div className="mt-3 flex flex-wrap gap-2">
-          <Button size="sm" onClick={() => { setName(file.fileName ?? ''); setMode('rename'); }}>
+          <Button
+            size="sm"
+            onClick={() => {
+              setName(file.fileName ?? '');
+              setMode('rename');
+            }}
+          >
             Rename
           </Button>
-          <Button size="sm" onClick={() => { setFolder(parentPath(path || '')); setMode('move'); }}>
+          <Button
+            size="sm"
+            onClick={() => {
+              setFolder(parentPath(path || ''));
+              setMode('move');
+            }}
+          >
             Move
           </Button>
           <Button size="sm" variant="danger" onClick={() => setMode('delete')}>
@@ -662,7 +729,9 @@ function FileOnDisk({ file, fileId, onChanged }: { file: any; fileId: string; on
               ))}
             </datalist>
           </Field>
-          <p className="text-xs text-muted">The file name stays {file.fileName}. Pick a folder that already exists.</p>
+          <p className="text-xs text-muted">
+            The file name stays {file.fileName}. Pick a folder that already exists.
+          </p>
           <div className="flex gap-2">
             <Button type="submit" variant="primary" disabled={!folder.trim()}>
               Move on this PC
@@ -726,7 +795,12 @@ function FileDetail({ id, onClose }: { id: string; onClose: () => void }) {
             )}
             {playable &&
               (file.fileType === 'VIDEO' ? (
-                <SizedFrame fileId={id} kind="VIDEO" online={file.effectiveAvailability === 'AVAILABLE'} interactive />
+                <SizedFrame
+                  fileId={id}
+                  kind="VIDEO"
+                  online={file.effectiveAvailability === 'AVAILABLE'}
+                  interactive
+                />
               ) : (
                 <audio className="w-full" controls preload="metadata" src={`/api/v1/files/${id}/stream`} />
               ))}
@@ -1246,7 +1320,15 @@ function AssetFiles({
   onOpen,
   onVersions,
 }: {
-  asset: { id: string; title: string; kind?: string; deviceName?: string; fileCount?: number; source?: string; folderPath?: string | null };
+  asset: {
+    id: string;
+    title: string;
+    kind?: string;
+    deviceName?: string;
+    fileCount?: number;
+    source?: string;
+    folderPath?: string | null;
+  };
   onBack: () => void;
   onOpen: (id: string) => void;
   onVersions: () => void;
@@ -1451,7 +1533,10 @@ function AssetDetail({ id, onClose }: { id: string; onClose: () => void }) {
                       <li key={f.id} className="flex items-center gap-2 text-xs">
                         <code className="min-w-0 flex-1 break-all">{f.displayPath ?? f.fileName}</code>
                         {f.effectiveAvailability === 'AVAILABLE' && (
-                          <FileDownload href={`/api/v1/files/${f.id}/stream?download=1`} name={f.fileName ?? 'file'} />
+                          <FileDownload
+                            href={`/api/v1/files/${f.id}/stream?download=1`}
+                            name={f.fileName ?? 'file'}
+                          />
                         )}
                         <ActionButton
                           size="sm"

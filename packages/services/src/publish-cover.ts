@@ -9,8 +9,14 @@ const MAX_BYTES = 2_000_000;
 
 function kindOf(bytes: Buffer): 'jpg' | 'png' | 'webp' | null {
   if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return 'jpg';
-  if (bytes.length >= 8 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) return 'png';
-  if (bytes.length >= 12 && bytes.subarray(0, 4).toString('ascii') === 'RIFF' && bytes.subarray(8, 12).toString('ascii') === 'WEBP') return 'webp';
+  if (bytes.length >= 8 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47)
+    return 'png';
+  if (
+    bytes.length >= 12 &&
+    bytes.subarray(0, 4).toString('ascii') === 'RIFF' &&
+    bytes.subarray(8, 12).toString('ascii') === 'WEBP'
+  )
+    return 'webp';
   return null;
 }
 
@@ -40,7 +46,8 @@ export async function savePublishCover(
   if (!bytes.length || bytes.length > MAX_BYTES) throw badRequest('The thumbnail has to be under 2 MB.');
   const kind = kindOf(bytes);
   if (!kind) throw badRequest('Use a JPEG, PNG, or WebP picture.');
-  if (input.source === 'frame' && (input.atMs == null || input.atMs < 0)) throw badRequest('Pick a frame from the video.');
+  if (input.source === 'frame' && (input.atMs == null || input.atMs < 0))
+    throw badRequest('Pick a frame from the video.');
   const dir = join(ctx.env.mediaPreviewDir, 'publish-covers');
   await mkdir(dir, { recursive: true });
   for (const ext of ['jpg', 'png', 'webp']) await rm(join(dir, `${itemId}.${ext}`), { force: true });

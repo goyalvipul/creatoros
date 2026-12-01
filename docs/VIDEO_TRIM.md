@@ -27,4 +27,3 @@ The same accurate and fast ffmpeg arguments were run in a Debian container:
 - Portrait 180×320 with no audio, cut 0.200s–0.900s, accurate: output 0.767s, still portrait, no audio track.
 
 Files on the two Windows PCs were not trimmed in that check. A later save uses the worker’s ffmpeg and the scanner’s existing upload, so those PCs do not need ffmpeg installed.
-

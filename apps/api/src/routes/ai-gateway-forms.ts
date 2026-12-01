@@ -16,7 +16,10 @@ export const ltxForm = z.object({
   loraStrength: z.number().min(0).max(2),
   upscaleWidth: z.number().int().min(64).max(4096),
   upscaleHeight: z.number().int().min(64).max(4096),
-  upscaleResizeType: z.enum(['target dimensions', 'scale by multiplier']).optional().default('target dimensions'),
+  upscaleResizeType: z
+    .enum(['target dimensions', 'scale by multiplier'])
+    .optional()
+    .default('target dimensions'),
   upscaleQuality: z.enum(['LOW', 'MEDIUM', 'HIGH', 'ULTRA']).optional().default('ULTRA'),
   upscaleScale: z.number().min(1).max(4).optional().default(2),
   wantUpscale: z.boolean(),

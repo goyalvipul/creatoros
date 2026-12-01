@@ -114,8 +114,12 @@ function ChannelsV5({
                   {b.name.slice(0, 1)}
                 </div>
                 <h2 className="font-semibold">{b.name}</h2>
-                <a className="text-sm underline" href={`/settings?tab=creators&brandId=${b.id}`}>Creator profile</a>
-                <p className="mt-0.5 text-sm text-muted">{b.description || (b.type ? titleCase(b.type) : 'Brand')}</p>
+                <a className="text-sm underline" href={`/settings?tab=creators&brandId=${b.id}`}>
+                  Creator profile
+                </a>
+                <p className="mt-0.5 text-sm text-muted">
+                  {b.description || (b.type ? titleCase(b.type) : 'Brand')}
+                </p>
                 <p className="mt-3 border-t border-border pt-3 text-xs text-muted">
                   {platforms.length ? platforms.map(platformLabel).join(' · ') : 'No accounts yet'}
                 </p>
@@ -133,7 +137,11 @@ function ChannelsV5({
                     Account connections
                   </Button>
                 </div>
-                <button type="button" className="mt-3 cursor-pointer text-xs text-muted" onClick={() => onArchive(b.id, false)}>
+                <button
+                  type="button"
+                  className="mt-3 cursor-pointer text-xs text-muted"
+                  onClick={() => onArchive(b.id, false)}
+                >
                   Archive
                 </button>
               </Card>
@@ -144,7 +152,11 @@ function ChannelsV5({
       {tab === 'accounts' && (
         <div className="space-y-3">
           {brandId && (
-            <button type="button" className="cursor-pointer text-sm text-accent" onClick={() => setBrandId(null)}>
+            <button
+              type="button"
+              className="cursor-pointer text-sm text-accent"
+              onClick={() => setBrandId(null)}
+            >
               All brands
             </button>
           )}
@@ -214,7 +226,8 @@ function ChannelsV5({
       {tab === 'archive' && (
         <div className="space-y-3">
           <p className="rounded-xl border border-[#f3e2c4] bg-[#fff7ea] px-4 py-3 text-sm text-[#6b542c]">
-            Archiving keeps the posts, projects, and deals already recorded. Accounts from different channels stay separate.
+            Archiving keeps the posts, projects, and deals already recorded. Accounts from different channels
+            stay separate.
           </p>
           {archived.length === 0 && <p className="text-sm text-muted">Nothing is archived.</p>}
           {archived.map((b) => (
@@ -306,7 +319,11 @@ export default function ChannelsPage() {
               onEditAccount={(account) =>
                 startEdit(
                   { kind: 'edit-account', id: account.id },
-                  { handle: account.handle, profileUrl: account.profileUrl ?? '', platform: account.platform },
+                  {
+                    handle: account.handle,
+                    profileUrl: account.profileUrl ?? '',
+                    platform: account.platform,
+                  },
                 )
               }
               onArchive={async (id) => {
@@ -326,198 +343,202 @@ export default function ChannelsPage() {
         </Async>
       ) : (
         <>
-      <PageHeader
-        title="Channels"
-        subtitle="Brands own channels; channels own the social accounts you publish to."
-        actions={
-          <Button variant="primary" onClick={() => setDlg({ kind: 'brand' })}>
-            <Plus className="size-4" /> New brand
-          </Button>
-        }
-      />
-      <Async
-        res={cat}
-        empty={
-          <EmptyState
-            title="No brands yet"
-            action={
+          <PageHeader
+            title="Channels"
+            subtitle="Brands own channels; channels own the social accounts you publish to."
+            actions={
               <Button variant="primary" onClick={() => setDlg({ kind: 'brand' })}>
-                Add your first brand
+                <Plus className="size-4" /> New brand
               </Button>
             }
+          />
+          <Async
+            res={cat}
+            empty={
+              <EmptyState
+                title="No brands yet"
+                action={
+                  <Button variant="primary" onClick={() => setDlg({ kind: 'brand' })}>
+                    Add your first brand
+                  </Button>
+                }
+              >
+                For example “Mehak” (music) and “Travel with Vipul”.
+              </EmptyState>
+            }
           >
-            For example “Mehak” (music) and “Travel with Vipul”.
-          </EmptyState>
-        }
-      >
-        {(brands) => (
-          <div className="space-y-4">
-            {brands.map((b) => (
-              <Card key={b.id}>
-                <div className="mb-3 flex flex-wrap items-center gap-2">
-                  <h2 className="text-lg font-semibold">{b.name}</h2>
-                  <a className="text-sm underline" href={`/settings?tab=creators&brandId=${b.id}`}>Creator profile</a>
-                  {b.type && <Badge>{titleCase(b.type)}</Badge>}
-                  {!b.active && <Badge tone="warn">inactive</Badge>}
-                  {b.description && <span className="text-sm text-muted">{b.description}</span>}
-                  <div className="ml-auto flex gap-2">
-                    <Button size="sm" onClick={() => setDlg({ kind: 'channel', brand: b })}>
-                      <Plus className="size-4" /> Channel
-                    </Button>
-                    <ActionButton
-                      size="sm"
-                      onAction={async () => {
-                        await patch(`/brands/${b.id}`, { active: !b.active });
-                        await reload();
-                      }}
-                    >
-                      {b.active ? 'Deactivate' : 'Activate'}
-                    </ActionButton>
-                    <Button
-                      size="sm"
-                      aria-label={`Edit brand ${b.name}`}
-                      onClick={() =>
-                        startEdit(
-                          { kind: 'edit-brand', id: b.id },
-                          { name: b.name, description: b.description ?? '' },
-                        )
-                      }
-                    >
-                      Edit
-                    </Button>
-                    {owner && (
-                      <ActionButton
-                        size="sm"
-                        variant="danger"
-                        aria-label={`Delete brand ${b.name}`}
-                        confirm={`Delete the brand "${b.name}"? Its channels and accounts are removed from the lists. Posts, projects and deals already recorded keep their history.`}
-                        onAction={async () => {
-                          await del(`/brands/${b.id}`);
-                          await reload();
-                        }}
-                        success="Brand deleted"
-                      >
-                        Delete
-                      </ActionButton>
-                    )}
-                  </div>
-                </div>
-                {b.channels.length === 0 ? (
-                  <p className="text-sm text-muted">No channels yet.</p>
-                ) : (
-                  <div className="grid gap-3 md:grid-cols-2">
-                    {b.channels.map((c) => (
-                      <section
-                        key={c.id}
-                        className="rounded-xl border border-border p-3"
-                        aria-label={`Channel ${c.name}`}
-                      >
-                        <div className="mb-2 flex items-center gap-2">
-                          <h3 className="flex-1 font-medium">{c.name}</h3>
-                          <Button
+            {(brands) => (
+              <div className="space-y-4">
+                {brands.map((b) => (
+                  <Card key={b.id}>
+                    <div className="mb-3 flex flex-wrap items-center gap-2">
+                      <h2 className="text-lg font-semibold">{b.name}</h2>
+                      <a className="text-sm underline" href={`/settings?tab=creators&brandId=${b.id}`}>
+                        Creator profile
+                      </a>
+                      {b.type && <Badge>{titleCase(b.type)}</Badge>}
+                      {!b.active && <Badge tone="warn">inactive</Badge>}
+                      {b.description && <span className="text-sm text-muted">{b.description}</span>}
+                      <div className="ml-auto flex gap-2">
+                        <Button size="sm" onClick={() => setDlg({ kind: 'channel', brand: b })}>
+                          <Plus className="size-4" /> Channel
+                        </Button>
+                        <ActionButton
+                          size="sm"
+                          onAction={async () => {
+                            await patch(`/brands/${b.id}`, { active: !b.active });
+                            await reload();
+                          }}
+                        >
+                          {b.active ? 'Deactivate' : 'Activate'}
+                        </ActionButton>
+                        <Button
+                          size="sm"
+                          aria-label={`Edit brand ${b.name}`}
+                          onClick={() =>
+                            startEdit(
+                              { kind: 'edit-brand', id: b.id },
+                              { name: b.name, description: b.description ?? '' },
+                            )
+                          }
+                        >
+                          Edit
+                        </Button>
+                        {owner && (
+                          <ActionButton
                             size="sm"
-                            onClick={() => setDlg({ kind: 'account', channelId: c.id, channelName: c.name })}
+                            variant="danger"
+                            aria-label={`Delete brand ${b.name}`}
+                            confirm={`Delete the brand "${b.name}"? Its channels and accounts are removed from the lists. Posts, projects and deals already recorded keep their history.`}
+                            onAction={async () => {
+                              await del(`/brands/${b.id}`);
+                              await reload();
+                            }}
+                            success="Brand deleted"
                           >
-                            <Plus className="size-4" /> Account
-                          </Button>
-                          <Button
-                            size="sm"
-                            aria-label={`Edit channel ${c.name}`}
-                            onClick={() =>
-                              startEdit(
-                                { kind: 'edit-channel', id: c.id },
-                                { name: c.name, purpose: c.purpose ?? '' },
-                              )
-                            }
-                          >
-                            Edit
-                          </Button>
-                          {owner && (
-                            <ActionButton
-                              size="sm"
-                              variant="danger"
-                              aria-label={`Delete channel ${c.name}`}
-                              confirm={`Delete the channel "${c.name}"? Its accounts are removed from the lists. Posts already recorded keep their history.`}
-                              onAction={async () => {
-                                await del(`/channels/${c.id}`);
-                                await reload();
-                              }}
-                              success="Channel deleted"
-                            >
-                              Delete
-                            </ActionButton>
-                          )}
-                        </div>
-                        {c.accounts.length === 0 ? (
-                          <p className="text-sm text-muted">No accounts yet.</p>
-                        ) : (
-                          <ul className="space-y-1">
-                            {c.accounts.map((a: any) => (
-                              <li key={a.id} className="flex flex-wrap items-center gap-2 text-sm">
-                                <PlatformLogo platform={a.platform} className="size-5" />
-                                {a.profileUrl ? (
-                                  <a
-                                    className="text-accent hover:underline"
-                                    href={a.profileUrl}
-                                    target="_blank"
-                                    rel="noreferrer"
-                                  >
-                                    {a.handle}
-                                  </a>
-                                ) : (
-                                  a.handle
-                                )}
-                                {a.providerConnectionId ? (
-                                  <Badge tone="ok">connected</Badge>
-                                ) : (
-                                  <span className="text-xs text-muted">manual</span>
-                                )}
-                                <span className="ml-auto flex gap-1">
-                                  <Button
-                                    size="sm"
-                                    aria-label={`Edit account ${a.handle}`}
-                                    onClick={() =>
-                                      startEdit(
-                                        { kind: 'edit-account', id: a.id },
-                                        {
-                                          handle: a.handle,
-                                          profileUrl: a.profileUrl ?? '',
-                                          platform: a.platform,
-                                        },
-                                      )
-                                    }
-                                  >
-                                    Edit
-                                  </Button>
-                                  {owner && (
-                                    <ActionButton
-                                      size="sm"
-                                      variant="danger"
-                                      aria-label={`Delete account ${a.handle}`}
-                                      confirm={`Delete the account ${a.handle} (${titleCase(a.platform)})? Posts already recorded for it keep their history.`}
-                                      onAction={async () => {
-                                        await del(`/social-accounts/${a.id}`);
-                                        await reload();
-                                      }}
-                                      success="Account deleted"
-                                    >
-                                      Delete
-                                    </ActionButton>
-                                  )}
-                                </span>
-                              </li>
-                            ))}
-                          </ul>
+                            Delete
+                          </ActionButton>
                         )}
-                      </section>
-                    ))}
-                  </div>
-                )}
-              </Card>
-            ))}
-          </div>
-        )}
-      </Async>
+                      </div>
+                    </div>
+                    {b.channels.length === 0 ? (
+                      <p className="text-sm text-muted">No channels yet.</p>
+                    ) : (
+                      <div className="grid gap-3 md:grid-cols-2">
+                        {b.channels.map((c) => (
+                          <section
+                            key={c.id}
+                            className="rounded-xl border border-border p-3"
+                            aria-label={`Channel ${c.name}`}
+                          >
+                            <div className="mb-2 flex items-center gap-2">
+                              <h3 className="flex-1 font-medium">{c.name}</h3>
+                              <Button
+                                size="sm"
+                                onClick={() =>
+                                  setDlg({ kind: 'account', channelId: c.id, channelName: c.name })
+                                }
+                              >
+                                <Plus className="size-4" /> Account
+                              </Button>
+                              <Button
+                                size="sm"
+                                aria-label={`Edit channel ${c.name}`}
+                                onClick={() =>
+                                  startEdit(
+                                    { kind: 'edit-channel', id: c.id },
+                                    { name: c.name, purpose: c.purpose ?? '' },
+                                  )
+                                }
+                              >
+                                Edit
+                              </Button>
+                              {owner && (
+                                <ActionButton
+                                  size="sm"
+                                  variant="danger"
+                                  aria-label={`Delete channel ${c.name}`}
+                                  confirm={`Delete the channel "${c.name}"? Its accounts are removed from the lists. Posts already recorded keep their history.`}
+                                  onAction={async () => {
+                                    await del(`/channels/${c.id}`);
+                                    await reload();
+                                  }}
+                                  success="Channel deleted"
+                                >
+                                  Delete
+                                </ActionButton>
+                              )}
+                            </div>
+                            {c.accounts.length === 0 ? (
+                              <p className="text-sm text-muted">No accounts yet.</p>
+                            ) : (
+                              <ul className="space-y-1">
+                                {c.accounts.map((a: any) => (
+                                  <li key={a.id} className="flex flex-wrap items-center gap-2 text-sm">
+                                    <PlatformLogo platform={a.platform} className="size-5" />
+                                    {a.profileUrl ? (
+                                      <a
+                                        className="text-accent hover:underline"
+                                        href={a.profileUrl}
+                                        target="_blank"
+                                        rel="noreferrer"
+                                      >
+                                        {a.handle}
+                                      </a>
+                                    ) : (
+                                      a.handle
+                                    )}
+                                    {a.providerConnectionId ? (
+                                      <Badge tone="ok">connected</Badge>
+                                    ) : (
+                                      <span className="text-xs text-muted">manual</span>
+                                    )}
+                                    <span className="ml-auto flex gap-1">
+                                      <Button
+                                        size="sm"
+                                        aria-label={`Edit account ${a.handle}`}
+                                        onClick={() =>
+                                          startEdit(
+                                            { kind: 'edit-account', id: a.id },
+                                            {
+                                              handle: a.handle,
+                                              profileUrl: a.profileUrl ?? '',
+                                              platform: a.platform,
+                                            },
+                                          )
+                                        }
+                                      >
+                                        Edit
+                                      </Button>
+                                      {owner && (
+                                        <ActionButton
+                                          size="sm"
+                                          variant="danger"
+                                          aria-label={`Delete account ${a.handle}`}
+                                          confirm={`Delete the account ${a.handle} (${titleCase(a.platform)})? Posts already recorded for it keep their history.`}
+                                          onAction={async () => {
+                                            await del(`/social-accounts/${a.id}`);
+                                            await reload();
+                                          }}
+                                          success="Account deleted"
+                                        >
+                                          Delete
+                                        </ActionButton>
+                                      )}
+                                    </span>
+                                  </li>
+                                ))}
+                              </ul>
+                            )}
+                          </section>
+                        ))}
+                      </div>
+                    )}
+                  </Card>
+                ))}
+              </div>
+            )}
+          </Async>
         </>
       )}
       <FormDialog

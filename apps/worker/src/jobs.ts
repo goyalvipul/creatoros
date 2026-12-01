@@ -87,7 +87,8 @@ export async function jobLtx(d: WorkerDeps) {
   }
   const queued = await submitQueuedLtx(d.db, d.env);
   const running = await pollRunningLtx(d.db, d.env);
-  const { pollRunningH3, pollRunningQwen, submitQueuedH3, submitQueuedQwen } = await import('@creatoros/services');
+  const { pollRunningH3, pollRunningQwen, submitQueuedH3, submitQueuedQwen } =
+    await import('@creatoros/services');
   const qwenQueued = await submitQueuedQwen(d.db, d.env);
   const qwen = await pollRunningQwen(d.db, d.env);
   const h3Queued = await submitQueuedH3(d.db, d.env);
@@ -108,7 +109,16 @@ export async function jobLtx(d: WorkerDeps) {
   } catch (e) {
     log(d, 'warn', 'trim skipped', { err: String(e) });
   }
-  return { queued: queued.length, ...running, qwenQueued: qwenQueued.length, qwen, h3Queued: h3Queued.length, h3, trimsExpired, trims };
+  return {
+    queued: queued.length,
+    ...running,
+    qwenQueued: qwenQueued.length,
+    qwen,
+    h3Queued: h3Queued.length,
+    h3,
+    trimsExpired,
+    trims,
+  };
 }
 
 export async function jobDriveSync(d: WorkerDeps) {
@@ -181,23 +191,21 @@ export async function jobSync(d: WorkerDeps, scope: 'fast' | 'slow' | 'all' = 'a
     todo = await syncDueTaskLinks(d.db, d.env, { now: nowOf(d), overrides: d.overrides })
       .then(async (pushed) => ({ ...pushed, ...(await reconcileWorkspaceTasks(d.db, d.env, d.overrides)) }))
       .catch((e) => {
-      log(d, 'error', 'todo sync failed', { err: String(e) });
-      return null;
-    });
+        log(d, 'error', 'todo sync failed', { err: String(e) });
+        return null;
+      });
   return { connections: picked.length, ...r, todo };
 }
 
 /** Once a day at 03:15 America/Vancouver. A second scheduled run the same day is skipped. */
 export async function jobBackup(d: WorkerDeps, kind: 'manual' | 'scheduled' = 'scheduled') {
   if (kind === 'scheduled') {
-    const recent = (
-      await d.db.execute(sql`
+    const recent = (await d.db.execute(sql`
         select 1 as n from backup_runs
         where kind = 'scheduled'
           and state in ('SUCCEEDED', 'VERIFIED', 'RESTORED_TEST')
           and started_at > now() - interval '20 hours'
-        limit 1`)
-    ) as { rows: { n: number }[] };
+        limit 1`)) as { rows: { n: number }[] };
     if (recent.rows.length) {
       log(d, 'info', 'scheduled backup skipped; one already succeeded in the last 20 hours');
       return { skipped: true };
@@ -329,14 +337,25 @@ export async function jobLive(d: WorkerDeps) {
 
 export const JOB_TABLE = {
   'mcp-diagnostics': async (d: WorkerDeps) => {
-    const { dispatchMcpDiagnostics } = await import('@creatoros/services');
-    return dispatchMcpDiagnostics(d.db, d.env.encryptionKey);
+    const { dispatchMcpDiagnostics, dispatchMcpAgentTasks } = await import('@creatoros/services');
+    const diagnostics = await dispatchMcpDiagnostics(d.db, d.env.encryptionKey);
+    const agents = await dispatchMcpAgentTasks(d.db, d.env.encryptionKey);
+    return { diagnostics, agents };
+  },
+  'agent-studio': async (d: WorkerDeps) => {
+    const { runDueAgentStudio } = await import('@creatoros/services');
+    return runDueAgentStudio(d.db, d.env);
   },
   heartbeat: jobHeartbeat,
   'drive-sync': jobDriveSync,
   'publish-due': jobDuePublishes,
   ltx: jobLtx,
-  production: async (d:WorkerDeps) => { const services=await import('@creatoros/services'); await services.runDueLocalImages(d.db,d.env); await services.runDueProductionPlans(d.db,d.env); return services.runDueProduction(d.db,d.env); },
+  production: async (d: WorkerDeps) => {
+    const services = await import('@creatoros/services');
+    await services.runDueLocalImages(d.db, d.env);
+    await services.runDueProductionPlans(d.db, d.env);
+    return services.runDueProduction(d.db, d.env);
+  },
   live: jobLive,
   events: jobEvents,
   actions: jobActions,

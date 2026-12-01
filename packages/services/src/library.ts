@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { and, derivedPreviews, eq, fileInstances, sql, type Db, type SQL } from '@creatoros/db';
-import { mapToSmbPath, type PathOs } from '@creatoros/domain';
+import { mapToSmbPath, trimTrailingChars, type PathOs } from '@creatoros/domain';
 import { audit } from './audit';
 import type { AuthedAgent } from './devices';
 import { badRequest, forbidden, notFound, type Ctx, type ServiceEnv } from './types';
@@ -55,7 +55,9 @@ export const ORIENTATION_SQL = sql`case
   end
   else 'UNKNOWN' end`;
 
-export const extraExcludeSql = (orgId: string) => sql`not exists(select 1 from file_tag_links t join media_tags mt on mt.id = t.tag_id
+export const extraExcludeSql = (
+  orgId: string,
+) => sql`not exists(select 1 from file_tag_links t join media_tags mt on mt.id = t.tag_id
   where t.file_instance_id = f.id and mt.org_id = ${orgId} and lower(mt.name) = 'extra')`;
 
 export function orientationSql() {
@@ -95,12 +97,12 @@ export function copyPathsFor(
     : null;
   let mount: string | null = null;
   if (root.mountPath) {
-    const base = root.displayPath.replace(/[\\/]+$/, '');
+    const base = trimTrailingChars(root.displayPath, '/\\');
     const rest = file.displayPath
       .slice(base.length)
       .replace(/^[\\/]+/, '')
       .replace(/\\/g, '/');
-    mount = `${root.mountPath.replace(/\/+$/, '')}/${rest}`;
+    mount = `${trimTrailingChars(root.mountPath, '/')}/${rest}`;
   }
   return { local: file.displayPath, smb, mount };
 }
@@ -234,7 +236,9 @@ export async function listLibrary(ctx: Ctx, q: LibraryQuery) {
     const c = decodeCursor(q.cursor);
     where.push(sql`(f.first_seen_at, f.id) < (${c.t}::timestamptz, ${c.id}::uuid)`);
   }
-  const orderBy = q.pending ? `f.mtime desc nulls last, f.first_seen_at desc` : `f.first_seen_at desc, f.id desc`;
+  const orderBy = q.pending
+    ? `f.mtime desc nulls last, f.first_seen_at desc`
+    : `f.first_seen_at desc, f.id desc`;
   const res = await ctx.db.execute(sql`
     select ${FILE_SELECT}
     from file_instances f
@@ -456,7 +460,8 @@ export async function setFileMarks(
     on: boolean;
   },
 ) {
-  if (!input.fileInstanceId && !input.mediaObjectId) throw badRequest('fileInstanceId or mediaObjectId required');
+  if (!input.fileInstanceId && !input.mediaObjectId)
+    throw badRequest('fileInstanceId or mediaObjectId required');
   const fileId = input.fileInstanceId;
   if (fileId) {
     const [inst] = await ctx.db

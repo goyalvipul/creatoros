@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { setLiveAgeRestriction, setLivePaidPromotion, updateLiveMonetization, updateLiveVideo } from './youtube-live';
+import {
+  setLiveAgeRestriction,
+  setLivePaidPromotion,
+  updateLiveMonetization,
+  updateLiveVideo,
+} from './youtube-live';
 
 describe('updateLiveVideo', () => {
   it('reads the current video and keeps tags that this edit does not change', async () => {

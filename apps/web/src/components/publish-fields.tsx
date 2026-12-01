@@ -3,7 +3,14 @@
 import { useEffect, useState } from 'react';
 import { Button, Field, Input, Select, Textarea } from '@/components/ui';
 import { ApiError, api, post } from '@/lib/api';
-import { THREADS_REPLIES, TIKTOK_PRIVACY, threadsTextUnits, tiktokCaption, tiktokInteractionForm, tiktokInteractions } from '@creatoros/domain';
+import {
+  THREADS_REPLIES,
+  TIKTOK_PRIVACY,
+  threadsTextUnits,
+  tiktokCaption,
+  tiktokInteractionForm,
+  tiktokInteractions,
+} from '@creatoros/domain';
 
 const PRIVACY = [
   { id: 'PUBLIC', label: 'Public' },
@@ -11,7 +18,11 @@ const PRIVACY = [
   { id: 'PRIVATE', label: 'Private' },
 ];
 
-export function shortNote(item: { width?: number | null; height?: number | null; durationMs?: number | null }) {
+export function shortNote(item: {
+  width?: number | null;
+  height?: number | null;
+  durationMs?: number | null;
+}) {
   const w = Number(item.width);
   const h = Number(item.height);
   const ms = Number(item.durationMs);
@@ -118,7 +129,10 @@ export function PublishFields({
         <Field label="Tags">
           <Input value={tags} onChange={(e) => setTags(e.target.value)} placeholder="song name, mehak" />
         </Field>
-        <p className="text-xs text-muted">A comma starts the next tag. A space stays inside the tag. Tags are sent as YouTube tags. The description is only the text above.</p>
+        <p className="text-xs text-muted">
+          A comma starts the next tag. A space stays inside the tag. Tags are sent as YouTube tags. The
+          description is only the text above.
+        </p>
         <Field label="Type">
           <Select required value={contentForm} onChange={(e) => setContentForm(e.target.value)}>
             <option value="">Choose…</option>
@@ -144,7 +158,11 @@ export function PublishFields({
           </Select>
         </Field>
         {accountId && setPlaylistIds ? (
-          <YoutubePlaylists accountId={accountId} playlistIds={playlistIds ?? []} setPlaylistIds={setPlaylistIds} />
+          <YoutubePlaylists
+            accountId={accountId}
+            playlistIds={playlistIds ?? []}
+            setPlaylistIds={setPlaylistIds}
+          />
         ) : null}
         <AiChoice
           aiUse={aiUse}
@@ -164,9 +182,16 @@ export function PublishFields({
           <Textarea rows={4} value={caption} onChange={(e) => setCaption(e.target.value)} />
         </Field>
         <Field label="Hashtags">
-          <Input value={tags} onChange={(e) => setTags(e.target.value)} placeholder="music video, newrelease" />
+          <Input
+            value={tags}
+            onChange={(e) => setTags(e.target.value)}
+            placeholder="music video, newrelease"
+          />
         </Field>
-        <p className="text-xs text-muted">A comma starts the next hashtag. A space stays inside it. Posted as a Reel. The title is kept with the draft. The caption is what Instagram shows.</p>
+        <p className="text-xs text-muted">
+          A comma starts the next hashtag. A space stays inside it. Posted as a Reel. The title is kept with
+          the draft. The caption is what Instagram shows.
+        </p>
         <label className="flex min-h-11 items-center gap-2 text-sm">
           <input
             type="checkbox"
@@ -176,7 +201,8 @@ export function PublishFields({
           Post as a trial reel
         </label>
         <p className="text-xs text-muted">
-          A trial reel is shown to non-followers first. It does not join your profile until you graduate it in the Instagram app.
+          A trial reel is shown to non-followers first. It does not join your profile until you graduate it in
+          the Instagram app.
         </p>
         <AiChoice
           aiUse={aiUse}
@@ -191,15 +217,27 @@ export function PublishFields({
     return (
       <>
         <Field label="Post text">
-          <Textarea rows={4} value={caption} onChange={(e) => setCaption(e.target.value)} placeholder="Optional with a photo or video" />
+          <Textarea
+            rows={4}
+            value={caption}
+            onChange={(e) => setCaption(e.target.value)}
+            placeholder="Optional with a photo or video"
+          />
         </Field>
         <p className={units > 500 ? 'text-xs text-bad' : 'text-xs text-muted'}>
-          {units} / 500. Threads counts an emoji as more than one character. A JPEG, PNG, MP4, or MOV is posted with this text. A video can be at most 5 minutes.
+          {units} / 500. Threads counts an emoji as more than one character. A JPEG, PNG, MP4, or MOV is
+          posted with this text. A video can be at most 5 minutes.
         </p>
         <Field label="Topic">
-          <Input value={tags.replace(/^#/, '')} onChange={(e) => setTags(e.target.value.replace(/[#\s]/g, ''))} placeholder="newsong" />
+          <Input
+            value={tags.replace(/^#/, '')}
+            onChange={(e) => setTags(e.target.value.replace(/[#\s]/g, ''))}
+            placeholder="newsong"
+          />
         </Field>
-        <p className="text-xs text-muted">One topic, with no spaces, period, or &. Leave it blank for no topic.</p>
+        <p className="text-xs text-muted">
+          One topic, with no spaces, period, or &. Leave it blank for no topic.
+        </p>
         <Field label="Who can reply">
           <Select required value={privacy || 'everyone'} onChange={(e) => setPrivacy(e.target.value)}>
             {THREADS_REPLIES.map((row) => (
@@ -295,10 +333,13 @@ function TikTokFields({
   } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const length = tiktokCaption(caption, parseTags(tags)).length;
-  const choices = TIKTOK_PRIVACY.filter((row) => !options?.privacyOptions.length || options.privacyOptions.includes(row.id));
+  const choices = TIKTOK_PRIVACY.filter(
+    (row) => !options?.privacyOptions.length || options.privacyOptions.includes(row.id),
+  );
 
   useEffect(() => {
-    if (!contentForm || contentForm === 'VIDEO' || contentForm === 'SHORT') setContentForm('comments,duet,stitch');
+    if (!contentForm || contentForm === 'VIDEO' || contentForm === 'SHORT')
+      setContentForm('comments,duet,stitch');
     // Once, so clearing every box later stays cleared.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -306,9 +347,12 @@ function TikTokFields({
   useEffect(() => {
     if (!accountId) return;
     let gone = false;
-    void api<{ privacyOptions: string[]; commentDisabled: boolean; duetDisabled: boolean; stitchDisabled: boolean }>(
-      `/social-accounts/${accountId}/tiktok/creator`,
-    )
+    void api<{
+      privacyOptions: string[];
+      commentDisabled: boolean;
+      duetDisabled: boolean;
+      stitchDisabled: boolean;
+    }>(`/social-accounts/${accountId}/tiktok/creator`)
       .then((page) => {
         if (gone || !page) return;
         setOptions(page);
@@ -325,7 +369,8 @@ function TikTokFields({
         );
       })
       .catch((e) => {
-        if (!gone) setNotice(e instanceof ApiError ? e.message : 'TikTok did not return who can watch this video.');
+        if (!gone)
+          setNotice(e instanceof ApiError ? e.message : 'TikTok did not return who can watch this video.');
       });
     return () => {
       gone = true;
@@ -347,9 +392,15 @@ function TikTokFields({
         <Input value={tags} onChange={(e) => setTags(e.target.value)} placeholder="song name, mehak" />
       </Field>
       <p className="text-xs text-muted">A comma starts the next hashtag. A space stays inside it.</p>
-      <p className={length > 2200 ? 'text-xs text-bad' : 'text-xs text-muted'}>{length} / 2200, including hashtags. TikTok shows this as the video caption.</p>
+      <p className={length > 2200 ? 'text-xs text-bad' : 'text-xs text-muted'}>
+        {length} / 2200, including hashtags. TikTok shows this as the video caption.
+      </p>
       <Field label="Who can watch">
-        <Select required value={choices.some((row) => row.id === privacy) ? privacy : ''} onChange={(e) => setPrivacy(e.target.value)}>
+        <Select
+          required
+          value={choices.some((row) => row.id === privacy) ? privacy : ''}
+          onChange={(e) => setPrivacy(e.target.value)}
+        >
           <option value="">Choose…</option>
           {choices.map((row) => (
             <option key={row.id} value={row.id}>
@@ -359,24 +410,43 @@ function TikTokFields({
         </Select>
       </Field>
       <p className="text-xs text-muted">
-        TikTok has not reviewed this app yet, so Who can watch has to be Only me. In the TikTok app, set this account to Private before publishing. Everyone, Friends, and Followers are refused until that review is done.
+        TikTok has not reviewed this app yet, so Who can watch has to be Only me. In the TikTok app, set this
+        account to Private before publishing. Everyone, Friends, and Followers are refused until that review
+        is done.
       </p>
       {notice ? <p className="text-xs text-warn">{notice}</p> : null}
       <div className="flex flex-wrap gap-4 text-sm">
         <label className="flex items-center gap-2">
-          <input type="checkbox" checked={flags.comments && !options?.commentDisabled} disabled={options?.commentDisabled} onChange={() => toggle('comments')} />
+          <input
+            type="checkbox"
+            checked={flags.comments && !options?.commentDisabled}
+            disabled={options?.commentDisabled}
+            onChange={() => toggle('comments')}
+          />
           Comments
         </label>
         <label className="flex items-center gap-2">
-          <input type="checkbox" checked={flags.duet && !options?.duetDisabled} disabled={options?.duetDisabled} onChange={() => toggle('duet')} />
+          <input
+            type="checkbox"
+            checked={flags.duet && !options?.duetDisabled}
+            disabled={options?.duetDisabled}
+            onChange={() => toggle('duet')}
+          />
           Duet
         </label>
         <label className="flex items-center gap-2">
-          <input type="checkbox" checked={flags.stitch && !options?.stitchDisabled} disabled={options?.stitchDisabled} onChange={() => toggle('stitch')} />
+          <input
+            type="checkbox"
+            checked={flags.stitch && !options?.stitchDisabled}
+            disabled={options?.stitchDisabled}
+            onChange={() => toggle('stitch')}
+          />
           Stitch
         </label>
       </div>
-      <p className="text-xs text-muted">A box TikTok turns off for this account stays off. Nothing is sent until you schedule or publish.</p>
+      <p className="text-xs text-muted">
+        A box TikTok turns off for this account stays off. Nothing is sent until you schedule or publish.
+      </p>
       <AiChoice
         aiUse={aiUse}
         setAiUse={setAiUse}
@@ -416,7 +486,8 @@ function YoutubePlaylists({
         setCanCreate(page.canCreate !== false);
       })
       .catch((e) => {
-        if (!gone) setError(e instanceof ApiError ? e.message : 'Playlists could not be loaded from YouTube.');
+        if (!gone)
+          setError(e instanceof ApiError ? e.message : 'Playlists could not be loaded from YouTube.');
       })
       .finally(() => {
         if (!gone) setLoading(false);
@@ -437,12 +508,19 @@ function YoutubePlaylists({
     setCreating(true);
     setError(null);
     try {
-      const created = await post<{ id: string; title: string }>(`/social-accounts/${accountId}/youtube/playlists`, {
-        title,
-        privacy,
-      });
+      const created = await post<{ id: string; title: string }>(
+        `/social-accounts/${accountId}/youtube/playlists`,
+        {
+          title,
+          privacy,
+        },
+      );
       if (created?.id) {
-        setRows((cur) => (cur.some((row) => row.id === created.id) ? cur : [...cur, { id: created.id, title: created.title || title }]));
+        setRows((cur) =>
+          cur.some((row) => row.id === created.id)
+            ? cur
+            : [...cur, { id: created.id, title: created.title || title }],
+        );
         if (!playlistIds.includes(created.id)) setPlaylistIds([...playlistIds, created.id]);
         setName('');
       }
@@ -458,7 +536,9 @@ function YoutubePlaylists({
       <Field label="Playlists">
         <div className="max-h-40 space-y-1 overflow-y-auto rounded-lg border border-border bg-panel2 p-2">
           {loading ? <p className="text-xs text-muted">Loading playlists from YouTube…</p> : null}
-          {!loading && shown.length === 0 ? <p className="text-xs text-muted">This channel has no playlists yet.</p> : null}
+          {!loading && shown.length === 0 ? (
+            <p className="text-xs text-muted">This channel has no playlists yet.</p>
+          ) : null}
           {shown.map((row) => (
             <label key={row.id} className="flex items-center gap-2 text-sm">
               <input
@@ -466,7 +546,9 @@ function YoutubePlaylists({
                 checked={playlistIds.includes(row.id)}
                 onChange={() =>
                   setPlaylistIds(
-                    playlistIds.includes(row.id) ? playlistIds.filter((id) => id !== row.id) : [...playlistIds, row.id],
+                    playlistIds.includes(row.id)
+                      ? playlistIds.filter((id) => id !== row.id)
+                      : [...playlistIds, row.id],
                   )
                 }
               />
@@ -493,9 +575,15 @@ function YoutubePlaylists({
         </Button>
       </div>
       {!canCreate ? (
-        <p className="text-xs text-muted">Creating a playlist needs the YouTube manage permission. Integrations → Enable comments, then reload.</p>
+        <p className="text-xs text-muted">
+          Creating a playlist needs the YouTube manage permission. Integrations → Enable comments, then
+          reload.
+        </p>
       ) : (
-        <p className="text-xs text-muted">Create adds the playlist on YouTube now. The video is added to the checked playlists when you schedule or publish.</p>
+        <p className="text-xs text-muted">
+          Create adds the playlist on YouTube now. The video is added to the checked playlists when you
+          schedule or publish.
+        </p>
       )}
       {error ? <p className="text-xs text-bad">{error}</p> : null}
     </div>

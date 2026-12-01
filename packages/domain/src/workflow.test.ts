@@ -45,13 +45,21 @@ describe('workflow conditions', () => {
         .pass,
     ).toBe(true);
     expect(evaluateCondition({ type: 'keyword_none', keywords: ['spam'] }, ev()).pass).toBe(true);
-    expect(evaluateCondition({ type: 'text_equals', phrases: ['SONG'] }, ev({ text: ' song ' })).pass).toBe(true);
-    expect(evaluateCondition({ type: 'text_equals', phrases: ['SONG'] }, ev({ text: 'song please' })).pass).toBe(false);
+    expect(evaluateCondition({ type: 'text_equals', phrases: ['SONG'] }, ev({ text: ' song ' })).pass).toBe(
+      true,
+    );
+    expect(
+      evaluateCondition({ type: 'text_equals', phrases: ['SONG'] }, ev({ text: 'song please' })).pass,
+    ).toBe(false);
     expect(evaluateCondition({ type: 'emoji', mode: 'any' }, ev({ text: 'love this 🔥' })).pass).toBe(true);
     expect(evaluateCondition({ type: 'emoji', mode: 'any' }, ev({ text: 'love this' })).pass).toBe(false);
     expect(evaluateCondition({ type: 'emoji', mode: 'none' }, ev({ text: 'love this' })).pass).toBe(true);
-    expect(evaluateCondition({ type: 'emoji', mode: 'includes', emojis: ['❤️', '🔥'] }, ev({ text: '🔥' })).pass).toBe(true);
-    expect(evaluateCondition({ type: 'emoji', mode: 'includes', emojis: ['❤️'] }, ev({ text: '🔥' })).pass).toBe(false);
+    expect(
+      evaluateCondition({ type: 'emoji', mode: 'includes', emojis: ['❤️', '🔥'] }, ev({ text: '🔥' })).pass,
+    ).toBe(true);
+    expect(
+      evaluateCondition({ type: 'emoji', mode: 'includes', emojis: ['❤️'] }, ev({ text: '🔥' })).pass,
+    ).toBe(false);
   });
   it('lets any condition group pass when groups are alternatives', () => {
     const steps = [
@@ -101,6 +109,12 @@ describe('workflow conditions', () => {
     expect(
       evaluateCondition({ type: 'regex', pattern: '(a+)+$' }, ev({ text: 'a'.repeat(5000) + '!' })).pass,
     ).toBe(false);
+  });
+  it('handles ambiguous alternatives without catastrophic backtracking', () => {
+    expect(
+      evaluateCondition({ type: 'regex', pattern: '(a|aa)+$' }, ev({ text: 'a'.repeat(1999) + '!' })).pass,
+    ).toBe(false);
+    expect(evaluateCondition({ type: 'regex', pattern: 'ab+c' }, ev({ text: 'xxABBBc!' })).pass).toBe(true);
   });
   it('sender allow/block lists and categories', () => {
     expect(evaluateCondition({ type: 'sender_in', senderIds: ['u1'], allow: false }, ev()).pass).toBe(false);

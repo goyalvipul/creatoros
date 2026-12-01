@@ -67,7 +67,11 @@ function Publishing() {
   const sp = useSearchParams();
   const initial = sp.get('tab');
   const [tab, setTabState] = useState<DeskTab>(
-    initial === 'matrix' || initial === 'queue' || initial === 'calendar' || initial === 'published' || initial === 'unmatched'
+    initial === 'matrix' ||
+      initial === 'queue' ||
+      initial === 'calendar' ||
+      initial === 'published' ||
+      initial === 'unmatched'
       ? initial
       : 'variants',
   );
@@ -143,9 +147,7 @@ function Publishing() {
       </Async>
 
       {tab === 'variants' && (
-        <Async res={matrix}>
-          {(m) => <VariantBoard rows={m.rows} accounts={m.accounts} tz={tz} />}
-        </Async>
+        <Async res={matrix}>{(m) => <VariantBoard rows={m.rows} accounts={m.accounts} tz={tz} />}</Async>
       )}
 
       {tab === 'queue' && (
@@ -165,7 +167,8 @@ function Publishing() {
           {(m) => (
             <div className="space-y-3">
               <p className="text-sm text-muted">
-                Times already saved on these variants. The full month, including other plans, is on the calendar.
+                Times already saved on these variants. The full month, including other plans, is on the
+                calendar.
               </p>
               <Link href="/calendar" className="text-sm text-accent hover:underline">
                 Open calendar
@@ -266,9 +269,7 @@ function Publishing() {
                                   c.state !== 'PUBLISHED_VERIFIED' && (
                                     <div className="opacity-80">{when(c.scheduledAt || c.plannedAt, tz)}</div>
                                   )}
-                                {c.publishedAt && (
-                                  <div className="opacity-80">{when(c.publishedAt, tz)}</div>
-                                )}
+                                {c.publishedAt && <div className="opacity-80">{when(c.publishedAt, tz)}</div>}
                               </button>
                             </td>
                           );
@@ -330,7 +331,15 @@ function Publishing() {
 
 const POST_NOTES = ['#fff0ca', '#e6eddf', '#f8e2dd'];
 
-function MatchRow({ row, plans, tint = 0 }: { row: any; plans: { id: string; title: string }[]; tint?: number }) {
+function MatchRow({
+  row,
+  plans,
+  tint = 0,
+}: {
+  row: any;
+  plans: { id: string; title: string }[];
+  tint?: number;
+}) {
   const [variantId, setVariantId] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
@@ -353,16 +362,32 @@ function MatchRow({ row, plans, tint = 0 }: { row: any; plans: { id: string; tit
   const sticky = uxV5();
   return (
     <li
-      className={sticky ? 'post-note rounded-2xl p-5 text-sm text-[#1c1916]' : 'rounded-xl border border-border bg-panel p-3 text-sm'}
-      style={sticky ? { ['--note' as string]: POST_NOTES[tint % POST_NOTES.length], backgroundColor: POST_NOTES[tint % POST_NOTES.length] } : undefined}
+      className={
+        sticky
+          ? 'post-note rounded-2xl p-5 text-sm text-[#1c1916]'
+          : 'rounded-xl border border-border bg-panel p-3 text-sm'
+      }
+      style={
+        sticky
+          ? {
+              ['--note' as string]: POST_NOTES[tint % POST_NOTES.length],
+              backgroundColor: POST_NOTES[tint % POST_NOTES.length],
+            }
+          : undefined
+      }
     >
-      <div className={sticky ? 'font-serif text-xl leading-snug tracking-tight' : 'font-medium'}>{row.title ?? 'Untitled post'}</div>
+      <div className={sticky ? 'font-serif text-xl leading-snug tracking-tight' : 'font-medium'}>
+        {row.title ?? 'Untitled post'}
+      </div>
       {row.fileInstanceId ? (
         <VideoThumb fileId={row.fileInstanceId} interactive={false} className="mt-2 w-full" />
       ) : null}
       <div className="mt-1 flex items-center gap-1.5 text-xs text-muted">
         <PlatformLogo platform={String(row.platform ?? '')} className="size-4" />
-        <span>{row.handle}{row.publishedAt ? ` · ${when(row.publishedAt)}` : ''}</span>
+        <span>
+          {row.handle}
+          {row.publishedAt ? ` · ${when(row.publishedAt)}` : ''}
+        </span>
       </div>
       <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-xs">
         {row.fileInstanceId ? (
@@ -387,7 +412,9 @@ function MatchRow({ row, plans, tint = 0 }: { row: any; plans: { id: string; tit
           value={variantId}
           onChange={(e) => void link(e.target.value)}
         >
-          <option value="">{busy ? 'Linking…' : plans.length ? 'Choose a plan' : 'No plans for this brand'}</option>
+          <option value="">
+            {busy ? 'Linking…' : plans.length ? 'Choose a plan' : 'No plans for this brand'}
+          </option>
           {plans.map((p) => (
             <option key={p.id} value={p.id}>
               {p.title}
@@ -552,8 +579,7 @@ function SchedulePost({
   const items: any[] = detail.data?.items ?? [];
   const drafts: any[] = detail.data?.drafts ?? [];
   const acct = (detail.data?.accounts ?? []).find((a: { id: string }) => a.id === account.id) as
-    | { canPublish?: boolean; reason?: string }
-    | undefined;
+    { canPublish?: boolean; reason?: string } | undefined;
   const [itemId, setItemId] = useState('');
   const chosen = items.find((i) => i.id === (itemId || items[0]?.id));
   const draft = drafts.find((d) => d.accountId === account.id && (!chosen || d.itemId === chosen.id));
@@ -602,8 +628,8 @@ function SchedulePost({
     <Card>
       <CardTitle>Schedule this post</CardTitle>
       <p className="mb-3 text-sm text-muted">
-        {chosen?.fileName ?? items[0].fileName} → {account.handle}. At this time Creator OS sends the file with the
-        details below. The original stays on the PC.
+        {chosen?.fileName ?? items[0].fileName} → {account.handle}. At this time Creator OS sends the file
+        with the details below. The original stays on the PC.
       </p>
       {acct && !acct.canPublish && (
         <div className="mb-3">
@@ -641,7 +667,12 @@ function SchedulePost({
         setAiUse={setAiUse}
       />
       <Field label="Publish at (your local time)">
-        <Input type="datetime-local" required value={whenLocal} onChange={(e) => setWhenLocal(e.target.value)} />
+        <Input
+          type="datetime-local"
+          required
+          value={whenLocal}
+          onChange={(e) => setWhenLocal(e.target.value)}
+        />
       </Field>
       {draft?.scheduledAt && (
         <p className="text-xs text-muted">Currently scheduled for {when(draft.scheduledAt, tz)}.</p>
@@ -649,7 +680,12 @@ function SchedulePost({
       <div className="mt-3">
         <ActionButton
           variant="primary"
-          disabled={!whenLocal || acct?.canPublish === false || (aiUse !== 'YES' && aiUse !== 'NO') || (account.platform === 'tiktok' && !privacy)}
+          disabled={
+            !whenLocal ||
+            acct?.canPublish === false ||
+            (aiUse !== 'YES' && aiUse !== 'NO') ||
+            (account.platform === 'tiktok' && !privacy)
+          }
           onAction={async () => {
             await post('/publishing/schedule', {
               itemId: (chosen ?? items[0]).id,
@@ -710,7 +746,17 @@ function CellDialog({ ctx, onClose }: { ctx: { row: any; account: any; cell: any
           )}
         </div>
 
-        {!done && <SchedulePost row={row} account={account} tz={tz} onDone={async () => { await reload(); onClose(); }} />}
+        {!done && (
+          <SchedulePost
+            row={row}
+            account={account}
+            tz={tz}
+            onDone={async () => {
+              await reload();
+              onClose();
+            }}
+          />
+        )}
 
         {cell.recordId && rec.data && !done && (
           <>

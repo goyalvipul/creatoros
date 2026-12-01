@@ -103,7 +103,12 @@ function Title() {
                 ))}
               </div>
               <div className="grid items-start gap-4 xl:grid-cols-[minmax(14rem,22%)_minmax(0,1.7fr)_minmax(16rem,32%)]">
-                <aside className={clsx('rounded-2xl border border-border bg-panel p-3', pane === 'files' ? 'block' : 'hidden xl:block')}>
+                <aside
+                  className={clsx(
+                    'rounded-2xl border border-border bg-panel p-3',
+                    pane === 'files' ? 'block' : 'hidden xl:block',
+                  )}
+                >
                   <div className="mb-2 flex items-center justify-between">
                     <h2 className="text-sm font-semibold">Variant files</h2>
                     <Badge>{items.length}</Badge>
@@ -153,7 +158,12 @@ function Title() {
                   </div>
                 </aside>
 
-                <section className={clsx('rounded-2xl border border-border bg-panel p-4', pane === 'edit' ? 'block' : 'hidden xl:block')}>
+                <section
+                  className={clsx(
+                    'rounded-2xl border border-border bg-panel p-4',
+                    pane === 'edit' ? 'block' : 'hidden xl:block',
+                  )}
+                >
                   {current && selectedAccount ? (
                     <PublishPanel
                       variantId={id}
@@ -173,7 +183,12 @@ function Title() {
                   )}
                 </section>
 
-                <aside className={clsx('rounded-2xl border border-border bg-panel p-3', pane === 'preview' ? 'block' : 'hidden xl:block')}>
+                <aside
+                  className={clsx(
+                    'rounded-2xl border border-border bg-panel p-3',
+                    pane === 'preview' ? 'block' : 'hidden xl:block',
+                  )}
+                >
                   {current ? (
                     <LivePreview
                       variantId={id}
@@ -237,19 +252,28 @@ function LivePreview({
   const coverStatus = useApi<{ covers: { accountId: string; platform: string; saved: boolean }[] }>(
     projectId && item.id ? `/projects/${projectId}/social-covers/${item.id}/status` : null,
   );
-  const savedAccounts = new Set((coverStatus.data?.covers ?? []).filter((x) => x.saved).map((x) => x.accountId));
+  const savedAccounts = new Set(
+    (coverStatus.data?.covers ?? []).filter((x) => x.saved).map((x) => x.accountId),
+  );
   const activeCoverId = account?.id && savedAccounts.has(account.id) ? account.id : null;
-  const accountCovers = accounts.filter((entry) => savedAccounts.has(entry.id))
+  const accountCovers = accounts
+    .filter((entry) => savedAccounts.has(entry.id))
     .sort((a, b) => Number(b.id === account?.id) - Number(a.id === account?.id))
     .map((entry) => ({ accountId: entry.id, platform: entry.platform, handle: entry.handle }));
   const [coverChoice, setCoverChoice] = useState<string | null>(null);
   const chosenCoverId = coverChoice && savedAccounts.has(coverChoice) ? coverChoice : activeCoverId;
   const chosenPoster = chosenCoverId
     ? `/api/v1/publish-items/${item.id}/social-covers/${chosenCoverId}?v=${coverVersion}`
-    : item.hasCover ? `/api/v1/publish-items/${item.id}/cover?v=${coverVersion}` : undefined;
+    : item.hasCover
+      ? `/api/v1/publish-items/${item.id}/cover?v=${coverVersion}`
+      : undefined;
   async function refreshCovers() {
     setCoverVersion((v) => v + 1);
-    if (projectId) await refresh(`/projects/${projectId}/social-covers/${item.id}/status`, `/variants/${variantId}/publish`);
+    if (projectId)
+      await refresh(
+        `/projects/${projectId}/social-covers/${item.id}/status`,
+        `/variants/${variantId}/publish`,
+      );
   }
   useEffect(() => {
     setRatio(null);
@@ -303,17 +327,30 @@ function LivePreview({
           <p className="text-xs font-semibold">Imported custom covers</p>
           <div className="flex flex-wrap gap-1.5">
             {accountCovers.map((entry) => (
-              <button key={entry.accountId} type="button" aria-pressed={chosenCoverId === entry.accountId}
-                className={clsx('rounded-md border px-2 py-1 text-xs', chosenCoverId === entry.accountId ? 'border-[#1d5748] bg-[#e5f6ea] text-[#1d5748]' : 'border-border')}
-                onClick={() => setCoverChoice(entry.accountId)}>
+              <button
+                key={entry.accountId}
+                type="button"
+                aria-pressed={chosenCoverId === entry.accountId}
+                className={clsx(
+                  'rounded-md border px-2 py-1 text-xs',
+                  chosenCoverId === entry.accountId
+                    ? 'border-[#1d5748] bg-[#e5f6ea] text-[#1d5748]'
+                    : 'border-border',
+                )}
+                onClick={() => setCoverChoice(entry.accountId)}
+              >
                 {entry.platform} · {entry.handle}
               </button>
             ))}
           </div>
-          <p className="text-xs text-green-700 dark:text-green-400">✓ Stored in Kemokem — shows the actual image with its text</p>
+          <p className="text-xs text-green-700 dark:text-green-400">
+            ✓ Stored in Kemokem — shows the actual image with its text
+          </p>
         </div>
       ) : (
-        <p className="text-xs text-muted">No platform-specific cover detected for this video. Prefill may need to run again after deployment.</p>
+        <p className="text-xs text-muted">
+          No platform-specific cover detected for this video. Prefill may need to run again after deployment.
+        </p>
       )}
       {variantId ? (
         <ThumbnailPicker
@@ -333,19 +370,36 @@ function LivePreview({
         />
       ) : null}
       {chosenCoverId && projectId ? (
-        <Button size="sm" onClick={() => setDesignCover(true)}>Edit selected social cover</Button>
+        <Button size="sm" onClick={() => setDesignCover(true)}>
+          Edit selected social cover
+        </Button>
       ) : null}
       {designCover && chosenCoverId && projectId && (
-        <SocialThumbnailStudio projectId={projectId} itemId={item.id} accountId={chosenCoverId}
-          fileId={item.fileInstanceId} fileName={item.fileName} title={heading}
+        <SocialThumbnailStudio
+          projectId={projectId}
+          itemId={item.id}
+          accountId={chosenCoverId}
+          fileId={item.fileInstanceId}
+          fileName={item.fileName}
+          title={heading}
           platform={accounts.find((a) => a.id === chosenCoverId)?.platform ?? platform ?? 'youtube'}
           contentForm={platform === 'youtube' && portrait ? 'SHORT' : undefined}
           onClose={() => setDesignCover(false)}
-          onSaved={() => { setDesignCover(false); void refreshCovers(); }}
+          onSaved={() => {
+            setDesignCover(false);
+            void refreshCovers();
+          }}
         />
       )}
       <p className="text-xs text-muted">
-        {portrait ? 'Vertical' : square ? 'Square' : measured ? 'Widescreen' : 'Shape appears with the first frame'} · {ratioText}
+        {portrait
+          ? 'Vertical'
+          : square
+            ? 'Square'
+            : measured
+              ? 'Widescreen'
+              : 'Shape appears with the first frame'}{' '}
+        · {ratioText}
         {platform === 'youtube' && portrait ? ' · Shorts' : ''}
         {platform === 'instagram' && portrait ? ' · Reel' : ''}
       </p>
@@ -360,17 +414,26 @@ function LivePreview({
       <div className="flex flex-wrap items-center gap-2">
         <Button onClick={() => setExpand(true)}>Expand</Button>
         {online && (
-          <FileDownload icon href={`/api/v1/files/${item.fileInstanceId}/stream?download=1`} name={item.fileName} />
+          <FileDownload
+            icon
+            href={`/api/v1/files/${item.fileInstanceId}/stream?download=1`}
+            name={item.fileName}
+          />
         )}
         {online && item.fileInstanceId ? <Button onClick={() => setTrim(true)}>Edit video</Button> : null}
         <Button onClick={onActions}>
           <MoreHorizontal className="size-4" /> File actions
         </Button>
       </div>
-      <p className="text-xs text-muted">{variantTitle}. Nothing here is posted until you confirm a schedule or publish.</p>
+      <p className="text-xs text-muted">
+        {variantTitle}. Nothing here is posted until you confirm a schedule or publish.
+      </p>
       {expand && (
         <Dialog open onClose={() => setExpand(false)} title={heading} wide>
-          <div className="mx-auto" style={{ width: portrait ? 'min(100%, 22rem)' : '100%', maxWidth: '100%' }}>
+          <div
+            className="mx-auto"
+            style={{ width: portrait ? 'min(100%, 22rem)' : '100%', maxWidth: '100%' }}
+          >
             <SocialFrame
               platform={platform}
               portrait={portrait}
@@ -439,7 +502,10 @@ function SocialFrame({
     return (
       <div className="overflow-hidden rounded-xl">
         {media}
-        <p className="px-2 py-2 text-xs text-muted">Saved ${platform ?? 'social'} cover · headline is part of this image. Press play to view the original video.</p>
+        <p className="px-2 py-2 text-xs text-muted">
+          Saved ${platform ?? 'social'} cover · headline is part of this image. Press play to view the
+          original video.
+        </p>
       </div>
     );
   }
@@ -533,23 +599,38 @@ function PublishPanel({
   const [date, setDate] = useState('');
   const [time, setTime] = useState('19:00');
   const [seed, setSeed] = useState('');
-  const kept = useRef(new Map<string, {
-    title: string;
-    caption: string;
-    tags: string;
-    privacy: string;
-    contentForm: string;
-    playlistIds: string[];
-    aiUse: string;
-    date: string;
-    time: string;
-  }>());
+  const kept = useRef(
+    new Map<
+      string,
+      {
+        title: string;
+        caption: string;
+        tags: string;
+        privacy: string;
+        contentForm: string;
+        playlistIds: string[];
+        aiUse: string;
+        date: string;
+        time: string;
+      }
+    >(),
+  );
 
   useEffect(() => {
     const key = `${item.id}:${account.id}`;
     if (seed === key) return;
     if (seed) {
-      kept.current.set(seed, { title, caption, tags, privacy, contentForm, playlistIds: [...playlistIds], aiUse, date, time });
+      kept.current.set(seed, {
+        title,
+        caption,
+        tags,
+        privacy,
+        contentForm,
+        playlistIds: [...playlistIds],
+        aiUse,
+        date,
+        time,
+      });
     }
     const saved = kept.current.get(key);
     if (saved) {
@@ -580,7 +661,23 @@ function PublishPanel({
       }
     }
     setSeed(key);
-  }, [item.id, account.id, draft, seed, tz, item.fileName, title, caption, tags, privacy, contentForm, playlistIds, aiUse, date, time]);
+  }, [
+    item.id,
+    account.id,
+    draft,
+    seed,
+    tz,
+    item.fileName,
+    title,
+    caption,
+    tags,
+    privacy,
+    contentForm,
+    playlistIds,
+    aiUse,
+    date,
+    time,
+  ]);
 
   useEffect(() => {
     onCopy({ title, caption, tags });
@@ -624,9 +721,16 @@ function PublishPanel({
     <div className="space-y-3">
       <div className="flex items-center justify-between gap-2">
         <h2 className="font-semibold">Publish this video</h2>
-        {draft ? <Badge tone={draft.uploadState === 'FAILED' ? 'bad' : 'neutral'}>{label(draft.uploadState)}</Badge> : <Badge>Draft</Badge>}
+        {draft ? (
+          <Badge tone={draft.uploadState === 'FAILED' ? 'bad' : 'neutral'}>{label(draft.uploadState)}</Badge>
+        ) : (
+          <Badge>Draft</Badge>
+        )}
       </div>
-      <p className="text-xs text-muted">Account-specific post details. A scheduled video is sent at the time you set. Nothing is sent until you confirm.</p>
+      <p className="text-xs text-muted">
+        Account-specific post details. A scheduled video is sent at the time you set. Nothing is sent until
+        you confirm.
+      </p>
       <AiPublishAssistant
         fileId={item.fileInstanceId}
         accountId={account.id}
@@ -705,7 +809,10 @@ function PublishPanel({
         <li>{item.fileInstanceId ? '✓' : '○'} Original media linked</li>
         <li>✓ Account selected</li>
         <li>{detailsReady ? '✓' : '○'} Post details available</li>
-        <li>{draft?.uploadState === 'SCHEDULED' || draft?.uploadState === 'PUBLISHED' ? '✓' : '○'} Owner confirmation</li>
+        <li>
+          {draft?.uploadState === 'SCHEDULED' || draft?.uploadState === 'PUBLISHED' ? '✓' : '○'} Owner
+          confirmation
+        </li>
       </ul>
       {draft?.error && <p className="text-xs text-bad">{draft.error}</p>}
       {account.platform === 'instagram' && sentForms.has('REEL') && (
@@ -715,13 +822,26 @@ function PublishPanel({
         <p className="text-xs text-muted">Posted as a trial reel.</p>
       )}
       {account.platform === 'instagram'
-        ? (draft?.sentPosts ?? []).filter((post: { url?: string | null }) => post.url).map((post: { form: string; url: string }) => (
-            <a key={post.form} href={post.url} target="_blank" rel="noreferrer" className="block truncate text-xs text-accent hover:underline">
-              {post.form === 'TRIAL' ? 'Trial reel' : 'Reel'} · {post.url}
-            </a>
-          ))
+        ? (draft?.sentPosts ?? [])
+            .filter((post: { url?: string | null }) => post.url)
+            .map((post: { form: string; url: string }) => (
+              <a
+                key={post.form}
+                href={post.url}
+                target="_blank"
+                rel="noreferrer"
+                className="block truncate text-xs text-accent hover:underline"
+              >
+                {post.form === 'TRIAL' ? 'Trial reel' : 'Reel'} · {post.url}
+              </a>
+            ))
         : draft?.url && (
-            <a href={draft.url} target="_blank" rel="noreferrer" className="block truncate text-xs text-accent hover:underline">
+            <a
+              href={draft.url}
+              target="_blank"
+              rel="noreferrer"
+              className="block truncate text-xs text-accent hover:underline"
+            >
               {draft.url}
             </a>
           )}
@@ -756,7 +876,8 @@ function PublishPanel({
         </ActionButton>
       </div>
       <p className="text-xs text-muted">
-        {platformLabel(account.platform)} uses this account’s fields. A new social network shows up here when it is added in Channels.
+        {platformLabel(account.platform)} uses this account’s fields. A new social network shows up here when
+        it is added in Channels.
       </p>
     </div>
   );

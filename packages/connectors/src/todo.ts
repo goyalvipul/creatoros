@@ -1,3 +1,4 @@
+import { trimTrailingChars } from '@creatoros/domain';
 import {
   ConnectorError,
   type Connector,
@@ -97,14 +98,40 @@ export const DEFAULT_FIELDS: RemoteTaskFields = {
   remindAt: 'remind_at',
 };
 
-function getPath(obj: any, path: string): any {
-  return path.split('.').reduce((o, k) => (o == null ? undefined : o[k]), obj);
-}
-function setPath(obj: any, path: string, value: any) {
+function pathParts(path: string): string[] {
   const parts = path.split('.');
+  if (
+    parts.length > 20 ||
+    parts.some((p) => !p || p === '__proto__' || p === 'constructor' || p === 'prototype')
+  )
+    throw new ConnectorError('BAD_REQUEST', 'Invalid Todo field mapping.');
+  return parts;
+}
+function getPath(obj: any, path: string): any {
+  return pathParts(path).reduce((o, k) => (o != null && Object.hasOwn(o, k) ? o[k] : undefined), obj);
+}
+function setPath(obj: Record<string, any>, path: string, value: any) {
+  const parts = pathParts(path);
   let cur = obj;
-  parts.slice(0, -1).forEach((p) => (cur = cur[p] ??= {}));
-  cur[parts[parts.length - 1]] = value;
+  for (const part of parts.slice(0, -1)) {
+    if (!Object.hasOwn(cur, part))
+      Object.defineProperty(cur, part, {
+        value: Object.create(null),
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
+    const next = cur[part];
+    if (!next || typeof next !== 'object' || Object.getPrototypeOf(next) !== null)
+      throw new ConnectorError('BAD_REQUEST', 'Conflicting Todo field mapping.');
+    cur = next;
+  }
+  Object.defineProperty(cur, parts[parts.length - 1]!, {
+    value,
+    enumerable: true,
+    writable: true,
+    configurable: true,
+  });
 }
 
 export class TodoConnector implements Connector<RemoteTask, any> {
@@ -142,7 +169,7 @@ export class TodoConnector implements Connector<RemoteTask, any> {
   private url(ctx: ConnectorContext, path: string, vars: Record<string, string> = {}): string {
     let p = path;
     for (const [k, v] of Object.entries(vars)) p = p.replace(`{${k}}`, encodeURIComponent(v));
-    return this.cfg(ctx).baseUrl.replace(/\/+$/, '') + (p.startsWith('/') ? p : `/${p}`);
+    return trimTrailingChars(this.cfg(ctx).baseUrl, '/') + (p.startsWith('/') ? p : `/${p}`);
   }
 
   normalize(raw: any): RemoteTask {

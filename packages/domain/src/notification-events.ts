@@ -30,6 +30,9 @@ export const NOTIFICATION_CATALOG = {
   'ai.ready': { category: 'workflows', priority: 'normal', label: 'AI result ready' },
   'production.ready': { category: 'workflows', priority: 'normal', label: 'Production ready for review' },
   'production.failed': { category: 'workflows', priority: 'high', label: 'Production needs attention' },
+  'agent.run.blocked': { category: 'workflows', priority: 'high', label: 'Agent run blocked' },
+  'agent.run.ready': { category: 'workflows', priority: 'normal', label: 'Agent run completed' },
+  'agent.run.admission': { category: 'workflows', priority: 'high', label: 'Agent schedule needs attention' },
   'ai.failed': { category: 'workflows', priority: 'high', label: 'AI request failed' },
   'workflow.failed': { category: 'workflows', priority: 'high', label: 'Generation failed' },
   'gateway.approval': { category: 'workflows', priority: 'urgent', label: 'ChatGPT approval required' },
@@ -68,6 +71,9 @@ const DEFAULT_TYPE: Record<string, DeliveryChoice> = {
   'ai.ready': 'digest',
   'production.ready': 'push',
   'production.failed': 'push',
+  'agent.run.blocked': 'push',
+  'agent.run.ready': 'push',
+  'agent.run.admission': 'push',
   'ai.failed': 'in_app',
   'gateway.approval': 'push',
   'invoice.paid': 'digest',
@@ -90,14 +96,29 @@ export function defaultDelivery(typeOrCategory: string): DeliveryChoice {
   return DEFAULT_TYPE[typeOrCategory] ?? DEFAULT_CATEGORY[typeOrCategory] ?? 'in_app';
 }
 
-export function notificationMeta(type: string): { category: NotificationCategory; priority: string; label: string } {
-  const known = (NOTIFICATION_CATALOG as Record<string, { category: NotificationCategory; priority: string; label: string }>)[type];
+export function notificationMeta(type: string): {
+  category: NotificationCategory;
+  priority: string;
+  label: string;
+} {
+  const known = (
+    NOTIFICATION_CATALOG as Record<
+      string,
+      { category: NotificationCategory; priority: string; label: string }
+    >
+  )[type];
   return known ?? { category: 'system', priority: 'normal', label: type };
 }
 
 /** App paths only. A push click must not open another site or another user's record by URL. */
 export function safeNotificationPath(value: string | null | undefined): string {
-  if (!value || !value.startsWith('/') || value.startsWith('//') || value.includes('://') || value.includes('\\'))
+  if (
+    !value ||
+    !value.startsWith('/') ||
+    value.startsWith('//') ||
+    value.includes('://') ||
+    value.includes('\\')
+  )
     return '/notifications';
   return value.slice(0, 300);
 }
@@ -116,6 +137,9 @@ export function lockScreenText(type: string): string {
     'ai.ready': 'An AI result is ready to review.',
     'ai.failed': 'An AI request needs a look.',
     'workflow.failed': 'A generation stopped and needs a look.',
+    'agent.run.blocked': 'An agent run needs attention.',
+    'agent.run.ready': 'An agent run completed.',
+    'agent.run.admission': 'An agent schedule could not start.',
     'gateway.approval': 'A ChatGPT request needs approval. Open Kemokem to review it.',
     'workflow.approval': 'A reply is waiting. Open Kemokem to review it.',
     'task.due': 'A task is due soon.',

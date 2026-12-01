@@ -11,11 +11,9 @@ export function Providers({ children }: { children: ReactNode }) {
     if ('serviceWorker' in navigator && location.protocol !== 'file:') {
       // v=9 shows each push as its own banner. The older worker set the icon number and iPhone dropped the banner.
       // The worker still does not answer page requests.
-      navigator.serviceWorker
-        .register('/sw.js?v=9', { scope: '/', updateViaCache: 'none' })
-        .catch(() => {
-          /* the installed app is a bonus, never a requirement */
-        });
+      navigator.serviceWorker.register('/sw.js?v=9', { scope: '/', updateViaCache: 'none' }).catch(() => {
+        /* the installed app is a bonus, never a requirement */
+      });
     }
     onOutboxSynced((path) => {
       const top = `/${path.split('/').filter(Boolean)[0] ?? ''}`;
@@ -28,7 +26,10 @@ export function Providers({ children }: { children: ReactNode }) {
     const onVisible = () => {
       if (document.visibilityState !== 'visible') return;
       kick();
-      const badge = navigator as Navigator & { setAppBadge?: (n: number) => Promise<void>; clearAppBadge?: () => Promise<void> };
+      const badge = navigator as Navigator & {
+        setAppBadge?: (n: number) => Promise<void>;
+        clearAppBadge?: () => Promise<void>;
+      };
       if (!badge.setAppBadge) return;
       void api<{ count: number }>('/notifications/badge')
         .then((row) => (row.count > 0 ? badge.setAppBadge?.(row.count) : badge.clearAppBadge?.()))

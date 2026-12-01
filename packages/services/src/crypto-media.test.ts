@@ -1,6 +1,6 @@
 import { createHmac } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
-import { signMediaToken, verifyMediaToken } from './crypto';
+import { oauthStateDigest, sha256Hex, signMediaToken, verifyMediaToken } from './crypto';
 
 const key = 'a-long-random-media-signature-key';
 const one = {
@@ -27,12 +27,33 @@ describe('organization-scoped signed media URLs', () => {
   it('rejects legacy unscoped media tokens', () => {
     const payload = `${one.instanceId}.${one.userId}.${now + 60_000}`;
     const signature = createHmac('sha256', key).update(payload).digest('hex');
-    expect(verifyMediaToken(key, `${Buffer.from(payload).toString('base64url')}.${signature}`, now)).toBeNull();
+    expect(
+      verifyMediaToken(key, `${Buffer.from(payload).toString('base64url')}.${signature}`, now),
+    ).toBeNull();
   });
 
   it('rejects malformed and missing expiry', () => {
     expect(verifyMediaToken(key, '', now)).toBeNull();
     expect(verifyMediaToken(key, 'a.b.c', now)).toBeNull();
     expect(verifyMediaToken(key, 'a.'.repeat(3000), now)).toBeNull();
+  });
+});
+
+
+describe('OAuth state authentication', () => {
+  const secret = Buffer.alloc(32, 0x11);
+  const nonce = Buffer.alloc(24, 0x22).toString('base64url');
+
+  it('uses a deterministic, purpose-separated keyed digest', () => {
+    const stateKey = createHmac('sha256', secret).update('creatoros.oauth-state.v1').digest();
+    const expected = createHmac('sha256', stateKey).update(nonce).digest('hex');
+    expect(oauthStateDigest(secret, nonce)).toBe(expected);
+    expect(oauthStateDigest(secret, nonce)).not.toBe(sha256Hex(nonce));
+    expect(expected).toMatch(/^[a-f0-9]{64}$/);
+  });
+
+  it('binds the state to both the server secret and the exact nonce', () => {
+    expect(oauthStateDigest(secret, nonce)).not.toBe(oauthStateDigest(Buffer.alloc(32, 0x33), nonce));
+    expect(oauthStateDigest(secret, nonce)).not.toBe(oauthStateDigest(secret, nonce + 'x'));
   });
 });

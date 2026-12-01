@@ -16,7 +16,13 @@ export function validWindowsTaskName(name: string) {
 const STATUSES = new Set(['RUNNING', 'READY', 'DISABLED', 'NOT_FOUND', 'UNKNOWN']);
 
 export async function listWindowsTasks(ctx: Ctx) {
-  const devices = rowsOf<{ id: string; displayName: string; state: string; os: string | null; lastSeenAt: Date | null }>(
+  const devices = rowsOf<{
+    id: string;
+    displayName: string;
+    state: string;
+    os: string | null;
+    lastSeenAt: Date | null;
+  }>(
     await ctx.db.execute(sql`
       select id, display_name as "displayName", state, os, last_seen_at as "lastSeenAt"
       from devices
@@ -57,10 +63,16 @@ export async function listWindowsTasks(ctx: Ctx) {
 export async function addWindowsTask(ctx: Ctx, input: { deviceId: string; label: string; taskName: string }) {
   const taskName = input.taskName.trim();
   const label = input.label.trim();
-  if (!label || label.length > 80) throw badRequest('Give this task a short name, such as ComfyUI or Telegram.');
-  if (!validWindowsTaskName(taskName)) throw badRequest('Use the Task Scheduler name, such as \\ComfyUI. Do not include quotes or extra commands.');
+  if (!label || label.length > 80)
+    throw badRequest('Give this task a short name, such as ComfyUI or Telegram.');
+  if (!validWindowsTaskName(taskName))
+    throw badRequest(
+      'Use the Task Scheduler name, such as \\ComfyUI. Do not include quotes or extra commands.',
+    );
   const device = rowsOf<{ id: string }>(
-    await ctx.db.execute(sql`select id from devices where id = ${input.deviceId} and org_id = ${ctx.orgId} and state <> 'REVOKED'`),
+    await ctx.db.execute(
+      sql`select id from devices where id = ${input.deviceId} and org_id = ${ctx.orgId} and state <> 'REVOKED'`,
+    ),
   )[0];
   if (!device) throw badRequest('That PC is not paired.');
   const [row] = rowsOf<{ id: string }>(
@@ -76,7 +88,9 @@ export async function addWindowsTask(ctx: Ctx, input: { deviceId: string; label:
 
 export async function removeWindowsTask(ctx: Ctx, id: string) {
   const [row] = rowsOf<{ id: string }>(
-    await ctx.db.execute(sql`delete from windows_tasks where id = ${id} and org_id = ${ctx.orgId} returning id`),
+    await ctx.db.execute(
+      sql`delete from windows_tasks where id = ${id} and org_id = ${ctx.orgId} returning id`,
+    ),
   );
   if (!row) throw notFound('Task');
   await audit(ctx, 'windows_task.remove', { type: 'windows_task', id }, undefined, {});
@@ -103,7 +117,9 @@ export async function requestWindowsTaskRestart(ctx: Ctx, id: string) {
       values (${ctx.orgId}, ${task.id}, ${task.deviceId}, ${ctx.userId})
       returning id`),
   );
-  await audit(ctx, 'windows_task.restart', { type: 'windows_task', id: task.id }, undefined, { label: task.label });
+  await audit(ctx, 'windows_task.restart', { type: 'windows_task', id: task.id }, undefined, {
+    label: task.label,
+  });
   return { id: row!.id, status: 'PENDING' as const };
 }
 
@@ -133,7 +149,11 @@ export async function agentWindowsTasks(db: Db, agent: AuthedAgent) {
   return { tasks, restarts };
 }
 
-export async function reportWindowsTask(db: Db, agent: AuthedAgent, input: { id: string; status: string; detail?: string }) {
+export async function reportWindowsTask(
+  db: Db,
+  agent: AuthedAgent,
+  input: { id: string; status: string; detail?: string },
+) {
   const status = STATUSES.has(input.status) ? input.status : 'UNKNOWN';
   const detail = (input.detail ?? '').slice(0, 500);
   const [row] = rowsOf<{ id: string }>(

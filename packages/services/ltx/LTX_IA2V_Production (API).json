@@ -28,26 +28,11 @@
   },
   "351": {
     "inputs": {
-      "noise": [
-        "346",
-        0
-      ],
-      "guider": [
-        "365",
-        0
-      ],
-      "sampler": [
-        "355",
-        0
-      ],
-      "sigmas": [
-        "360",
-        0
-      ],
-      "latent_image": [
-        "443:435",
-        0
-      ]
+      "noise": ["346", 0],
+      "guider": ["365", 0],
+      "sampler": ["355", 0],
+      "sigmas": ["360", 0],
+      "latent_image": ["443:435", 0]
     },
     "class_type": "SamplerCustomAdvanced",
     "_meta": {
@@ -56,18 +41,9 @@
   },
   "352": {
     "inputs": {
-      "positive": [
-        "359",
-        0
-      ],
-      "negative": [
-        "359",
-        1
-      ],
-      "latent": [
-        "361",
-        1
-      ]
+      "positive": ["359", 0],
+      "negative": ["359", 1],
+      "latent": ["361", 1]
     },
     "class_type": "LTXVCropGuides",
     "_meta": {
@@ -85,14 +61,8 @@
   },
   "357": {
     "inputs": {
-      "samples": [
-        "352",
-        2
-      ],
-      "audio_vae": [
-        "370",
-        0
-      ]
+      "samples": ["352", 2],
+      "audio_vae": ["370", 0]
     },
     "class_type": "LTXVAudioVAEDecode",
     "_meta": {
@@ -101,14 +71,8 @@
   },
   "358": {
     "inputs": {
-      "text": [
-        "607",
-        0
-      ],
-      "clip": [
-        "397",
-        0
-      ]
+      "text": ["607", 0],
+      "clip": ["397", 0]
     },
     "class_type": "CLIPTextEncode",
     "_meta": {
@@ -117,18 +81,9 @@
   },
   "359": {
     "inputs": {
-      "frame_rate": [
-        "441",
-        0
-      ],
-      "positive": [
-        "358",
-        0
-      ],
-      "negative": [
-        "364",
-        0
-      ]
+      "frame_rate": ["441", 0],
+      "positive": ["358", 0],
+      "negative": ["364", 0]
     },
     "class_type": "LTXVConditioning",
     "_meta": {
@@ -146,10 +101,7 @@
   },
   "361": {
     "inputs": {
-      "av_latent": [
-        "351",
-        0
-      ]
+      "av_latent": ["351", 0]
     },
     "class_type": "LTXVSeparateAVLatent",
     "_meta": {
@@ -159,10 +111,7 @@
   "364": {
     "inputs": {
       "text": "low quality, static, silent, AI, lips morphing, morphed movements, AI skin, teeth morphing, teeth blur, lips blur,\ntext, logos, captions. watermarks, subtitles, captions, zoom in, crash zoom, shaky camera, fast motion, motion blur, low quality, distorted face, extra limbs, deformed hands, ugly, bad anatomy, dark lighting, modern clothing, western clothing, sunglasses, hat, t-shirt, jeans, different person, identity change, multiple people, crowd, ceiling visible, modern interior, sci-fi, jump cut, glitch, flickering, grainy noise, static frozen frame, no motion, overexposed, nuclear glow, flat lighting, blurry background, depth of field bokeh",
-      "clip": [
-        "397",
-        0
-      ]
+      "clip": ["397", 0]
     },
     "class_type": "CLIPTextEncode",
     "_meta": {
@@ -172,18 +121,9 @@
   "365": {
     "inputs": {
       "cfg": 1,
-      "model": [
-        "446",
-        0
-      ],
-      "positive": [
-        "359",
-        0
-      ],
-      "negative": [
-        "359",
-        1
-      ]
+      "model": ["446", 0],
+      "positive": ["359", 0],
+      "negative": ["359", 1]
     },
     "class_type": "CFGGuider",
     "_meta": {
@@ -196,14 +136,8 @@
       "overlap": 64,
       "temporal_size": 4096,
       "temporal_overlap": 4,
-      "samples": [
-        "413:412",
-        0
-      ],
-      "vae": [
-        "399",
-        0
-      ]
+      "samples": ["413:412", 0],
+      "vae": ["399", 0]
     },
     "class_type": "VAEDecodeTiled",
     "_meta": {
@@ -258,14 +192,8 @@
   "383": {
     "inputs": {
       "start_index": 48,
-      "duration": [
-        "378",
-        0
-      ],
-      "audio": [
-        "276",
-        0
-      ]
+      "duration": ["378", 0],
+      "audio": ["276", 0]
     },
     "class_type": "TrimAudioDuration",
     "_meta": {
@@ -296,10 +224,7 @@
   },
   "400": {
     "inputs": {
-      "frame_rate": [
-        "441",
-        0
-      ],
+      "frame_rate": ["441", 0],
       "loop_count": 0,
       "filename_prefix": "Mehak_MusicVideo_Clip1",
       "format": "video/h264-mp4",
@@ -309,14 +234,8 @@
       "trim_to_audio": false,
       "pingpong": false,
       "save_output": true,
-      "images": [
-        "366",
-        0
-      ],
-      "audio": [
-        "357",
-        0
-      ]
+      "images": ["366", 0],
+      "audio": ["357", 0]
     },
     "class_type": "VHS_VideoCombine",
     "_meta": {
@@ -326,10 +245,7 @@
   "441": {
     "inputs": {
       "expression": "a",
-      "values.a": [
-        "379",
-        0
-      ]
+      "values.a": ["379", 0]
     },
     "class_type": "ComfyMathExpression",
     "_meta": {
@@ -339,14 +255,8 @@
   "442": {
     "inputs": {
       "expression": "a * b",
-      "values.a": [
-        "378",
-        0
-      ],
-      "values.b": [
-        "379",
-        0
-      ]
+      "values.a": ["378", 0],
+      "values.b": ["379", 0]
     },
     "class_type": "ComfyMathExpression",
     "_meta": {
@@ -357,10 +267,7 @@
     "inputs": {
       "lora_name": "mehaklora-ltx.safetensors",
       "strength_model": 0.88,
-      "model": [
-        "448",
-        0
-      ]
+      "model": ["448", 0]
     },
     "class_type": "LoraLoaderModelOnly",
     "_meta": {
@@ -387,10 +294,7 @@
   },
   "607": {
     "inputs": {
-      "input1": [
-        "9994",
-        0
-      ]
+      "input1": ["9994", 0]
     },
     "class_type": "Any Multi-Switch [RvTools]",
     "_meta": {
@@ -401,10 +305,7 @@
     "inputs": {
       "purge_cache": true,
       "purge_models": true,
-      "anything": [
-        "400",
-        0
-      ]
+      "anything": ["400", 0]
     },
     "class_type": "LayerUtility: PurgeVRAM V2",
     "_meta": {
@@ -419,10 +320,7 @@
       "quality": "ULTRA",
       "strength": 1,
       "image_encoding": "8-bit RGB",
-      "images": [
-        "366",
-        0
-      ]
+      "images": ["366", 0]
     },
     "class_type": "RTXVideoSuperResolution",
     "_meta": {
@@ -441,14 +339,8 @@
       "trim_to_audio": false,
       "pingpong": false,
       "save_output": true,
-      "images": [
-        "609",
-        0
-      ],
-      "audio": [
-        "357",
-        0
-      ]
+      "images": ["609", 0],
+      "audio": ["357", 0]
     },
     "class_type": "VHS_VideoCombine",
     "_meta": {
@@ -459,10 +351,7 @@
     "inputs": {
       "purge_cache": true,
       "purge_models": true,
-      "anything": [
-        "610",
-        0
-      ]
+      "anything": ["610", 0]
     },
     "class_type": "LayerUtility: PurgeVRAM V2",
     "_meta": {
@@ -481,20 +370,11 @@
   "413:410": {
     "inputs": {
       "resize_type": "scale dimensions",
-      "resize_type.width": [
-        "368",
-        0
-      ],
-      "resize_type.height": [
-        "382",
-        0
-      ],
+      "resize_type.width": ["368", 0],
+      "resize_type.height": ["382", 0],
       "resize_type.crop": "center",
       "scale_method": "lanczos",
-      "input": [
-        "269",
-        0
-      ]
+      "input": ["269", 0]
     },
     "class_type": "ResizeImageMaskNode",
     "_meta": {
@@ -504,10 +384,7 @@
   "413:411": {
     "inputs": {
       "longer_edge": 1536,
-      "images": [
-        "413:410",
-        0
-      ]
+      "images": ["413:410", 0]
     },
     "class_type": "ResizeImagesByLongerEdge",
     "_meta": {
@@ -518,18 +395,9 @@
     "inputs": {
       "strength": 1,
       "bypass": false,
-      "vae": [
-        "399",
-        0
-      ],
-      "image": [
-        "413:409",
-        0
-      ],
-      "latent": [
-        "361",
-        0
-      ]
+      "vae": ["399", 0],
+      "image": ["413:409", 0],
+      "latent": ["361", 0]
     },
     "class_type": "LTXVImgToVideoInplace",
     "_meta": {
@@ -539,10 +407,7 @@
   "413:409": {
     "inputs": {
       "img_compression": 33,
-      "image": [
-        "413:411",
-        0
-      ]
+      "image": ["413:411", 0]
     },
     "class_type": "LTXVPreprocess",
     "_meta": {
@@ -551,14 +416,8 @@
   },
   "443:435": {
     "inputs": {
-      "video_latent": [
-        "443:437",
-        0
-      ],
-      "audio_latent": [
-        "443:438",
-        0
-      ]
+      "video_latent": ["443:437", 0],
+      "audio_latent": ["443:438", 0]
     },
     "class_type": "LTXVConcatAVLatent",
     "_meta": {
@@ -567,14 +426,8 @@
   },
   "443:438": {
     "inputs": {
-      "samples": [
-        "443:439",
-        0
-      ],
-      "mask": [
-        "443:440",
-        0
-      ]
+      "samples": ["443:439", 0],
+      "mask": ["443:440", 0]
     },
     "class_type": "SetLatentNoiseMask",
     "_meta": {
@@ -583,14 +436,8 @@
   },
   "443:439": {
     "inputs": {
-      "audio": [
-        "383",
-        0
-      ],
-      "audio_vae": [
-        "370",
-        0
-      ]
+      "audio": ["383", 0],
+      "audio_vae": ["370", 0]
     },
     "class_type": "LTXVAudioVAEEncode",
     "_meta": {
@@ -600,14 +447,8 @@
   "443:440": {
     "inputs": {
       "value": 0,
-      "width": [
-        "368",
-        0
-      ],
-      "height": [
-        "382",
-        0
-      ]
+      "width": ["368", 0],
+      "height": ["382", 0]
     },
     "class_type": "SolidMask",
     "_meta": {
@@ -618,18 +459,9 @@
     "inputs": {
       "strength": 0.7,
       "bypass": false,
-      "vae": [
-        "399",
-        0
-      ],
-      "image": [
-        "413:409",
-        0
-      ],
-      "latent": [
-        "443:436",
-        0
-      ]
+      "vae": ["399", 0],
+      "image": ["413:409", 0],
+      "latent": ["443:436", 0]
     },
     "class_type": "LTXVImgToVideoInplace",
     "_meta": {
@@ -638,18 +470,9 @@
   },
   "443:436": {
     "inputs": {
-      "width": [
-        "368",
-        0
-      ],
-      "height": [
-        "382",
-        0
-      ],
-      "length": [
-        "442",
-        1
-      ],
+      "width": ["368", 0],
+      "height": ["382", 0],
+      "length": ["442", 1],
       "batch_size": 1
     },
     "class_type": "EmptyLTXVLatentVideo",

@@ -14,7 +14,13 @@ export async function scanReminders(db: Db, now = new Date()): Promise<{ created
     if (await notify(db, input, now)) created += 1;
   };
 
-  const orgs = rowsOf<{ orgId: string; userId: string; tz: string; digestHour: number; weeklyDay: string | null }>(
+  const orgs = rowsOf<{
+    orgId: string;
+    userId: string;
+    tz: string;
+    digestHour: number;
+    weeklyDay: string | null;
+  }>(
     await db.execute(sql`
       select o.id as "orgId", o.owner_user_id as "userId",
              coalesce(p.timezone, o.timezone, 'America/Vancouver') as tz,
@@ -141,11 +147,12 @@ export async function scanReminders(db: Db, now = new Date()): Promise<{ created
     }
 
     if (hour === org.digestHour) {
-      const open = rowsOf<{ n: number }>(
-        await db.execute(
-          sql`select count(*)::int as n from internal_actions where org_id = ${org.orgId}::uuid and state = 'OPEN'`,
-        ),
-      )[0]?.n ?? 0;
+      const open =
+        rowsOf<{ n: number }>(
+          await db.execute(
+            sql`select count(*)::int as n from internal_actions where org_id = ${org.orgId}::uuid and state = 'OPEN'`,
+          ),
+        )[0]?.n ?? 0;
       await note({
         orgId: org.orgId,
         userId: org.userId,
@@ -163,7 +170,9 @@ export async function scanReminders(db: Db, now = new Date()): Promise<{ created
           type: 'briefing.weekly',
           dedupeKey: `briefing.weekly:${org.userId}:${day}`,
           title: 'Weekly summary',
-          body: open ? `${open} open task${open === 1 ? '' : 's'} are still on Today.` : 'No open tasks this week.',
+          body: open
+            ? `${open} open task${open === 1 ? '' : 's'} are still on Today.`
+            : 'No open tasks this week.',
           deepLink: '/today',
         });
       }

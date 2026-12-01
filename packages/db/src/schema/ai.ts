@@ -4,7 +4,9 @@ import { createdAt, pk, ts, updatedAt } from './columns';
 import { brands, orgRef, organizations } from './identity';
 
 export const aiSettings = pgTable('ai_settings', {
-  orgId: uuid('org_id').primaryKey().references(() => organizations.id, { onDelete: 'cascade' }),
+  orgId: uuid('org_id')
+    .primaryKey()
+    .references(() => organizations.id, { onDelete: 'cascade' }),
   enabled: boolean('enabled').notNull().default(true),
   openaiEnabled: boolean('openai_enabled').notNull().default(true),
   geminiEnabled: boolean('gemini_enabled').notNull().default(true),
@@ -78,7 +80,9 @@ export const aiJobs = pgTable(
   },
   (t) => [
     index('ai_jobs_org_status_idx').on(t.orgId, t.status, t.createdAt),
-    uniqueIndex('ai_jobs_idem_uq').on(t.orgId, t.idempotencyKey).where(sql`idempotency_key is not null`),
+    uniqueIndex('ai_jobs_idem_uq')
+      .on(t.orgId, t.idempotencyKey)
+      .where(sql`idempotency_key is not null`),
   ],
 );
 

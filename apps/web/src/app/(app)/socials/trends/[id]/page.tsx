@@ -91,7 +91,9 @@ export default function TrendDetailPage() {
               </div>
               <p className="mt-2 text-xs text-muted">
                 {detail.people} {detail.people === 1 ? 'person' : 'people'}
-                {detail.trend.firstAt ? ` · ${when(detail.trend.firstAt)} to ${when(detail.trend.lastAt)}` : ''}
+                {detail.trend.firstAt
+                  ? ` · ${when(detail.trend.firstAt)} to ${when(detail.trend.lastAt)}`
+                  : ''}
                 {` · last ${detail.days} days`}
               </p>
               <div className="mt-3 flex flex-wrap items-center gap-2">

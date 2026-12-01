@@ -98,11 +98,7 @@ export async function receiveTikTokWebhook(
 ): Promise<{ received: number; stored: number; duplicates: number }> {
   const secret = clientSecret(env);
   if (!secret)
-    throw new AppError(
-      404,
-      'NOT_CONFIGURED',
-      'TikTok webhooks are not configured (TIKTOK_CLIENT_SECRET).',
-    );
+    throw new AppError(404, 'NOT_CONFIGURED', 'TikTok webhooks are not configured (TIKTOK_CLIENT_SECRET).');
   const text = Buffer.isBuffer(raw) ? raw.toString('utf8') : raw;
   if (!text) throw badRequest('Empty webhook body.');
   if (Buffer.byteLength(text) > TIKTOK_WEBHOOK_MAX_BYTES) throw badRequest('Webhook body is too large.');
@@ -136,19 +132,17 @@ export async function receiveTikTokWebhook(
   return { received: 1, stored, duplicates: stored ? 0 : 1 };
 }
 
-async function mark(
-  db: Db,
-  id: string,
-  status: 'PROCESSED' | 'IGNORED' | 'FAILED',
-  error: string | null,
-) {
+async function mark(db: Db, id: string, status: 'PROCESSED' | 'IGNORED' | 'FAILED', error: string | null) {
   await db
     .update(providerWebhookEvents)
     .set({ status, processedAt: new Date(), error })
     .where(eq(providerWebhookEvents.id, id));
 }
 
-async function applyTikTokEvent(db: Db, payload: ReturnType<typeof tiktokWebhookPayload>): Promise<'processed' | 'ignored'> {
+async function applyTikTokEvent(
+  db: Db,
+  payload: ReturnType<typeof tiktokWebhookPayload>,
+): Promise<'processed' | 'ignored'> {
   if (payload.event === 'authorization.removed') {
     if (!payload.userOpenId) return 'ignored';
     const reason = Number(payload.content.reason);
@@ -161,11 +155,15 @@ async function applyTikTokEvent(db: Db, payload: ReturnType<typeof tiktokWebhook
         lastError: note,
         updatedAt: new Date(),
       })
-      .where(and(eq(providerConnections.provider, 'tiktok'), eq(providerConnections.principalHint, payload.userOpenId)))
+      .where(
+        and(
+          eq(providerConnections.provider, 'tiktok'),
+          eq(providerConnections.principalHint, payload.userOpenId),
+        ),
+      )
       .returning({ id: providerConnections.id });
     if (!cleared.length) return 'ignored';
-    for (const row of cleared)
-      await db.delete(syncCursors).where(eq(syncCursors.connectionId, row.id));
+    for (const row of cleared) await db.delete(syncCursors).where(eq(syncCursors.connectionId, row.id));
     return 'processed';
   }
   if (!PUBLISH_EVENTS.has(payload.event)) return 'ignored';
@@ -174,7 +172,11 @@ async function applyTikTokEvent(db: Db, payload: ReturnType<typeof tiktokWebhook
   const ids = [publishId, shareId].filter(Boolean);
   if (!ids.length) return 'ignored';
   const matched = await db
-    .select({ id: publicationRecords.id, state: publicationRecords.state, externalPostId: publicationRecords.externalPostId })
+    .select({
+      id: publicationRecords.id,
+      state: publicationRecords.state,
+      externalPostId: publicationRecords.externalPostId,
+    })
     .from(publicationRecords)
     .where(
       and(

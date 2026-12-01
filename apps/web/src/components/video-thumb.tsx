@@ -150,11 +150,17 @@ export function ImageThumb({
     return <p className="grid h-28 place-items-center px-3 text-center text-xs text-muted">That PC is off</p>;
   }
   if (failed) {
-    return <p className="grid h-28 place-items-center px-3 text-center text-xs text-muted">This image cannot be shown here.</p>;
+    return (
+      <p className="grid h-28 place-items-center px-3 text-center text-xs text-muted">
+        This image cannot be shown here.
+      </p>
+    );
   }
   return (
     <img
       alt=""
+      loading="lazy"
+      decoding="async"
       src={`/api/v1/files/${fileId}/stream`}
       className={clsx('bg-panel2 object-cover', className)}
       style={{ width: '100%', aspectRatio: ratio ? String(ratio) : '1', maxHeight: '18rem' }}
@@ -360,7 +366,9 @@ export function VideoThumb({
           }}
         >
           <span className="absolute inset-0 grid place-items-center">
-            <span className="grid size-11 place-items-center rounded-full bg-black/55 text-lg text-white">▶</span>
+            <span className="grid size-11 place-items-center rounded-full bg-black/55 text-lg text-white">
+              ▶
+            </span>
           </span>
         </button>
       )}

@@ -3,7 +3,10 @@ import { describe, expect, it } from 'vitest';
 import { buildH3Prompt } from './h3';
 
 const graph = JSON.parse(
-  readFileSync(new URL('../../../docs/comfy/MINIMAX H3 Motion Context FINAL API.json', import.meta.url), 'utf8'),
+  readFileSync(
+    new URL('../../../docs/comfy/MINIMAX H3 Motion Context FINAL API.json', import.meta.url),
+    'utf8',
+  ),
 ) as Record<string, { class_type?: string; inputs?: Record<string, unknown> }>;
 
 describe('MiniMax H3 graph', () => {
@@ -45,7 +48,10 @@ describe('MiniMax H3 graph', () => {
     expect(JSON.stringify(saved)).not.toContain('longtake_demo');
     const track = JSON.parse(String(prompt['29']?.inputs?.track_data)) as {
       total_length: number;
-      tracks: { type: string; segments: { start_frame: number; end_frame: number; content: Record<string, unknown> }[] }[];
+      tracks: {
+        type: string;
+        segments: { start_frame: number; end_frame: number; content: Record<string, unknown> }[];
+      }[];
     };
     expect(track.total_length).toBe(Math.round(8.88 * 24) + Math.round(8 * 24));
     const task = track.tracks.find((t) => t.type === 'task')!;
@@ -75,9 +81,14 @@ describe('MiniMax H3 graph', () => {
     expect(task.segments[1]?.content.user_prompt).toBe('Keep talking.');
     expect(task.segments[0]?.content.ref_image_size).toBe('max');
     expect(task.segments[0]?.content.task_mode).toBe('ref');
-    expect((task.segments[1]?.content.images as { shared_reference_copy?: boolean }[])[0]?.shared_reference_copy).toBe(true);
+    expect(
+      (task.segments[1]?.content.images as { shared_reference_copy?: boolean }[])[0]?.shared_reference_copy,
+    ).toBe(true);
     expect((task.segments[0]?.content.images as { file_name: string }[])[0]?.file_name).toBe('mehak.png');
-    const audio = track.tracks.find((t) => t.type === 'audio')! as { audio_locked?: boolean; segments: { content: Record<string, unknown> }[] };
+    const audio = track.tracks.find((t) => t.type === 'audio')! as {
+      audio_locked?: boolean;
+      segments: { content: Record<string, unknown> }[];
+    };
     expect(audio.audio_locked).toBe(true);
     expect(audio.segments.map((s) => s.content.file_name)).toEqual(['a.wav', 'b.wav']);
     expect(Number(audio.segments[0]?.content.duration)).toBeCloseTo(Math.round(8.88 * 24) / 24, 5);
@@ -109,7 +120,9 @@ describe('MiniMax H3 graph', () => {
     const audio = track.tracks.find((t) => t.type === 'audio')!;
     expect(audio.segments).toEqual([]);
     expect(audio.audio_locked).toBe(false);
-    const task = track.tracks.find((t) => t.type === 'task')! as { segments: { content: { ref_image_size?: string } }[] };
+    const task = track.tracks.find((t) => t.type === 'task')! as {
+      segments: { content: { ref_image_size?: string } }[];
+    };
     expect(task.segments[0]?.content.ref_image_size).toBe('match');
   });
 
@@ -133,7 +146,14 @@ describe('MiniMax H3 graph', () => {
       audioLocked: true,
     });
     const track = JSON.parse(String(prompt['29']?.inputs?.track_data)) as {
-      tracks: { type: string; segments: { start_frame: number; end_frame: number; content: { duration?: number; file_name?: string } }[] }[];
+      tracks: {
+        type: string;
+        segments: {
+          start_frame: number;
+          end_frame: number;
+          content: { duration?: number; file_name?: string };
+        }[];
+      }[];
     };
     const task = track.tracks.find((t) => t.type === 'task')!;
     const audio = track.tracks.find((t) => t.type === 'audio')!;
@@ -176,7 +196,15 @@ describe('MiniMax H3 graph', () => {
       videoLocked: true,
     });
     const track = JSON.parse(String(prompt['29']?.inputs?.track_data)) as {
-      tracks: { type: string; audio_locked?: boolean; segments: { start_frame: number; end_frame: number; content: { media_type?: string; file_name?: string } }[] }[];
+      tracks: {
+        type: string;
+        audio_locked?: boolean;
+        segments: {
+          start_frame: number;
+          end_frame: number;
+          content: { media_type?: string; file_name?: string };
+        }[];
+      }[];
     };
     const video = track.tracks.find((t) => t.type === 'video')!;
     const audio = track.tracks.find((t) => t.type === 'audio')!;
@@ -224,12 +252,26 @@ describe('MiniMax H3 graph', () => {
       videoLocked: true,
     });
     const track = JSON.parse(String(prompt['29']?.inputs?.track_data)) as {
-      tracks: { type: string; audio_locked?: boolean; segments: { start_frame: number; end_frame: number; content: { file_name?: string; media_type?: string } }[] }[];
+      tracks: {
+        type: string;
+        audio_locked?: boolean;
+        segments: {
+          start_frame: number;
+          end_frame: number;
+          content: { file_name?: string; media_type?: string };
+        }[];
+      }[];
     };
     const audio = track.tracks.find((item) => item.type === 'audio')!;
     const video = track.tracks.find((item) => item.type === 'video')!;
-    expect(audio.segments.map((segment) => segment.content.file_name)).toEqual(['song-a.flac', 'song-b.flac']);
-    expect(video.segments.map((segment) => segment.content.file_name)).toEqual(['dance-a.mp4', 'dance-b.mp4']);
+    expect(audio.segments.map((segment) => segment.content.file_name)).toEqual([
+      'song-a.flac',
+      'song-b.flac',
+    ]);
+    expect(video.segments.map((segment) => segment.content.file_name)).toEqual([
+      'dance-a.mp4',
+      'dance-b.mp4',
+    ]);
     expect(audio.segments[0]?.end_frame).toBe(Math.round(8.2 * 24));
     expect(audio.segments[1]?.start_frame).toBe(Math.round(10.5 * 24));
     expect(video.segments[1]?.start_frame).toBe(Math.round(10.5 * 24));
@@ -242,15 +284,35 @@ describe('MiniMax H3 graph', () => {
       projectName: 'cos-partial-lock',
       seed: 8,
       segments: [
-        { continuity: 'shot', taskMode: 'ref', prompt: 'Sing.', images: [{ name: 'mehak.png', shared: false }], audioName: 'vocal.wav', audioLocked: true, durationSec: 8 },
-        { continuity: 'context', taskMode: 'ref', prompt: 'Listen.', images: [{ name: 'mehak.png', shared: false }], audioName: null, audioLocked: false, durationSec: 8 },
+        {
+          continuity: 'shot',
+          taskMode: 'ref',
+          prompt: 'Sing.',
+          images: [{ name: 'mehak.png', shared: false }],
+          audioName: 'vocal.wav',
+          audioLocked: true,
+          durationSec: 8,
+        },
+        {
+          continuity: 'context',
+          taskMode: 'ref',
+          prompt: 'Listen.',
+          images: [{ name: 'mehak.png', shared: false }],
+          audioName: null,
+          audioLocked: false,
+          durationSec: 8,
+        },
       ],
       aspectRatio: '9:16 (Portrait Widescreen)',
       megapixels: 1,
       audioLocked: true,
     });
     const track = JSON.parse(String(prompt['29']?.inputs?.track_data)) as {
-      tracks: { type: string; audio_locked?: boolean; segments: { start_frame: number; end_frame: number; content: { file_name?: string } }[] }[];
+      tracks: {
+        type: string;
+        audio_locked?: boolean;
+        segments: { start_frame: number; end_frame: number; content: { file_name?: string } }[];
+      }[];
     };
     const audio = track.tracks.find((t) => t.type === 'audio')!;
     expect(audio.audio_locked).toBe(true);
@@ -265,15 +327,35 @@ describe('MiniMax H3 graph', () => {
       projectName: 'cos-mixed',
       seed: 9,
       segments: [
-        { continuity: 'shot', taskMode: 'ref', prompt: 'Perform verse.', images: [{ name: 'mehak.png', shared: false }], audioName: 'verse.wav', audioLocked: true, durationSec: 8 },
-        { continuity: 'context', taskMode: 'ref', prompt: 'React with new sound.', images: [{ name: 'mehak.png', shared: false }], audioName: 'ambient.wav', audioLocked: false, durationSec: 8 },
+        {
+          continuity: 'shot',
+          taskMode: 'ref',
+          prompt: 'Perform verse.',
+          images: [{ name: 'mehak.png', shared: false }],
+          audioName: 'verse.wav',
+          audioLocked: true,
+          durationSec: 8,
+        },
+        {
+          continuity: 'context',
+          taskMode: 'ref',
+          prompt: 'React with new sound.',
+          images: [{ name: 'mehak.png', shared: false }],
+          audioName: 'ambient.wav',
+          audioLocked: false,
+          durationSec: 8,
+        },
       ],
       aspectRatio: '9:16 (Portrait Widescreen)',
       megapixels: 1,
       audioLocked: true,
     });
     const data = JSON.parse(String(prompt['29']?.inputs?.track_data)) as {
-      tracks: { type: string; audio_locked?: boolean; segments: { start_frame: number; content: { file_name?: string } }[] }[];
+      tracks: {
+        type: string;
+        audio_locked?: boolean;
+        segments: { start_frame: number; content: { file_name?: string } }[];
+      }[];
     };
     const audio = data.tracks.filter((t) => t.type === 'audio');
     expect(audio).toHaveLength(2);
@@ -288,16 +370,27 @@ describe('MiniMax H3 graph', () => {
     const prompt = buildH3Prompt(graph, {
       projectName: 'cos-unlocked',
       seed: 1,
-      segments: [{ continuity: 'shot', taskMode: 'ref', prompt: 'Speak.', images: [{ name: 'mehak.png', shared: false }], audioName: 'guide.wav', audioLocked: false, durationSec: 8 }],
+      segments: [
+        {
+          continuity: 'shot',
+          taskMode: 'ref',
+          prompt: 'Speak.',
+          images: [{ name: 'mehak.png', shared: false }],
+          audioName: 'guide.wav',
+          audioLocked: false,
+          durationSec: 8,
+        },
+      ],
       aspectRatio: '9:16 (Portrait Widescreen)',
       megapixels: 1,
       audioLocked: true,
     });
-    const data = JSON.parse(String(prompt['29']?.inputs?.track_data)) as { tracks: { type: string; audio_locked?: boolean; segments: unknown[] }[] };
+    const data = JSON.parse(String(prompt['29']?.inputs?.track_data)) as {
+      tracks: { type: string; audio_locked?: boolean; segments: unknown[] }[];
+    };
     const audio = data.tracks.filter((t) => t.type === 'audio');
     expect(audio).toHaveLength(1);
     expect(audio[0]?.audio_locked).toBe(false);
     expect(audio[0]?.segments).toHaveLength(1);
   });
-
 });

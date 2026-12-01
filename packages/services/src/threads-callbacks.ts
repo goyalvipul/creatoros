@@ -1,5 +1,13 @@
 import { randomBytes } from 'node:crypto';
-import { and, auditEvents, eq, providerConnections, publicationRecords, socialAccounts, syncCursors } from '@creatoros/db';
+import {
+  and,
+  auditEvents,
+  eq,
+  providerConnections,
+  publicationRecords,
+  socialAccounts,
+  syncCursors,
+} from '@creatoros/db';
 import { parseThreadsSignedRequest, readThreadsClientConfig } from '@creatoros/connectors';
 import type { Db } from '@creatoros/db';
 import type { ServiceEnv } from './types';
@@ -113,7 +121,13 @@ export async function threadsDeletionStatus(db: Db, code: string) {
   const [row] = await db
     .select({ after: auditEvents.after })
     .from(auditEvents)
-    .where(and(eq(auditEvents.objectType, 'data_deletion'), eq(auditEvents.objectId, code), eq(auditEvents.action, 'threads.data_deleted')))
+    .where(
+      and(
+        eq(auditEvents.objectType, 'data_deletion'),
+        eq(auditEvents.objectId, code),
+        eq(auditEvents.action, 'threads.data_deleted'),
+      ),
+    )
     .limit(1);
   if (!row) return null;
   return { status: 'COMPLETED' as const };

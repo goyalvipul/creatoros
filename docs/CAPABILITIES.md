@@ -15,18 +15,18 @@ As of 2026-11-03. What the app can do. A one-line limit is included only where a
 
 These run in the worker, or on the scanner, with no page open. Restarting the worker does not create a second copy of a schedule. One bad account does not stop the others.
 
-| How often | What it does |
-| --- | --- |
-| Every 10 seconds | Applies Instagram and Facebook webhook events already received. A new message can run a workflow. |
-| Every 15 seconds | Submits queued LTX, Audio, and MiniMax jobs and polls the ones still running. Sends the signed event outbox. Marks a scanner offline after 120 seconds without a heartbeat. Files stay in the library. Offline is not missing. |
-| Every 30 seconds | Worker heartbeat, so System can show the worker is alive. |
-| Every minute | Follow-up actions, listed below. Refreshes invoice overdue status. Attaches a finished generation to its project and publishing list. Claims posts whose scheduled time has arrived and uploads them. Up to 5 per pass. |
-| Every 5 minutes | Gmail sync, then classification, inbox filing, auto collaboration, and the draft project. Todo push and pull. A Todo task is not shown as synced while the Todo app is unreachable. |
-| Every 15 minutes | Instagram, Facebook, and YouTube comments for connected accounts. An old import does not fire a workflow. |
-| Every 30 minutes | YouTube uploads and the other connectors (Postiz and the rest). Renews Instagram tokens that are near expiry. |
-| Every hour | Preview-cache cleanup. Deletes expired sign-in leftovers, old webhook receipts, and old job rows. Writes the analytics snapshot. Scans for near-duplicate hints. |
-| 03:15 America/Vancouver | Database and attachment backup, then a checksum check. Skipped if one already succeeded in the last 20 hours. Original media is not in the backup. |
-| Sunday 03:45 America/Vancouver | Restores the newest backup into a throw-away database and compares it. A failure raises a critical notice. |
+| How often                      | What it does                                                                                                                                                                                                                   |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Every 10 seconds               | Applies Instagram and Facebook webhook events already received. A new message can run a workflow.                                                                                                                              |
+| Every 15 seconds               | Submits queued LTX, Audio, and MiniMax jobs and polls the ones still running. Sends the signed event outbox. Marks a scanner offline after 120 seconds without a heartbeat. Files stay in the library. Offline is not missing. |
+| Every 30 seconds               | Worker heartbeat, so System can show the worker is alive.                                                                                                                                                                      |
+| Every minute                   | Follow-up actions, listed below. Refreshes invoice overdue status. Attaches a finished generation to its project and publishing list. Claims posts whose scheduled time has arrived and uploads them. Up to 5 per pass.        |
+| Every 5 minutes                | Gmail sync, then classification, inbox filing, auto collaboration, and the draft project. Todo push and pull. A Todo task is not shown as synced while the Todo app is unreachable.                                            |
+| Every 15 minutes               | Instagram, Facebook, and YouTube comments for connected accounts. An old import does not fire a workflow.                                                                                                                      |
+| Every 30 minutes               | YouTube uploads and the other connectors (Postiz and the rest). Renews Instagram tokens that are near expiry.                                                                                                                  |
+| Every hour                     | Preview-cache cleanup. Deletes expired sign-in leftovers, old webhook receipts, and old job rows. Writes the analytics snapshot. Scans for near-duplicate hints.                                                               |
+| 03:15 America/Vancouver        | Database and attachment backup, then a checksum check. Skipped if one already succeeded in the last 20 hours. Original media is not in the backup.                                                                             |
+| Sunday 03:45 America/Vancouver | Restores the newest backup into a throw-away database and compares it. A failure raises a critical notice.                                                                                                                     |
 
 Follow-up actions created by the minute job, one per source, and cleared when the condition ends. They become Inbox & Today items. They do not send mail, post, or pay. Defaults can be changed under Settings → Reminders.
 

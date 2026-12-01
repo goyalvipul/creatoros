@@ -16,13 +16,17 @@ self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches
       .keys()
-      .then((keys) => Promise.all(keys.filter((key) => key.startsWith('cos-')).map((key) => caches.delete(key))))
+      .then((keys) =>
+        Promise.all(keys.filter((key) => key.startsWith('cos-')).map((key) => caches.delete(key))),
+      )
       .then(() => self.clients.claim()),
   );
 });
 
 function safePath(value) {
-  return typeof value === 'string' && value.charAt(0) === '/' && value.charAt(1) !== '/' ? value : '/notifications';
+  return typeof value === 'string' && value.charAt(0) === '/' && value.charAt(1) !== '/'
+    ? value
+    : '/notifications';
 }
 
 self.addEventListener('push', (event) => {
@@ -33,7 +37,8 @@ self.addEventListener('push', (event) => {
     data = {};
   }
   const title = typeof data.title === 'string' && data.title.trim() ? data.title.slice(0, 120) : 'Kemokem';
-  const body = typeof data.body === 'string' && data.body.trim() ? data.body.slice(0, 180) : 'Open Kemokem to see this.';
+  const body =
+    typeof data.body === 'string' && data.body.trim() ? data.body.slice(0, 180) : 'Open Kemokem to see this.';
   const url = safePath(data.url);
   const id = typeof data.id === 'string' && data.id ? data.id.slice(0, 80) : String(Date.now());
   const icon = new URL('/brand/kemokem-pwa-192.png', self.location.origin).href;

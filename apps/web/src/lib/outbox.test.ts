@@ -95,12 +95,17 @@ describe('offline queue', () => {
       }),
       'item-2',
     );
-    expect(second.filter((item) => item.method === 'PATCH').map((item) => item.id)).toEqual(['item-2', 'item-3']);
+    expect(second.filter((item) => item.method === 'PATCH').map((item) => item.id)).toEqual([
+      'item-2',
+      'item-3',
+    ]);
   });
 
   it('rewrites a phone id once the server has a real id', () => {
     const map = { 'local-11111111-1111-1111-1111-111111111111': 'server-1' };
-    expect(rewritePath('/workflows/local-11111111-1111-1111-1111-111111111111', map)).toBe('/workflows/server-1');
+    expect(rewritePath('/workflows/local-11111111-1111-1111-1111-111111111111', map)).toBe(
+      '/workflows/server-1',
+    );
   });
 
   it('stops accepting new changes after 50', () => {
@@ -113,7 +118,11 @@ describe('offline queue', () => {
       createdAt: '2026-10-25T00:00:00.000Z',
       label: '/ideas',
     }));
-    const refused = applyQueue(full, req({ id: 'extra', idempotencyKey: 'extra-key', localId: undefined, path: '/ideas' }), null);
+    const refused = applyQueue(
+      full,
+      req({ id: 'extra', idempotencyKey: 'extra-key', localId: undefined, path: '/ideas' }),
+      null,
+    );
     expect(refused).toHaveLength(50);
     expect(refused.some((item) => item.id === 'extra')).toBe(false);
   });

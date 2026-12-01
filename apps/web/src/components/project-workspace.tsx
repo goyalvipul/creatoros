@@ -73,7 +73,8 @@ function sourceOf(project: any, idea: any) {
   const origin = String(idea?.origin ?? '').toLowerCase();
   if (origin.includes('gmail') || origin.includes('mail') || origin.includes('email')) return 'Email';
   if (origin.includes('notif')) return 'Notification';
-  if (origin.includes('comfy') || origin.includes('studio') || origin.includes('ltx')) return 'Creative Studio';
+  if (origin.includes('comfy') || origin.includes('studio') || origin.includes('ltx'))
+    return 'Creative Studio';
   if (project.sourceIdeaId) return 'Content idea';
   return 'Manual entry';
 }
@@ -106,7 +107,9 @@ export function ProjectWorkspace({ project, id, tz }: { project: any; id: string
     const items = project.checklist ?? [];
     const labels = items.map((item: { label: string }) => item.label).sort();
     const untouched = items.every((item: { doneAt?: string | null }) => !item.doneAt);
-    const same = labels.length === OLD_GENERAL.length && labels.every((label: string, index: number) => label === OLD_GENERAL[index]);
+    const same =
+      labels.length === OLD_GENERAL.length &&
+      labels.every((label: string, index: number) => label === OLD_GENERAL[index]);
     if (!same || !untouched) return;
     swapped.current = true;
     void (async () => {
@@ -115,7 +118,14 @@ export function ProjectWorkspace({ project, id, tz }: { project: any; id: string
       await reload();
     })();
   }, [project.checklist, id]);
-  const variants = (project.variants ?? []) as { id: string; titleMaster: string; readiness: string; format: string; fileName: string | null; createdAt: string }[];
+  const variants = (project.variants ?? []) as {
+    id: string;
+    titleMaster: string;
+    readiness: string;
+    format: string;
+    fileName: string | null;
+    createdAt: string;
+  }[];
   const files = linkedFileCount(variants);
   const brand = brands.find((b) => b.id === project.brandId)?.name;
   const libraryCover = coverId(project.tags);
@@ -148,26 +158,46 @@ export function ProjectWorkspace({ project, id, tz }: { project: any; id: string
   };
 
   const attachLibraryCover = async (fileId: string) => {
-    const tags = (Array.isArray(project.tags) ? project.tags : []).filter((t: string) => !String(t).startsWith('cover:'));
+    const tags = (Array.isArray(project.tags) ? project.tags : []).filter(
+      (t: string) => !String(t).startsWith('cover:'),
+    );
     await patch(`/projects/${id}`, { tags: [...tags, `cover:${fileId}`] });
     await reload();
     setPicking(false);
   };
 
   const clearLibrary = async () => {
-    const tags = (Array.isArray(project.tags) ? project.tags : []).filter((t: string) => !String(t).startsWith('cover:'));
+    const tags = (Array.isArray(project.tags) ? project.tags : []).filter(
+      (t: string) => !String(t).startsWith('cover:'),
+    );
     await patch(`/projects/${id}`, { tags });
     await reload();
   };
 
   const picture = libraryCover ? `/api/v1/files/${libraryCover}/preview` : localCover;
-  const conceptReady = Boolean(project.brief || project.concept || project.conceptDetail || project.approvedDirection);
-  const videoReady = variants.some((v) => v.readiness === 'READY' || v.readiness === 'APPROVED') || (project.progress?.total > 0 && project.progress?.pct === 100);
+  const conceptReady = Boolean(
+    project.brief || project.concept || project.conceptDetail || project.approvedDirection,
+  );
+  const videoReady =
+    variants.some((v) => v.readiness === 'READY' || v.readiness === 'APPROVED') ||
+    (project.progress?.total > 0 && project.progress?.pct === 100);
   const published = project.stage === 'PUBLISHED';
   const checks: { label: string; state: string; tone: 'ok' | 'warn' | 'neutral' }[] = [
-    { label: 'Concept drafted', state: conceptReady ? 'Drafted' : 'Pending', tone: conceptReady ? 'ok' : 'warn' },
-    { label: 'Reference assets linked and ready', state: files > 0 ? 'Ready' : 'Pending', tone: files > 0 ? 'ok' : 'warn' },
-    { label: 'Final video approved', state: videoReady ? 'Approved' : variants.length ? 'In progress' : 'Pending', tone: videoReady ? 'ok' : variants.length ? 'warn' : 'neutral' },
+    {
+      label: 'Concept drafted',
+      state: conceptReady ? 'Drafted' : 'Pending',
+      tone: conceptReady ? 'ok' : 'warn',
+    },
+    {
+      label: 'Reference assets linked and ready',
+      state: files > 0 ? 'Ready' : 'Pending',
+      tone: files > 0 ? 'ok' : 'warn',
+    },
+    {
+      label: 'Final video approved',
+      state: videoReady ? 'Approved' : variants.length ? 'In progress' : 'Pending',
+      tone: videoReady ? 'ok' : variants.length ? 'warn' : 'neutral',
+    },
     { label: 'Published', state: published ? 'Published' : 'Pending', tone: published ? 'ok' : 'neutral' },
     { label: 'Paid', state: 'Not recorded', tone: 'neutral' },
   ];
@@ -176,7 +206,12 @@ export function ProjectWorkspace({ project, id, tz }: { project: any; id: string
     ...(idea.data && sourceOf(project, idea.data) === 'Email'
       ? [{ id: 'src', at: idea.data.createdAt, title: `From email: ${idea.data.title}`, detail: '' }]
       : []),
-    ...(project.decisions ?? []).map((d: any) => ({ id: d.id, at: d.decidedAt ?? d.at ?? d.createdAt, title: d.title, detail: d.decision })),
+    ...(project.decisions ?? []).map((d: any) => ({
+      id: d.id,
+      at: d.decidedAt ?? d.at ?? d.createdAt,
+      title: d.title,
+      detail: d.decision,
+    })),
     ...(project.history ?? []).map((h: any) => ({
       id: h.id,
       at: h.at,
@@ -204,7 +239,11 @@ export function ProjectWorkspace({ project, id, tz }: { project: any; id: string
           </span>
         }
         actions={
-          <Select aria-label="Move to stage" value={project.stage} onChange={(e) => void move(e.target.value)}>
+          <Select
+            aria-label="Move to stage"
+            value={project.stage}
+            onChange={(e) => void move(e.target.value)}
+          >
             {PROJECT_STAGES.map((s) => (
               <option key={s} value={s}>
                 {projectStageLabel(s)}
@@ -243,7 +282,8 @@ export function ProjectWorkspace({ project, id, tz }: { project: any; id: string
                       alt=""
                       className="h-28 w-full rounded-xl object-cover"
                       onError={(e) => {
-                        if (libraryCover && e.currentTarget.src.indexOf('/stream') === -1) e.currentTarget.src = `/api/v1/files/${libraryCover}/stream`;
+                        if (libraryCover && e.currentTarget.src.indexOf('/stream') === -1)
+                          e.currentTarget.src = `/api/v1/files/${libraryCover}/stream`;
                       }}
                     />
                   ) : (
@@ -273,16 +313,26 @@ export function ProjectWorkspace({ project, id, tz }: { project: any; id: string
                         }}
                       />
                     </label>
-                    <button type="button" className="cursor-pointer text-accent" onClick={() => setPicking(true)}>
+                    <button
+                      type="button"
+                      className="cursor-pointer text-accent"
+                      onClick={() => setPicking(true)}
+                    >
                       Library
                     </button>
                     {libraryCover && (
-                      <button type="button" className="cursor-pointer text-muted" onClick={() => void clearLibrary()}>
+                      <button
+                        type="button"
+                        className="cursor-pointer text-muted"
+                        onClick={() => void clearLibrary()}
+                      >
                         Remove
                       </button>
                     )}
                   </div>
-                  {!libraryCover && localCover && <p className="mt-1 text-[10px] text-muted">This upload stays in this browser.</p>}
+                  {!libraryCover && localCover && (
+                    <p className="mt-1 text-[10px] text-muted">This upload stays in this browser.</p>
+                  )}
                 </div>
                 <div className="min-w-0 flex-1">
                   <div className="flex items-start justify-between gap-2">
@@ -290,7 +340,9 @@ export function ProjectWorkspace({ project, id, tz }: { project: any; id: string
                     <StateBadge state={project.stage} />
                   </div>
                   <p className="mt-2 text-sm text-muted">
-                    {project.brief || project.concept || 'Add a brief so this page says what the project is for.'}
+                    {project.brief ||
+                      project.concept ||
+                      'Add a brief so this page says what the project is for.'}
                   </p>
                   <div className="mt-3 flex flex-wrap gap-2">
                     <Button size="sm" onClick={() => setTab('scenes')}>
@@ -310,9 +362,16 @@ export function ProjectWorkspace({ project, id, tz }: { project: any; id: string
               <CardTitle>Release readiness</CardTitle>
               <ul>
                 {checks.map((check) => (
-                  <li key={check.label} className="flex items-center justify-between gap-3 border-b border-border py-2.5 last:border-0">
+                  <li
+                    key={check.label}
+                    className="flex items-center justify-between gap-3 border-b border-border py-2.5 last:border-0"
+                  >
                     <span className="text-sm">{check.label}</span>
-                    <span className={clsx('rounded-full px-2 py-0.5 text-[10px] font-bold', pill(check.tone))}>{check.state}</span>
+                    <span
+                      className={clsx('rounded-full px-2 py-0.5 text-[10px] font-bold', pill(check.tone))}
+                    >
+                      {check.state}
+                    </span>
                   </li>
                 ))}
               </ul>
@@ -334,7 +393,9 @@ export function ProjectWorkspace({ project, id, tz }: { project: any; id: string
                       className="!w-auto"
                       value={dateInput(project.dueAt)}
                       onChange={async (e) => {
-                        await patch(`/projects/${id}`, { dueAt: e.target.value ? new Date(e.target.value).toISOString() : null });
+                        await patch(`/projects/${id}`, {
+                          dueAt: e.target.value ? new Date(e.target.value).toISOString() : null,
+                        });
                         await reload();
                       }}
                     />
@@ -351,7 +412,11 @@ export function ProjectWorkspace({ project, id, tz }: { project: any; id: string
                       {brand ?? 'Add brand'}
                     </button>
                     {brandOpen && (
-                      <div role="menu" aria-label="Brand" className="absolute right-0 z-20 mt-1 flex w-52 flex-wrap gap-1.5 rounded-xl border border-border bg-panel p-2 shadow-lg">
+                      <div
+                        role="menu"
+                        aria-label="Brand"
+                        className="absolute right-0 z-20 mt-1 flex w-52 flex-wrap gap-1.5 rounded-xl border border-border bg-panel p-2 shadow-lg"
+                      >
                         {brands.map((b) => (
                           <button
                             key={b.id}
@@ -360,7 +425,8 @@ export function ProjectWorkspace({ project, id, tz }: { project: any; id: string
                             aria-checked={project.brandId === b.id}
                             className={clsx(
                               'inline-flex items-center rounded-full bg-[#dbe7ff] px-2 py-0.5 text-[11px] font-medium leading-5 whitespace-nowrap text-[#1e4d8c]',
-                              project.brandId === b.id && 'ring-2 ring-accent ring-offset-1 ring-offset-panel',
+                              project.brandId === b.id &&
+                                'ring-2 ring-accent ring-offset-1 ring-offset-panel',
                             )}
                             onClick={async () => {
                               setBrandOpen(false);
@@ -414,7 +480,9 @@ export function ProjectWorkspace({ project, id, tz }: { project: any; id: string
         <Card>
           <CardTitle>Scenes</CardTitle>
           {project.scenes.length === 0 ? (
-            <p className="text-sm text-muted">No scenes. Scenes break a video into shots with prompts and a status for each.</p>
+            <p className="text-sm text-muted">
+              No scenes. Scenes break a video into shots with prompts and a status for each.
+            </p>
           ) : (
             <ol className="space-y-2">
               {project.scenes.map((s: any) => (
@@ -453,13 +521,18 @@ export function ProjectWorkspace({ project, id, tz }: { project: any; id: string
           >
             Release readiness
           </CardTitle>
-          <p className="mb-2 text-sm text-muted">Mandatory items block Ready unless an explicit override is recorded.</p>
+          <p className="mb-2 text-sm text-muted">
+            Mandatory items block Ready unless an explicit override is recorded.
+          </p>
           {project.checklist.length === 0 ? (
             <p className="text-sm text-muted">No checklist items yet.</p>
           ) : (
             <ul>
               {project.checklist.map((c: any) => (
-                <li key={c.id} className="flex min-h-12 items-center gap-3 border-b border-border py-2 last:border-0">
+                <li
+                  key={c.id}
+                  className="flex min-h-12 items-center gap-3 border-b border-border py-2 last:border-0"
+                >
                   <input
                     type="checkbox"
                     aria-label={c.label}
@@ -534,7 +607,14 @@ export function ProjectWorkspace({ project, id, tz }: { project: any; id: string
       )}
 
       {(tab === 'assets' || tab === 'publishing') && (
-        <ProjectPublish projectId={id} projectTitle={project.title} variants={variants} tz={tz} mode={tab} onLinked={reload} />
+        <ProjectPublish
+          projectId={id}
+          projectTitle={project.title}
+          variants={variants}
+          tz={tz}
+          mode={tab}
+          onLinked={reload}
+        />
       )}
 
       {tab === 'history' && (
@@ -564,13 +644,21 @@ export function ProjectWorkspace({ project, id, tz }: { project: any; id: string
         title="Add a checklist item"
         submitLabel="Add"
         onSubmit={async () => {
-          await post(`/projects/${id}/checklist`, { label: newItem.label.trim(), required: newItem.required });
+          await post(`/projects/${id}/checklist`, {
+            label: newItem.label.trim(),
+            required: newItem.required,
+          });
           setNewItem({ label: '', required: true });
           await reload();
         }}
       >
         <Field label="Item">
-          <Input required autoFocus value={newItem.label} onChange={(e) => setNewItem({ ...newItem, label: e.target.value })} />
+          <Input
+            required
+            autoFocus
+            value={newItem.label}
+            onChange={(e) => setNewItem({ ...newItem, label: e.target.value })}
+          />
         </Field>
         <label className="flex items-center gap-2 text-sm">
           <input
@@ -595,7 +683,13 @@ export function ProjectWorkspace({ project, id, tz }: { project: any; id: string
         }}
       >
         <Field label="What changed">
-          <Textarea required rows={2} value={line} onChange={(e) => setLine(e.target.value)} placeholder="One line is enough" />
+          <Textarea
+            required
+            rows={2}
+            value={line}
+            onChange={(e) => setLine(e.target.value)}
+            placeholder="One line is enough"
+          />
         </Field>
       </FormDialog>
       <FormDialog
@@ -615,7 +709,9 @@ export function ProjectWorkspace({ project, id, tz }: { project: any; id: string
           ))}
         </ul>
       </FormDialog>
-      {picking && <CoverPicker onClose={() => setPicking(false)} onPick={(fileId) => void attachLibraryCover(fileId)} />}
+      {picking && (
+        <CoverPicker onClose={() => setPicking(false)} onPick={(fileId) => void attachLibraryCover(fileId)} />
+      )}
     </>
   );
 }
@@ -636,20 +732,32 @@ function CoverPicker({ onClose, onPick }: { onClose: () => void; onPick: (id: st
   const [q, setQ] = useState('');
   const files = useApi<{ items: any[] }>('/library', { query: { kind: 'IMAGE', q, limit: 40 } });
   return (
-    <FormDialog open onClose={onClose} title="Choose a library image" submitLabel="Close" onSubmit={async () => {}}>
+    <FormDialog
+      open
+      onClose={onClose}
+      title="Choose a library image"
+      submitLabel="Close"
+      onSubmit={async () => {}}
+    >
       <Field label="Search">
         <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="File name" />
       </Field>
       <ul className="max-h-64 space-y-1 overflow-auto">
         {(files.data?.items ?? []).map((f) => (
           <li key={f.id}>
-            <button type="button" className="w-full cursor-pointer rounded-lg border border-border px-2 py-1.5 text-left text-sm hover:border-accent" onClick={() => onPick(f.id)}>
+            <button
+              type="button"
+              className="w-full cursor-pointer rounded-lg border border-border px-2 py-1.5 text-left text-sm hover:border-accent"
+              onClick={() => onPick(f.id)}
+            >
               <span className="block truncate font-medium">{f.fileName}</span>
               <span className="block truncate text-xs text-muted">{f.displayPath}</span>
             </button>
           </li>
         ))}
-        {files.data && files.data.items.length === 0 && <li className="text-sm text-muted">No images match.</li>}
+        {files.data && files.data.items.length === 0 && (
+          <li className="text-sm text-muted">No images match.</li>
+        )}
       </ul>
     </FormDialog>
   );
@@ -677,11 +785,15 @@ function ProjectPublish({
   const choices = (assets.data?.length ? assets.data : allAssets.data) ?? [];
   return (
     <div className="space-y-3">
-      {mode === 'assets' ? <ProjectDriveWorkflow projectId={projectId} tz={tz} variantIds={variants.map((v) => v.id)} /> : null}
+      {mode === 'assets' ? (
+        <ProjectDriveWorkflow projectId={projectId} tz={tz} variantIds={variants.map((v) => v.id)} />
+      ) : null}
       {variants.length === 0 && (
         <Card>
           <CardTitle>Link this project to a title</CardTitle>
-          <p className="mb-3 text-sm text-muted">Pick an asset. The publishing title is created here, in the project’s name.</p>
+          <p className="mb-3 text-sm text-muted">
+            Pick an asset. The publishing title is created here, in the project’s name.
+          </p>
           <div className="flex flex-wrap items-end gap-2">
             <Field label="Asset">
               <Select value={assetId} onChange={(e) => setAssetId(e.target.value)}>
@@ -714,7 +826,14 @@ function ProjectPublish({
         </Card>
       )}
       {variants.map((variant) => (
-        <VariantPanel key={variant.id} variantId={variant.id} projectId={projectId} tz={tz} mode={mode} onChange={onLinked} />
+        <VariantPanel
+          key={variant.id}
+          variantId={variant.id}
+          projectId={projectId}
+          tz={tz}
+          mode={mode}
+          onChange={onLinked}
+        />
       ))}
     </div>
   );
@@ -740,7 +859,12 @@ function VariantPanel({
   const [selected, setSelected] = useState<string | null>(null);
   const [form, setForm] = useState<{ item: any; account: any; draft?: any; schedule?: boolean } | null>(null);
   const data = page.data;
-  if (!data) return <Card><p className="text-sm text-muted">Loading linked files…</p></Card>;
+  if (!data)
+    return (
+      <Card>
+        <p className="text-sm text-muted">Loading linked files…</p>
+      </Card>
+    );
   const refreshAll = async () => {
     await refresh(`/variants/${variantId}/publish`, '/publishing/matrix', `/projects/${projectId}`);
     await onChange();
@@ -805,7 +929,9 @@ function VariantPanel({
           onDone={refreshAll}
         />
       )}
-      {uploadOpen && <UploadFile variantId={variantId} onClose={() => setUploadOpen(false)} onDone={refreshAll} />}
+      {uploadOpen && (
+        <UploadFile variantId={variantId} onClose={() => setUploadOpen(false)} onDone={refreshAll} />
+      )}
       {form && (
         <SendDialog
           variantId={variantId}
@@ -853,21 +979,30 @@ function PublishDesk({
   const [previewAccountId, setPreviewAccountId] = useState<string | null>(null);
   const [coverVersion, setCoverVersion] = useState(0);
   const [designAccountId, setDesignAccountId] = useState<string | null>(null);
-  const coverStatus = useApi<{ itemId: string; covers: { accountId: string; platform: string; saved: boolean }[] }>(
-    current?.id ? `/projects/${projectId}/social-covers/${current.id}/status` : null,
+  const coverStatus = useApi<{
+    itemId: string;
+    covers: { accountId: string; platform: string; saved: boolean }[];
+  }>(current?.id ? `/projects/${projectId}/social-covers/${current.id}/status` : null);
+  const savedAccounts = new Set(
+    (coverStatus.data?.covers ?? []).filter((cover) => cover.saved).map((cover) => cover.accountId),
   );
-  const savedAccounts = new Set((coverStatus.data?.covers ?? []).filter((cover) => cover.saved).map((cover) => cover.accountId));
-  const selectedCoverAccount = previewAccountId && savedAccounts.has(previewAccountId)
-    ? previewAccountId
-    : accounts.find((account) => account.platform === 'youtube' && savedAccounts.has(account.id))?.id
-      ?? accounts.find((account) => savedAccounts.has(account.id))?.id
-      ?? null;
+  const selectedCoverAccount =
+    previewAccountId && savedAccounts.has(previewAccountId)
+      ? previewAccountId
+      : (accounts.find((account) => account.platform === 'youtube' && savedAccounts.has(account.id))?.id ??
+        accounts.find((account) => savedAccounts.has(account.id))?.id ??
+        null);
   const activeCoverUrl = selectedCoverAccount
     ? `/api/v1/publish-items/${current.id}/social-covers/${selectedCoverAccount}?v=${coverVersion}`
-    : current.hasCover ? `/api/v1/publish-items/${current.id}/cover?v=${coverVersion}` : undefined;
+    : current.hasCover
+      ? `/api/v1/publish-items/${current.id}/cover?v=${coverVersion}`
+      : undefined;
   async function refreshCovers() {
     setCoverVersion((v) => v + 1);
-    await refresh(`/projects/${projectId}/social-covers/${current.id}/status`, `/variants/${variantId}/publish`);
+    await refresh(
+      `/projects/${projectId}/social-covers/${current.id}/status`,
+      `/variants/${variantId}/publish`,
+    );
   }
   useEffect(() => {
     setRatio(null);
@@ -885,10 +1020,17 @@ function PublishDesk({
                   <button
                     type="button"
                     aria-pressed={on}
-                    className={clsx('w-full cursor-pointer overflow-hidden rounded-lg border', on ? 'border-[#1d5748] ring-2 ring-[#1d5748]' : 'border-border')}
+                    className={clsx(
+                      'w-full cursor-pointer overflow-hidden rounded-lg border',
+                      on ? 'border-[#1d5748] ring-2 ring-[#1d5748]' : 'border-border',
+                    )}
                     onClick={() => onSelect(item.id)}
                   >
-                    <FrameStill fileId={item.fileInstanceId} online={item.deviceState === 'ONLINE'} name={item.fileName} />
+                    <FrameStill
+                      fileId={item.fileInstanceId}
+                      online={item.deviceState === 'ONLINE'}
+                      name={item.fileName}
+                    />
                   </button>
                 </li>
               );
@@ -899,18 +1041,34 @@ function PublishDesk({
           <div className="mb-2 space-y-2">
             <p className="text-xs font-semibold">Custom cover preview — select a social platform</p>
             <div className="flex flex-wrap gap-2">
-              {accounts.filter((account) => savedAccounts.has(account.id)).map((account) => (
-                <button key={account.id} type="button" aria-pressed={selectedCoverAccount === account.id}
-                  className={clsx('flex items-center gap-1.5 rounded-lg border px-2 py-1 text-xs', selectedCoverAccount === account.id ? 'border-[#1d5748] bg-[#e5f6ea] text-[#1d5748]' : 'border-border')}
-                  onClick={() => { setPreviewAccountId(account.id); onSelect(current.id); }}>
-                  <PlatformLogo platform={account.platform} className="size-3.5" />
-                  {account.handle}
-                </button>
-              ))}
+              {accounts
+                .filter((account) => savedAccounts.has(account.id))
+                .map((account) => (
+                  <button
+                    key={account.id}
+                    type="button"
+                    aria-pressed={selectedCoverAccount === account.id}
+                    className={clsx(
+                      'flex items-center gap-1.5 rounded-lg border px-2 py-1 text-xs',
+                      selectedCoverAccount === account.id
+                        ? 'border-[#1d5748] bg-[#e5f6ea] text-[#1d5748]'
+                        : 'border-border',
+                    )}
+                    onClick={() => {
+                      setPreviewAccountId(account.id);
+                      onSelect(current.id);
+                    }}
+                  >
+                    <PlatformLogo platform={account.platform} className="size-3.5" />
+                    {account.handle}
+                  </button>
+                ))}
             </div>
           </div>
         ) : (
-          <p className="mb-2 text-xs text-muted">No custom cover saved for this video yet. Showing the original video frame.</p>
+          <p className="mb-2 text-xs text-muted">
+            No custom cover saved for this video yet. Showing the original video frame.
+          </p>
         )}
         {selectedCoverAccount ? (
           <Button size="sm" onClick={() => setDesignAccountId(selectedCoverAccount)}>
@@ -918,8 +1076,14 @@ function PublishDesk({
           </Button>
         ) : null}
         <div className="overflow-hidden rounded-xl" style={{ width: cardWidth(ratio), maxWidth: '100%' }}>
-          <FilePreview key={`${current.id}:${selectedCoverAccount ?? 'original'}`} item={current} poster={activeCoverUrl} playing={playing === current.fileInstanceId}
-            onPlay={() => onPlay(current.fileInstanceId)} onRatio={setRatio} />
+          <FilePreview
+            key={`${current.id}:${selectedCoverAccount ?? 'original'}`}
+            item={current}
+            poster={activeCoverUrl}
+            playing={playing === current.fileInstanceId}
+            onPlay={() => onPlay(current.fileInstanceId)}
+            onRatio={setRatio}
+          />
         </div>
         {isVideoFile(current.fileName) ? (
           <div className="mt-3">
@@ -932,10 +1096,13 @@ function PublishDesk({
               durationMs={Number(current.durationMs) || 0}
               online={current.deviceState === 'ONLINE'}
               hasCover={Boolean(current.hasCover)}
-              accountCovers={accounts.filter((account) => savedAccounts.has(account.id))
+              accountCovers={accounts
+                .filter((account) => savedAccounts.has(account.id))
                 .sort((a, b) => Number(b.id === selectedCoverAccount) - Number(a.id === selectedCoverAccount))
                 .map((account) => ({
-                  accountId: account.id, platform: account.platform, handle: account.handle,
+                  accountId: account.id,
+                  platform: account.platform,
+                  handle: account.handle,
                 }))}
               selectedCoverAccount={selectedCoverAccount}
               coverVersion={coverVersion}
@@ -955,14 +1122,28 @@ function PublishDesk({
           </Button>
         ) : null}
         {trim && isVideoFile(current.fileName) ? (
-          <VideoTrim fileId={current.fileInstanceId} projectId={projectId} variantId={variantId} onClose={() => setTrim(false)} />
+          <VideoTrim
+            fileId={current.fileInstanceId}
+            projectId={projectId}
+            variantId={variantId}
+            onClose={() => setTrim(false)}
+          />
         ) : null}
         {designAccountId && accounts.find((account) => account.id === designAccountId) ? (
-          <SocialThumbnailStudio projectId={projectId} itemId={current.id} accountId={designAccountId}
-            fileId={current.fileInstanceId} fileName={current.fileName}
-            title={drafts.find((d) => d.itemId === current.id && d.accountId === designAccountId)?.title ?? ''}
+          <SocialThumbnailStudio
+            projectId={projectId}
+            itemId={current.id}
+            accountId={designAccountId}
+            fileId={current.fileInstanceId}
+            fileName={current.fileName}
+            title={
+              drafts.find((d) => d.itemId === current.id && d.accountId === designAccountId)?.title ?? ''
+            }
             platform={accounts.find((account) => account.id === designAccountId)?.platform ?? 'youtube'}
-            contentForm={drafts.find((d) => d.itemId === current.id && d.accountId === designAccountId)?.contentForm ?? undefined}
+            contentForm={
+              drafts.find((d) => d.itemId === current.id && d.accountId === designAccountId)?.contentForm ??
+              undefined
+            }
             onClose={() => setDesignAccountId(null)}
             onSaved={() => {
               setPreviewAccountId(designAccountId);
@@ -973,17 +1154,22 @@ function PublishDesk({
         ) : null}
       </div>
       <ul className="space-y-2">
-        {accounts.length === 0 && <li className="text-sm text-muted">No social accounts yet. Add them in Channels.</li>}
+        {accounts.length === 0 && (
+          <li className="text-sm text-muted">No social accounts yet. Add them in Channels.</li>
+        )}
         {accounts.map((account) => {
           const draft = drafts.find((d) => d.itemId === current.id && d.accountId === account.id);
           const state = draft?.uploadState as string | undefined;
           const sent = new Set<string>((draft?.sentPosts ?? []).map((post: { form: string }) => post.form));
           if (account.platform === 'instagram' && state === 'PUBLISHED' && sent.size === 0)
             sent.add(draft?.contentForm === 'TRIAL' ? 'TRIAL' : 'REEL');
-          const instagramBusy = state === 'QUEUED' || state === 'UPLOADING' || state === 'SCHEDULED' || state === 'UNCERTAIN';
-          const instagramOpen = account.platform === 'instagram' && !instagramBusy && (!sent.has('REEL') || !sent.has('TRIAL'));
+          const instagramBusy =
+            state === 'QUEUED' || state === 'UPLOADING' || state === 'SCHEDULED' || state === 'UNCERTAIN';
+          const instagramOpen =
+            account.platform === 'instagram' && !instagramBusy && (!sent.has('REEL') || !sent.has('TRIAL'));
           const rowLocked = account.platform === 'instagram' ? !instagramOpen : locked(state);
-          const posted = account.platform === 'instagram' ? sent.has('REEL') && sent.has('TRIAL') : state === 'PUBLISHED';
+          const posted =
+            account.platform === 'instagram' ? sent.has('REEL') && sent.has('TRIAL') : state === 'PUBLISHED';
           return (
             <li key={account.id} className="rounded-xl border border-border p-3">
               <div className="flex items-start justify-between gap-2">
@@ -993,22 +1179,57 @@ function PublishDesk({
                     {account.handle}
                   </div>
                 </div>
-                <span className={clsx('shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold', posted ? 'bg-[#e5f6ea] text-[#1d6b3a]' : state === 'SCHEDULED' ? 'bg-[#fff1d6] text-[#8a4b08]' : 'bg-[#eef1ee] text-[#5c6b63]')}>
-                  {posted ? 'Published' : state === 'SCHEDULED' ? 'Scheduled' : state ? titleCase(state) : 'Not posted'}
+                <span
+                  className={clsx(
+                    'shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold',
+                    posted
+                      ? 'bg-[#e5f6ea] text-[#1d6b3a]'
+                      : state === 'SCHEDULED'
+                        ? 'bg-[#fff1d6] text-[#8a4b08]'
+                        : 'bg-[#eef1ee] text-[#5c6b63]',
+                  )}
+                >
+                  {posted
+                    ? 'Published'
+                    : state === 'SCHEDULED'
+                      ? 'Scheduled'
+                      : state
+                        ? titleCase(state)
+                        : 'Not posted'}
                 </span>
               </div>
-              {draft?.scheduledAt && <p className="mt-1 text-[11px] text-muted">{when(draft.scheduledAt, tz)}</p>}
+              {draft?.scheduledAt && (
+                <p className="mt-1 text-[11px] text-muted">{when(draft.scheduledAt, tz)}</p>
+              )}
               {draft?.url && (
-                <a href={draft.url} target="_blank" rel="noreferrer" className="mt-1 block truncate text-xs text-accent">
+                <a
+                  href={draft.url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="mt-1 block truncate text-xs text-accent"
+                >
                   Open post
                 </a>
               )}
               {!account.canPublish && <p className="mt-1 text-xs text-muted">{account.reason}</p>}
               <div className="mt-2 flex gap-2">
-                <Button size="sm" variant="primary" disabled={!account.canPublish || rowLocked} onClick={() => onSend(current, account, draft)}>
-                  {posted ? 'Published' : account.platform === 'instagram' && (sent.has('REEL') || sent.has('TRIAL')) ? 'Publish the other' : 'Publish'}
+                <Button
+                  size="sm"
+                  variant="primary"
+                  disabled={!account.canPublish || rowLocked}
+                  onClick={() => onSend(current, account, draft)}
+                >
+                  {posted
+                    ? 'Published'
+                    : account.platform === 'instagram' && (sent.has('REEL') || sent.has('TRIAL'))
+                      ? 'Publish the other'
+                      : 'Publish'}
                 </Button>
-                <Button size="sm" disabled={!account.canPublish || rowLocked} onClick={() => onSend(current, account, draft, true)}>
+                <Button
+                  size="sm"
+                  disabled={!account.canPublish || rowLocked}
+                  onClick={() => onSend(current, account, draft, true)}
+                >
                   Schedule
                 </Button>
               </div>
@@ -1039,7 +1260,10 @@ function AssetTile({
   const image = isImageName(item.fileName);
   const video = isVideoFile(item.fileName);
   return (
-    <li className="overflow-hidden rounded-xl border border-border bg-panel" style={{ width: cardWidth(ratio) }}>
+    <li
+      className="overflow-hidden rounded-xl border border-border bg-panel"
+      style={{ width: cardWidth(ratio) }}
+    >
       {image ? (
         <ImageThumb fileId={item.fileInstanceId} online={online} onRatio={setRatio} />
       ) : (
@@ -1055,7 +1279,12 @@ function AssetTile({
         ) : null}
       </div>
       {trim && video ? (
-        <VideoTrim fileId={item.fileInstanceId} projectId={projectId} variantId={variantId} onClose={() => setTrim(false)} />
+        <VideoTrim
+          fileId={item.fileInstanceId}
+          projectId={projectId}
+          variantId={variantId}
+          onClose={() => setTrim(false)}
+        />
       ) : null}
     </li>
   );
@@ -1084,7 +1313,9 @@ function FilePreview({
   onRatio?: (ratio: number) => void;
 }) {
   if (isImageName(item.fileName)) {
-    return <ImageThumb fileId={item.fileInstanceId} online={item.deviceState === 'ONLINE'} onRatio={onRatio} />;
+    return (
+      <ImageThumb fileId={item.fileInstanceId} online={item.deviceState === 'ONLINE'} onRatio={onRatio} />
+    );
   }
   return (
     <VideoThumb
@@ -1117,7 +1348,9 @@ function LinkFiles({
   onDone: () => Promise<unknown> | void;
 }) {
   const [q, setQ] = useState('');
-  const files = useApi<{ items: any[] }>('/library', { query: { kind: 'VIDEO', assetId, sameFolder: true, q, limit: 200 } });
+  const files = useApi<{ items: any[] }>('/library', {
+    query: { kind: 'VIDEO', assetId, sameFolder: true, q, limit: 200 },
+  });
   return (
     <FormDialog open onClose={onClose} title="Link a video" submitLabel="Close" onSubmit={async () => {}}>
       <p className="text-sm text-muted">Videos in the same folder as {assetTitle || 'this asset'}.</p>
@@ -1137,7 +1370,9 @@ function LinkFiles({
               }}
             >
               <span className="block truncate font-medium">{f.fileName}</span>
-              <span className="block truncate text-xs text-muted">{f.deviceName} · {f.displayPath}</span>
+              <span className="block truncate text-xs text-muted">
+                {f.deviceName} · {f.displayPath}
+              </span>
             </button>
           </li>
         ))}
@@ -1146,7 +1381,15 @@ function LinkFiles({
   );
 }
 
-function UploadFile({ variantId, onClose, onDone }: { variantId: string; onClose: () => void; onDone: () => Promise<unknown> | void }) {
+function UploadFile({
+  variantId,
+  onClose,
+  onDone,
+}: {
+  variantId: string;
+  onClose: () => void;
+  onDone: () => Promise<unknown> | void;
+}) {
   const roots = useRoots();
   const [rootId, setRootId] = useState('');
   const [file, setFile] = useState<File | null>(null);
@@ -1158,18 +1401,29 @@ function UploadFile({ variantId, onClose, onDone }: { variantId: string; onClose
       title="Upload a video"
       submitLabel="Upload and link"
       onSubmit={async () => {
-        if (!file || !rootId) throw new ApiError(400, 'BAD_REQUEST', 'Choose a video and a folder on a PC that is on.');
-        const res = await fetch(`/api/v1/variants/${variantId}/upload?rootId=${encodeURIComponent(rootId)}&name=${encodeURIComponent(file.name)}`, {
-          method: 'POST',
-          headers: { 'x-requested-with': 'creatoros', 'content-type': 'application/x-creatoros-file' },
-          body: file,
-        });
+        if (!file || !rootId)
+          throw new ApiError(400, 'BAD_REQUEST', 'Choose a video and a folder on a PC that is on.');
+        const res = await fetch(
+          `/api/v1/variants/${variantId}/upload?rootId=${encodeURIComponent(rootId)}&name=${encodeURIComponent(file.name)}`,
+          {
+            method: 'POST',
+            headers: { 'x-requested-with': 'creatoros', 'content-type': 'application/x-creatoros-file' },
+            body: file,
+          },
+        );
         const json = await res.json().catch(() => null);
-        if (!res.ok) throw new ApiError(res.status, json?.error?.code ?? 'UPLOAD', json?.error?.message ?? 'The upload did not finish.');
+        if (!res.ok)
+          throw new ApiError(
+            res.status,
+            json?.error?.code ?? 'UPLOAD',
+            json?.error?.message ?? 'The upload did not finish.',
+          );
         await onDone();
       }}
     >
-      <p className="text-sm text-muted">The file is copied into a folder that PC already indexes. Nothing is posted until you press Publish.</p>
+      <p className="text-sm text-muted">
+        The file is copied into a folder that PC already indexes. Nothing is posted until you press Publish.
+      </p>
       <Field label="Folder">
         <Select value={rootId} onChange={(e) => setRootId(e.target.value)}>
           <option value="">Choose a folder</option>
@@ -1181,7 +1435,12 @@ function UploadFile({ variantId, onClose, onDone }: { variantId: string; onClose
         </Select>
       </Field>
       <Field label="Video">
-        <input type="file" accept="video/mp4,video/quicktime,video/webm,.mp4,.mov,.webm" className="block w-full text-sm" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
+        <input
+          type="file"
+          accept="video/mp4,video/quicktime,video/webm,.mp4,.mov,.webm"
+          className="block w-full text-sm"
+          onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+        />
       </Field>
     </FormDialog>
   );
@@ -1218,7 +1477,9 @@ function SendDialog({
     <FormDialog
       open
       onClose={onClose}
-      title={schedule ? `Schedule on ${titleCase(account.platform)}` : `Publish to ${titleCase(account.platform)}`}
+      title={
+        schedule ? `Schedule on ${titleCase(account.platform)}` : `Publish to ${titleCase(account.platform)}`
+      }
       submitLabel={schedule ? 'Schedule' : 'Publish'}
       onSubmit={async () => {
         if (schedule) {
@@ -1256,7 +1517,9 @@ function SendDialog({
       }}
     >
       <p className="text-sm text-muted">
-        {item.fileName} → {account.handle}. {schedule ? 'Creator OS sends it at the time you set.' : 'This sends the file now.'} The original stays on the PC.
+        {item.fileName} → {account.handle}.{' '}
+        {schedule ? 'Creator OS sends it at the time you set.' : 'This sends the file now.'} The original
+        stays on the PC.
       </p>
       <PublishFields
         platform={account.platform}
@@ -1279,10 +1542,17 @@ function SendDialog({
       />
       {schedule && (
         <Field label="Publish at">
-          <Input type="datetime-local" required value={whenLocal} onChange={(e) => setWhenLocal(e.target.value)} />
+          <Input
+            type="datetime-local"
+            required
+            value={whenLocal}
+            onChange={(e) => setWhenLocal(e.target.value)}
+          />
         </Field>
       )}
-      {draft?.scheduledAt && <p className="text-xs text-muted">Currently scheduled for {when(draft.scheduledAt, tz)}.</p>}
+      {draft?.scheduledAt && (
+        <p className="text-xs text-muted">Currently scheduled for {when(draft.scheduledAt, tz)}.</p>
+      )}
     </FormDialog>
   );
 }

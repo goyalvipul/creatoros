@@ -59,6 +59,7 @@ export const devices = pgTable(
     signingKeyEnc: text('signing_key_enc'),
     lastError: text('last_error'),
     load: jsonb('load').$type<Record<string, unknown>>().notNull().default({}),
+    voiceStudio: jsonb('voice_studio').$type<Record<string, unknown>>().notNull().default({}),
     revokedAt: ts('revoked_at'),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
@@ -344,7 +345,9 @@ export const videoEdits = pgTable(
     sourceFileInstanceId: uuid('source_file_instance_id')
       .notNull()
       .references(() => fileInstances.id),
-    projectId: uuid('project_id').references((): AnyPgColumn => creativeProjects.id, { onDelete: 'set null' }),
+    projectId: uuid('project_id').references((): AnyPgColumn => creativeProjects.id, {
+      onDelete: 'set null',
+    }),
     variantId: uuid('variant_id'),
     mode: videoEditMode('mode').notNull().default('ACCURATE'),
     startMs: integer('start_ms').notNull(),

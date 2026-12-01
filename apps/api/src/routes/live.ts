@@ -80,17 +80,36 @@ export async function liveRoutes(app: FastifyInstance, deps: AppDeps): Promise<v
   const route = makeRouter(app, deps);
   const env = deps.config.env;
 
-  route({ method: 'GET', url: '/live/state', tag: 'Live', summary: 'Active livestream and the configured time limits' }, ({ ctx }) =>
-    liveState(ctx),
+  route(
+    {
+      method: 'GET',
+      url: '/live/state',
+      tag: 'Live',
+      summary: 'Active livestream and the configured time limits',
+    },
+    ({ ctx }) => liveState(ctx),
   );
   route(
-    { method: 'GET', url: '/live/limits', tag: 'Live', summary: 'Fields YouTube Studio still has to confirm' },
+    {
+      method: 'GET',
+      url: '/live/limits',
+      tag: 'Live',
+      summary: 'Fields YouTube Studio still has to confirm',
+    },
     () => ({ unsupported: YOUTUBE_LIVE_UNSUPPORTED }),
   );
-  route({ method: 'GET', url: '/live/accounts', tag: 'Live', summary: 'YouTube channels and livestream permission' }, ({ ctx }) =>
-    listLiveAccounts(ctx),
+  route(
+    {
+      method: 'GET',
+      url: '/live/accounts',
+      tag: 'Live',
+      summary: 'YouTube channels and livestream permission',
+    },
+    ({ ctx }) => listLiveAccounts(ctx),
   );
-  route({ method: 'GET', url: '/live/machines', tag: 'Live', summary: 'Streaming computers' }, ({ ctx }) => listStreamMachines(ctx));
+  route({ method: 'GET', url: '/live/machines', tag: 'Live', summary: 'Streaming computers' }, ({ ctx }) =>
+    listStreamMachines(ctx),
+  );
   route(
     {
       method: 'POST',
@@ -147,8 +166,9 @@ export async function liveRoutes(app: FastifyInstance, deps: AppDeps): Promise<v
     },
     ({ ctx, params }) => deleteStreamMachine(ctx, params.id),
   );
-  route({ method: 'GET', url: '/live/playlists', tag: 'Live', summary: 'Saved livestream playlists' }, ({ ctx }) =>
-    listLivePlaylists(ctx),
+  route(
+    { method: 'GET', url: '/live/playlists', tag: 'Live', summary: 'Saved livestream playlists' },
+    ({ ctx }) => listLivePlaylists(ctx),
   );
   route(
     {
@@ -156,7 +176,11 @@ export async function liveRoutes(app: FastifyInstance, deps: AppDeps): Promise<v
       url: '/live/playlists',
       tag: 'Live',
       summary: 'Save a playlist. Saving does not change a livestream that already started.',
-      body: z.object({ id: uuid.nullable().optional(), name: z.string().min(1).max(120), items: z.array(item).max(200) }),
+      body: z.object({
+        id: uuid.nullable().optional(),
+        name: z.string().min(1).max(120),
+        items: z.array(item).max(200),
+      }),
     },
     ({ ctx, body }) => saveLivePlaylist(ctx, body),
   );
@@ -211,7 +235,13 @@ export async function liveRoutes(app: FastifyInstance, deps: AppDeps): Promise<v
     ({ ctx, params, body }) => startLiveSession(ctx, params.id, body),
   );
   route(
-    { method: 'GET', url: '/live/sessions/:id', tag: 'Live', summary: 'One livestream', params: z.object({ id: uuid }) },
+    {
+      method: 'GET',
+      url: '/live/sessions/:id',
+      tag: 'Live',
+      summary: 'One livestream',
+      params: z.object({ id: uuid }),
+    },
     ({ ctx, params }) => getLiveSession(ctx, params.id),
   );
   route(
@@ -270,49 +300,49 @@ export async function liveRoutes(app: FastifyInstance, deps: AppDeps): Promise<v
   });
 
   app.post('/live/uploads', async (req) => {
-      if (!req.session) throw unauthorized();
-      requireRole(req.session, 'EDITOR');
-      if (req.headers['x-requested-with'] !== 'creatoros' || !originAllowed(req, deps))
-        throw forbidden('Cross-site request blocked.');
-      const ctx = ctxFor(deps, req);
-      const saved = [];
-      const parts = req.files();
-      for await (const part of parts) {
-        const name = path.basename(part.filename || 'video').slice(0, 300);
-        const id = randomUUID();
-        const full = liveUploadPath(env, ctx.orgId, id);
-        await mkdir(path.dirname(full), { recursive: true });
-        const hash = createHash('sha256');
-        let size = 0;
-        const hasher = new Transform({
-          transform(chunk, _enc, cb) {
-            const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-            size += buf.length;
-            hash.update(buf);
-            cb(null, buf);
-          },
-        });
-        try {
-          await pipeline(part.file, hasher, createWriteStream(full));
-          if (!size) {
-            await rm(full, { force: true });
-            continue;
-          }
-          saved.push(
-            await recordLiveUpload(ctx, {
-              id,
-              name,
-              relativePath: null,
-              byteSize: size,
-              sha256: hash.digest('hex'),
-              mime: part.mimetype || 'application/octet-stream',
-            }),
-          );
-        } catch (e) {
+    if (!req.session) throw unauthorized();
+    requireRole(req.session, 'EDITOR');
+    if (req.headers['x-requested-with'] !== 'creatoros' || !originAllowed(req, deps))
+      throw forbidden('Cross-site request blocked.');
+    const ctx = ctxFor(deps, req);
+    const saved = [];
+    const parts = req.files();
+    for await (const part of parts) {
+      const name = path.basename(part.filename || 'video').slice(0, 300);
+      const id = randomUUID();
+      const full = liveUploadPath(env, ctx.orgId, id);
+      await mkdir(path.dirname(full), { recursive: true });
+      const hash = createHash('sha256');
+      let size = 0;
+      const hasher = new Transform({
+        transform(chunk, _enc, cb) {
+          const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+          size += buf.length;
+          hash.update(buf);
+          cb(null, buf);
+        },
+      });
+      try {
+        await pipeline(part.file, hasher, createWriteStream(full));
+        if (!size) {
           await rm(full, { force: true });
-          throw e;
+          continue;
         }
+        saved.push(
+          await recordLiveUpload(ctx, {
+            id,
+            name,
+            relativePath: null,
+            byteSize: size,
+            sha256: hash.digest('hex'),
+            mime: part.mimetype || 'application/octet-stream',
+          }),
+        );
+      } catch (e) {
+        await rm(full, { force: true });
+        throw e;
       }
-      return { data: saved, meta: { requestId: req.correlationId }, error: null };
-    });
+    }
+    return { data: saved, meta: { requestId: req.correlationId }, error: null };
+  });
 }

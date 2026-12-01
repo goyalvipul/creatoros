@@ -1,3 +1,25 @@
+> Agents UX: reusable roles are the default searchable category/usage-filtered library with a selected inspector, immutable revision history, exact saved workflow pins, JSON import/export/template, cloning, offline fixture validation and direct pinned-role Playground navigation. Native operations remain visible but not live AI-testable. Legacy agent-owned configurations are retained under collapsed Workflows compatibility tools, including configuration, schedule, run, history, clone, import and export; no records or schedules are deleted or changed. Overview no longer expands legacy cards.
+
+> Playground UX candidate: owner-scoped creator context and read-only typed preview; optional pinned workflow/node with saved upstream DAG outputs; test-only execution remains isolated, never runs routing, GPU or publishing. New test_config column retains original fixture and workflow binding for reuse. Keep authorization and paid-credit confirmation explicit, re-resolve context server-side at admission. Historic rows retain resolved input and results.
+
+> Native event result contract correction: task.get returns a task-specific JSON Schema generated from the strict Zod result validator and a scoped creator context (brand fallback, configured AI profile, channel goals; approved creator lessons for Playground only, workflow-pinned learning remains in instructions). Completion returns safe field paths for rejected shapes and preserves the claim for one corrected submission; never repeat provider operations. Playground shows creator context, request ID and lifecycle timestamps. Hosted Site must forward the resultSchema and safe validation error details rather than reducing failures to INVALID_ARGUMENT. Existing Site/event subscription must be retained. Signed callback tests are simulated transport, not actual Work acceptance; no production media or paid calls for verification.
+
+> Draft workflow and bundle imports validate scoped worker identity, not current GPU compatibility. New H3 runs snapshot the Queue default segment duration (8 seconds, configurable 4–9) unless overridden in the workflow; final remainder may be shorter. Planning instructions override illustrative imported timing and the plan is validated before assets/render. GPU allocation evaluates the longest actual H3 segment, not the assembled video duration. An unavailable or incompatible worker leaves the render waiting; saved worker limits are not changed automatically. Existing run snapshots without the new timing field retain legacy timing. Migration 0069 is additive.
+
+> Workflow regex security candidate (PR #27): user-configured workflow matching uses pinned RE2JS 2.9.1 (non-backtracking) for both compilation and evaluation, while retaining the existing 100-character pattern and 2000-character input bounds and explicit rejection of nested quantifiers, backreferences and lookaround. Keep adversarial regression tests. RE2 syntax differences can reject previously accepted JavaScript-only expressions; revalidate existing regex definitions before enabling. Candidate code is not deployed; CodeQL and CI must confirm.
+
+> Shared skill JSON import/export (PR #27 candidate): Skills accepts one portable `{"name":"...","instructions":"..."}` file at a time (100/4000 character limits), previews it in the existing editor and saves through the owner-only skill API. An exact unique name match creates a new immutable version only on explicit save; ambiguous names are rejected. Existing pinned revisions and inline workflow skills are unchanged. The V2 starter kit individual `skills/*.json` files use this shape; the catalogue is reference-only. Remove equivalent inline skills before pinning shared versions (maximum five resolved skills). No migration or deployment.
+
+> Agent Studio Queue reuses the existing MachineOverview and machine-monitor service, Windows task restart route, worker registry and live ComfyUI queue. Never use last_ok (a historical model inventory check) for automatic or pinned render admission. Policies default to suggested values based on existing primary/secondary roles; explicit Save is required, and LTX compatibility must be confirmed. One GPU job per worker remains fixed. No new Windows agent, device pairing, credentials or migration.
+
+> Workflow Engine V2 candidate (PR #27): [architecture, configuration and acceptance gates](WORKFLOW_ENGINE_V2.md). Migration 0068 adds durable DAG node state, GPU policies, native queues, reference approvals and live playground runs. Existing v1 workflows remain supported. No deployment or live acceptance claimed. P2 remains deferred.
+
+> Workflow orchestration extension: [candidate implementation and release boundaries](WORKFLOW_ORCHESTRATION_COMPLETION.md) describes dependency-ready task admission, conditions, context mappings, authorized MP4 import, reference audio extraction, visual editing and fixture validation. P2 is deferred; live acceptance and unrestricted DAG/role execution remain unverified or outside this candidate.
+
+> Architecture correction: [Reusable agents and independent workflows](REUSABLE_AGENT_WORKFLOWS.md) describes migration 0067, independent workflow definitions, pinned creator-independent role revisions, import/export bundles, legacy adoption, scoped parallel and conditional execution, approved indexed audio and outstanding release gates. Preserve prior contracts and do not start P2 until accepted. This is candidate code, not deployment evidence.
+
+> Commit quality (2026-11-28, PR #27): Prettier and ESLint keep their existing configuration. Run `pnpm hooks:install` once per local checkout; the hook auto-fixes fully staged files and blocks lint errors or partial staging. GitHub API changes must pass Code quality on a candidate branch before advancing the PR. See [AGENTS.md](../AGENTS.md#commit-quality). No runtime or deployment changes.
+
 > Security source audit (2026-11-16, `security_check_comprehensive`, NOT DEPLOYED): Signed file media URLs are now tenant-scoped (v2), with ownership verified before token creation and on every streaming request. Existing v1 links cease to work after deployment. Livestream library lookups include organization scoping. Direct AI, long-video, content and ComfyUI mutations use configured-origin CSRF checks. Fastify trusts one Caddy proxy hop. Review `docs/security-review-comprehensive-2026-11-16.md` for CI, residual risk and rollout requirements. Run typechecks, unit and integration tests, and verify media ingestion and app origins before merging. No live host was modified.
 
 > Security review (2026-11-15, branch `security_review`, not deployed): password creation/reset now requires 12 characters; existing credentials continue working. CSRF validation accepts only configured `APP_BASE_URL`/`ALLOWED_ORIGINS` for requests with an Origin header, and livestream multipart upload now calls the same validator. Review and set allowed browser origins before deployment. Run `pnpm check`, `pnpm test:integration`, and `pnpm test:e2e`; no tests or deploys were executed by the GitHub connector session.
@@ -13,6 +35,68 @@ Deeper detail, when you need it: `AGENTS.md` (short rules), `docs/PRODUCT_SPEC.m
 Last updated: 2026-11-07, on the Ubuntu host `guardobox`.
 
 The preview worktree and port 8444 are gone. This folder on `main` is the live site, `https://os.goyalfamily.ca`. Branch `old_os_ux` is the rollback.
+
+## Current Agent Studio handoff — 2026-11-28
+
+**Status: draft PR #27, branch `feat/agent-studio-chatgpt`. Application implementation is not live production acceptance.** The owner wants a niche-agnostic autonomous production engine, with Kemokem controlling scheduling, durable state, media, rendering and readiness, and ChatGPT executing scoped creative tasks via the existing private MCP Site. The initial creators are Ananya (fitness H3 Shorts) and Mehak (music LTX Shorts). New channels should eventually be configurable without writing new application code.
+
+### Read only the relevant source of truth
+
+- [Agent Studio implementation and release gates](AGENT_STUDIO_IMPLEMENTATION.md): workflows, budgets, isolation, P0 and rollback.
+- [Agent task contract](AGENT_TASK_CONTRACT.md): versions 1–3, signed events, claims, native image transfer, typed results and hosted connector requirements.
+- [Production skill](connectors/kemokem-production/SKILL.md): task execution and existing interactive creative workflow.
+- [Durable creative production](DURABLE_CREATIVE_PRODUCTION.md), [MCP creative execution](MCP_CREATIVE_EXECUTION.md) and [H3 continuation](H3_PRODUCTION_CONTINUATION.md): existing render, review and publishing paths. Reuse these rather than replacing them.
+
+### Application functionality implemented in the branch
+
+- Owner-only `/agents` dashboard: disabled agent creation, creator/subscription selection, immutable configuration revisions, inline skills and owner-approved memory, manual and daily Vancouver schedules, configurable videos per run, history, pause/resume/stop and resource settings.
+- Supported workflows: STRATEGY, SCRIPT, IMAGE, H3_SHORT and LTX_SHORT, optionally preceded by vidIQ research. Short duration is 3–30 seconds; LTX requires approved audio and LoRA. H3 can reserve up to two corrective renders. The backend owns render submission, exact indexed output, review, SEO, thumbnail, publishing draft/cover and authoritative READY transition. READY always requires human review before publication.
+- Native webhook event `kemokem.task.requested` carries request ID, task type and schema version, not private creative context. Stable task IDs, signed principal, claim leases, bounded delivery attempts, typed completion, exact media proofs and late-result rejection are enforced. Preserve the independently verified historical diagnostic event `kemokem.diagnostic.requested`. Do not use polling or legacy ChatGPT schedules as a substitute for native event execution.
+- P0 scene planning uses the creator-approved searchable image catalogue. Each short can request up to three scene/wardrobe/location/equipment assets (one starting image for LTX). Every scene has its own mapped SCENE reference; supplementary assets can overlap. Canonical reference fingerprints, creator ownership and current asset fingerprints are checked. New images are not automatically approved for future reuse.
+- P0 independent IMAGE_REVIEW retrieves the actual candidate and canonical references, records six distinct checks (identity, wardrobe, equipment, setting, anatomy, artifacts), requires declared checks to pass and blocks uncertainty or failure. Optional one confirmed correction per asset; no render before the review gate. H3 receives per-segment references. VIDEO_REVIEW is frame-based and must not claim to have observed continuous motion, spoken audio or lip-sync.
+- P0 whole-run reservations account for all videos, tasks, image attempts, corrective renders, optional research and owner retry slots before admission. Atomic debits, unused capacity released on completion/stop, no refund of admitted attempts. Current-day reservation expires at the Vancouver day boundary. Defaults: 12 admitted tasks/day, 2 active tasks, 24 image uploads/day, 2 render reservations/day, 20 vidIQ credits/day; configurable where supported. These are local controls, not provider-side or hardware-wide guarantees.
+- P0 stage recovery reconciles verified completed uploads or retries an eligible terminal task using reserved capacity without erasing history. Uncertain scanner writes, paid research, failed GPU renders and unknown side effects are not blindly replayed. Offline workers wait rather than duplicate jobs. Persistent capability evidence is per subscription and expires after seven days; scheduled runs require fresh required evidence and a completed manual run of the same revision/subscription. Existing notification delivery settings govern deduplicated blocked, completed and schedule-admission notices.
+
+### Agent JSON import/export
+
+Use the Agent Studio header to download a template or import a version-1 JSON configuration. Export JSON from an agent card. Optional creator/worker names resolve only to a unique current workspace record; other references require real IDs. The owner-only `POST /integrations/ai-gateway/agent-studio/agents/import-preview` route validates without persisting. The existing Review and Save path creates a disabled agent with an immutable workflow revision. No migration, credential import, execution, schedule activation or publishing occurs during import. Integration and browser tests cover malformed files, invalid dependencies, preview without writes, disabled creation and export.
+
+### Source map
+
+- **Agent configuration, stage registry and budgets:** `packages/services/src/agent-studio-contract.ts`.
+- **Scheduler, durable run orchestration, stage recovery:** `packages/services/src/agent-studio.ts`.
+- **P0 resource reservations, asset catalogue, capability evidence:** `packages/services/src/agent-p0.ts`.
+- **Typed v1/v2/v3 tasks:** `packages/services/src/agent-task-contract.ts`.
+- **Task claims, delivery, authorization and completion:** `packages/services/src/mcp-agent-tasks.ts`.
+- **Owner dashboard API:** `apps/api/src/routes/agent-studio.ts`.
+- **Signed MCP task routes and native uploads:** `apps/api/src/routes/ai-gateway-agent-events.ts`, `ai-gateway-binary.ts`, `ai-gateway.ts` (same directory).
+- **Owner UI:** `apps/web/src/components/agent-studio-card.tsx`, `agent-asset-catalogue.tsx`, `agent-tasks-card.tsx` (same directory).
+- **H3/LTX and READY finalization:** `packages/services/src/production-plan.ts`, `production-external.ts`, `production-quality.ts` (same directory).
+- **Notifications:** `packages/domain/src/notification-events.ts`, `packages/services/src/notifications.ts`.
+- **Migrations:** `packages/db/drizzle/0062_agent_tasks.sql`, `0063_agent_studio.sql`, `0064_agent_quality.sql` (same directory).
+- **Regression coverage:** `packages/services/src/agent-studio-contract.test.ts`, `agent-task-contract.test.ts` (same directory); `tests/integration/test/agent-studio.test.ts`, `mcp-agent-tasks.test.ts` (same directory).
+
+### Safety and release status
+
+- Keep exclusive hosted mode distinct from ordinary interactive access. Current design is mutually exclusive; special signed routes remain available when generic catalogue is empty. It does not isolate all host plugins. Never relax claims, scope checks, tenant isolation or approval rules to make a test pass.
+- Optional vidIQ research is owner-opted-in: one 5-credit outlier call and optionally one 10-credit Short analysis per reservation. Host-reported receipts are not independent provider enforcement. Never invent receipts, spend outside authorization, add an automatic paid fallback or automatically publish. Keep canonical creator identity intact.
+- Last owner-supplied deployment report: Guardobox at `56010c5`, migration 0063 applied (0062 intact), private Site v20 live, v22 staged for v1/v2, installed skill 1.1.6 with 1.1.7 candidate. These are historical reported values, not a new live inspection. P0 migration 0064 and v3 contract changes are in the draft branch; no live application, Site or skill deployment was performed during P0 or commit-quality work. Do not assume the deployed version matches the branch.
+- Latest verified quality checkpoint: commit `9a6e4b8` passed repository-wide Prettier, ESLint (zero errors; existing warnings visible) and 3/3 hook tests in [Code quality run 46173251309](https://github.com/goyalvipul/creatoros/actions/runs/46173251309). Earlier P0 CI reached browser E2E after integration; recheck exact current CI before reporting acceptance.
+- Keep PR draft and native schedules disabled until full release validation, matching application/Site/skill, actual production subscription and end-to-end H3/LTX projects through READY are demonstrated. Historical diagnostic completion alone does not establish production execution. Use the release gates and rollback procedure in the implementation document.
+
+### Remaining approved scope
+
+P0 core application implementation is committed; live semantic image review, uncertain-write recovery and failed-render handling remain limited or unverified. Finish code defects, CI and controlled acceptance rather than calling it production-grade.
+
+P1 application candidate: [P1 scope and acceptance](AGENT_STUDIO_P1.md) records migration 0065, bounded dependency-validated graph editor, shared immutable skill versions, creator feedback/approval/revocation, weekly and same-day run-event triggers, verified analytics snapshots and pending learning, and opt-in separate local read-only access during hosted exclusive execution. Full simultaneous hosted interactive writes, multiple time slots, arbitrary external triggers and unrestricted DAG execution remain outside this candidate; do not claim complete isolation or full automation. Native contract v4 and live acceptance remain pending. P1 logic: `packages/services/src/agent-p1.ts`; UI: `apps/web/src/components/agent-knowledge.tsx`, `agent-workflow-builder.tsx`.
+
+P2: native long-video orchestration using existing long-video editor, song timelines and scene-specific references, narration/TTS capability where authorized, faceless workflows, B-roll, captions, audio and automated assembly. Confirm actual provider and production capabilities before claiming support. No new infrastructure, mandatory Gemini, local LLM, Hermes or n8n without an explicit evidence-based decision.
+
+### Development and quota policy
+
+Do application development, migrations, UI, tests, CI diagnosis, documentation and MCP contract source through the existing GitHub branch when possible. Reserve Codex for hosted MCP implementation, native attachment bindings, private Site publication/installed skill and local/server operations inaccessible here. Consolidate hosted changes into one handoff after application scope is ready; do not repeatedly spend Codex quota on application changes or premature release loops. Keep existing services and migration history intact. No new PR or private Site for this project unless the owner requests it.
+
+Install local hooks once with `pnpm hooks:install`. Use `pnpm quality:staged:fix` before a local commit, `pnpm quality:staged` for staged validation, and `pnpm check` for format/lint/type/unit. Remote GitHub API commits bypass hooks: validate on a `quality-preview/` candidate branch using the read-only Code quality workflow before fast-forwarding the existing PR with the expected original head. Do not skip checks or suppress lint rules. Keep full CI and live acceptance separate from formatting success.
 
 ## 1. What this product is
 
@@ -72,33 +156,33 @@ UI components used everywhere: `PageHeader`, `Select`, `Button`, `ActionButton` 
 
 ### Screens
 
-| Path                                                                            | What it is                                               |
-| ------------------------------------------------------------------------------- | -------------------------------------------------------- |
+| Path                                                                            | What it is                                                                   |
+| ------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
 | `/`                                                                             | Today command center: plan, focus, review, capacity, and the workspace photo |
-| `/today`                                                                        | Inbox and today                                          |
-| `/content`                                                                      | Ideas                                                    |
-| `/production`, `/production/[id]`                                               | Projects, scenes, checklists                             |
-| `/library`                                                                      | Files across machines. Filters, upload marks, Extra tag  |
-| `/publishing`                                                                   | Plan matrix: titles × accounts for the selected brand    |
-| `/publishing/[variantId]`                                                       | One title: link videos, publish each file to one account |
-| `/calendar`                                                                     | Publications, deadlines, commitments                     |
-| `/collaborations`, `/collaborations/threads/[id]`, `/collaborations/deals/[id]` | CRM, email, invoices                                     |
-| `/collaborations/invoices/new`, `/collaborations/invoices/[id]`                 | Invoice document: from, to, lines, bank details          |
-| `/socials/*`                                                                    | Comments, inbox, leads, scheduled. Not the email inbox   |
-| `/channels`                                                                     | Brands → channels → social accounts                      |
-| `/storage`                                                                      | Devices, scan roots, pairing. Folder rows have Edit and Scan now. |
-| `/integrations`                                                                 | OAuth and opt-in scopes                                  |
-| `/analytics`, `/workflows`, `/settings`                                         | Reports, automations, health, demo data                  |
+| `/today`                                                                        | Inbox and today                                                              |
+| `/content`                                                                      | Ideas                                                                        |
+| `/production`, `/production/[id]`                                               | Projects, scenes, checklists                                                 |
+| `/library`                                                                      | Files across machines. Filters, upload marks, Extra tag                      |
+| `/publishing`                                                                   | Plan matrix: titles × accounts for the selected brand                        |
+| `/publishing/[variantId]`                                                       | One title: link videos, publish each file to one account                     |
+| `/calendar`                                                                     | Publications, deadlines, commitments                                         |
+| `/collaborations`, `/collaborations/threads/[id]`, `/collaborations/deals/[id]` | CRM, email, invoices                                                         |
+| `/collaborations/invoices/new`, `/collaborations/invoices/[id]`                 | Invoice document: from, to, lines, bank details                              |
+| `/socials/*`                                                                    | Comments, inbox, leads, scheduled. Not the email inbox                       |
+| `/channels`                                                                     | Brands → channels → social accounts                                          |
+| `/storage`                                                                      | Devices, scan roots, pairing. Folder rows have Edit and Scan now.            |
+| `/integrations`                                                                 | OAuth and opt-in scopes                                                      |
+| `/analytics`, `/workflows`, `/settings`                                         | Reports, automations, health, demo data                                      |
 
 ### Route files
 
-| File                             | Owns                                                |
-| -------------------------------- | --------------------------------------------------- |
-| `apps/api/src/routes/core.ts`    | Auth, health, settings, search                      |
-| `apps/api/src/routes/content.ts` | Brands, projects, assets, publishing, publications  |
-| `apps/api/src/routes/storage.ts` | Devices, roots, library, file stream, library marks |
+| File                             | Owns                                                                |
+| -------------------------------- | ------------------------------------------------------------------- |
+| `apps/api/src/routes/core.ts`    | Auth, health, settings, search                                      |
+| `apps/api/src/routes/content.ts` | Brands, projects, assets, publishing, publications                  |
+| `apps/api/src/routes/storage.ts` | Devices, roots, library, file stream, library marks                 |
 | `apps/api/src/routes/work.ts`    | Integrations OAuth, mail, CRM, backups, jobs, Today board and cover |
-| `apps/api/src/routes/socials.ts` | Social inbox, comments, workflows                   |
+| `apps/api/src/routes/socials.ts` | Social inbox, comments, workflows                                   |
 
 ### Migrations
 
@@ -259,20 +343,20 @@ Web, API, and worker should have been created just now. Migrate should say it ex
 
 ### Day to day
 
-| You want                                       | Command                                                               |
-| ---------------------------------------------- | --------------------------------------------------------------------- |
-| Status                                         | `docker compose ps`                                                   |
-| Follow one log                                 | `docker compose logs -f api` (or `worker`, `web`, `caddy`, `migrate`) |
-| Stop / start the same containers               | `docker compose stop` / `docker compose start`                        |
-| Restart without new code                       | `docker compose restart`                                              |
-| Apply a `.env` change (not `API_INTERNAL_URL`) | `docker compose up -d`                                                |
-| `API_INTERNAL_URL` changed                     | `docker compose up -d --build web`                                    |
-| Change still invisible                         | `docker compose up -d --force-recreate`                               |
-| Health                                         | `curl -sS http://127.0.0.1:8080/api/v1/health/ready`                  |
-| Support bundle, no secrets                     | `pnpm diagnostics`                                                    |
+| You want                                       | Command                                                                                                                                                                                                                                 |
+| ---------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Status                                         | `docker compose ps`                                                                                                                                                                                                                     |
+| Follow one log                                 | `docker compose logs -f api` (or `worker`, `web`, `caddy`, `migrate`)                                                                                                                                                                   |
+| Stop / start the same containers               | `docker compose stop` / `docker compose start`                                                                                                                                                                                          |
+| Restart without new code                       | `docker compose restart`                                                                                                                                                                                                                |
+| Apply a `.env` change (not `API_INTERNAL_URL`) | `docker compose up -d`                                                                                                                                                                                                                  |
+| `API_INTERNAL_URL` changed                     | `docker compose up -d --build web`                                                                                                                                                                                                      |
+| Change still invisible                         | `docker compose up -d --force-recreate`                                                                                                                                                                                                 |
+| Health                                         | `curl -sS http://127.0.0.1:8080/api/v1/health/ready`                                                                                                                                                                                    |
+| Support bundle, no secrets                     | `pnpm diagnostics`                                                                                                                                                                                                                      |
 | Backup / restore                               | Automatic backup is once a day, 03:15 America/Vancouver. `pnpm restore ./backups/<file>.dump` checks; add `--yes` to replace the live database. Scheduled dumps are in the `worker` container at `/data/backups` (`docker compose cp`). |
-| Prove restarts keep data                       | `pnpm restart-test`                                                   |
-| Tailscale HTTPS                                | `pnpm tailscale enable`                                               |
+| Prove restarts keep data                       | `pnpm restart-test`                                                                                                                                                                                                                     |
+| Tailscale HTTPS                                | `pnpm tailscale enable`                                                                                                                                                                                                                 |
 
 Do not change `POSTGRES_PASSWORD` after the first start. Changing `ENCRYPTION_KEY` makes stored OAuth tokens unreadable; reconnect integrations after that.
 
@@ -358,3 +442,46 @@ Commit only when the owner asks. Do not chain `git commit` with other commands. 
 3. Ask the owner for the task if it is not already in the message. Do not restyle unrelated screens.
 4. Change `packages/services` first, then the route, then the page. Update this file before you stop.
 5. If the owner should see it on `os.goyalfamily.ca`, deploy with section 6 and say whether you ran that command.
+
+## Agent Studio UX (P1.5)
+
+See [approved Agent Studio UX and feature map](AGENT_STUDIO_UX.md). Nine horizontal sections replace the diagnostic-style page; keep the six-step wizard and all P0/P1 controls. Migration 0066 adds explicit asset categories, and disconnected disabled drafts do not authorize execution. Preserve the same PR, candidate quality gate and hosted MCP handoff. UI/browser validation is distinct from live production acceptance.
+
+### Original narration in Agent Studio
+
+- Owner-only `POST /api/v1/comfy/audio/preset` accepts `requestId`, `workerId`, optional `projectId`, `voice: MehakNatural.wav`, `text` and `rightsConfirmed: true`. The server pairs the WAV with its registered transcript; no external reference text or path is accepted. Same request ID and input returns the existing job; a changed input conflicts. Poll `GET /api/v1/comfy/audio/preset/:id` and use the existing audio playback route. This is the existing local Qwen queue, not a new provider or ChatGPT polling task.
+- V2 H3 workflow configuration `ttsAudio: { voice: "MehakNatural.wav", rightsConfirmed: true }` protects strategy, script, audio preparation and render dependencies. The exact completed script is the TTS input; the job is scoped to the active run/project and uses the immutable plan ID. Reserve two GPU jobs per video (plus allowed video corrections). The worker serializes Qwen admission against H3/LTX and local image jobs. Stopping a run cancels queued narration; a submitted GPU operation may finish but is not admitted to a new render.
+- The native audio preparation operation measures the generated audio, rejects overlong speech without truncation, pads shorter audio to the configured fixed duration, and indexes FLAC in the creator/project using the existing scanner upload path. H3 locks and trims the audio per segment. Audio, continuous motion and lip sync still require owner review; no automatic publishing. No new database migration or MCP capability is required. Verify the owner has permission to synthesize the selected voice for each creator, install the WAV in `docs/comfy`, deploy the updated API/worker/web and validate a real manual run before enabling schedules.
+
+### Production without connected social accounts
+
+Agent Studio admits production without a social account. SEO_GENERATION with accounts: [] must return drafts: [], standalone metadata (title, caption, hashtags) and thumbnailPrompt. Finalization verifies the exact successful render, quality report and indexed run thumbnail; standalone metadata and thumbnail file ID are retained in generation job settings. READY means ready for owner review, not ready to automatically publish. Connected accounts retain their normal draft/cover verification. Reuse a workflow for a different creator via Clone workflow; the saved creator remains immutable. Review creator-specific instructions, skills, research, memory, audio permissions and canonical references before running the clone.
+
+### Stage-local production dependencies
+
+Run admission no longer requires pre-existing canonical images, an online image scanner, installed Qwen preset or already-available selected audio. V2 and legacy full production create scene images before render. AUTO uses approved creator references when available; PRESERVE requires them at image execution; GENERATE and FACELESS omit canonical inputs. Face consistency without a reference is not certified. Explicit image permissions and scanner availability are checked immediately before a new image task; a temporarily offline scanner waits without creating duplicate tasks. Audio authorization, source verification and duration checks remain at the consumer. Existing generated images must be verified run assets. Explicit creator references are still checked against current approval at task admission. No automatic publication.
+
+### Durable workflow admission queue
+
+Manual requests create an independent QUEUED run, project and production record. Under the organization lock, an immediately eligible request reserves complete-run capacity and becomes ACTIVE; otherwise the worker rechecks capacity and same-workflow/creator overlap. No task or paid call is admitted while queued. Scheduled deduplication and owner/exclusive authorization remain. Unused reservations can move to the next Vancouver day after rechecking headroom; spent attempts are not refunded. Per-workflow task/image budgets are interpreted per execution; global daily ceilings remain enforced. Queued runs can be stopped. Resume and targeted recovery retain completed outputs and prohibit replay of uncertain writes or paid research. Migration 0072 adds QUEUED to the run state constraint.
+
+### Queue configuration and execution visibility
+
+Agent Studio Queue exposes owner-configured daily task/image/GPU/vidIQ ceilings, remaining capacity, and durable waiting runs. Default limits remain 12/24/2/20 until explicitly changed. Explicit administrator environment settings are upper bounds; if absent, the settings form permits 0–1000. All managed reservations, task admissions, and dedicated image quota checks use effective limits. Raising local limits does not create vidIQ credits or remove provider restrictions. Runs shows durable graph node status, native operation status, Qwen/H3/LTX GPU jobs, hosted tasks and execution events. Migration 0073 adds daily_limits.
+
+### Readiness diagnostics and recovery policy
+
+POST /workflows/:id/preflight under Agent Studio is owner-scoped and read-only. It does not create projects, reserve credits or submit jobs. A valid manual request is accepted even with future-stage warnings. Pre-dispatch dependency waits are bounded at six hours per stage/reason and reset on explicit resume. Existing provider failures and uncertain writes remain owner-reviewed. The native render-plan service accepts exact generated run images as quality references, without auto-inserting unrelated creator refs.
+
+
+
+## VoiceStudio native Windows agent (draft)
+
+See [VoiceStudio integration](VOICESTUDIO_INTEGRATION.md). The earlier ComfyUI custom node design is superseded. VoiceStudio is the preferred manual audio provider; Qwen is explicit only. Signed existing scanner agent polling, shared GPU row lock, confirmed unloading, NVIDIA memory checks, and durable reservations protect same-machine video/audio scheduling. Ambiguous recovery and full physical tests remain release gates.
+
+VoiceStudio now has a separate Creative Studio tab and a provider choice in the existing H3 V2 Agent Studio narration configuration. All UI/API/workflow speech goes through the same device-bound queue, verified unload and persistent WAV result. See docs/VOICESTUDIO_INTEGRATION.md. Keep existing Qwen workflows backward compatible; do not silently substitute profiles or providers.
+
+
+## OAuth state hardening
+
+OAuth state lookups now use a domain-separated HMAC derived from the existing credential encryption key, and callbacks atomically consume unexpired state. Previously issued, unfinished OAuth redirects (10-minute lifetime) must be restarted after deployment; existing connections, refresh tokens, password hashes, session tokens and agent credentials are unchanged. No database migration or encryption-key rotation is needed. The unkeyed SHA-256 helper remains for content digests and existing high-entropy token fingerprints, not human passwords.

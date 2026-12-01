@@ -81,7 +81,12 @@ export async function createYoutubePlaylist(
   if (!res.ok) throw new Error(await youtubeMessage(res));
   const item = (await res.json()) as { id?: string; snippet?: { title?: string } };
   if (!item.id) throw new Error('YouTube did not return the new playlist.');
-  return { id: item.id, title: item.snippet?.title?.trim() || input.title, privacy: input.privacy.toUpperCase(), itemCount: 0 };
+  return {
+    id: item.id,
+    title: item.snippet?.title?.trim() || input.title,
+    privacy: input.privacy.toUpperCase(),
+    itemCount: 0,
+  };
 }
 
 /**

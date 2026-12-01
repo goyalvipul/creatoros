@@ -47,9 +47,9 @@ describe('analytics metrics', () => {
     const threads = connectorCapabilities('THREADS', ['threads_basic', 'threads_manage_insights']);
     expect(threads.find((c) => c.metric === 'views')?.status).toBe('AVAILABLE');
     expect(threads.find((c) => c.metric === 'likes')?.status).toBe('AVAILABLE');
-    expect(connectorCapabilities('THREADS', ['threads_basic']).find((c) => c.metric === 'views')?.status).toBe(
-      'MISSING_PERMISSION',
-    );
+    expect(
+      connectorCapabilities('THREADS', ['threads_basic']).find((c) => c.metric === 'views')?.status,
+    ).toBe('MISSING_PERMISSION');
   });
 
   it('builds recommendations only from posts that have views, and does not call them proven', () => {

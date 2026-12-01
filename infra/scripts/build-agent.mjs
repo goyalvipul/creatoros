@@ -15,11 +15,7 @@ const targets = [
   { goos: 'windows', goarch: 'amd64' },
   { goos: 'darwin', goarch: 'arm64' },
 ];
-if (all)
-  targets.push(
-    { goos: 'linux', goarch: 'amd64' },
-    { goos: 'linux', goarch: 'arm64' },
-  );
+if (all) targets.push({ goos: 'linux', goarch: 'amd64' }, { goos: 'linux', goarch: 'arm64' });
 
 let failed = 0;
 for (const t of targets) {

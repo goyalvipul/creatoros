@@ -49,7 +49,9 @@ function Collaborations() {
   const router = useRouter();
   const sp = useSearchParams();
   const initial =
-    (['inbox', 'pipeline', 'invoices', 'expenses', 'taxes', 'partners'] as const).find((t) => t === sp.get('tab')) ?? 'inbox';
+    (['inbox', 'pipeline', 'invoices', 'expenses', 'taxes', 'partners'] as const).find(
+      (t) => t === sp.get('tab'),
+    ) ?? 'inbox';
   const [tab, setTabState] = useState<Tab>(initial);
   const setTab = (t: Tab) => {
     setTabState(t);
@@ -674,15 +676,7 @@ function Invoices() {
       >
         {(rows) => (
           <Table
-            head={[
-              'Invoice',
-              'Deal',
-              'Amount',
-              `In ${rows[0]?.baseCurrency ?? 'CAD'}`,
-              'Due',
-              'Status',
-              '',
-            ]}
+            head={['Invoice', 'Deal', 'Amount', `In ${rows[0]?.baseCurrency ?? 'CAD'}`, 'Due', 'Status', '']}
           >
             {rows.map((i) => (
               <tr key={i.id}>

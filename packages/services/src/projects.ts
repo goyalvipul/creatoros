@@ -79,7 +79,14 @@ export async function createIdea(ctx: Ctx, input: Partial<typeof ideas.$inferIns
 }
 
 export async function updateIdea(ctx: Ctx, id: string, patch: Partial<typeof ideas.$inferInsert>) {
-  const { id: _i, orgId: _o, createdBy: _c, convertedProjectId: _p, archivedFrom: _a, ...safe } = patch as any;
+  const {
+    id: _i,
+    orgId: _o,
+    createdBy: _c,
+    convertedProjectId: _p,
+    archivedFrom: _a,
+    ...safe
+  } = patch as any;
   const [before] = await ctx.db
     .select()
     .from(ideas)
@@ -467,8 +474,7 @@ export async function changeStage(ctx: Ctx, id: string, to: ProjectStage, reason
       .set({
         stage: to,
         updatedAt: new Date(),
-        completedAt:
-          (to === 'PUBLISHED' || to === 'ARCHIVED') && !p.completedAt ? new Date() : p.completedAt,
+        completedAt: (to === 'PUBLISHED' || to === 'ARCHIVED') && !p.completedAt ? new Date() : p.completedAt,
       })
       .where(eq(creativeProjects.id, id))
       .returning();
@@ -498,7 +504,11 @@ export async function deleteProject(ctx: Ctx, id: string) {
     .update(creativeProjects)
     .set({ deletedAt: new Date(), updatedAt: new Date() })
     .where(
-      and(eq(creativeProjects.id, id), eq(creativeProjects.orgId, ctx.orgId), isNull(creativeProjects.deletedAt)),
+      and(
+        eq(creativeProjects.id, id),
+        eq(creativeProjects.orgId, ctx.orgId),
+        isNull(creativeProjects.deletedAt),
+      ),
     )
     .returning({ id: creativeProjects.id });
   if (!row) throw notFound('Project');

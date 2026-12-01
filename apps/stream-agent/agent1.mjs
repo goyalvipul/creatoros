@@ -11,7 +11,18 @@
 import { execFile, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { createReadStream, createWriteStream } from 'node:fs';
-import { access, lstat, mkdir, readdir, readFile, rename, stat, statfs, unlink, writeFile } from 'node:fs/promises';
+import {
+  access,
+  lstat,
+  mkdir,
+  readdir,
+  readFile,
+  rename,
+  stat,
+  statfs,
+  unlink,
+  writeFile,
+} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
@@ -21,7 +32,8 @@ const exec = promisify(execFile);
 const base = (process.env.KEMOKEM_URL || '').replace(/\/$/, '');
 const token = process.env.KEMOKEM_TOKEN || '';
 const home = process.env.KEMOKEM_DATA || path.join(os.homedir(), '.kemokem-stream');
-const mediaRoot = process.env.KEMOKEM_MEDIA || (process.platform === 'win32' ? 'C:\\MehakLive' : path.join(home, 'media'));
+const mediaRoot =
+  process.env.KEMOKEM_MEDIA || (process.platform === 'win32' ? 'C:\\MehakLive' : path.join(home, 'media'));
 const normDir = path.join(mediaRoot, 'normalized');
 const liveFile = path.join(mediaRoot, 'live.mp4');
 const liveTemp = path.join(mediaRoot, 'live.building.mp4');
@@ -47,7 +59,9 @@ const state = {
 };
 
 function redact(value) {
-  return String(value).replace(/rtmps?:\/\/\S+/gi, 'rtmps://[redacted]').slice(-2000);
+  return String(value)
+    .replace(/rtmps?:\/\/\S+/gi, 'rtmps://[redacted]')
+    .slice(-2000);
 }
 
 function osName() {
@@ -86,7 +100,9 @@ async function ffmpegInfo() {
     const { stdout } = await run('ffmpeg', ['-version'], { timeout: 10_000 });
     const version = stdout.split('\n')[0]?.slice(0, 80) || 'ffmpeg';
     const { stdout: enc } = await run('ffmpeg', ['-hide_banner', '-encoders'], { timeout: 10_000 });
-    const encoders = ['libx264', 'h264_nvenc', 'h264_qsv', 'h264_videotoolbox'].filter((name) => enc.includes(name));
+    const encoders = ['libx264', 'h264_nvenc', 'h264_qsv', 'h264_videotoolbox'].filter((name) =>
+      enc.includes(name),
+    );
     return { ffmpeg: version, encoders };
   } catch {
     return { ffmpeg: null, encoders: [] };
@@ -96,16 +112,23 @@ async function ffmpegInfo() {
 async function disk() {
   try {
     const info = await statfs(home);
-    return { freeBytes: Number(info.bavail) * Number(info.bsize), totalBytes: Number(info.blocks) * Number(info.bsize) };
+    return {
+      freeBytes: Number(info.bavail) * Number(info.bsize),
+      totalBytes: Number(info.blocks) * Number(info.bsize),
+    };
   } catch {
     return { freeBytes: null, totalBytes: null };
   }
 }
 
 async function probe(file) {
-  const { stdout } = await run('ffprobe', ['-v', 'error', '-print_format', 'json', '-show_streams', '-show_format', file], {
-    timeout: 60_000,
-  });
+  const { stdout } = await run(
+    'ffprobe',
+    ['-v', 'error', '-print_format', 'json', '-show_streams', '-show_format', file],
+    {
+      timeout: 60_000,
+    },
+  );
   const json = JSON.parse(stdout);
   const video = (json.streams || []).find((s) => s.codec_type === 'video');
   const audio = (json.streams || []).find((s) => s.codec_type === 'audio');
@@ -183,12 +206,7 @@ async function transcode(input, output, resolution, hasAudio) {
   const [w, h] = targetSize(resolution);
   const args = ['-y', '-hide_banner', '-fflags', '+genpts', '-i', input];
   if (!hasAudio) args.push('-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo');
-  args.push(
-    '-map',
-    '0:v:0',
-    '-map',
-    hasAudio ? '0:a:0' : '1:a:0',
-  );
+  args.push('-map', '0:v:0', '-map', hasAudio ? '0:a:0' : '1:a:0');
   if (!hasAudio) args.push('-shortest');
   args.push(
     '-vf',
@@ -229,9 +247,12 @@ function arm(stopAt) {
   if (state.armedFor != null && state.armedFor <= when) return;
   if (state.stopTimer) clearTimeout(state.stopTimer);
   state.armedFor = when;
-  state.stopTimer = setTimeout(() => {
-    stopEncoder('deadline');
-  }, Math.max(0, when - Date.now()));
+  state.stopTimer = setTimeout(
+    () => {
+      stopEncoder('deadline');
+    },
+    Math.max(0, when - Date.now()),
+  );
 }
 
 function killEncoder(child) {
@@ -271,7 +292,9 @@ async function materialize(file, dir, resolution, encoders) {
   }
   await mkdir(path.dirname(cached), { recursive: true });
   if (file.source === 'upload') {
-    const res = await fetch(`${base}/api/v1/live/agent/file/${file.uploadId}`, { headers: { authorization: `Bearer ${token}` } });
+    const res = await fetch(`${base}/api/v1/live/agent/file/${file.uploadId}`, {
+      headers: { authorization: `Bearer ${token}` },
+    });
     if (!res.ok || !res.body) throw new Error(`Kemokem could not send ${file.name}.`);
     const expected = res.headers.get('x-content-sha256');
     await pipeline(res.body, createWriteStream(cached));
@@ -298,7 +321,9 @@ async function prepare(job) {
       lower === 'live.mp4' ||
       lower === 'live.building.mp4'
     ) {
-      throw Object.assign(new Error(`${file.name || 'A video'} is not a source file inside ${mediaRoot}.`), { code: 'ENCODER' });
+      throw Object.assign(new Error(`${file.name || 'A video'} is not a source file inside ${mediaRoot}.`), {
+        code: 'ENCODER',
+      });
     }
     const srcStat = await stat(local);
     const mark = sourceMark(srcStat, job.resolution);
@@ -306,7 +331,12 @@ async function prepare(job) {
     const note = path.join(normDir, `${name}.norm.json`);
     const saved = await readJson(note);
     let info = null;
-    if (saved && saved.size === mark.size && saved.mtimeMs === mark.mtimeMs && saved.profile === mark.profile) {
+    if (
+      saved &&
+      saved.size === mark.size &&
+      saved.mtimeMs === mark.mtimeMs &&
+      saved.profile === mark.profile
+    ) {
       try {
         info = await probe(out);
       } catch {
@@ -315,19 +345,35 @@ async function prepare(job) {
     }
     if (!info || !matchesProfile(info, job.resolution)) {
       const src = await probe(local);
-      if (src.durationMs <= 0 || !src.width) throw Object.assign(new Error(`${name} is not a readable video.`), { code: 'ENCODER' });
+      if (src.durationMs <= 0 || !src.width)
+        throw Object.assign(new Error(`${name} is not a readable video.`), { code: 'ENCODER' });
       const partial = `${out}.part.mp4`;
       await transcode(local, partial, job.resolution, src.hasAudio);
       info = await probe(partial);
-      if (!matchesProfile(info, job.resolution)) throw Object.assign(new Error(`${name} did not normalize to the required format.`), { code: 'ENCODER' });
+      if (!matchesProfile(info, job.resolution))
+        throw Object.assign(new Error(`${name} did not normalize to the required format.`), {
+          code: 'ENCODER',
+        });
       await rename(partial, out);
       await writeFile(note, JSON.stringify(mark));
     }
     marks.push({ name, ...mark });
-    ready.push({ id: file.id, durationMs: info.durationMs, width: info.width, height: info.height, hasAudio: info.hasAudio, validation: 'ok', file: out });
+    ready.push({
+      id: file.id,
+      durationMs: info.durationMs,
+      width: info.width,
+      height: info.height,
+      hasAudio: info.hasAudio,
+      validation: 'ok',
+      file: out,
+    });
     await api('/live/agent/report', {
       method: 'POST',
-      body: { sessionId: job.sessionId, event: 'progress', log: `Normalized ${index + 1} of ${job.files.length}: ${name}` },
+      body: {
+        sessionId: job.sessionId,
+        event: 'progress',
+        log: `Normalized ${index + 1} of ${job.files.length}: ${name}`,
+      },
     }).catch(() => undefined);
   }
   const same = JSON.stringify(marks);
@@ -338,20 +384,50 @@ async function prepare(job) {
   } catch {
     masterInfo = null;
   }
-  if (!(previous && JSON.stringify(previous) === same && masterInfo && matchesProfile(masterInfo, job.resolution))) {
+  if (!(
+    previous &&
+    JSON.stringify(previous) === same &&
+    masterInfo &&
+    matchesProfile(masterInfo, job.resolution)
+  )) {
     if (state.ffmpeg && state.ffmpeg.exitCode == null) {
-      throw Object.assign(new Error('A livestream is reading live.mp4. Stop it before replacing that file. The current master was left in place.'), { code: 'ENCODER' });
+      throw Object.assign(
+        new Error(
+          'A livestream is reading live.mp4. Stop it before replacing that file. The current master was left in place.',
+        ),
+        { code: 'ENCODER' },
+      );
     }
     const list = path.join(normDir, 'list.txt');
     await writeFile(list, `${ready.map((item) => quote(item.file)).join('\n')}\n`);
     try {
-      await run('ffmpeg', ['-y', '-hide_banner', '-f', 'concat', '-safe', '0', '-i', list, '-c', 'copy', '-movflags', '+faststart', liveTemp], {
-        timeout: 6 * 60 * 60 * 1000,
-      });
+      await run(
+        'ffmpeg',
+        [
+          '-y',
+          '-hide_banner',
+          '-f',
+          'concat',
+          '-safe',
+          '0',
+          '-i',
+          list,
+          '-c',
+          'copy',
+          '-movflags',
+          '+faststart',
+          liveTemp,
+        ],
+        {
+          timeout: 6 * 60 * 60 * 1000,
+        },
+      );
       const built = await probe(liveTemp);
       if (!built.durationMs || !built.hasAudio || !matchesProfile(built, job.resolution)) {
         await unlink(liveTemp).catch(() => undefined);
-        throw new Error('The combined video has no matching picture or audio. The existing live.mp4 was left in place.');
+        throw new Error(
+          'The combined video has no matching picture or audio. The existing live.mp4 was left in place.',
+        );
       }
     } catch (e) {
       await unlink(liveTemp).catch(() => undefined);
@@ -392,7 +468,10 @@ async function statFile(file) {
 async function startEncoder(job) {
   if (!job.ingest?.address || !job.ingest?.name) return;
   if (job.stopAt && Date.parse(job.stopAt) <= Date.now()) {
-    void api('/live/agent/report', { method: 'POST', body: { sessionId: job.sessionId, event: 'encoder_stopped', error: 'The deadline had already passed.' } });
+    void api('/live/agent/report', {
+      method: 'POST',
+      body: { sessionId: job.sessionId, event: 'encoder_stopped', error: 'The deadline had already passed.' },
+    });
     return;
   }
   if (state.ffmpeg && state.ffmpeg.exitCode == null) return;
@@ -407,7 +486,21 @@ async function startEncoder(job) {
   const destination = `${job.ingest.address.replace(/\/$/, '')}/${job.ingest.name}`;
   const args = ['-hide_banner', '-loglevel', 'info', '-re'];
   if (job.loop !== false) args.push('-stream_loop', '-1');
-  args.push('-i', master, '-map', '0:v:0', '-map', '0:a:0', '-c:v', 'copy', '-c:a', 'copy', '-f', 'flv', destination);
+  args.push(
+    '-i',
+    master,
+    '-map',
+    '0:v:0',
+    '-map',
+    '0:a:0',
+    '-c:v',
+    'copy',
+    '-c:a',
+    'copy',
+    '-f',
+    'flv',
+    destination,
+  );
   const child = spawn('ffmpeg', args, { stdio: ['pipe', 'ignore', 'pipe'], windowsHide: true });
   state.ffmpeg = child;
   let log = '';
@@ -424,7 +517,9 @@ async function startEncoder(job) {
         fps: fps ? Number(fps[1]) : state.lastProgress.fps,
         bitrate: bitrate ? bitrate[1] : state.lastProgress.bitrate,
         speed: speed ? speed[1] : state.lastProgress.speed,
-        outTimeMs: time ? (Number(time[1]) * 3600 + Number(time[2]) * 60 + Number(time[3])) * 1000 : state.lastProgress.outTimeMs,
+        outTimeMs: time
+          ? (Number(time[1]) * 3600 + Number(time[2]) * 60 + Number(time[3])) * 1000
+          : state.lastProgress.outTimeMs,
       };
     }
   });
@@ -435,7 +530,10 @@ async function startEncoder(job) {
       body: { sessionId: job.sessionId, event: 'encoder_stopped', log: state.lastLog },
     }).catch(() => undefined);
   });
-  void api('/live/agent/report', { method: 'POST', body: { sessionId: job.sessionId, event: 'encoder_started' } });
+  void api('/live/agent/report', {
+    method: 'POST',
+    body: { sessionId: job.sessionId, event: 'encoder_started' },
+  });
   arm(job.stopAt);
 }
 
@@ -485,7 +583,14 @@ async function tick() {
   const listed = await listing(job?.browsePath || mediaRoot);
   await api('/live/agent/heartbeat', {
     method: 'POST',
-    body: { os: osName(), hostname: os.hostname(), ffmpeg: info.ffmpeg, encoders: info.encoders, ...space, listing: listed },
+    body: {
+      os: osName(),
+      hostname: os.hostname(),
+      ffmpeg: info.ffmpeg,
+      encoders: info.encoders,
+      ...space,
+      listing: listed,
+    },
   });
   if (!job || job.phase === 'idle') {
     if (state.ffmpeg) stopEncoder('stop');
@@ -507,7 +612,12 @@ async function tick() {
     if (job.prepareDeadline && Date.parse(job.prepareDeadline) <= Date.now()) {
       await api('/live/agent/report', {
         method: 'POST',
-        body: { sessionId: job.sessionId, event: 'failed', code: 'WORKER', error: 'Preparation took too long.' },
+        body: {
+          sessionId: job.sessionId,
+          event: 'failed',
+          code: 'WORKER',
+          error: 'Preparation took too long.',
+        },
       });
       return;
     }
@@ -517,7 +627,12 @@ async function tick() {
         .catch(async (e) => {
           await api('/live/agent/report', {
             method: 'POST',
-            body: { sessionId: job.sessionId, event: 'failed', code: e.code || 'ENCODER', error: redact(e.message || e) },
+            body: {
+              sessionId: job.sessionId,
+              event: 'failed',
+              code: e.code || 'ENCODER',
+              error: redact(e.message || e),
+            },
           }).catch(() => undefined);
         })
         .finally(() => {

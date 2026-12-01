@@ -231,17 +231,17 @@ describe('first run and auth', () => {
           email: 'gone@creator.test',
           name: 'Gone',
           role: 'EDITOR',
-          password: 'a long passphrase for gone',
+          password: 'cedar lantern marble orchard',
         },
       }),
     );
-    const theirs = await api.login('gone@creator.test', 'a long passphrase for gone');
+    const theirs = await api.login('gone@creator.test', 'cedar lantern marble orchard');
     expect((await api.call('GET', `${V1}/me`, { cookie: theirs })).status).toBe(200);
     const removed = await api.call('DELETE', `${V1}/members/${created.id}`, { cookie: owner });
     expect(removed.status).toBe(200);
     expect((await api.call('GET', `${V1}/me`, { cookie: theirs })).status).toBe(401);
     const again = await api.call('POST', `${V1}/auth/login`, {
-      body: { email: 'gone@creator.test', password: 'a long passphrase for gone' },
+      body: { email: 'gone@creator.test', password: 'cedar lantern marble orchard' },
     });
     expect(again.status).toBe(401);
     const listed = j(await api.call('GET', `${V1}/members`, { cookie: owner })) as { email: string }[];
@@ -639,9 +639,24 @@ describe('content flow over HTTP', () => {
       const r = await api.call('GET', `${V1}${p}`, { cookie: viewer });
       expect([p, r.status]).toEqual([p, 200]);
     }
-    for (const p of ['/publications/unmatched', '/publishing/matrix', '/calendar', '/analytics', '/goals', '/socials/platforms', '/workflows', '/brands']) {
+    for (const p of [
+      '/publications/unmatched',
+      '/publishing/matrix',
+      '/calendar',
+      '/analytics',
+      '/goals',
+      '/socials/platforms',
+      '/workflows',
+    ]) {
       expect([p, (await api.call('GET', `${V1}${p}`, { cookie: viewer })).status]).toEqual([p, 403]);
       expect([p, (await api.call('GET', `${V1}${p}`, { cookie: editor })).status]).toEqual([p, 403]);
+    }
+    for (const member of [viewer, editor]) {
+      const response = await api.call('POST', `${V1}/brands`, {
+        cookie: member,
+        body: { name: 'Forbidden brand' },
+      });
+      expect(response.status).toBe(403);
     }
     // search hides files, email and CRM entities from viewers
     const searchTypes = async (cookie: string) =>
@@ -863,11 +878,16 @@ describe('analytics and public media kit', () => {
     });
     expect(saved.status).toBe(200);
     expect(JSON.stringify(saved.body)).not.toMatch(/accessToken|secret/i);
-    expect((await api.call('POST', `${V1}/media-kit/publish`, { cookie: owner, body: { published: true } })).status).toBe(200);
+    expect(
+      (await api.call('POST', `${V1}/media-kit/publish`, { cookie: owner, body: { published: true } }))
+        .status,
+    ).toBe(200);
     const pub = await api.call('GET', `${V1}/public/media-kits/mehak`);
     expect(pub.status).toBe(200);
     expect(pub.body.data.artistName).toBe('Mehak');
-    expect(pub.body.data.platforms?.every((p: { followers: number | null }) => p.followers == null)).toBe(true);
+    expect(pub.body.data.platforms?.every((p: { followers: number | null }) => p.followers == null)).toBe(
+      true,
+    );
     expect((await api.call('PUT', `${V1}/media-kit`, { body: { bio: 'nope' } })).status).toBe(401);
     const ask = await api.call('POST', `${V1}/public/media-kits/mehak/inquiries`, {
       body: { name: 'Ada', email: 'ada@example.com', message: 'Hello from the kit form.' },

@@ -118,8 +118,8 @@ export default function SocialsOverview() {
                 <Card>
                   <CardTitle>Collaboration opportunities</CardTitle>
                   <p className="mb-2 text-xs text-muted">
-                    Partnerships, messages that say collaboration, and requests for reel rates. Nothing is created
-                    until you choose. Not keeps the message and does not ask again.
+                    Partnerships, messages that say collaboration, and requests for reel rates. Nothing is
+                    created until you choose. Not keeps the message and does not ask again.
                   </p>
                   {note && <p className="mb-2 text-sm text-ok">{note}</p>}
                   {decideError && <p className="mb-2 text-sm text-bad">{decideError}</p>}
@@ -138,10 +138,19 @@ export default function SocialsOverview() {
                             {s.preview && <p className="mt-1 line-clamp-2 text-xs text-muted">{s.preview}</p>}
                           </div>
                           <div className="flex shrink-0 gap-2">
-                            <Button size="sm" disabled={busy === s.id} onClick={() => decide(s.id, 'dismiss')}>
+                            <Button
+                              size="sm"
+                              disabled={busy === s.id}
+                              onClick={() => decide(s.id, 'dismiss')}
+                            >
                               Not
                             </Button>
-                            <Button size="sm" variant="primary" disabled={busy === s.id} onClick={() => decide(s.id, 'accept')}>
+                            <Button
+                              size="sm"
+                              variant="primary"
+                              disabled={busy === s.id}
+                              onClick={() => decide(s.id, 'accept')}
+                            >
                               Create project
                             </Button>
                           </div>
@@ -149,7 +158,10 @@ export default function SocialsOverview() {
                       ))}
                       {o.leadList.map((t: any) => (
                         <li key={t.id} className="py-2">
-                          <Link href={`/socials/inbox?thread=${t.id}`} className="font-medium hover:underline">
+                          <Link
+                            href={`/socials/inbox?thread=${t.id}`}
+                            className="font-medium hover:underline"
+                          >
                             {t.participantName}
                           </Link>{' '}
                           <Badge>{t.accountName ?? `@${t.accountUsername}`}</Badge>
@@ -185,8 +197,9 @@ export default function SocialsOverview() {
                     <ul className="text-sm">
                       {o.scheduled.map((p: any) => (
                         <li key={p.id} className="py-1">
-                          {p.title ?? 'Untitled'} · <PlatformLogo platform={p.platform} className="inline size-4 align-text-bottom" /> {p.accountHandle} ·{' '}
-                          {when(p.plannedAt, p.timezone)}
+                          {p.title ?? 'Untitled'} ·{' '}
+                          <PlatformLogo platform={p.platform} className="inline size-4 align-text-bottom" />{' '}
+                          {p.accountHandle} · {when(p.plannedAt, p.timezone)}
                         </li>
                       ))}
                     </ul>

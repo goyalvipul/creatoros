@@ -4,6 +4,7 @@
 **Scope:** Implement a fully usable **Create Videos** area in the existing CreatorOS repository, with **LTX 2.3 Image + Audio → Video** as the first working generation flow. Build an extensible adapter architecture for H3 later, but **do not build H3 in this task**.  
 **Deployment:** CreatorOS on GPU-less Ubuntu (`guardobox`), existing HTTPS app `https://os.goyalfamily.ca/`; GPU execution on Windows ComfyUI over private Tailscale. Primary RTX 3090 24 GB; optional, strictly compatibility-checked RTX 3060 12 GB.  
 **Primary reference files:**
+
 1. `CreatorOS_ComfyUI_Master_Spec.md` (architecture, queue/security/reliability/overall integration rules).
 2. `LTX_IA2V_Production_Shorts-2.json` (REAL current 77-node ComfyUI **UI-format** workflow; its nodes, connections, modes, groups, embedded subgraphs, and model settings are the authoritative LTX preset).
 
@@ -27,6 +28,7 @@ You are working in an **existing production CreatorOS**, not building a greenfie
 10. Apply focused feature flags if needed, ensure existing tests/build remain passing, and don't deploy to production without the repository's established release process.
 
 ### Definition of Done
+
 User signs in to CreatorOS → clicks **Create Videos** → selects **LTX 2.3** → chooses an existing CreatorOS project → uploads/selects a Mehak reference image and music/audio file → selects the actual song range → enters a prompt → selects compatible RTX 3090 → chooses 9:16, resolution, FPS, duration and optional advanced parameters → clicks **Validate** (no GPU inference) → clicks **Generate** exactly once → sees a durable queued/running job with truthful progress → receives playable original and optionally upscale outputs → can approve/reject and attach generated asset to the project → can click **Use in Publishing**, with media already selected and platform metadata editable. The page, browser and Ubuntu service can restart without losing the durable job record. No auto-publish.
 
 ---
@@ -47,12 +49,14 @@ User signs in to CreatorOS → clicks **Create Videos** → selects **LTX 2.3** 
 ### Input sections, in this order
 
 **A. Reference image**
+
 - Select from existing CreatorOS Asset Library or drag/drop/upload PNG/JPEG/WebP where supported by target `LoadImage` node.
 - Show real thumbnail, name, dimensions, upload state and replace/remove button.
 - Reference-to-video identity guidance in a small, collapsible tip: preserve Mehak's facial identity, hair/temple tattoo/neck tattoos/body proportions, don't imply built-in face locking that workflow cannot guarantee.
 - Store original CreatorOS asset and stage a duplicate to the selected ComfyUI worker; never change original.
 
 **B. Music / audio**
+
 - Select existing asset or upload supported audio (MP3/WAV/etc. confirmed by installed `LoadAudio`).
 - Real audio player and actual waveform if measured/decoded (client library or precomputed peaks), NOT a synthetic fake waveform.
 - Editable **Start time** and **Clip duration** with timestamp labels; `End = start + duration`, source length enforced, optional in-app audition of chosen range. Make keyboard/numeric precision possible as well as drag handles. Unit conversions explicit.
@@ -61,22 +65,26 @@ User signs in to CreatorOS → clicks **Create Videos** → selects **LTX 2.3** 
 - If the input is too short, block submission with precise message; do not silently loop, pad, or generate fake audio.
 
 **C. Prompt**
+
 - Multiline **Manual Prompt** input, default from the saved workflow, with project drafts, save prompt preset, character counter, copy, reset.
 - Separate advanced negative-prompt field if supported (node 364); show previous value as default and avoid changing it unnecessarily.
 - **AI Prompt mode is optional / not initially required**. The saved graph includes bypassed Qwen VL-related nodes. A switch is NOT considered working unless the executable API export actually verifies group-mode behavior; show `AI prompt mode: not configured` rather than launching Qwen behind the scenes. If implemented later, AI prompt generation must have its **own explicit Generate Prompt button**, no auto model load, machine and VRAM budget visible, and user approval before video Generate. Do NOT consume GPU by default.
 
 **D. Video settings**
+
 - Orientation presets 9:16, 16:9 and 1:1 only if valid after observing exact resolution/latents constraints on the installed workflow. Default **576 × 1024** (real saved values). Inputs Width, Height, FPS **30** (actual saved value), duration **20 seconds** (real saved default); validate bounds/multiples using node definitions and runtime model capabilities, not made-up hard limits.
-- Advanced optional: seed (source graph seed), Mehak LoRA strength, output original/upscale policy *only if API paths are independently verified*. Default LoRA strength **0.8** (node 446 active); don't use bypassed node 449's strength 1.0.
+- Advanced optional: seed (source graph seed), Mehak LoRA strength, output original/upscale policy _only if API paths are independently verified_. Default LoRA strength **0.8** (node 446 active); don't use bypassed node 449's strength 1.0.
 - Resolution warnings, estimated GPU resource level if supported by measured machine profiles; never give invented render ETA. Display approximate target frame count calculated from duration × FPS as a **requested frame count**, and separately display actual algorithm-specific length once established. Do not silently assume LTX length must equal duration×FPS in every custom node.
 - Expose a safe **Advanced Settings** disclosure for model name, negative prompt, seed, output format/preset, optional upscale; keep raw model file selectors administrator-only or not editable until compatibility is verified.
 
 **E. Controls and review**
+
 - Save Draft, Reset Unsaved Changes (confirmation), **Validate Configuration** (no generation), **Generate Video** (clear primary button) and optional Preview Last Result (saved file only).
 - User must see exact selected project, image, song start/end, duration, machine and workflow version before submission. Optional low-friction confirm if estimated large resource burden; do not require multiple redundant confirmations.
 - Validation errors inline, focusable and actionable. Loading indicators, keyboard navigation, accessible labels, dark/light mode support, reduced-motion preferences.
 
 **F. Render queue / output preview**
+
 - List jobs with queued / validating / submitting / running / collecting / completed / failed / cancelling / cancelled / unknown states; timestamps, source project, worker, workflow version, prompt excerpt and log/error details.
 - Active progress from ComfyUI WebSocket node/step updates. Display `Step x/y for [node]` or `Stage: decoding`, **not fake end-to-end percent**, unless one can be measured precisely. Poll `/history/{prompt_id}` as completion source of truth. Provide reconnect indicator.
 - Current preview only if the workflow actually emits one; never run a second expensive preview on opening the tab.
@@ -86,6 +94,7 @@ User signs in to CreatorOS → clicks **Create Videos** → selects **LTX 2.3** 
 ### Project-level clip timeline (MVP-friendly)
 
 Below the main generation form (or optional `Storyboard` sub-tab), show a **CreatorOS-level music-video timeline**, NOT a fake ComfyUI multitrack node. A song can produce sequential independent LTX clips:
+
 - Whole song asset with real time ruler, play/pause and waveform; segments mark source ranges and resulting generated videos.
 - Add clip row: image, audio range, prompt, settings, status, output ID; Generate This Clip / Regenerate (manual only).
 - On completion allow slotting video in clip list, ordering and reordering clips, and per-clip preview. A future explicit **Assemble** action may concatenate approved clips with FFmpeg if compatible audio/video profiles; do not auto-concatenate or auto-generate clips on edit. If assembly is out of scope for MVP, keep a truthful deferred UI; don't present a fake exported movie.
@@ -97,39 +106,40 @@ Below the main generation form (or optional `Storyboard` sub-tab), show a **Crea
 
 **IMPORTANT:** These are exact **UI graph IDs**, not yet verified keys in an API export. Resolve to actual executable `class_type` / `inputs` using an API-export snapshot. ID stability is per workflow version; graph changes demand binding revalidation.
 
-| UI node ID | Node | Saved value/role | Required UI behavior |
-| --- | --- | --- | --- |
-| **269** | `LoadImage` | `Mehak Singing in a Blue Studio.png` | Reference image asset picker; stage to selected worker, patch `image` |
-| **276** | `LoadAudio` | `AYI AYI.mp3` | Audio asset picker, stage using verified audio transport, patch `audio` |
-| **9994** | `Textbox` | Current manual prompt | Bind text after verifying its path through prompt switch to active `CLIPTextEncode` |
-| **607** | `Any Multi-Switch [RvTools]` | Manual prompt enters `input1` from 9994; auto/secondary path is `input2` | Preserve manual flow; validate bypass semantics |
-| **358** | `CLIPTextEncode` | Positive conditioning from switch output | Do not patch this blindly if `text` input is linked; patch source at 9994 or actual API source |
-| **364** | `CLIPTextEncode` | Negative prompt | Advanced negative prompt (optional) |
-| **606** | `Fast Groups Bypasser (rgthree)` | `AUTO / MANUAL PROMPT SWITCH` | UI mode toggle is **not** a trustworthy ordinary API input; never guess |
-| **602** | `aistudynow_QwenVL` | `mode:4` (bypassed) | No background Qwen loads; optional explicit future action only |
-| **601**, **604** | `StringConcatenate`, `easy showAnything` | `mode:4` (bypassed) | Don't accidentally activate |
-| **378** | `PrimitiveFloat` | `value:20` | Video target duration |
-| **383** | `TrimAudioDuration` | `start_index:0`, `duration:25` stored but **duration input linked to node 378** | Expose source trim start separately; determine effective runtime trim length from link, not stale stored 25 |
-| **368** | `PrimitiveInt` | `value:576` | Actual width; UI title `Width: 960` is stale |
-| **382** | `PrimitiveInt` | `value:1024` | Actual height; UI title `Height: 540` is stale |
-| **379** | `PrimitiveInt` | `value:30` | Actual FPS; UI title `FPS:24` is stale |
-| **442** | `ComfyMathExpression` | expression `a * b`, duration × FPS | Used to calculate frame length; verify actual output and model constraints |
-| **441** | `ComfyMathExpression` | expression `a` | Used for FPS/related connections; preserve |
-| **446** | `LoraLoaderModelOnly` | `mehaklora-ltx.safetensors`, strength **0.8**, `mode:0` | Active Mehak LoRA strength control if compatible |
-| **449** | `LoraLoaderModelOnly` | same LoRA, strength **1.0**, `mode:4` | **Bypassed** identity LoRA node; do not edit as active strength |
-| **448** | `UnetLoaderGGUF` | `ltx-2.3-22b-distilled-1.1-Q5_K_M.gguf` | Default model dependency; validate exact name on target worker |
-| **397** | `DualCLIPLoaderGGUF` | Gemma `gemma-3-12b-it-IQ4_XS.gguf` + LTX embeddings connector | Validate model dependencies; not user-editable by default |
-| **399**, **370** | video/audio VAE loaders | `ltx-2.3-22b-distilled_video_vae.safetensors`, `ltx-2.3-22b-distilled_audio_vae.safetensors` | Validate availability and supported types |
-| **400** | `VHS_VideoCombine`, `mode:0` | `Mehak_MusicVideo_Clip1`, main h264 MP4 | Collect **new** primary output for current `prompt_id` |
-| **609** | `RTXVideoSuperResolution`, `mode:0` | saved target 1152 × 2048, quality ULTRA | Optional upscale branch when active and verified; costs more compute |
-| **610** | `VHS_VideoCombine`, `mode:0` | `Upscale/RTX_SR`, h264 MP4 | Collect **new** upscaled output separately |
-| **713** | `VHS_VideoCombine`, `mode:4` | `Mehak_AudioOFF`, NVENC h264 | Bypassed audio-off output; do not claim it's generated |
-| **714** | `Fast Groups Bypasser (rgthree)` | `AUDIO ON / OFF SWITCH` | Audio mode needs verified group conversion; default to currently active path |
-| **396** | `DiffusionModelLoaderKJ`, `mode:4` | Alternative FP8 loader | Bypassed; do not switch model unexpectedly |
-| **700–712**, **730–739** | other LTX branches | Several nodes are `mode:4` | Do not blindly activate them |
-| **413**, **443** | Embedded subgraph instance UUID-like classes | `definitions.subgraphs` required | Resolve via installed ComfyUI exporter, not naïve JSON graph patcher |
+| UI node ID               | Node                                         | Saved value/role                                                                             | Required UI behavior                                                                                        |
+| ------------------------ | -------------------------------------------- | -------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| **269**                  | `LoadImage`                                  | `Mehak Singing in a Blue Studio.png`                                                         | Reference image asset picker; stage to selected worker, patch `image`                                       |
+| **276**                  | `LoadAudio`                                  | `AYI AYI.mp3`                                                                                | Audio asset picker, stage using verified audio transport, patch `audio`                                     |
+| **9994**                 | `Textbox`                                    | Current manual prompt                                                                        | Bind text after verifying its path through prompt switch to active `CLIPTextEncode`                         |
+| **607**                  | `Any Multi-Switch [RvTools]`                 | Manual prompt enters `input1` from 9994; auto/secondary path is `input2`                     | Preserve manual flow; validate bypass semantics                                                             |
+| **358**                  | `CLIPTextEncode`                             | Positive conditioning from switch output                                                     | Do not patch this blindly if `text` input is linked; patch source at 9994 or actual API source              |
+| **364**                  | `CLIPTextEncode`                             | Negative prompt                                                                              | Advanced negative prompt (optional)                                                                         |
+| **606**                  | `Fast Groups Bypasser (rgthree)`             | `AUTO / MANUAL PROMPT SWITCH`                                                                | UI mode toggle is **not** a trustworthy ordinary API input; never guess                                     |
+| **602**                  | `aistudynow_QwenVL`                          | `mode:4` (bypassed)                                                                          | No background Qwen loads; optional explicit future action only                                              |
+| **601**, **604**         | `StringConcatenate`, `easy showAnything`     | `mode:4` (bypassed)                                                                          | Don't accidentally activate                                                                                 |
+| **378**                  | `PrimitiveFloat`                             | `value:20`                                                                                   | Video target duration                                                                                       |
+| **383**                  | `TrimAudioDuration`                          | `start_index:0`, `duration:25` stored but **duration input linked to node 378**              | Expose source trim start separately; determine effective runtime trim length from link, not stale stored 25 |
+| **368**                  | `PrimitiveInt`                               | `value:576`                                                                                  | Actual width; UI title `Width: 960` is stale                                                                |
+| **382**                  | `PrimitiveInt`                               | `value:1024`                                                                                 | Actual height; UI title `Height: 540` is stale                                                              |
+| **379**                  | `PrimitiveInt`                               | `value:30`                                                                                   | Actual FPS; UI title `FPS:24` is stale                                                                      |
+| **442**                  | `ComfyMathExpression`                        | expression `a * b`, duration × FPS                                                           | Used to calculate frame length; verify actual output and model constraints                                  |
+| **441**                  | `ComfyMathExpression`                        | expression `a`                                                                               | Used for FPS/related connections; preserve                                                                  |
+| **446**                  | `LoraLoaderModelOnly`                        | `mehaklora-ltx.safetensors`, strength **0.8**, `mode:0`                                      | Active Mehak LoRA strength control if compatible                                                            |
+| **449**                  | `LoraLoaderModelOnly`                        | same LoRA, strength **1.0**, `mode:4`                                                        | **Bypassed** identity LoRA node; do not edit as active strength                                             |
+| **448**                  | `UnetLoaderGGUF`                             | `ltx-2.3-22b-distilled-1.1-Q5_K_M.gguf`                                                      | Default model dependency; validate exact name on target worker                                              |
+| **397**                  | `DualCLIPLoaderGGUF`                         | Gemma `gemma-3-12b-it-IQ4_XS.gguf` + LTX embeddings connector                                | Validate model dependencies; not user-editable by default                                                   |
+| **399**, **370**         | video/audio VAE loaders                      | `ltx-2.3-22b-distilled_video_vae.safetensors`, `ltx-2.3-22b-distilled_audio_vae.safetensors` | Validate availability and supported types                                                                   |
+| **400**                  | `VHS_VideoCombine`, `mode:0`                 | `Mehak_MusicVideo_Clip1`, main h264 MP4                                                      | Collect **new** primary output for current `prompt_id`                                                      |
+| **609**                  | `RTXVideoSuperResolution`, `mode:0`          | saved target 1152 × 2048, quality ULTRA                                                      | Optional upscale branch when active and verified; costs more compute                                        |
+| **610**                  | `VHS_VideoCombine`, `mode:0`                 | `Upscale/RTX_SR`, h264 MP4                                                                   | Collect **new** upscaled output separately                                                                  |
+| **713**                  | `VHS_VideoCombine`, `mode:4`                 | `Mehak_AudioOFF`, NVENC h264                                                                 | Bypassed audio-off output; do not claim it's generated                                                      |
+| **714**                  | `Fast Groups Bypasser (rgthree)`             | `AUDIO ON / OFF SWITCH`                                                                      | Audio mode needs verified group conversion; default to currently active path                                |
+| **396**                  | `DiffusionModelLoaderKJ`, `mode:4`           | Alternative FP8 loader                                                                       | Bypassed; do not switch model unexpectedly                                                                  |
+| **700–712**, **730–739** | other LTX branches                           | Several nodes are `mode:4`                                                                   | Do not blindly activate them                                                                                |
+| **413**, **443**         | Embedded subgraph instance UUID-like classes | `definitions.subgraphs` required                                                             | Resolve via installed ComfyUI exporter, not naïve JSON graph patcher                                        |
 
 **Why this matters:**
+
 - The graph contains **77 UI nodes**, embedded subgraphs, `Anything Everywhere`, GGUF, rgthree switches, VHS output nodes, and custom connections. An executable conversion must preserve semantics.
 - The **audio node 383's saved widget duration (25)** may be **overridden by incoming link 816 from duration node 378 (20)**. Tests should prove the live execution value. Do not show contradictory 25s as an independent runtime override.
 - Some saved `VHS_VideoCombine` preview metadata includes old filenames and Windows `fullpath` from earlier renders. **Never treat saved videopreview as new output**. Use current prompt history, output records and existence/size/hash verification.
@@ -139,6 +149,7 @@ Below the main generation form (or optional `Storyboard` sub-tab), show a **Crea
 ### Workflow-binding compiler design
 
 Store for each version:
+
 - original UI export bytes + SHA-256;
 - verified matching API prompt graph + SHA-256 and exact ComfyUI/custom-node environment fingerprint;
 - human-facing binding schema (`field`, `node_id`, `input_key`, type, transform, validators, help text);
@@ -155,6 +166,7 @@ At submission: deep-clone validated API prompt; map only user-modifiable inputs 
 ### Private ComfyUI worker connections
 
 Connection objects managed by existing Admin/Settings:
+
 - worker `gpu-3090`: label, private Tailscale host/IP, ComfyUI port (typically 8188), role primary, expected VRAM 24 GB, enabled, heartbeat, permitted workflows.
 - worker `gpu-3060`: role secondary, expected VRAM 12 GB, disabled for this LTX preset until positively verified.
 - Do not use the public proxy domain as a ComfyUI target. Never trust a user-supplied arbitrary URL: allowlist private admin-defined Tailscale peers; SSRF protections; no credential logging.
@@ -173,6 +185,7 @@ Connection objects managed by existing Admin/Settings:
 ### Persistent job orchestration
 
 Durable lifecycle: `draft -> validating -> queued -> submitting -> running -> collecting -> completed`, plus `validation_failed`, `failed`, `cancel_requested`, `cancelled`, `disconnected`, `reconciling`, `unknown`.
+
 - Create idempotency key per Generate click; avoid duplicate GPU jobs from double tap/retries.
 - Persist job, requested inputs, workflow version/hashes, compiled API snapshot, selected worker, staged inputs, ComfyUI `client_id`, `prompt_id`, all timestamps, progress and output results.
 - Default max one heavy job actively executing per worker; account for ComfyUI's native queue and jobs launched outside CreatorOS; no unnecessary parallel model loads.
@@ -204,20 +217,20 @@ Do **not** add these as tables just because they're listed: map them to the exis
 
 ### Example endpoint intentions (rename to match existing CreatorOS API conventions)
 
-| Capability | Conceptual endpoint |
-| --- | --- |
-| list presets/versions | `GET /api/.../video/workflows` |
-| discover compatible machines | `GET /api/.../video/workers` |
-| list project assets / upload | reuse existing assets APIs |
-| create/update draft | `POST/PATCH /api/.../video/drafts` |
-| dry validate without generation | `POST /api/.../video/validate` |
-| Generate (idempotent) | `POST /api/.../video/jobs` |
-| job detail and history | `GET /api/.../video/jobs/:id` |
-| live progress | authenticated SSE/WS using established stack |
-| cancel, duplicate, regenerate | `POST /api/.../video/jobs/:id/...` |
-| list job outputs | `GET /api/.../video/jobs/:id/outputs` |
-| output review | `POST /api/.../video/outputs/:id/approve` |
-| publishing handoff | reuse existing Publishing interface |
+| Capability                      | Conceptual endpoint                          |
+| ------------------------------- | -------------------------------------------- |
+| list presets/versions           | `GET /api/.../video/workflows`               |
+| discover compatible machines    | `GET /api/.../video/workers`                 |
+| list project assets / upload    | reuse existing assets APIs                   |
+| create/update draft             | `POST/PATCH /api/.../video/drafts`           |
+| dry validate without generation | `POST /api/.../video/validate`               |
+| Generate (idempotent)           | `POST /api/.../video/jobs`                   |
+| job detail and history          | `GET /api/.../video/jobs/:id`                |
+| live progress                   | authenticated SSE/WS using established stack |
+| cancel, duplicate, regenerate   | `POST /api/.../video/jobs/:id/...`           |
+| list job outputs                | `GET /api/.../video/jobs/:id/outputs`        |
+| output review                   | `POST /api/.../video/outputs/:id/approve`    |
+| publishing handoff              | reuse existing Publishing interface          |
 
 All endpoints require existing auth + ownership authorization + validation/rate limits. Mutating endpoints need CSRF/session protections as appropriate. Secrets and Tailscale IPs should not be returned to ordinary frontend users.
 
@@ -226,30 +239,36 @@ All endpoints require existing auth + ownership authorization + validation/rate 
 ## 4. IMPLEMENTATION PLAN — COMPLETE IN ORDER, KEEP STATUS VISIBLE
 
 ### Phase 0 — audit, source verification and baseline
+
 - Inspect repo and recorded baseline tests. Inspect reference files and compare hashes. Produce `docs/ai-studio/LTX_WORKFLOW_AUDIT.md` with all 77 source nodes, modes, active connections, groups, subgraphs, enabled outputs and unresolved API fields.
 - Check expected source graph has `id`/`nodes`/`links`/`definitions`, ensure matching `.json` is checked in to an appropriate reference path without secrets/personal local paths leaking in deployment; sanitize stale preview metadata in shared public docs but keep original private reference intact.
 - Obtain matching API export using the RTX 3090's ComfyUI `Save (API Format)` facility or ComfyUI-supported conversion. Confirm `class_type` for UUID-like nodes, virtual connections, `Anything Everywhere`, rgthree group bypass, VHS outputs, loaded audio and manual prompt. Validate against `/object_info` and run lightweight graph validation before any owner-approved render.
 - Note unresolved blockers explicitly; do not fabricate this step.
 
 ### Phase 1 — backend bridge and safe first render
+
 - Add/extend worker connectivity, health, model & custom-node compatibility checks, media staging for image **and audio**, versioned workflow registry, compiler with exact bindings and validation.
 - Add persistent jobs, idempotency, polling/websocket progress, output collector and asset registration.
 - Demonstrate: a manual authorized Generate of actual workflow on RTX 3090 produces one real MP4 retrieved into CreatorOS. Confirm duration, picture, audio and fingerprint of captured run. No fake jobs.
 
 ### Phase 2 — Create Videos UI, LTX tab and real controls
+
 - Add left navigation and route, project/asset selectors, image/audio handling, real waveform and trim inputs, manual prompt editor, resolution/FPS/duration settings, verified LoRA binding, compatible machine selector and actual job history/preview.
 - Every input round trips Draft → Validate → Generate → Job. Validate must not start GPU inference. Test mobile layout and dark mode.
 
 ### Phase 3 — outputs, publishing and basic song storyboard
+
 - Project asset output variants, approval, video preview, attach-to-project, publishing composer handoff.
 - Add simple per-song clip list with start/end, image/prompt and generated result, sequential independent jobs. Optionally implement explicit FFmpeg assembly if testable and scope permits; otherwise show roadmap without inert controls.
 
 ### Phase 4 — resilience, security and advanced-editor hook
+
 - Simulate offline worker, bad workflow version, missing model/node, wrong audio type, unsupported aspect ratio, insufficient storage/VRAM, ComfyUI restart, Ubuntu restart, duplicate-click, submission timeouts and failed output transfer.
 - Expose Advanced ComfyUI Editor link **only if** a dedicated authenticated gateway with working websocket and access controls exists; otherwise keep disabled and link to internal instructions for administrator.
 - Add docs/admin runbook, diagnostics in Machine Settings, safe secrets, observability and regression tests.
 
 ### Phase 5 — QA, cleanup, final delivery
+
 - Unit, integration, E2E UI (prefer Playwright if already in repo), mocks/fakes for offline CI and one explicitly approved RTX 3090 live-smoke script.
 - Run project lint, typecheck, tests, build, migrations dry run, Docker compose config, deployed route smoke test. Fix regressions, note environmental blockers.
 - Final user-facing report: summary of changed files, migration commands, ComfyUI Windows startup command(s) adjusted to actual portable folder, Ubuntu env/config placeholders, Tailscale firewall requirements, how to import actual API graph, how to upload audio, how to use UI, proofs/tests, remaining limitations. Keep source code and docs in repo.

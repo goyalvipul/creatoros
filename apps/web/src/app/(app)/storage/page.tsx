@@ -138,11 +138,15 @@ function Devices() {
         <CardTitle>Pair another computer</CardTitle>
         <ol className="mb-3 list-decimal space-y-1 pl-5 text-sm text-muted">
           <li>
-            Build it with <code className="rounded bg-panel2 px-1">pnpm agent:build</code>. That writes the Windows program and{' '}
-            <code className="rounded bg-panel2 px-1">creatoros-agent-darwin-arm64</code> for an Apple silicon Mac.
+            Build it with <code className="rounded bg-panel2 px-1">pnpm agent:build</code>. That writes the
+            Windows program and <code className="rounded bg-panel2 px-1">creatoros-agent-darwin-arm64</code>{' '}
+            for an Apple silicon Mac.
           </li>
           <li>Create a one-time code here.</li>
-          <li>On Windows, run the PowerShell commands as Administrator. On a Mac, run the Terminal commands and leave that window open.</li>
+          <li>
+            On Windows, run the PowerShell commands as Administrator. On a Mac, run the Terminal commands and
+            leave that window open.
+          </li>
         </ol>
         <ActionButton
           variant="primary"
@@ -181,7 +185,9 @@ function Devices() {
               Copy Mac commands
             </Button>
             <p className="text-xs text-muted">
-              The Mac program does not install a Windows service. Leave <code className="rounded bg-panel2 px-1">run</code> open while you want those files available, then add the folder on the Folders tab.
+              The Mac program does not install a Windows service. Leave{' '}
+              <code className="rounded bg-panel2 px-1">run</code> open while you want those files available,
+              then add the folder on the Folders tab.
             </p>
             <p className="text-xs text-muted">
               Valid once, expires {when(code.expiresAt)}. It will not be shown again.
@@ -389,7 +395,13 @@ function Folders() {
             settleSeconds: Number(f.settle) || 60,
           };
           if (editId) await patch(`/roots/${editId}`, body);
-          else await post('/roots', { ...body, deviceId: f.deviceId, smbPath: body.smbPath ?? undefined, mountPath: body.mountPath ?? undefined });
+          else
+            await post('/roots', {
+              ...body,
+              deviceId: f.deviceId,
+              smbPath: body.smbPath ?? undefined,
+              mountPath: body.mountPath ?? undefined,
+            });
           setEditId(null);
           setF({ ...f, label: '', displayPath: '', smbPath: '', mountPath: '' });
           await refresh('/roots');

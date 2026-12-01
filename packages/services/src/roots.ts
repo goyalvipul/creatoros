@@ -162,11 +162,19 @@ export async function updateRoot(ctx: Ctx, id: string, patch: Partial<Omit<RootI
         .select()
         .from(storageRoots)
         .where(
-          and(eq(storageRoots.deviceId, device.id), ne(storageRoots.state, 'RETIRED'), ne(storageRoots.id, id)),
+          and(
+            eq(storageRoots.deviceId, device.id),
+            ne(storageRoots.state, 'RETIRED'),
+            ne(storageRoots.id, id),
+          ),
         );
       for (const s of siblings) {
         if (s.canonicalPath === canonical)
-          throw conflict(`A scan root for ${s.displayPath} already exists on this device.`, { rootId: s.id }, 'ROOT_EXISTS');
+          throw conflict(
+            `A scan root for ${s.displayPath} already exists on this device.`,
+            { rootId: s.id },
+            'ROOT_EXISTS',
+          );
         if (isInsideRoot(s.canonicalPath, canonical, os) || isInsideRoot(canonical, s.canonicalPath, os)) {
           throw conflict(
             `This path overlaps the existing root ${s.displayPath}. Overlapping roots would index the same files twice; use include/exclude globs on one root instead.`,
@@ -195,7 +203,9 @@ export async function requestLibrarySync(ctx: Ctx) {
     .returning({ id: storageRoots.id });
   await syncFolderAssets(ctx.db, ctx.orgId);
   await linkRecentGeneratedOutputs(ctx.db);
-  await audit(ctx, 'library.sync', { type: 'organization', id: ctx.orgId }, undefined, { roots: roots.length });
+  await audit(ctx, 'library.sync', { type: 'organization', id: ctx.orgId }, undefined, {
+    roots: roots.length,
+  });
   return { roots: roots.length };
 }
 

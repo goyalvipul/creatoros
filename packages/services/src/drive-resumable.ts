@@ -5,7 +5,12 @@
  * supports transient retries and rejects incomplete uploads.
  */
 const CHUNK_SIZE = 8 * 1024 * 1024;
-export type DriveUploadResult = { id: string; name?: string; size?: string; appProperties?: Record<string, string> };
+export type DriveUploadResult = {
+  id: string;
+  name?: string;
+  size?: string;
+  appProperties?: Record<string, string>;
+};
 
 function nextOffset(range: string | null, start: number, end: number) {
   if (!range) return start; // No bytes acknowledged; retry this same slice.
@@ -32,7 +37,10 @@ export async function uploadDriveStream(
   if (!Number.isSafeInteger(expectedSize) || expectedSize <= 0)
     throw new Error('The source file has an invalid length.');
   const session = new URL(url);
-  if (session.protocol !== 'https:' || (session.hostname !== 'www.googleapis.com' && session.hostname !== 'content.googleapis.com'))
+  if (
+    session.protocol !== 'https:' ||
+    (session.hostname !== 'www.googleapis.com' && session.hostname !== 'content.googleapis.com')
+  )
     throw new Error('Untrusted Google Drive upload session URL.');
 
   const reader = stream.getReader();
@@ -48,7 +56,10 @@ export async function uploadDriveStream(
       while (written < target) {
         if (pendingPosition >= pending.length) {
           const next = await reader.read();
-          if (next.done) { eof = true; break; }
+          if (next.done) {
+            eof = true;
+            break;
+          }
           pending = next.value;
           pendingPosition = 0;
           continue;
@@ -58,7 +69,8 @@ export async function uploadDriveStream(
         written += bytes;
         pendingPosition += bytes;
       }
-      if (written !== target) throw new Error(`The source ended early: read ${offset + written} of ${expectedSize} bytes.`);
+      if (written !== target)
+        throw new Error(`The source ended early: read ${offset + written} of ${expectedSize} bytes.`);
 
       const end = offset + chunk.length - 1;
       let cursor = offset;
@@ -84,23 +96,28 @@ export async function uploadDriveStream(
         }
         if (response.status === 308) {
           const newer = nextOffset(response.headers.get('range'), cursor, end);
-          if (newer === cursor && ++errors > 4) throw new Error(`Google Drive did not accept bytes after ${cursor}.`);
+          if (newer === cursor && ++errors > 4)
+            throw new Error(`Google Drive did not accept bytes after ${cursor}.`);
           if (newer > cursor) errors = 0;
           cursor = newer;
           continue;
         }
         if (response.ok) {
-          if (end + 1 !== expectedSize) throw new Error('Google Drive ended the upload before the final chunk.');
-          const result = await response.json() as DriveUploadResult;
+          if (end + 1 !== expectedSize)
+            throw new Error('Google Drive ended the upload before the final chunk.');
+          const result = (await response.json()) as DriveUploadResult;
           if (!result.id) throw new Error('Drive did not confirm the uploaded file ID.');
-          if (result.size && Number(result.size) !== expectedSize) throw new Error('Google Drive reported a different uploaded file size.');
+          if (result.size && Number(result.size) !== expectedSize)
+            throw new Error('Google Drive reported a different uploaded file size.');
           const extra = await reader.read();
           if (!extra.done || pendingPosition !== pending.length)
             throw new Error('The source contains more bytes than its declared file size.');
           return result;
         }
         if (transient(response.status) && ++errors <= 4) continue;
-        throw new Error(`Google Drive rejected bytes ${cursor}-${end} (HTTP ${response.status}): ${(await response.text().catch(() => '')).slice(0,250)}`);
+        throw new Error(
+          `Google Drive rejected bytes ${cursor}-${end} (HTTP ${response.status}): ${(await response.text().catch(() => '')).slice(0, 250)}`,
+        );
       }
       offset = end + 1;
     }

@@ -391,7 +391,12 @@ function trendWindow(daysInput?: number) {
 }
 
 async function loadTrendWindow(ctx: Ctx, days: number) {
-  const accounts = rowsOf<{ provider: string; state: string; label: string | null; lastSyncAt: string | null }>(
+  const accounts = rowsOf<{
+    provider: string;
+    state: string;
+    label: string | null;
+    lastSyncAt: string | null;
+  }>(
     await ctx.db.execute(sql`
       select provider::text as provider, state::text as state, label, last_sync_at as "lastSyncAt"
       from provider_connections

@@ -173,6 +173,9 @@ func (a *Agent) Run(ctx context.Context) error {
 	run("scheduler", a.schedulerLoop)
 	run("sender", a.senderLoop)
 	run("enrich", a.enrichLoop)
+	if runtime.GOOS == "windows" {
+		run("voicestudio", a.voiceStudioLoop)
+	}
 	<-ctx.Done()
 	if srv != nil {
 		sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

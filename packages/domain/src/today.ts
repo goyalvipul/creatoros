@@ -42,7 +42,12 @@ export function capacityStatus(capacityMinutes: number, plannedMinutes: number) 
   const capacity = Math.max(0, capacityMinutes);
   const planned = Math.max(0, plannedMinutes);
   const remaining = capacity - planned;
-  return { capacityMinutes: capacity, plannedMinutes: planned, remainingMinutes: remaining, over: remaining < 0 };
+  return {
+    capacityMinutes: capacity,
+    plannedMinutes: planned,
+    remainingMinutes: remaining,
+    over: remaining < 0,
+  };
 }
 
 export type FocusClock = {
@@ -55,7 +60,8 @@ export type FocusClock = {
 /** Remaining milliseconds. A paused or backgrounded clock does not keep counting. */
 export function focusRemaining(clock: FocusClock, nowMs: number): number {
   if (clock.state === 'done') return 0;
-  const live = clock.state === 'running' && clock.startedAt ? Math.max(0, nowMs - Date.parse(clock.startedAt)) : 0;
+  const live =
+    clock.state === 'running' && clock.startedAt ? Math.max(0, nowMs - Date.parse(clock.startedAt)) : 0;
   return Math.max(0, clock.durationMs - clock.accumulatedMs - live);
 }
 

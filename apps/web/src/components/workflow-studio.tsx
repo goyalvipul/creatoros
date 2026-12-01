@@ -16,7 +16,14 @@ import {
 import { when } from '@/lib/format';
 
 type Account = { id: string; platform?: string; displayName?: string; username?: string; accountId?: string };
-type Version = { id?: string; version: number; createdAt?: string; mode?: string; definition?: WfDef; note?: string };
+type Version = {
+  id?: string;
+  version: number;
+  createdAt?: string;
+  mode?: string;
+  definition?: WfDef;
+  note?: string;
+};
 type Execution = {
   id: string;
   status: string;
@@ -143,7 +150,11 @@ export function WorkflowStudio({
   def: WfDef;
   executions: Execution[];
   error: string;
-  sim: { status?: string; outcome?: string; trace?: { result: string; step: string; detail: string }[] } | null;
+  sim: {
+    status?: string;
+    outcome?: string;
+    trace?: { result: string; step: string; detail: string }[];
+  } | null;
   testText: string;
   pending: boolean;
   onName: (name: string) => void;
@@ -169,7 +180,8 @@ export function WorkflowStudio({
   const conditionGroups = groups(steps);
   const actions = steps.filter((s): s is Extract<WfStep, { kind: 'action' }> => s.kind === 'action');
   const selectedStep = steps.find((s) => s.id === selected) ?? null;
-  const selectedGroup = selectedStep?.kind === 'condition' ? groupOf(selectedStep) : conditionGroups[0]?.[0] ?? 1;
+  const selectedGroup =
+    selectedStep?.kind === 'condition' ? groupOf(selectedStep) : (conditionGroups[0]?.[0] ?? 1);
 
   function setSteps(next: WfStep[]) {
     onDef({ ...def, steps: next });
@@ -210,7 +222,8 @@ export function WorkflowStudio({
     return true;
   });
   const shownVersion = versions.find((v) => v.version === versionId) ?? versions[0];
-  const modeLabel = mode === 'APPROVAL' ? 'Approval required' : mode === 'AUTOMATIC' ? 'Fully automatic' : 'Draft only';
+  const modeLabel =
+    mode === 'APPROVAL' ? 'Approval required' : mode === 'AUTOMATIC' ? 'Fully automatic' : 'Draft only';
 
   return (
     <div>
@@ -219,21 +232,38 @@ export function WorkflowStudio({
         <div>
           <h1 className="text-3xl font-semibold tracking-tight">{name}</h1>
           <p className="mt-2 flex flex-wrap items-center gap-2 text-sm text-muted">
-            <span className={`rounded-full px-2 py-0.5 text-xs ${live ? 'bg-[#e6f4ee] text-[#1d5748]' : 'bg-panel2'}`}>
-              {live ? `Live v${latestVersion}` : status === 'PAUSED' ? `Paused v${latestVersion}` : `Draft v${latestVersion}`}
+            <span
+              className={`rounded-full px-2 py-0.5 text-xs ${live ? 'bg-[#e6f4ee] text-[#1d5748]' : 'bg-panel2'}`}
+            >
+              {live
+                ? `Live v${latestVersion}`
+                : status === 'PAUSED'
+                  ? `Paused v${latestVersion}`
+                  : `Draft v${latestVersion}`}
             </span>
             <span>{modeLabel}</span>
             <span>{chosen.map(accountLabel).join(' · ') || 'No account selected'}</span>
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <Button type="button" onClick={() => { setTab('builder'); setSide('test'); }}>
+          <Button
+            type="button"
+            onClick={() => {
+              setTab('builder');
+              setSide('test');
+            }}
+          >
             Test workflow
           </Button>
           <Button type="button" onClick={() => void onSave()}>
             Save version
           </Button>
-          <Button type="button" variant="primary" disabled={pending || live} onClick={() => void onActivate()}>
+          <Button
+            type="button"
+            variant="primary"
+            disabled={pending || live}
+            onClick={() => void onActivate()}
+          >
             {live ? 'Live' : 'Activate'}
           </Button>
         </div>
@@ -267,32 +297,55 @@ export function WorkflowStudio({
               <div>
                 <h2 className="font-semibold">Workflow flow</h2>
                 <p className="text-xs text-muted">
-                  One trigger · {conditionGroups.length} condition group{conditionGroups.length === 1 ? '' : 's'} · {actions.length} action{actions.length === 1 ? '' : 's'}
+                  One trigger · {conditionGroups.length} condition group
+                  {conditionGroups.length === 1 ? '' : 's'} · {actions.length} action
+                  {actions.length === 1 ? '' : 's'}
                 </p>
               </div>
               <div className="flex rounded-lg border border-border p-0.5 text-xs">
-                <button type="button" className={`rounded-md px-2 py-1 ${!compact ? 'bg-panel2' : ''}`} onClick={() => setCompact(false)}>
+                <button
+                  type="button"
+                  className={`rounded-md px-2 py-1 ${!compact ? 'bg-panel2' : ''}`}
+                  onClick={() => setCompact(false)}
+                >
                   Flow
                 </button>
-                <button type="button" className={`rounded-md px-2 py-1 ${compact ? 'bg-panel2' : ''}`} onClick={() => setCompact(true)}>
+                <button
+                  type="button"
+                  className={`rounded-md px-2 py-1 ${compact ? 'bg-panel2' : ''}`}
+                  onClick={() => setCompact(true)}
+                >
                   Compact
                 </button>
               </div>
             </div>
             <FlowCard
               kicker="When · Event"
-              title={def.trigger.event === 'COMMENT_RECEIVED' ? 'A comment arrives' : 'A direct message arrives'}
-              detail={chosen.length ? chosen.map((a) => platformLabel(a.platform)).join(' · ') : 'Choose an account in Settings'}
+              title={
+                def.trigger.event === 'COMMENT_RECEIVED' ? 'A comment arrives' : 'A direct message arrives'
+              }
+              detail={
+                chosen.length
+                  ? chosen.map((a) => platformLabel(a.platform)).join(' · ')
+                  : 'Choose an account in Settings'
+              }
               note="One event starts a run. Every selected account shares this workflow."
               selected={selected === 'trigger'}
               compact={compact}
-              onClick={() => { setSelected('trigger'); setSide('edit'); }}
+              onClick={() => {
+                setSelected('trigger');
+                setSide('edit');
+              }}
             />
             <Arrow />
             <div className="rounded-2xl border border-[#b7e0c8] bg-[#e6f4ee] p-3">
               <p className="text-center text-xs uppercase tracking-wide text-[#1d5748]">Run when</p>
               <p className="text-center font-semibold">Any group matches (OR)</p>
-              {!compact ? <p className="text-center text-xs text-muted">Inside each group, all rules must match (AND)</p> : null}
+              {!compact ? (
+                <p className="text-center text-xs text-muted">
+                  Inside each group, all rules must match (AND)
+                </p>
+              ) : null}
               {conditionGroups.map(([group, rows]) => (
                 <div key={group} className="mt-3 rounded-xl border border-border bg-panel p-3">
                   <div className="mb-2 flex items-center justify-between text-xs">
@@ -304,26 +357,48 @@ export function WorkflowStudio({
                       <button
                         type="button"
                         className={`min-w-0 flex-1 rounded-xl border p-3 text-left ${selected === step.id ? 'border-accent ring-1 ring-accent' : 'border-border'}`}
-                        onClick={() => { setSelected(step.id); setSide('edit'); }}
+                        onClick={() => {
+                          setSelected(step.id);
+                          setSide('edit');
+                        }}
                       >
                         <span className="text-xs text-muted">If · rule</span>
                         <span className="mt-1 block font-medium">{conditionTitle(step.condition)}</span>
-                        {!compact ? <span className="mt-1 block text-sm text-muted">{conditionDetail(step.condition)}</span> : null}
+                        {!compact ? (
+                          <span className="mt-1 block text-sm text-muted">
+                            {conditionDetail(step.condition)}
+                          </span>
+                        ) : null}
                       </button>
-                      <button type="button" className="mt-3 text-xs text-muted" aria-label="Remove condition" onClick={() => remove(step.id)}>
+                      <button
+                        type="button"
+                        className="mt-3 text-xs text-muted"
+                        aria-label="Remove condition"
+                        onClick={() => remove(step.id)}
+                      >
                         Remove
                       </button>
                     </div>
                   ))}
-                  <button type="button" className="mt-1 w-full rounded-lg border border-dashed border-border py-2 text-sm" onClick={() => addCondition(group)}>
+                  <button
+                    type="button"
+                    className="mt-1 w-full rounded-lg border border-dashed border-border py-2 text-sm"
+                    onClick={() => addCondition(group)}
+                  >
                     + Add AND condition
                   </button>
                 </div>
               ))}
-              <button type="button" className="mt-3 w-full rounded-lg border border-dashed border-[#1d5748] py-2 text-sm text-[#1d5748]" onClick={addGroup}>
+              <button
+                type="button"
+                className="mt-3 w-full rounded-lg border border-dashed border-[#1d5748] py-2 text-sm text-[#1d5748]"
+                onClick={addGroup}
+              >
                 + Add OR group
               </button>
-              {!compact ? <p className="mt-1 text-center text-xs text-muted">For an alternative way to qualify</p> : null}
+              {!compact ? (
+                <p className="mt-1 text-center text-xs text-muted">For an alternative way to qualify</p>
+              ) : null}
             </div>
             <Arrow />
             {actions.map((step) => (
@@ -332,23 +407,43 @@ export function WorkflowStudio({
                   kicker="Then · Response"
                   title={actionTitle(step.action)}
                   detail={actionDetail(step.action)}
-                  note={step.action.type === 'queue_approval' ? 'Human approval before sending' : step.action.type === 'draft_reply' ? 'Saved as a draft. Nothing is sent.' : ''}
+                  note={
+                    step.action.type === 'queue_approval'
+                      ? 'Human approval before sending'
+                      : step.action.type === 'draft_reply'
+                        ? 'Saved as a draft. Nothing is sent.'
+                        : ''
+                  }
                   selected={selected === step.id}
                   compact={compact}
-                  onClick={() => { setSelected(step.id); setSide('edit'); }}
+                  onClick={() => {
+                    setSelected(step.id);
+                    setSide('edit');
+                  }}
                 />
                 <div className="mt-1 text-right">
-                  <button type="button" className="text-xs text-muted" aria-label="Remove action" onClick={() => remove(step.id)}>
+                  <button
+                    type="button"
+                    className="text-xs text-muted"
+                    aria-label="Remove action"
+                    onClick={() => remove(step.id)}
+                  >
                     Remove
                   </button>
                 </div>
               </div>
             ))}
-            <button type="button" className="mt-2 w-full rounded-lg border border-dashed border-border py-2 text-sm" onClick={addAction}>
+            <button
+              type="button"
+              className="mt-2 w-full rounded-lg border border-dashed border-border py-2 text-sm"
+              onClick={addAction}
+            >
               + Add action
             </button>
             <p className="mt-3 text-xs text-muted">
-              Click a card to edit it. Adding AND narrows a group. Adding OR creates an alternative path. A new version is saved when you press Save version. The live version keeps running until you activate.
+              Click a card to edit it. Adding AND narrows a group. Adding OR creates an alternative path. A
+              new version is saved when you press Save version. The live version keeps running until you
+              activate.
             </p>
           </section>
           <aside className="rounded-2xl border border-border bg-panel p-4">
@@ -360,7 +455,12 @@ export function WorkflowStudio({
                   ['summary', 'Summary'],
                 ] as const
               ).map(([id, label]) => (
-                <button key={id} type="button" className={`-mb-px border-b-2 px-1 py-2 ${side === id ? 'border-accent font-semibold' : 'border-transparent text-muted'}`} onClick={() => setSide(id)}>
+                <button
+                  key={id}
+                  type="button"
+                  className={`-mb-px border-b-2 px-1 py-2 ${side === id ? 'border-accent font-semibold' : 'border-transparent text-muted'}`}
+                  onClick={() => setSide(id)}
+                >
                   {label}
                 </button>
               ))}
@@ -371,7 +471,9 @@ export function WorkflowStudio({
                   <Select
                     aria-label="Starts when"
                     value={def.trigger.event}
-                    onChange={(e) => onDef({ ...def, trigger: { event: e.target.value as WfDef['trigger']['event'] } })}
+                    onChange={(e) =>
+                      onDef({ ...def, trigger: { event: e.target.value as WfDef['trigger']['event'] } })
+                    }
                   >
                     <option value="COMMENT_RECEIVED">A comment arrives</option>
                     <option value="MESSAGE_RECEIVED">A direct message arrives</option>
@@ -380,23 +482,33 @@ export function WorkflowStudio({
               ) : selectedStep.kind === 'condition' ? (
                 <div>
                   <p className="mb-2 text-xs text-muted">
-                    This is part of group {selectedGroup}. All conditions in this group are joined by AND. Groups are joined by OR.
+                    This is part of group {selectedGroup}. All conditions in this group are joined by AND.
+                    Groups are joined by OR.
                   </p>
                   <ConditionFields
                     step={selectedStep}
                     onChange={(condition) =>
-                      setSteps(steps.map((s) => (s.id === selectedStep.id && s.kind === 'condition' ? { ...s, condition } : s)))
+                      setSteps(
+                        steps.map((s) =>
+                          s.id === selectedStep.id && s.kind === 'condition' ? { ...s, condition } : s,
+                        ),
+                      )
                     }
                   />
                   <p className="mt-3 rounded-lg bg-[#e6f4ee] p-2 text-xs text-[#1d5748]">
-                    Example: (contains ❤️ AND the event is a comment) OR (contains “collab” AND the event is a direct message). The event is chosen once for the whole workflow.
+                    Example: (contains ❤️ AND the event is a comment) OR (contains “collab” AND the event is a
+                    direct message). The event is chosen once for the whole workflow.
                   </p>
                 </div>
               ) : (
                 <ActionFields
                   step={selectedStep}
                   onChange={(action) =>
-                    setSteps(steps.map((s) => (s.id === selectedStep.id && s.kind === 'action' ? { ...s, action } : s)))
+                    setSteps(
+                      steps.map((s) =>
+                        s.id === selectedStep.id && s.kind === 'action' ? { ...s, action } : s,
+                      ),
+                    )
                   }
                 />
               )
@@ -404,7 +516,12 @@ export function WorkflowStudio({
             {side === 'test' ? (
               <div>
                 <Field label="Test message">
-                  <Textarea aria-label="Test message" rows={4} value={testText} onChange={(e) => onTestText(e.target.value)} />
+                  <Textarea
+                    aria-label="Test message"
+                    rows={4}
+                    value={testText}
+                    onChange={(e) => onTestText(e.target.value)}
+                  />
                 </Field>
                 <Button type="button" disabled={pending} onClick={() => void onTest()}>
                   Test
@@ -412,7 +529,9 @@ export function WorkflowStudio({
                 <p className="mt-2 text-xs text-muted">A dry run never sends a reply.</p>
                 {sim ? (
                   <div className="mt-3 text-sm">
-                    <p className="font-medium">{resultLabel({ id: 'sim', status: sim.status ?? '', isSimulation: true })}</p>
+                    <p className="font-medium">
+                      {resultLabel({ id: 'sim', status: sim.status ?? '', isSimulation: true })}
+                    </p>
                     <p className="text-muted">{sim.outcome}</p>
                     <ol className="mt-2 space-y-1 text-xs">
                       {(sim.trace ?? []).map((t, i) => (
@@ -428,11 +547,19 @@ export function WorkflowStudio({
             {side === 'summary' ? (
               <div className="space-y-2 text-sm">
                 <p>
-                  When {def.trigger.event === 'COMMENT_RECEIVED' ? 'a comment arrives' : 'a direct message arrives'}
-                  {chosen.length ? ` on ${chosen.map(accountLabel).join(', ')}` : ''}, any condition group can start the actions.
+                  When{' '}
+                  {def.trigger.event === 'COMMENT_RECEIVED'
+                    ? 'a comment arrives'
+                    : 'a direct message arrives'}
+                  {chosen.length ? ` on ${chosen.map(accountLabel).join(', ')}` : ''}, any condition group can
+                  start the actions.
                 </p>
-                <p className="text-muted">Tested version: {testedVersion ?? 'none'}. Latest version: {latestVersion}.</p>
-                <p className="text-muted">Nothing is sent unless the mode is Fully automatic and that account is allowed to send.</p>
+                <p className="text-muted">
+                  Tested version: {testedVersion ?? 'none'}. Latest version: {latestVersion}.
+                </p>
+                <p className="text-muted">
+                  Nothing is sent unless the mode is Fully automatic and that account is allowed to send.
+                </p>
               </div>
             ) : null}
           </aside>
@@ -443,7 +570,10 @@ export function WorkflowStudio({
         <div className="mt-4">
           <div className="grid gap-3 sm:grid-cols-4">
             <Stat label="Recorded runs" value={executions.length} />
-            <Stat label="Completed" value={executions.filter((e) => e.status === 'COMPLETED' && !e.isSimulation).length} />
+            <Stat
+              label="Completed"
+              value={executions.filter((e) => e.status === 'COMPLETED' && !e.isSimulation).length}
+            />
             <Stat label="Skipped" value={executions.filter((e) => e.status === 'SKIPPED').length} />
             <Stat label="Simulations" value={executions.filter((e) => e.isSimulation).length} />
           </div>
@@ -453,7 +583,11 @@ export function WorkflowStudio({
                 <h2 className="font-semibold">Execution history</h2>
                 <p className="text-xs text-muted">These are real runs and dry runs for this workflow.</p>
               </div>
-              <Select aria-label="Filter executions" value={activity} onChange={(e) => setActivity(e.target.value)}>
+              <Select
+                aria-label="Filter executions"
+                value={activity}
+                onChange={(e) => setActivity(e.target.value)}
+              >
                 <option value="all">All executions</option>
                 <option value="done">Completed</option>
                 <option value="skipped">Skipped</option>
@@ -496,7 +630,9 @@ export function WorkflowStudio({
         <div className="mt-4 grid gap-4 lg:grid-cols-[minmax(0,1fr)_20rem]">
           <section className="rounded-2xl border border-border bg-panel p-4">
             <h2 className="font-semibold">Saved versions</h2>
-            <p className="text-xs text-muted">Select a version to inspect it. Restore copies it into a new version.</p>
+            <p className="text-xs text-muted">
+              Select a version to inspect it. Restore copies it into a new version.
+            </p>
             <ul className="mt-3 space-y-2">
               {versions.map((v) => (
                 <li key={v.version}>
@@ -506,8 +642,12 @@ export function WorkflowStudio({
                     onClick={() => setVersionId(v.version)}
                   >
                     <span className="font-medium">Version {v.version}</span>
-                    {activeVersion === v.version && status === 'ACTIVE' ? <span className="ml-2 text-xs text-[#1d5748]">Live</span> : null}
-                    <span className="mt-1 block text-xs text-muted">{v.createdAt ? when(v.createdAt) : ''}</span>
+                    {activeVersion === v.version && status === 'ACTIVE' ? (
+                      <span className="ml-2 text-xs text-[#1d5748]">Live</span>
+                    ) : null}
+                    <span className="mt-1 block text-xs text-muted">
+                      {v.createdAt ? when(v.createdAt) : ''}
+                    </span>
                   </button>
                 </li>
               ))}
@@ -517,15 +657,44 @@ export function WorkflowStudio({
             <p className="text-xs uppercase tracking-wide text-muted">Version details</p>
             <h2 className="text-2xl font-semibold">Version {shownVersion?.version ?? latestVersion}</h2>
             <dl className="mt-3 space-y-2 text-sm">
-              <div className="flex justify-between gap-3"><dt className="text-muted">Steps</dt><dd>{Array.isArray(shownVersion?.definition?.steps) ? shownVersion?.definition?.steps.length : steps.length}</dd></div>
-              <div className="flex justify-between gap-3"><dt className="text-muted">Mode</dt><dd>{shownVersion?.mode === 'APPROVAL' ? 'Approval required' : shownVersion?.mode === 'AUTOMATIC' ? 'Fully automatic' : modeLabel}</dd></div>
-              <div className="flex justify-between gap-3"><dt className="text-muted">Status</dt><dd>{activeVersion === shownVersion?.version && status === 'ACTIVE' ? 'Live' : 'Saved'}</dd></div>
-              <div className="flex justify-between gap-3"><dt className="text-muted">Test</dt><dd>{testedVersion === shownVersion?.version ? 'Tested' : 'Not tested'}</dd></div>
+              <div className="flex justify-between gap-3">
+                <dt className="text-muted">Steps</dt>
+                <dd>
+                  {Array.isArray(shownVersion?.definition?.steps)
+                    ? shownVersion?.definition?.steps.length
+                    : steps.length}
+                </dd>
+              </div>
+              <div className="flex justify-between gap-3">
+                <dt className="text-muted">Mode</dt>
+                <dd>
+                  {shownVersion?.mode === 'APPROVAL'
+                    ? 'Approval required'
+                    : shownVersion?.mode === 'AUTOMATIC'
+                      ? 'Fully automatic'
+                      : modeLabel}
+                </dd>
+              </div>
+              <div className="flex justify-between gap-3">
+                <dt className="text-muted">Status</dt>
+                <dd>{activeVersion === shownVersion?.version && status === 'ACTIVE' ? 'Live' : 'Saved'}</dd>
+              </div>
+              <div className="flex justify-between gap-3">
+                <dt className="text-muted">Test</dt>
+                <dd>{testedVersion === shownVersion?.version ? 'Tested' : 'Not tested'}</dd>
+              </div>
             </dl>
-            <Button className="mt-4 w-full" type="button" disabled={!shownVersion || shownVersion.version === latestVersion} onClick={() => shownVersion && void onRestore(shownVersion.version)}>
+            <Button
+              className="mt-4 w-full"
+              type="button"
+              disabled={!shownVersion || shownVersion.version === latestVersion}
+              onClick={() => shownVersion && void onRestore(shownVersion.version)}
+            >
               Restore as a new version
             </Button>
-            <p className="mt-3 text-xs text-muted">Restoring does not activate it. The live version keeps running until you activate the new one.</p>
+            <p className="mt-3 text-xs text-muted">
+              Restoring does not activate it. The live version keeps running until you activate the new one.
+            </p>
           </aside>
         </div>
       ) : null}
@@ -553,7 +722,11 @@ export function WorkflowStudio({
                       type="checkbox"
                       checked={connectionIds.includes(a.id)}
                       onChange={(e) =>
-                        onConnections(e.target.checked ? [...connectionIds, a.id] : connectionIds.filter((id) => id !== a.id))
+                        onConnections(
+                          e.target.checked
+                            ? [...connectionIds, a.id]
+                            : connectionIds.filter((id) => id !== a.id),
+                        )
                       }
                     />
                     {accountLabel(a)}
@@ -561,7 +734,8 @@ export function WorkflowStudio({
                 ))}
               </div>
               <p className="mt-1 text-xs text-muted">
-                Facebook runs on a new Page message or comment. YouTube runs on a comment newer than the first import. YouTube has no direct messages.
+                Facebook runs on a new Page message or comment. YouTube runs on a comment newer than the first
+                import. YouTube has no direct messages.
               </p>
             </Field>
             <div className="mt-3 flex items-center justify-between gap-3 text-sm">
@@ -578,19 +752,29 @@ export function WorkflowStudio({
                 className={`h-7 w-12 rounded-full ${status === 'ACTIVE' ? 'bg-[#1d5748]' : 'bg-border'}`}
                 onClick={() => void (status === 'ACTIVE' ? onPause() : onActivate())}
               >
-                <span className={`block h-5 w-5 rounded-full bg-white ${status === 'ACTIVE' ? 'ml-6' : 'ml-1'}`} />
+                <span
+                  className={`block h-5 w-5 rounded-full bg-white ${status === 'ACTIVE' ? 'ml-6' : 'ml-1'}`}
+                />
               </button>
             </div>
-            <p className="mt-4 text-xs text-muted">A cooldown per sender and a daily reply cap are not stored on the workflow. Automatic sends still stop at the account’s own daily cap.</p>
+            <p className="mt-4 text-xs text-muted">
+              A cooldown per sender and a daily reply cap are not stored on the workflow. Automatic sends
+              still stop at the account’s own daily cap.
+            </p>
           </section>
           <section className="rounded-2xl border border-border bg-panel p-4">
             <h2 className="font-semibold">Safety and publishing</h2>
-            <p className="mt-2 text-sm text-muted">A reply is not sent unless the mode is Fully automatic and you have turned sending on for that account. Approval required queues the reply for you.</p>
+            <p className="mt-2 text-sm text-muted">
+              A reply is not sent unless the mode is Fully automatic and you have turned sending on for that
+              account. Approval required queues the reply for you.
+            </p>
             <Button
               className="mt-4"
               type="button"
               onClick={() => {
-                const blob = new Blob([JSON.stringify({ name, mode, definition: def }, null, 2)], { type: 'application/json' });
+                const blob = new Blob([JSON.stringify({ name, mode, definition: def }, null, 2)], {
+                  type: 'application/json',
+                });
                 const url = URL.createObjectURL(blob);
                 const a = document.createElement('a');
                 a.href = url;
@@ -626,17 +810,27 @@ function FlowCard({
   onClick: () => void;
 }) {
   return (
-    <button type="button" onClick={onClick} className={`w-full rounded-xl border bg-panel p-3 text-left ${selected ? 'border-accent ring-1 ring-accent' : 'border-border'}`}>
+    <button
+      type="button"
+      onClick={onClick}
+      className={`w-full rounded-xl border bg-panel p-3 text-left ${selected ? 'border-accent ring-1 ring-accent' : 'border-border'}`}
+    >
       <span className="text-xs uppercase tracking-wide text-muted">{kicker}</span>
       <span className="mt-1 block font-medium">{title}</span>
       {!compact && detail ? <span className="mt-1 block text-sm text-muted">{detail}</span> : null}
-      {!compact && note ? <span className="mt-2 block border-t border-border pt-2 text-xs text-muted">{note}</span> : null}
+      {!compact && note ? (
+        <span className="mt-2 block border-t border-border pt-2 text-xs text-muted">{note}</span>
+      ) : null}
     </button>
   );
 }
 
 function Arrow() {
-  return <div className="py-1 text-center text-muted" aria-hidden>↓</div>;
+  return (
+    <div className="py-1 text-center text-muted" aria-hidden>
+      ↓
+    </div>
+  );
 }
 
 function Stat({ label, value }: { label: string; value: number }) {

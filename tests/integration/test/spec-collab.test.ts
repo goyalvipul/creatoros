@@ -539,8 +539,8 @@ describe('Gmail intake and triage (T19, T20)', () => {
     'g1',
     'th1',
     'Sam Lee <sam@acme-brand.com>',
-    'Paid collaboration with Acme — budget $2,000',
-    'Hi! We would love to partner with you on a sponsored reel. Our budget is $2,000 USD for one video. Are you available next month?',
+    'Collaboration with Acme',
+    'Hi! Would you be open to making a reel together next month?',
     now - 3600_000,
   );
   const newsletter = gmailMsg(

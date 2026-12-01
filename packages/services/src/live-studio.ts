@@ -120,7 +120,11 @@ function asSettings(value: unknown): Settings {
   return s;
 }
 
-function publicSession(row: typeof liveSessions.$inferSelect, machineName: string | null, channel: string | null) {
+function publicSession(
+  row: typeof liveSessions.$inferSelect,
+  machineName: string | null,
+  channel: string | null,
+) {
   const settings = asSettings(row.settings);
   return {
     id: row.id,
@@ -174,9 +178,16 @@ async function names(db: Db, row: typeof liveSessions.$inferSelect) {
         .where(eq(streamMachines.id, row.machineId))
     : [undefined];
   const [account] = row.socialAccountId
-    ? await db.select({ handle: socialAccounts.handle }).from(socialAccounts).where(eq(socialAccounts.id, row.socialAccountId))
+    ? await db
+        .select({ handle: socialAccounts.handle })
+        .from(socialAccounts)
+        .where(eq(socialAccounts.id, row.socialAccountId))
     : [undefined];
-  return publicSession(row, machine?.displayName ?? (row.machineId ? 'Removed computer' : 'This Kemokem server'), account?.handle ?? null);
+  return publicSession(
+    row,
+    machine?.displayName ?? (row.machineId ? 'Removed computer' : 'This Kemokem server'),
+    account?.handle ?? null,
+  );
 }
 
 async function ownedSession(ctx: Ctx, id: string) {
@@ -223,11 +234,20 @@ export async function listLiveAccounts(ctx: Ctx) {
       connectionId: socialAccounts.providerConnectionId,
     })
     .from(socialAccounts)
-    .where(and(eq(socialAccounts.orgId, ctx.orgId), eq(socialAccounts.platform, 'youtube'), sql`${socialAccounts.deletedAt} is null`));
+    .where(
+      and(
+        eq(socialAccounts.orgId, ctx.orgId),
+        eq(socialAccounts.platform, 'youtube'),
+        sql`${socialAccounts.deletedAt} is null`,
+      ),
+    );
   const out = [];
   for (const row of rows) {
     const [conn] = row.connectionId
-      ? await ctx.db.select({ scopes: providerConnections.scopes, state: providerConnections.state }).from(providerConnections).where(eq(providerConnections.id, row.connectionId))
+      ? await ctx.db
+          .select({ scopes: providerConnections.scopes, state: providerConnections.state })
+          .from(providerConnections)
+          .where(eq(providerConnections.id, row.connectionId))
       : [undefined];
     out.push({
       id: row.id,
@@ -240,7 +260,11 @@ export async function listLiveAccounts(ctx: Ctx) {
 }
 
 export async function listStreamMachines(ctx: Ctx) {
-  const rows = await ctx.db.select().from(streamMachines).where(eq(streamMachines.orgId, ctx.orgId)).orderBy(desc(streamMachines.createdAt));
+  const rows = await ctx.db
+    .select()
+    .from(streamMachines)
+    .where(eq(streamMachines.orgId, ctx.orgId))
+    .orderBy(desc(streamMachines.createdAt));
   const now = ctx.now();
   return rows.map((m) => {
     const ready = machineReady(m, now, ctx.env.agentOfflineAfterSeconds * 1000);
@@ -264,7 +288,10 @@ export async function listStreamMachines(ctx: Ctx) {
   });
 }
 
-export async function createStreamMachine(ctx: Ctx, input: { displayName: string; os: 'windows' | 'linux' | 'mac' }) {
+export async function createStreamMachine(
+  ctx: Ctx,
+  input: { displayName: string; os: 'windows' | 'linux' | 'mac' },
+) {
   const token = `csl_${randomBytes(32).toString('base64url')}`;
   const [row] = await ctx.db
     .insert(streamMachines)
@@ -275,13 +302,16 @@ export async function createStreamMachine(ctx: Ctx, input: { displayName: string
       tokenHash: tokenHash(token),
     })
     .returning();
-  await audit(ctx, 'live.machine.create', { type: 'stream_machine', id: row!.id }, null, { displayName: row!.displayName });
+  await audit(ctx, 'live.machine.create', { type: 'stream_machine', id: row!.id }, null, {
+    displayName: row!.displayName,
+  });
   return { id: row!.id, displayName: row!.displayName, token };
 }
 
 export async function updateStreamRoots(ctx: Ctx, id: string, roots: string[]) {
   const cleanRoots = roots.map((r) => r.trim()).filter(Boolean);
-  if (cleanRoots.some((r) => r.includes('..') || r.includes('\0'))) throw unprocessable('A media folder cannot contain ..');
+  if (cleanRoots.some((r) => r.includes('..') || r.includes('\0')))
+    throw unprocessable('A media folder cannot contain ..');
   const [row] = await ctx.db
     .update(streamMachines)
     .set({
@@ -290,7 +320,13 @@ export async function updateStreamRoots(ctx: Ctx, id: string, roots: string[]) {
       browseListing: [],
       updatedAt: new Date(),
     })
-    .where(and(eq(streamMachines.id, id), eq(streamMachines.orgId, ctx.orgId), sql`${streamMachines.revokedAt} is null`))
+    .where(
+      and(
+        eq(streamMachines.id, id),
+        eq(streamMachines.orgId, ctx.orgId),
+        sql`${streamMachines.revokedAt} is null`,
+      ),
+    )
     .returning();
   if (!row) throw notFound('Streaming computer');
   await audit(ctx, 'live.machine.roots', { type: 'stream_machine', id }, null, { roots: cleanRoots });
@@ -305,7 +341,10 @@ export async function browseStreamMachine(ctx: Ctx, id: string, browsePath: stri
   if (!machine || machine.revokedAt) throw notFound('Streaming computer');
   if (!(machine.roots ?? []).some((root) => isUnderRoot(root, browsePath)))
     throw unprocessable('That folder is outside the approved media folders.');
-  await ctx.db.update(streamMachines).set({ browsePath, browseListing: [], updatedAt: new Date() }).where(eq(streamMachines.id, id));
+  await ctx.db
+    .update(streamMachines)
+    .set({ browsePath, browseListing: [], updatedAt: new Date() })
+    .where(eq(streamMachines.id, id));
   return { browsePath };
 }
 
@@ -326,7 +365,9 @@ export async function deleteStreamMachine(ctx: Ctx, id: string) {
     )
     .limit(1);
   if (active) throw conflict('Stop the livestream on this computer before deleting it.');
-  await ctx.db.delete(streamMachines).where(and(eq(streamMachines.id, id), eq(streamMachines.orgId, ctx.orgId)));
+  await ctx.db
+    .delete(streamMachines)
+    .where(and(eq(streamMachines.id, id), eq(streamMachines.orgId, ctx.orgId)));
   await audit(ctx, 'live.machine.delete', { type: 'stream_machine', id });
   return { id, deleted: true };
 }
@@ -344,13 +385,21 @@ export async function revokeStreamMachine(ctx: Ctx, id: string) {
 
 export async function listLivePlaylists(ctx: Ctx) {
   return ctx.db
-    .select({ id: livePlaylists.id, name: livePlaylists.name, items: livePlaylists.items, updatedAt: livePlaylists.updatedAt })
+    .select({
+      id: livePlaylists.id,
+      name: livePlaylists.name,
+      items: livePlaylists.items,
+      updatedAt: livePlaylists.updatedAt,
+    })
     .from(livePlaylists)
     .where(and(eq(livePlaylists.orgId, ctx.orgId), sql`${livePlaylists.deletedAt} is null`))
     .orderBy(desc(livePlaylists.updatedAt));
 }
 
-export async function saveLivePlaylist(ctx: Ctx, input: { id?: string | null; name: string; items: unknown[] }) {
+export async function saveLivePlaylist(
+  ctx: Ctx,
+  input: { id?: string | null; name: string; items: unknown[] },
+) {
   const items = input.items.slice(0, 200) as Record<string, unknown>[];
   if (input.id) {
     const [row] = await ctx.db
@@ -370,7 +419,14 @@ export async function saveLivePlaylist(ctx: Ctx, input: { id?: string | null; na
 
 export async function recordLiveUpload(
   ctx: Ctx,
-  file: { id: string; name: string; relativePath: string | null; byteSize: number; sha256: string; mime: string },
+  file: {
+    id: string;
+    name: string;
+    relativePath: string | null;
+    byteSize: number;
+    sha256: string;
+    mime: string;
+  },
 ) {
   const id = file.id;
   await ctx.db.insert(liveUploads).values({
@@ -386,7 +442,13 @@ export async function recordLiveUpload(
 }
 
 async function snapshotItems(
-  incoming: { source: Item['source']; name?: string; fileInstanceId?: string; uploadId?: string; agentRelative?: string }[],
+  incoming: {
+    source: Item['source'];
+    name?: string;
+    fileInstanceId?: string;
+    uploadId?: string;
+    agentRelative?: string;
+  }[],
   folder: string,
 ): Promise<Item[]> {
   if (!incoming.length) throw unprocessable('Add at least one video.');
@@ -394,10 +456,19 @@ async function snapshotItems(
   const items: Item[] = [];
   for (const raw of incoming) {
     if (raw.source === 'library' || raw.source === 'upload') {
-      throw unprocessable('Videos are read from C:\\MehakLive on the RTX 3060. They are not copied over the network.');
+      throw unprocessable(
+        'Videos are read from C:\\MehakLive on the RTX 3060. They are not copied over the network.',
+      );
     } else if (raw.source === 'agent') {
       const name = (raw.agentRelative || raw.name || '').split(/[/\\]/).pop() || '';
-      if (!name || name.includes('..') || /[\\/:*?"<>|]/.test(name) || name.toLowerCase() === 'live.mp4' || name.toLowerCase() === 'normalised' || name.toLowerCase() === 'normalized')
+      if (
+        !name ||
+        name.includes('..') ||
+        /[\\/:*?"<>|]/.test(name) ||
+        name.toLowerCase() === 'live.mp4' ||
+        name.toLowerCase() === 'normalised' ||
+        name.toLowerCase() === 'normalized'
+      )
         throw unprocessable(`Choose a video file inside ${folder}. ${name || 'That name'} was rejected.`);
       if (!/\.(mp4|mov|mkv|webm)$/i.test(name)) throw unprocessable(`${name} is not a video file.`);
       const root = folder.replace(/[/\\]+$/, '');
@@ -423,10 +494,15 @@ async function youtubeToken(ctx: Ctx, accountId: string) {
     .where(and(eq(socialAccounts.id, accountId), eq(socialAccounts.orgId, ctx.orgId)));
   if (!account || account.platform !== 'youtube' || !account.providerConnectionId)
     throw unprocessable('Choose a connected YouTube channel.');
-  const [conn] = await ctx.db.select().from(providerConnections).where(eq(providerConnections.id, account.providerConnectionId));
+  const [conn] = await ctx.db
+    .select()
+    .from(providerConnections)
+    .where(eq(providerConnections.id, account.providerConnectionId));
   if (!conn) throw unprocessable('YouTube is not connected.');
   if (!youtubeLivePermitted(conn.scopes))
-    throw unprocessable('YouTube is connected without livestream permission. In Integrations, press Enable comments. Livestreams use that youtube.force-ssl permission. Upload permission alone cannot create a broadcast.');
+    throw unprocessable(
+      'YouTube is connected without livestream permission. In Integrations, press Enable comments. Livestreams use that youtube.force-ssl permission. Upload permission alone cannot create a broadcast.',
+    );
   const token = await ensureFreshToken(connectorContext(ctx.db, ctx.env, conn), refreshGoogleToken);
   return { token, account };
 }
@@ -442,10 +518,13 @@ function approvedMaster(folder: string, saved?: string | null) {
 }
 
 function masterPathFromListing(folder: string, listing: { relative: string; kind: string }[] | null) {
-  const master = (listing ?? []).find((file) => file.kind === 'master' && file.relative && !file.relative.includes('..'));
+  const master = (listing ?? []).find(
+    (file) => file.kind === 'master' && file.relative && !file.relative.includes('..'),
+  );
   if (!master) return null;
   const parts = master.relative.split(/[/\\]/).filter(Boolean);
-  if (parts.length !== 2 || parts[0]?.toLowerCase() !== 'stream' || parts[1]?.toLowerCase() !== 'live.mp4') return null;
+  if (parts.length !== 2 || parts[0]?.toLowerCase() !== 'stream' || parts[1]?.toLowerCase() !== 'live.mp4')
+    return null;
   return approvedMaster(folder, `${folder}\\stream\\live.mp4`);
 }
 
@@ -457,7 +536,13 @@ export async function createLiveSession(
     playlistId?: string | null;
     playlistName?: string | null;
     title: string;
-    items: { source: Item['source']; name?: string; fileInstanceId?: string; uploadId?: string; agentRelative?: string }[];
+    items: {
+      source: Item['source'];
+      name?: string;
+      fileInstanceId?: string;
+      uploadId?: string;
+      agentRelative?: string;
+    }[];
     useExistingMaster?: boolean;
     settings: Settings;
     stopMinutes?: number | null;
@@ -486,18 +571,28 @@ export async function createLiveSession(
   const ready = machineReady(machine, ctx.now(), ctx.env.agentOfflineAfterSeconds * 1000);
   if (!ready.ok) throw unprocessable(ready.reason);
   if (machine.currentSessionId) {
-    const [current] = await ctx.db.select().from(liveSessions).where(eq(liveSessions.id, machine.currentSessionId));
+    const [current] = await ctx.db
+      .select()
+      .from(liveSessions)
+      .where(eq(liveSessions.id, machine.currentSessionId));
     if (current && (liveSessionActive(current.status) || current.status === 'READY'))
       throw conflict('That computer is already running a livestream.');
-    await ctx.db.update(streamMachines).set({ currentSessionId: null, updatedAt: ctx.now() }).where(eq(streamMachines.id, machine.id));
+    await ctx.db
+      .update(streamMachines)
+      .set({ currentSessionId: null, updatedAt: ctx.now() })
+      .where(eq(streamMachines.id, machine.id));
   }
   const folder = machine.browsePath || machine.roots?.find(Boolean) || 'C:\\MehakLive';
   const savedMaster = input.useExistingMaster ? masterPathFromListing(folder, machine.browseListing) : null;
   if (input.useExistingMaster && !savedMaster)
-    throw unprocessable('The RTX 3060 has not reported a saved live.mp4. Leave the streaming agent running, then try Go live again.');
+    throw unprocessable(
+      'The RTX 3060 has not reported a saved live.mp4. Leave the streaming agent running, then try Go live again.',
+    );
   const items = input.useExistingMaster ? [] : await snapshotItems(input.items, folder);
   const known = items.reduce((sum, item) => sum + (item.size ?? 0), 0);
-  const need = items.some((item) => item.size == null) ? Math.max(known * 2, 5 * 1024 ** 3) : Math.max(known * 2, 1);
+  const need = items.some((item) => item.size == null)
+    ? Math.max(known * 2, 5 * 1024 ** 3)
+    : Math.max(known * 2, 1);
   if (machine.freeBytes != null && machine.freeBytes < need)
     throw unprocessable('There is not enough free disk on that computer to prepare these videos.');
   const settings = asSettings(input.settings);
@@ -609,7 +704,9 @@ export async function startLiveSession(
     const url = (input.rtmpUrl ?? '').trim();
     const key = (input.streamKey ?? '').trim();
     if (!url.startsWith('rtmps://') || /\s/.test(url) || key.length < 4 || /\s/.test(key))
-      throw unprocessable('Manual mode needs an rtmps address and a stream key. The key is stored encrypted and is not shown again.');
+      throw unprocessable(
+        'Manual mode needs an rtmps address and a stream key. The key is stored encrypted and is not shown again.',
+      );
     ingest = encryptJson({ address: url.replace(/\/$/, ''), name: key }, ctx.env.encryptionKey);
   } else {
     if (!input.socialAccountId) throw unprocessable('Choose a YouTube channel.');
@@ -639,13 +736,17 @@ export async function startLiveSession(
       .set({ currentSessionId: fresh.id, updatedAt: ctx.now() })
       .where(eq(streamMachines.id, fresh.machineId));
   }
-  await audit(ctx, 'live.session.broadcast', { type: 'live_session', id }, null, { title, mode: settings.mode });
+  await audit(ctx, 'live.session.broadcast', { type: 'live_session', id }, null, {
+    title,
+    mode: settings.mode,
+  });
   return names(ctx.db, fresh!);
 }
 
 export async function duplicateLiveSession(ctx: Ctx, id: string) {
   const row = await ownedSession(ctx, id);
-  if (liveSessionActive(row.status)) throw conflict('This livestream is still running. Duplicate it after it ends.');
+  if (liveSessionActive(row.status))
+    throw conflict('This livestream is still running. Duplicate it after it ends.');
   const settings = asSettings(row.settings);
   return { title: row.title, playlistName: row.playlistName, settings, items: asItems(row.playlistSnapshot) };
 }
@@ -684,21 +785,27 @@ export async function stopLiveSession(ctx: Ctx, id: string, force: boolean) {
     .update(liveSessions)
     .set({
       status: 'STOPPING',
-      stopReason: force ? 'EMERGENCY' : row.stopReason ?? 'MANUAL',
+      stopReason: force ? 'EMERGENCY' : (row.stopReason ?? 'MANUAL'),
       ingestSafetyAt,
       updatedAt: now,
     })
     .where(eq(liveSessions.id, row.id))
     .returning();
   if (row.machineId) {
-    await ctx.db.update(streamMachines).set({ currentSessionId: row.id, updatedAt: now }).where(eq(streamMachines.id, row.machineId));
+    await ctx.db
+      .update(streamMachines)
+      .set({ currentSessionId: row.id, updatedAt: now })
+      .where(eq(streamMachines.id, row.machineId));
   }
   await audit(ctx, force ? 'live.session.force_stop' : 'live.session.stop', { type: 'live_session', id });
   return names(ctx.db, next!);
 }
 
 async function machineFromToken(db: Db, token: string) {
-  const [row] = await db.select().from(streamMachines).where(eq(streamMachines.tokenHash, tokenHash(token)));
+  const [row] = await db
+    .select()
+    .from(streamMachines)
+    .where(eq(streamMachines.tokenHash, tokenHash(token)));
   if (!row || row.revokedAt) return null;
   return row;
 }
@@ -737,9 +844,17 @@ export async function streamHeartbeat(
     })
     .where(eq(streamMachines.id, machine.id));
   if (machine.currentSessionId) {
-    const [session] = await db.select().from(liveSessions).where(eq(liveSessions.id, machine.currentSessionId));
+    const [session] = await db
+      .select()
+      .from(liveSessions)
+      .where(eq(liveSessions.id, machine.currentSessionId));
     if (session && typeof body.agentLog === 'string') {
-      const agentLog = redactStreamSecrets(body.agentLog.replace(/\u0000/g, '')).split(/\r?\n/).slice(-35).join('\n').slice(-8000);
+      // eslint-disable-next-line no-control-regex -- Reject or strip control characters from external input.
+      const agentLog = redactStreamSecrets(body.agentLog.replace(/\u0000/g, ''))
+        .split(/\r?\n/)
+        .slice(-35)
+        .join('\n')
+        .slice(-8000);
       await db
         .update(liveSessions)
         .set({ progress: { ...(session.progress ?? {}), agentLog }, updatedAt: now })
@@ -747,9 +862,15 @@ export async function streamHeartbeat(
       session.progress = { ...(session.progress ?? {}), agentLog };
     }
     if (session && session.status === 'INTERRUPTED') {
-      await db.update(liveSessions).set({ status: 'LIVE', lastHeartbeatAt: now, updatedAt: now }).where(eq(liveSessions.id, session.id));
+      await db
+        .update(liveSessions)
+        .set({ status: 'LIVE', lastHeartbeatAt: now, updatedAt: now })
+        .where(eq(liveSessions.id, session.id));
     } else if (session && liveSessionActive(session.status)) {
-      await db.update(liveSessions).set({ lastHeartbeatAt: now, updatedAt: now }).where(eq(liveSessions.id, session.id));
+      await db
+        .update(liveSessions)
+        .set({ lastHeartbeatAt: now, updatedAt: now })
+        .where(eq(liveSessions.id, session.id));
     }
   }
   return { ok: true, browsePath: machine.browsePath };
@@ -760,7 +881,13 @@ async function jobFiles(db: Db, env: ServiceEnv, orgId: string, machineHost: str
   const files = [];
   for (const item of items) {
     if (item.source === 'upload' && item.uploadId) {
-      files.push({ id: item.id, source: 'upload', name: item.name, sha256: item.sha256 ?? null, uploadId: item.uploadId });
+      files.push({
+        id: item.id,
+        source: 'upload',
+        name: item.name,
+        sha256: item.sha256 ?? null,
+        uploadId: item.uploadId,
+      });
       continue;
     }
     if (item.source === 'library' && item.fileInstanceId) {
@@ -770,12 +897,23 @@ async function jobFiles(db: Db, env: ServiceEnv, orgId: string, machineHost: str
         .innerJoin(devices, eq(devices.id, fileInstances.deviceId))
         .where(and(eq(fileInstances.id, item.fileInstanceId), eq(fileInstances.orgId, orgId)));
       if (host && file?.hostname && file.hostname.trim().toLowerCase() === host && file.displayPath) {
-        files.push({ id: item.id, source: 'agent', name: item.name, path: file.displayPath, sha256: item.sha256 ?? null });
+        files.push({
+          id: item.id,
+          source: 'agent',
+          name: item.name,
+          path: file.displayPath,
+          sha256: item.sha256 ?? null,
+        });
         continue;
       }
       const exp = Date.now() + 30 * 60_000;
       if (!file) throw notFound('File');
-      const media = signMediaToken(env.agentPairingSecret, { instanceId: item.fileInstanceId, orgId, userId: 'live-agent', exp });
+      const media = signMediaToken(env.agentPairingSecret, {
+        instanceId: item.fileInstanceId,
+        orgId,
+        userId: 'live-agent',
+        exp,
+      });
       files.push({
         id: item.id,
         source: 'library',
@@ -818,13 +956,17 @@ export async function agentJob(db: Db, env: ServiceEnv, token: string) {
         .set({ currentSessionId: open.id, updatedAt: new Date() })
         .where(eq(streamMachines.id, machine.id));
   }
-  if (!session || (!liveSessionActive(session.status) && session.status !== 'READY')) return { phase: 'idle' as const, browsePath: folder };
+  if (!session || (!liveSessionActive(session.status) && session.status !== 'READY'))
+    return { phase: 'idle' as const, browsePath: folder };
   if (session.status === 'READY') {
     return {
       phase: 'hold' as const,
       sessionId: session.id,
       browsePath: folder,
-      masterPath: approvedMaster(folder, typeof session.progress?.savedPath === 'string' ? session.progress.savedPath : null),
+      masterPath: approvedMaster(
+        folder,
+        typeof session.progress?.savedPath === 'string' ? session.progress.savedPath : null,
+      ),
       loop: asSettings(session.settings).loop !== false,
       ingest: null,
     };
@@ -854,10 +996,22 @@ export async function agentJob(db: Db, env: ServiceEnv, token: string) {
     }
   }
   const deadlines = [session.autoStopAt, session.ingestSafetyAt].filter((d): d is Date => d != null);
-  const masterPath = approvedMaster(folder, typeof session.progress?.savedPath === 'string' ? session.progress.savedPath : null);
-  const stopAt = deadlines.length ? new Date(Math.min(...deadlines.map((d) => d.getTime()))).toISOString() : null;
-  if (!secret?.address || !secret?.name) return { ...base, phase: 'hold' as const, masterPath, stopAt, ingest: null };
-  return { ...base, phase: 'stream' as const, masterPath, stopAt, ingest: { address: secret.address, name: secret.name } };
+  const masterPath = approvedMaster(
+    folder,
+    typeof session.progress?.savedPath === 'string' ? session.progress.savedPath : null,
+  );
+  const stopAt = deadlines.length
+    ? new Date(Math.min(...deadlines.map((d) => d.getTime()))).toISOString()
+    : null;
+  if (!secret?.address || !secret?.name)
+    return { ...base, phase: 'hold' as const, masterPath, stopAt, ingest: null };
+  return {
+    ...base,
+    phase: 'stream' as const,
+    masterPath,
+    stopAt,
+    ingest: { address: secret.address, name: secret.name },
+  };
 }
 
 export async function agentReport(
@@ -881,11 +1035,20 @@ export async function agentReport(
   const [row] = await db
     .select()
     .from(liveSessions)
-    .where(and(eq(liveSessions.id, body.sessionId), eq(liveSessions.orgId, machine.orgId), eq(liveSessions.machineId, machine.id)));
+    .where(
+      and(
+        eq(liveSessions.id, body.sessionId),
+        eq(liveSessions.orgId, machine.orgId),
+        eq(liveSessions.machineId, machine.id),
+      ),
+    );
   if (!row) return null;
   if (machine.currentSessionId && machine.currentSessionId !== row.id) return null;
   if (machine.currentSessionId !== row.id) {
-    await db.update(streamMachines).set({ currentSessionId: row.id, updatedAt: new Date() }).where(eq(streamMachines.id, machine.id));
+    await db
+      .update(streamMachines)
+      .set({ currentSessionId: row.id, updatedAt: new Date() })
+      .where(eq(streamMachines.id, machine.id));
   }
   return applyLiveEvent(db, env, row, body, fetchImpl);
 }
@@ -986,15 +1149,26 @@ export async function applyLiveEvent(
   return { ok: true };
 }
 
-async function ensureBroadcast(db: Db, env: ServiceEnv, row: typeof liveSessions.$inferSelect, fetchImpl: FetchFn) {
+async function ensureBroadcast(
+  db: Db,
+  env: ServiceEnv,
+  row: typeof liveSessions.$inferSelect,
+  fetchImpl: FetchFn,
+) {
   const settings = asSettings(row.settings);
   if (settings.mode === 'manual') {
-    await db.update(liveSessions).set({ status: 'CONNECTING', updatedAt: new Date() }).where(eq(liveSessions.id, row.id));
+    await db
+      .update(liveSessions)
+      .set({ status: 'CONNECTING', updatedAt: new Date() })
+      .where(eq(liveSessions.id, row.id));
     return;
   }
   if (row.youtubeBroadcastId && row.youtubeBound && row.ingestSecret) {
     if (!['CONNECTING', 'LIVE', 'INTERRUPTED', 'STOPPING'].includes(row.status)) {
-      await db.update(liveSessions).set({ status: 'CONNECTING', updatedAt: new Date() }).where(eq(liveSessions.id, row.id));
+      await db
+        .update(liveSessions)
+        .set({ status: 'CONNECTING', updatedAt: new Date() })
+        .where(eq(liveSessions.id, row.id));
     }
     return;
   }
@@ -1019,7 +1193,10 @@ async function ensureBroadcast(db: Db, env: ServiceEnv, row: typeof liveSessions
     if (!again) return;
     if (again.youtubeBroadcastId && again.youtubeBound && again.ingestSecret) {
       if (again.status === 'READY' || again.status === 'CREATING')
-        await db.update(liveSessions).set({ status: 'CONNECTING', updatedAt: new Date() }).where(eq(liveSessions.id, row.id));
+        await db
+          .update(liveSessions)
+          .set({ status: 'CONNECTING', updatedAt: new Date() })
+          .where(eq(liveSessions.id, row.id));
       return;
     }
     if (again.youtubeBroadcastId) await bindSavedBroadcast(db, env, again, settings, fetchImpl);
@@ -1042,28 +1219,36 @@ async function ensureBroadcast(db: Db, env: ServiceEnv, row: typeof liveSessions
     const upcoming = await listUpcomingBroadcasts(fetchImpl, token);
     const reusable = upcoming.filter(
       (item: { title: string; boundStreamId: string | null; lifeCycleStatus: string }) =>
-        item.title === row.title && !item.boundStreamId && ['created', 'ready', 'testing'].includes(item.lifeCycleStatus),
+        item.title === row.title &&
+        !item.boundStreamId &&
+        ['created', 'ready', 'testing'].includes(item.lifeCycleStatus),
     );
     const created =
       reusable.length === 1
         ? { broadcastId: reusable[0]!.broadcastId }
         : await createLiveBroadcast(fetchImpl, token, {
-      title: row.title,
-      description: settings.description ?? '',
-      privacyStatus: settings.privacy ?? 'public',
-      madeForKids: settings.madeForKids === true,
-      scheduledStartTime: settings.scheduledStart ?? new Date().toISOString(),
-      enableDvr: settings.enableDvr !== false,
-      enableEmbed: settings.enableEmbed !== false,
-      recordFromStart: settings.recordFromStart !== false,
-      enableAutoStart: settings.enableAutoStart !== false,
-      enableAutoStop: settings.enableAutoStop !== false,
-      latencyPreference: settings.latency ?? 'normal',
-      resolution: settings.resolution === '720p' ? '720p' : '1080p',
-      closedCaptionsType: settings.captions === 'embedded' ? 'closedCaptionsEmbedded' : 'closedCaptionsDisabled',
-    });
+            title: row.title,
+            description: settings.description ?? '',
+            privacyStatus: settings.privacy ?? 'public',
+            madeForKids: settings.madeForKids === true,
+            scheduledStartTime: settings.scheduledStart ?? new Date().toISOString(),
+            enableDvr: settings.enableDvr !== false,
+            enableEmbed: settings.enableEmbed !== false,
+            recordFromStart: settings.recordFromStart !== false,
+            enableAutoStart: settings.enableAutoStart !== false,
+            enableAutoStop: settings.enableAutoStop !== false,
+            latencyPreference: settings.latency ?? 'normal',
+            resolution: settings.resolution === '720p' ? '720p' : '1080p',
+            closedCaptionsType:
+              settings.captions === 'embedded' ? 'closedCaptionsEmbedded' : 'closedCaptionsDisabled',
+          });
     broadcastId = created.broadcastId;
-    const stream = await createIngestionStream(fetchImpl, token, row.title, settings.resolution === '720p' ? '720p' : '1080p');
+    const stream = await createIngestionStream(
+      fetchImpl,
+      token,
+      row.title,
+      settings.resolution === '720p' ? '720p' : '1080p',
+    );
     streamInfo = stream;
     await bindLiveBroadcast(fetchImpl, token, created.broadcastId, stream.streamId);
     bound = true;
@@ -1074,7 +1259,10 @@ async function ensureBroadcast(db: Db, env: ServiceEnv, row: typeof liveSessions
         youtubeStreamId: stream.streamId,
         youtubeBound: true,
         watchUrl: watchLink(created.broadcastId),
-        ingestSecret: encryptJson({ address: stream.ingestionAddress, name: stream.streamName }, env.encryptionKey),
+        ingestSecret: encryptJson(
+          { address: stream.ingestionAddress, name: stream.streamName },
+          env.encryptionKey,
+        ),
         status: 'CONNECTING',
         updatedAt: new Date(),
       })
@@ -1089,7 +1277,8 @@ async function ensureBroadcast(db: Db, env: ServiceEnv, row: typeof liveSessions
         defaultLanguage: settings.language || 'en',
         privacyStatus: settings.privacy ?? 'public',
         selfDeclaredMadeForKids: settings.madeForKids === true,
-        containsSyntheticMedia: settings.synthetic === true || settings.synthetic === false ? settings.synthetic : undefined,
+        containsSyntheticMedia:
+          settings.synthetic === true || settings.synthetic === false ? settings.synthetic : undefined,
         license: settings.license,
       });
     } catch (e) {
@@ -1123,14 +1312,31 @@ async function ensureBroadcast(db: Db, env: ServiceEnv, row: typeof liveSessions
     if (settings.thumbnailFileId) {
       try {
         const exp = Date.now() + 5 * 60_000;
-        const media = signMediaToken(env.agentPairingSecret, { instanceId: settings.thumbnailFileId, orgId: row.orgId, userId: 'live-thumb', exp });
-        const res = await fetchImpl(`${env.appBaseUrl}/api/v1/files/${settings.thumbnailFileId}/stream?token=${encodeURIComponent(media)}`);
+        const media = signMediaToken(env.agentPairingSecret, {
+          instanceId: settings.thumbnailFileId,
+          orgId: row.orgId,
+          userId: 'live-thumb',
+          exp,
+        });
+        const res = await fetchImpl(
+          `${env.appBaseUrl}/api/v1/files/${settings.thumbnailFileId}/stream?token=${encodeURIComponent(media)}`,
+        );
         if (!res.ok) throw new Error('The thumbnail could not be read from the library.');
         const bytes = new Uint8Array(await res.arrayBuffer());
-        if (bytes.byteLength > 2 * 1024 * 1024) throw new Error('YouTube thumbnails must be 2 MB or smaller. Set it in YouTube Studio.');
-        await setLiveThumbnail(fetchImpl, token, created.broadcastId, bytes, res.headers.get('content-type') || 'image/jpeg');
+        if (bytes.byteLength > 2 * 1024 * 1024)
+          throw new Error('YouTube thumbnails must be 2 MB or smaller. Set it in YouTube Studio.');
+        await setLiveThumbnail(
+          fetchImpl,
+          token,
+          created.broadcastId,
+          bytes,
+          res.headers.get('content-type') || 'image/jpeg',
+        );
       } catch (e) {
-        await db.update(liveSessions).set({ error: clean(e) }).where(eq(liveSessions.id, row.id));
+        await db
+          .update(liveSessions)
+          .set({ error: clean(e) })
+          .where(eq(liveSessions.id, row.id));
       }
     }
   } catch (e) {
@@ -1143,7 +1349,10 @@ async function ensureBroadcast(db: Db, env: ServiceEnv, row: typeof liveSessions
           youtubeStreamId: streamInfo.streamId,
           youtubeBound: true,
           watchUrl: watchLink(broadcastId),
-          ingestSecret: encryptJson({ address: streamInfo.ingestionAddress, name: streamInfo.streamName }, env.encryptionKey),
+          ingestSecret: encryptJson(
+            { address: streamInfo.ingestionAddress, name: streamInfo.streamName },
+            env.encryptionKey,
+          ),
           error: clean(e),
           updatedAt: new Date(),
         })
@@ -1193,7 +1402,12 @@ async function bindSavedBroadcast(
   };
   try {
     const { token } = await youtubeToken(ctx, row.socialAccountId!);
-    const stream = await createIngestionStream(fetchImpl, token, row.title, settings.resolution === '720p' ? '720p' : '1080p');
+    const stream = await createIngestionStream(
+      fetchImpl,
+      token,
+      row.title,
+      settings.resolution === '720p' ? '720p' : '1080p',
+    );
     await bindLiveBroadcast(fetchImpl, token, row.youtubeBroadcastId!, stream.streamId);
     await db
       .update(liveSessions)
@@ -1201,7 +1415,10 @@ async function bindSavedBroadcast(
         youtubeStreamId: stream.streamId,
         youtubeBound: true,
         watchUrl: watchLink(row.youtubeBroadcastId!),
-        ingestSecret: encryptJson({ address: stream.ingestionAddress, name: stream.streamName }, env.encryptionKey),
+        ingestSecret: encryptJson(
+          { address: stream.ingestionAddress, name: stream.streamName },
+          env.encryptionKey,
+        ),
         status: 'CONNECTING',
         error: null,
         updatedAt: new Date(),
@@ -1214,15 +1431,28 @@ async function bindSavedBroadcast(
       try {
         await updateLiveMonetization(fetchImpl, token, row.youtubeBroadcastId!, settings.ads);
       } catch (e) {
-        await db.update(liveSessions).set({ error: clean(e), updatedAt: new Date() }).where(eq(liveSessions.id, row.id));
+        await db
+          .update(liveSessions)
+          .set({ error: clean(e), updatedAt: new Date() })
+          .where(eq(liveSessions.id, row.id));
       }
     }
   } catch (e) {
-    await db.update(liveSessions).set({ error: clean(e), updatedAt: new Date() }).where(eq(liveSessions.id, row.id));
+    await db
+      .update(liveSessions)
+      .set({ error: clean(e), updatedAt: new Date() })
+      .where(eq(liveSessions.id, row.id));
   }
 }
 
-async function tell(db: Db, row: typeof liveSessions.$inferSelect, type: string, title: string, body: string, dedupe: string) {
+async function tell(
+  db: Db,
+  row: typeof liveSessions.$inferSelect,
+  type: string,
+  title: string,
+  body: string,
+  dedupe: string,
+) {
   await notify(db, {
     orgId: row.orgId,
     userId: row.userId,
@@ -1237,7 +1467,12 @@ async function tell(db: Db, row: typeof liveSessions.$inferSelect, type: string,
   });
 }
 
-export async function advanceLiveSessions(db: Db, env: ServiceEnv, now = new Date(), fetchImpl: FetchFn = fetch) {
+export async function advanceLiveSessions(
+  db: Db,
+  env: ServiceEnv,
+  now = new Date(),
+  fetchImpl: FetchFn = fetch,
+) {
   const rows = await db
     .select()
     .from(liveSessions)
@@ -1251,36 +1486,86 @@ export async function advanceLiveSessions(db: Db, env: ServiceEnv, now = new Dat
     try {
       if (await advanceOne(db, env, row, now, fetchImpl)) moved++;
     } catch (e) {
-      await db.update(liveSessions).set({ error: clean(e), updatedAt: now }).where(eq(liveSessions.id, row.id));
+      await db
+        .update(liveSessions)
+        .set({ error: clean(e), updatedAt: now })
+        .where(eq(liveSessions.id, row.id));
     }
   }
   return { checked: rows.length, moved };
 }
 
-async function advanceOne(db: Db, env: ServiceEnv, row: typeof liveSessions.$inferSelect, now: Date, fetchImpl: FetchFn) {
-  if ((row.status === 'PREPARING' || row.status === 'CREATING') && now.getTime() - row.jobCreatedAt.getTime() > PREPARE_LIMIT_MS) {
-    await db.update(liveSessions).set({ status: 'FAILED', stopReason: 'WORKER', error: 'Preparation took longer than 2 hours.', updatedAt: now }).where(eq(liveSessions.id, row.id));
+async function advanceOne(
+  db: Db,
+  env: ServiceEnv,
+  row: typeof liveSessions.$inferSelect,
+  now: Date,
+  fetchImpl: FetchFn,
+) {
+  if (
+    (row.status === 'PREPARING' || row.status === 'CREATING') &&
+    now.getTime() - row.jobCreatedAt.getTime() > PREPARE_LIMIT_MS
+  ) {
+    await db
+      .update(liveSessions)
+      .set({
+        status: 'FAILED',
+        stopReason: 'WORKER',
+        error: 'Preparation took longer than 2 hours.',
+        updatedAt: now,
+      })
+      .where(eq(liveSessions.id, row.id));
     await releaseMachine(db, row, now);
     return true;
   }
-  if (row.status === 'CREATING' && row.progress?.masterReady === true && !row.youtubeBroadcastId && !row.ingestSecret) {
+  if (
+    row.status === 'CREATING' &&
+    row.progress?.masterReady === true &&
+    !row.youtubeBroadcastId &&
+    !row.ingestSecret
+  ) {
     await ensureBroadcast(db, env, row, fetchImpl);
   }
   const [fresh] = await db.select().from(liveSessions).where(eq(liveSessions.id, row.id));
   if (!fresh) return false;
   if (notificationDue(now, fresh.notifyAt, fresh.notifiedAt)) {
-    await tell(db, fresh, 'live.notice', 'Livestream time limit', notifyBody(fresh.policyNotifyMs, fresh.policyStopMs), `live.notice:${fresh.id}`);
+    await tell(
+      db,
+      fresh,
+      'live.notice',
+      'Livestream time limit',
+      notifyBody(fresh.policyNotifyMs, fresh.policyStopMs),
+      `live.notice:${fresh.id}`,
+    );
     await db.update(liveSessions).set({ notifiedAt: now }).where(eq(liveSessions.id, fresh.id));
   }
-  if (liveSessionActive(fresh.status) && fresh.status !== 'STOPPING' && stopDue(now, fresh.autoStopAt, fresh.ingestSafetyAt)) {
+  if (
+    liveSessionActive(fresh.status) &&
+    fresh.status !== 'STOPPING' &&
+    stopDue(now, fresh.autoStopAt, fresh.ingestSafetyAt)
+  ) {
     fresh.status = 'STOPPING';
     fresh.stopReason = fresh.stopReason ?? 'AUTOMATIC';
-    await db.update(liveSessions).set({ status: 'STOPPING', stopReason: fresh.stopReason, updatedAt: now }).where(eq(liveSessions.id, fresh.id));
+    await db
+      .update(liveSessions)
+      .set({ status: 'STOPPING', stopReason: fresh.stopReason, updatedAt: now })
+      .where(eq(liveSessions.id, fresh.id));
   }
-  if (fresh.status === 'LIVE' && fresh.lastHeartbeatAt && now.getTime() - fresh.lastHeartbeatAt.getTime() > env.agentOfflineAfterSeconds * 1000) {
-    await db.update(liveSessions).set({ status: 'INTERRUPTED', updatedAt: now }).where(eq(liveSessions.id, fresh.id));
+  if (
+    fresh.status === 'LIVE' &&
+    fresh.lastHeartbeatAt &&
+    now.getTime() - fresh.lastHeartbeatAt.getTime() > env.agentOfflineAfterSeconds * 1000
+  ) {
+    await db
+      .update(liveSessions)
+      .set({ status: 'INTERRUPTED', updatedAt: now })
+      .where(eq(liveSessions.id, fresh.id));
   }
-  if (fresh.status === 'LIVE' && fresh.lastHeartbeatAt && now.getTime() - fresh.lastHeartbeatAt.getTime() <= 90_000) {
+  if (
+    fresh.status === 'LIVE' &&
+    fresh.lastHeartbeatAt &&
+    now.getTime() - fresh.lastHeartbeatAt.getTime() <= 90_000
+  ) {
     const delta = fresh.verifiedAt ? Math.min(now.getTime() - fresh.verifiedAt.getTime(), 90_000) : 0;
     await db
       .update(liveSessions)
@@ -1288,21 +1573,45 @@ async function advanceOne(db: Db, env: ServiceEnv, row: typeof liveSessions.$inf
       .where(eq(liveSessions.id, fresh.id));
   }
   const due = !fresh.youtubeCheckedAt || now.getTime() - fresh.youtubeCheckedAt.getTime() > 120_000;
-  if (due && fresh.youtubeBroadcastId && asSettings(fresh.settings).mode !== 'manual' && ['CONNECTING', 'LIVE', 'INTERRUPTED', 'STOPPING'].includes(fresh.status))
+  if (
+    due &&
+    fresh.youtubeBroadcastId &&
+    asSettings(fresh.settings).mode !== 'manual' &&
+    ['CONNECTING', 'LIVE', 'INTERRUPTED', 'STOPPING'].includes(fresh.status)
+  )
     await observeYoutube(db, env, fresh, now, fetchImpl);
   const [after] = await db.select().from(liveSessions).where(eq(liveSessions.id, row.id));
-  if (after?.status === 'STOPPING' && (after.encoderStoppedAt || (after.ingestSafetyAt && now >= after.ingestSafetyAt)))
+  if (
+    after?.status === 'STOPPING' &&
+    (after.encoderStoppedAt || (after.ingestSafetyAt && now >= after.ingestSafetyAt))
+  )
     await finishBroadcast(db, env, after, now, fetchImpl);
-  if (after && after.nextVerifyAt && after.nextVerifyAt <= now) await verifyReplay(db, env, after, now, fetchImpl);
+  if (after && after.nextVerifyAt && after.nextVerifyAt <= now)
+    await verifyReplay(db, env, after, now, fetchImpl);
   return true;
 }
 
-async function observeYoutube(db: Db, env: ServiceEnv, row: typeof liveSessions.$inferSelect, now: Date, fetchImpl: FetchFn) {
-  const ctx = { db, env, orgId: row.orgId, userId: row.userId, actor: { type: 'system' as const }, now: () => new Date() };
+async function observeYoutube(
+  db: Db,
+  env: ServiceEnv,
+  row: typeof liveSessions.$inferSelect,
+  now: Date,
+  fetchImpl: FetchFn,
+) {
+  const ctx = {
+    db,
+    env,
+    orgId: row.orgId,
+    userId: row.userId,
+    actor: { type: 'system' as const },
+    now: () => new Date(),
+  };
   try {
     const { token } = await youtubeToken(ctx, row.socialAccountId!);
     const broadcast = await readLiveBroadcast(fetchImpl, token, row.youtubeBroadcastId!);
-    const streamStatus = row.youtubeStreamId ? await readIngestion(fetchImpl, token, row.youtubeStreamId) : '';
+    const streamStatus = row.youtubeStreamId
+      ? await readIngestion(fetchImpl, token, row.youtubeStreamId)
+      : '';
     const patch: Partial<typeof liveSessions.$inferInsert> = { youtubeCheckedAt: now, updatedAt: now };
     if (streamStatus === 'active' && !row.firstIngestAt) patch.firstIngestAt = now;
     if (broadcast?.lifeCycleStatus === 'live' && row.status !== 'STOPPING') {
@@ -1312,10 +1621,19 @@ async function observeYoutube(db: Db, env: ServiceEnv, row: typeof liveSessions.
         patch.youtubeActualStartAt = start;
         if (row.policyNotifyMs != null)
           patch.notifyAt = tightenDeadline(row.notifyAt, new Date(start.getTime() + row.policyNotifyMs));
-        patch.autoStopAt = tightenDeadline(row.autoStopAt, broadcastStopAt(start, row.policyStopMs, row.ingestSafetyAt));
+        patch.autoStopAt = tightenDeadline(
+          row.autoStopAt,
+          broadcastStopAt(start, row.policyStopMs, row.ingestSafetyAt),
+        );
       }
-    } else if (broadcast && ['ready', 'testing', 'created'].includes(broadcast.lifeCycleStatus) && streamStatus === 'active') {
-      const scheduled = asSettings(row.settings).scheduledStart ? new Date(asSettings(row.settings).scheduledStart!) : null;
+    } else if (
+      broadcast &&
+      ['ready', 'testing', 'created'].includes(broadcast.lifeCycleStatus) &&
+      streamStatus === 'active'
+    ) {
+      const scheduled = asSettings(row.settings).scheduledStart
+        ? new Date(asSettings(row.settings).scheduledStart!)
+        : null;
       if (!scheduled || scheduled <= now) {
         try {
           await transitionLiveBroadcast(fetchImpl, token, row.youtubeBroadcastId!, 'live');
@@ -1326,11 +1644,20 @@ async function observeYoutube(db: Db, env: ServiceEnv, row: typeof liveSessions.
     }
     await db.update(liveSessions).set(patch).where(eq(liveSessions.id, row.id));
   } catch (e) {
-    await db.update(liveSessions).set({ youtubeCheckedAt: now, error: clean(e), updatedAt: now }).where(eq(liveSessions.id, row.id));
+    await db
+      .update(liveSessions)
+      .set({ youtubeCheckedAt: now, error: clean(e), updatedAt: now })
+      .where(eq(liveSessions.id, row.id));
   }
 }
 
-async function finishBroadcast(db: Db, env: ServiceEnv, row: typeof liveSessions.$inferSelect, now: Date, fetchImpl: FetchFn) {
+async function finishBroadcast(
+  db: Db,
+  env: ServiceEnv,
+  row: typeof liveSessions.$inferSelect,
+  now: Date,
+  fetchImpl: FetchFn,
+) {
   const settings = asSettings(row.settings);
   if (settings.mode === 'manual') {
     await db
@@ -1338,24 +1665,47 @@ async function finishBroadcast(db: Db, env: ServiceEnv, row: typeof liveSessions
       .set({
         status: 'ENDED',
         replayStatus: 'unverified',
-        replayDetail: 'Manual mode does not complete a YouTube broadcast. End it in YouTube Studio if it is still open.',
+        replayDetail:
+          'Manual mode does not complete a YouTube broadcast. End it in YouTube Studio if it is still open.',
         nextVerifyAt: null,
         updatedAt: now,
       })
       .where(eq(liveSessions.id, row.id));
     await releaseMachine(db, row, now);
     if (!row.endedNotifiedAt) {
-      await tell(db, row, 'live.warning', 'Livestream ended', 'The encoder stopped. Manual mode cannot close the YouTube broadcast.', `live.ended:${row.id}`);
+      await tell(
+        db,
+        row,
+        'live.warning',
+        'Livestream ended',
+        'The encoder stopped. Manual mode cannot close the YouTube broadcast.',
+        `live.ended:${row.id}`,
+      );
       await db.update(liveSessions).set({ endedNotifiedAt: now }).where(eq(liveSessions.id, row.id));
     }
     return;
   }
   if (!row.youtubeBroadcastId) {
-    await db.update(liveSessions).set({ status: 'FAILED', stopReason: row.stopReason ?? 'YOUTUBE', error: row.error ?? 'YouTube never created a broadcast.', updatedAt: now }).where(eq(liveSessions.id, row.id));
+    await db
+      .update(liveSessions)
+      .set({
+        status: 'FAILED',
+        stopReason: row.stopReason ?? 'YOUTUBE',
+        error: row.error ?? 'YouTube never created a broadcast.',
+        updatedAt: now,
+      })
+      .where(eq(liveSessions.id, row.id));
     await releaseMachine(db, row, now);
     return;
   }
-  const ctx = { db, env, orgId: row.orgId, userId: row.userId, actor: { type: 'system' as const }, now: () => new Date() };
+  const ctx = {
+    db,
+    env,
+    orgId: row.orgId,
+    userId: row.userId,
+    actor: { type: 'system' as const },
+    now: () => new Date(),
+  };
   const ended = async (actualEnd: string | null) => {
     await db
       .update(liveSessions)
@@ -1388,8 +1738,18 @@ async function finishBroadcast(db: Db, env: ServiceEnv, row: typeof liveSessions
       } catch (e) {
         const message = clean(e);
         broadcast = await readLiveBroadcast(fetchImpl, token, row.youtubeBroadcastId);
-        if (broadcast && broadcast.lifeCycleStatus !== 'complete' && broadcast.lifeCycleStatus !== 'revoked') {
-          await db.update(liveSessions).set({ error: `YouTube left the broadcast ${broadcast.lifeCycleStatus}. ${message}`, updatedAt: now }).where(eq(liveSessions.id, row.id));
+        if (
+          broadcast &&
+          broadcast.lifeCycleStatus !== 'complete' &&
+          broadcast.lifeCycleStatus !== 'revoked'
+        ) {
+          await db
+            .update(liveSessions)
+            .set({
+              error: `YouTube left the broadcast ${broadcast.lifeCycleStatus}. ${message}`,
+              updatedAt: now,
+            })
+            .where(eq(liveSessions.id, row.id));
           return;
         }
       }
@@ -1403,24 +1763,43 @@ async function finishBroadcast(db: Db, env: ServiceEnv, row: typeof liveSessions
     } catch (e) {
       const message = clean(e);
       if (!/404|liveBroadcastNotFound/.test(message)) {
-        await db.update(liveSessions).set({ error: `YouTube left the broadcast ${life || 'unstarted'}. ${message}`, updatedAt: now }).where(eq(liveSessions.id, row.id));
+        await db
+          .update(liveSessions)
+          .set({ error: `YouTube left the broadcast ${life || 'unstarted'}. ${message}`, updatedAt: now })
+          .where(eq(liveSessions.id, row.id));
         return;
       }
     }
     await ended(null);
   } catch (e) {
-    await db.update(liveSessions).set({ error: clean(e), updatedAt: now }).where(eq(liveSessions.id, row.id));
+    await db
+      .update(liveSessions)
+      .set({ error: clean(e), updatedAt: now })
+      .where(eq(liveSessions.id, row.id));
   }
 }
 
-async function verifyReplay(db: Db, env: ServiceEnv, row: typeof liveSessions.$inferSelect, now: Date, fetchImpl: FetchFn) {
+async function verifyReplay(
+  db: Db,
+  env: ServiceEnv,
+  row: typeof liveSessions.$inferSelect,
+  now: Date,
+  fetchImpl: FetchFn,
+) {
   if (!row.youtubeBroadcastId || asSettings(row.settings).mode === 'manual') {
     await db.update(liveSessions).set({ nextVerifyAt: null }).where(eq(liveSessions.id, row.id));
     return;
   }
   const attempts = Number(row.progress?.replayAttempts ?? 0) + 1;
   const later = new Date(now.getTime() + Math.min(30 * 60_000, 60_000 * 2 ** Math.min(attempts, 5)));
-  const ctx = { db, env, orgId: row.orgId, userId: row.userId, actor: { type: 'system' as const }, now: () => new Date() };
+  const ctx = {
+    db,
+    env,
+    orgId: row.orgId,
+    userId: row.userId,
+    actor: { type: 'system' as const },
+    now: () => new Date(),
+  };
   try {
     const { token } = await youtubeToken(ctx, row.socialAccountId!);
     const video = await readLiveVideo(fetchImpl, token, row.youtubeBroadcastId);
@@ -1431,48 +1810,126 @@ async function verifyReplay(db: Db, env: ServiceEnv, row: typeof liveSessions.$i
         .update(liveSessions)
         .set({
           replayStatus: missing ? 'missing' : 'pending',
-          replayDetail: missing ? 'YouTube has no replay for this broadcast. Kemokem will not upload the video again.' : 'YouTube has not published the replay yet.',
+          replayDetail: missing
+            ? 'YouTube has no replay for this broadcast. Kemokem will not upload the video again.'
+            : 'YouTube has not published the replay yet.',
           nextVerifyAt: missing ? null : later,
           progress: { ...(row.progress ?? {}), replayAttempts: attempts },
         })
         .where(eq(liveSessions.id, row.id));
       if (missing && !row.replayNotifiedAt) {
-        await tell(db, row, 'live.warning', 'Replay not available', 'YouTube has no replay for this livestream. It was not uploaded again.', `live.replay:${row.id}`);
+        await tell(
+          db,
+          row,
+          'live.warning',
+          'Replay not available',
+          'YouTube has no replay for this livestream. It was not uploaded again.',
+          `live.replay:${row.id}`,
+        );
         await db.update(liveSessions).set({ replayNotifiedAt: now }).where(eq(liveSessions.id, row.id));
       }
       return;
     }
-    const failed = video.uploadStatus === 'failed' || video.uploadStatus === 'rejected' || video.processingStatus === 'failed';
+    const failed =
+      video.uploadStatus === 'failed' ||
+      video.uploadStatus === 'rejected' ||
+      video.processingStatus === 'failed';
     const processed = video.uploadStatus === 'processed' || video.processingStatus === 'succeeded';
     if (failed) {
-      await db.update(liveSessions).set({ replayStatus: 'failed', replayDetail: `YouTube processing status: ${video.processingStatus || video.uploadStatus}.`, nextVerifyAt: null, progress: { ...(row.progress ?? {}), replayAttempts: attempts } }).where(eq(liveSessions.id, row.id));
+      await db
+        .update(liveSessions)
+        .set({
+          replayStatus: 'failed',
+          replayDetail: `YouTube processing status: ${video.processingStatus || video.uploadStatus}.`,
+          nextVerifyAt: null,
+          progress: { ...(row.progress ?? {}), replayAttempts: attempts },
+        })
+        .where(eq(liveSessions.id, row.id));
       if (!row.replayNotifiedAt) {
-        await tell(db, row, 'live.warning', 'Replay was not created', 'YouTube did not finish the replay. Kemokem did not upload a second copy.', `live.replay:${row.id}`);
+        await tell(
+          db,
+          row,
+          'live.warning',
+          'Replay was not created',
+          'YouTube did not finish the replay. Kemokem did not upload a second copy.',
+          `live.replay:${row.id}`,
+        );
         await db.update(liveSessions).set({ replayNotifiedAt: now }).where(eq(liveSessions.id, row.id));
       }
       return;
     }
     if (!processed) {
-      await db.update(liveSessions).set({ replayStatus: 'processing', replayDetail: 'YouTube is still processing the replay.', nextVerifyAt: later, progress: { ...(row.progress ?? {}), replayAttempts: attempts } }).where(eq(liveSessions.id, row.id));
+      await db
+        .update(liveSessions)
+        .set({
+          replayStatus: 'processing',
+          replayDetail: 'YouTube is still processing the replay.',
+          nextVerifyAt: later,
+          progress: { ...(row.progress ?? {}), replayAttempts: attempts },
+        })
+        .where(eq(liveSessions.id, row.id));
       return;
     }
     if (video.privacyStatus !== intended) {
-      await db.update(liveSessions).set({ replayStatus: 'unverified', replayDetail: `The replay is ${video.privacyStatus}. Kemokem left that visibility as YouTube has it. The intended visibility was ${intended}.`, nextVerifyAt: null }).where(eq(liveSessions.id, row.id));
+      await db
+        .update(liveSessions)
+        .set({
+          replayStatus: 'unverified',
+          replayDetail: `The replay is ${video.privacyStatus}. Kemokem left that visibility as YouTube has it. The intended visibility was ${intended}.`,
+          nextVerifyAt: null,
+        })
+        .where(eq(liveSessions.id, row.id));
       if (!row.replayNotifiedAt) {
-        await tell(db, row, 'live.warning', 'Replay visibility differs', `YouTube left this replay ${video.privacyStatus}. Kemokem did not change it.`, `live.replay:${row.id}`);
+        await tell(
+          db,
+          row,
+          'live.warning',
+          'Replay visibility differs',
+          `YouTube left this replay ${video.privacyStatus}. Kemokem did not change it.`,
+          `live.replay:${row.id}`,
+        );
         await db.update(liveSessions).set({ replayNotifiedAt: now }).where(eq(liveSessions.id, row.id));
       }
       return;
     }
-    const detail = video.title === row.title ? 'Title matches the livestream.' : 'The YouTube title differs from the title saved here.';
-    await db.update(liveSessions).set({ replayStatus: video.privacyStatus, replayDetail: detail, nextVerifyAt: null, progress: { ...(row.progress ?? {}), replayAttempts: attempts } }).where(eq(liveSessions.id, row.id));
+    const detail =
+      video.title === row.title
+        ? 'Title matches the livestream.'
+        : 'The YouTube title differs from the title saved here.';
+    await db
+      .update(liveSessions)
+      .set({
+        replayStatus: video.privacyStatus,
+        replayDetail: detail,
+        nextVerifyAt: null,
+        progress: { ...(row.progress ?? {}), replayAttempts: attempts },
+      })
+      .where(eq(liveSessions.id, row.id));
     if (!row.replayNotifiedAt) {
-      const body = video.privacyStatus === 'public' ? `${LIVE_REPLAY_TEXT} ${row.watchUrl ?? ''}`.trim() : `Your livestream replay is ${video.privacyStatus} on YouTube. ${row.watchUrl ?? ''}`.trim();
-      await tell(db, row, video.privacyStatus === 'public' ? 'live.replay' : 'live.warning', 'Livestream replay', body, `live.replay:${row.id}`);
+      const body =
+        video.privacyStatus === 'public'
+          ? `${LIVE_REPLAY_TEXT} ${row.watchUrl ?? ''}`.trim()
+          : `Your livestream replay is ${video.privacyStatus} on YouTube. ${row.watchUrl ?? ''}`.trim();
+      await tell(
+        db,
+        row,
+        video.privacyStatus === 'public' ? 'live.replay' : 'live.warning',
+        'Livestream replay',
+        body,
+        `live.replay:${row.id}`,
+      );
       await db.update(liveSessions).set({ replayNotifiedAt: now }).where(eq(liveSessions.id, row.id));
     }
   } catch (e) {
-    await db.update(liveSessions).set({ replayStatus: 'unverified', replayDetail: clean(e), nextVerifyAt: attempts >= 8 ? null : later, progress: { ...(row.progress ?? {}), replayAttempts: attempts } }).where(eq(liveSessions.id, row.id));
+    await db
+      .update(liveSessions)
+      .set({
+        replayStatus: 'unverified',
+        replayDetail: clean(e),
+        nextVerifyAt: attempts >= 8 ? null : later,
+        progress: { ...(row.progress ?? {}), replayAttempts: attempts },
+      })
+      .where(eq(liveSessions.id, row.id));
   }
 }
 

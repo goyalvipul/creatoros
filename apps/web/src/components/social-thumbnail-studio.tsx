@@ -6,8 +6,24 @@ import { api, post, refresh } from '@/lib/api';
 
 type CoverStyle = 'cinematic' | 'bold' | 'minimal';
 type TextPlacement = 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right';
-type FontStyle = 'impact' | 'geometric' | 'condensed' | 'anton' | 'bebas' | 'spartan' | 'sora' | 'space-grotesk' | 'montserrat';
-type TextPreset = 'bold-viral' | 'premium-music' | 'highlight-box' | 'cinematic-poster' | 'neon-stage' | 'sticker-punch' | 'minimal-clean';
+type FontStyle =
+  | 'impact'
+  | 'geometric'
+  | 'condensed'
+  | 'anton'
+  | 'bebas'
+  | 'spartan'
+  | 'sora'
+  | 'space-grotesk'
+  | 'montserrat';
+type TextPreset =
+  | 'bold-viral'
+  | 'premium-music'
+  | 'highlight-box'
+  | 'cinematic-poster'
+  | 'neon-stage'
+  | 'sticker-punch'
+  | 'minimal-clean';
 const FONT_STACKS: Record<FontStyle, string> = {
   impact: 'Impact, Arial Black, sans-serif',
   geometric: 'Arial Black, Arial, sans-serif',
@@ -20,23 +36,80 @@ const FONT_STACKS: Record<FontStyle, string> = {
   montserrat: '"Montserrat", Arial Black, sans-serif',
 };
 const FONT_FAMILIES: Record<FontStyle, string | null> = {
-  impact: null, geometric: null, condensed: null,
-  anton: 'Anton', bebas: 'Bebas Neue', spartan: 'League Spartan',
-  sora: 'Sora', 'space-grotesk': 'Space Grotesk', montserrat: 'Montserrat',
+  impact: null,
+  geometric: null,
+  condensed: null,
+  anton: 'Anton',
+  bebas: 'Bebas Neue',
+  spartan: 'League Spartan',
+  sora: 'Sora',
+  'space-grotesk': 'Space Grotesk',
+  montserrat: 'Montserrat',
 };
-const PRESETS: Record<TextPreset, { label: string; font: FontStyle; accent: string; placement: TextPlacement; treatment: CoverStyle }> = {
-  'bold-viral': { label: 'Bold Viral · large outlined type', font: 'anton', accent: '#ffdc4a', placement: 'top-left', treatment: 'bold' },
-  'premium-music': { label: 'Premium Music · elegant gold accent', font: 'spartan', accent: '#e7bb8c', placement: 'bottom-left', treatment: 'cinematic' },
-  'highlight-box': { label: 'Highlight Box · colored keyword', font: 'montserrat', accent: '#ffd44f', placement: 'top-left', treatment: 'bold' },
-  'cinematic-poster': { label: 'Cinematic Poster · tall type', font: 'bebas', accent: '#f7c3a4', placement: 'bottom-left', treatment: 'cinematic' },
-  'neon-stage': { label: 'Neon Stage · subtle colored glow', font: 'space-grotesk', accent: '#b8f7eb', placement: 'bottom-left', treatment: 'bold' },
-  'sticker-punch': { label: 'Sticker Punch · playful label', font: 'sora', accent: '#ffb6c7', placement: 'top-right', treatment: 'bold' },
-  'minimal-clean': { label: 'Minimal Clean · modern restraint', font: 'sora', accent: '#e5dfd7', placement: 'bottom-left', treatment: 'minimal' },
+const PRESETS: Record<
+  TextPreset,
+  { label: string; font: FontStyle; accent: string; placement: TextPlacement; treatment: CoverStyle }
+> = {
+  'bold-viral': {
+    label: 'Bold Viral · large outlined type',
+    font: 'anton',
+    accent: '#ffdc4a',
+    placement: 'top-left',
+    treatment: 'bold',
+  },
+  'premium-music': {
+    label: 'Premium Music · elegant gold accent',
+    font: 'spartan',
+    accent: '#e7bb8c',
+    placement: 'bottom-left',
+    treatment: 'cinematic',
+  },
+  'highlight-box': {
+    label: 'Highlight Box · colored keyword',
+    font: 'montserrat',
+    accent: '#ffd44f',
+    placement: 'top-left',
+    treatment: 'bold',
+  },
+  'cinematic-poster': {
+    label: 'Cinematic Poster · tall type',
+    font: 'bebas',
+    accent: '#f7c3a4',
+    placement: 'bottom-left',
+    treatment: 'cinematic',
+  },
+  'neon-stage': {
+    label: 'Neon Stage · subtle colored glow',
+    font: 'space-grotesk',
+    accent: '#b8f7eb',
+    placement: 'bottom-left',
+    treatment: 'bold',
+  },
+  'sticker-punch': {
+    label: 'Sticker Punch · playful label',
+    font: 'sora',
+    accent: '#ffb6c7',
+    placement: 'top-right',
+    treatment: 'bold',
+  },
+  'minimal-clean': {
+    label: 'Minimal Clean · modern restraint',
+    font: 'sora',
+    accent: '#e5dfd7',
+    placement: 'bottom-left',
+    treatment: 'minimal',
+  },
 };
 const FONTS_STYLESHEET = 'kemokem-thumbnail-fonts';
-const FONTS_URL = 'https://fonts.googleapis.com/css2?family=Anton&family=Bebas+Neue&family=League+Spartan:wght@700;800;900&family=Montserrat:wght@700;800;900&family=Sora:wght@700;800&family=Space+Grotesk:wght@700&display=swap';
+const FONTS_URL =
+  'https://fonts.googleapis.com/css2?family=Anton&family=Bebas+Neue&family=League+Spartan:wght@700;800;900&family=Montserrat:wght@700;800;900&family=Sora:wght@700;800&family=Space+Grotesk:wght@700&display=swap';
 function cleanVisibleCopy(value: string): string {
-  return value.replace(/\b(?:AI[ -]?generated|AI[ -]?model|synthetic (?:media|visual)|virtual (?:artist|influencer))\b/gi, '').trim();
+  return value
+    .replace(
+      /\b(?:AI[ -]?generated|AI[ -]?model|synthetic (?:media|visual)|virtual (?:artist|influencer))\b/gi,
+      '',
+    )
+    .trim();
 }
 function boundedAccent(value: string): string {
   return /^#[0-9a-f]{6}$/i.test(value) ? value : '#e7bb8c';
@@ -49,7 +122,15 @@ const FORMATS: Record<string, { w: number; h: number; label: string }> = {
   tiktok: { w: 1080, h: 1920, label: 'TikTok · 9:16' },
   threads: { w: 1080, h: 1350, label: 'Threads · 4:5' },
 };
-function drawImageCover(ctx: CanvasRenderingContext2D, image: CanvasImageSource, iw: number, ih: number, w: number, h: number, focalX: number) {
+function drawImageCover(
+  ctx: CanvasRenderingContext2D,
+  image: CanvasImageSource,
+  iw: number,
+  ih: number,
+  w: number,
+  h: number,
+  focalX: number,
+) {
   const scale = Math.max(w / iw, h / ih);
   const sw = w / scale;
   const sh = h / scale;
@@ -59,16 +140,34 @@ function drawImageCover(ctx: CanvasRenderingContext2D, image: CanvasImageSource,
 }
 
 export function SocialThumbnailStudio({
-  projectId, itemId, accountId, fileId, fileName, title, platform, contentForm, onClose, onSaved,
+  projectId,
+  itemId,
+  accountId,
+  fileId,
+  fileName,
+  title,
+  platform,
+  contentForm,
+  onClose,
+  onSaved,
 }: {
-  projectId: string; itemId: string; accountId: string; fileId: string;
-  fileName: string; title: string; platform: string; contentForm?: string;
-  onClose: () => void; onSaved: () => void;
+  projectId: string;
+  itemId: string;
+  accountId: string;
+  fileId: string;
+  fileName: string;
+  title: string;
+  platform: string;
+  contentForm?: string;
+  onClose: () => void;
+  onSaved: () => void;
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const [frameTime, setFrameTime] = useState(1);
-  const [headline, setHeadline] = useState((title || fileName.replace(/\.[^.]+$/, '').replace(/[_-]/g, ' ')).slice(0, 90));
+  const [headline, setHeadline] = useState(
+    (title || fileName.replace(/\.[^.]+$/, '').replace(/[_-]/g, ' ')).slice(0, 90),
+  );
   const [subhead, setSubhead] = useState('MEHAK THAKUR · NEW MUSIC');
   const [style, setStyle] = useState<CoverStyle>('cinematic');
   const [focalX, setFocalX] = useState(0.5);
@@ -86,44 +185,68 @@ export function SocialThumbnailStudio({
   const [imageData, setImageData] = useState<string | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const [maxCoverBytes,setMaxCoverBytes]=useState(5*1024*1024);
-  useEffect(()=>{let cancelled=false;void api<{maxBytes:number}>('/publishing/thumbnail-limit').then(r=>{if(!cancelled&&r.maxBytes>0)setMaxCoverBytes(r.maxBytes);}).catch(()=>{});return()=>{cancelled=true;};},[]);
+  const [maxCoverBytes, setMaxCoverBytes] = useState(5 * 1024 * 1024);
+  useEffect(() => {
+    let cancelled = false;
+    void api<{ maxBytes: number }>('/publishing/thumbnail-limit')
+      .then((r) => {
+        if (!cancelled && r.maxBytes > 0) setMaxCoverBytes(r.maxBytes);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
   // Shorts must always be rendered in portrait; regular YouTube videos stay landscape.
   // The metadata aspect hint is descriptive and cannot override the publishing content form.
-  const format = platform === 'youtube'
-    ? (contentForm?.toUpperCase() === 'SHORT' ? FORMATS.youtubeShort! : FORMATS.youtubeLong!)
-    : FORMATS[platform] ?? FORMATS.youtubeShort!;
+  const format =
+    platform === 'youtube'
+      ? contentForm?.toUpperCase() === 'SHORT'
+        ? FORMATS.youtubeShort!
+        : FORMATS.youtubeLong!
+      : (FORMATS[platform] ?? FORMATS.youtubeShort!);
 
   useEffect(() => {
     let cancelled = false;
     void api<{
-      headline: string; subheadline: string; style: CoverStyle; focalX: number; aspect?: string;
-      placement?: TextPlacement; fontStyle?: FontStyle; hookType?: string; notes?: string;
-      designPreset?: TextPreset; accentColor?: string; highlightWord?: string;
-    } | null>(
-      `/projects/${projectId}/social-covers/${itemId}/${accountId}/brief`,
-    ).then((brief) => {
-      if (!brief || cancelled) return;
-      if (brief.headline.trim()) setHeadline(cleanVisibleCopy(brief.headline));
-      setSubhead(cleanVisibleCopy(brief.subheadline));
-      setStyle(brief.style);
-      setFocalX(brief.focalX);
-      if (brief.placement) setPlacement(brief.placement);
-      if (brief.fontStyle && FONT_STACKS[brief.fontStyle]) setFontStyle(brief.fontStyle);
-      if (brief.designPreset && PRESETS[brief.designPreset]) {
-        const choice = PRESETS[brief.designPreset];
-        setPreset(brief.designPreset);
-        if (!brief.fontStyle) setFontStyle(choice.font);
-        if (!brief.placement) setPlacement(choice.placement);
-        setStyle(choice.treatment);
-        setAccent(choice.accent);
-      }
-      if (brief.accentColor) setAccent(boundedAccent(brief.accentColor));
-      if (brief.highlightWord) setHighlightWord(cleanVisibleCopy(brief.highlightWord));
-      setHookType(brief.hookType ?? '');
-      setCreativeNotes(brief.notes ?? '');
-    }).catch(() => undefined); // Missing analysis falls back to editable video title.
-    return () => { cancelled = true; };
+      headline: string;
+      subheadline: string;
+      style: CoverStyle;
+      focalX: number;
+      aspect?: string;
+      placement?: TextPlacement;
+      fontStyle?: FontStyle;
+      hookType?: string;
+      notes?: string;
+      designPreset?: TextPreset;
+      accentColor?: string;
+      highlightWord?: string;
+    } | null>(`/projects/${projectId}/social-covers/${itemId}/${accountId}/brief`)
+      .then((brief) => {
+        if (!brief || cancelled) return;
+        if (brief.headline.trim()) setHeadline(cleanVisibleCopy(brief.headline));
+        setSubhead(cleanVisibleCopy(brief.subheadline));
+        setStyle(brief.style);
+        setFocalX(brief.focalX);
+        if (brief.placement) setPlacement(brief.placement);
+        if (brief.fontStyle && FONT_STACKS[brief.fontStyle]) setFontStyle(brief.fontStyle);
+        if (brief.designPreset && PRESETS[brief.designPreset]) {
+          const choice = PRESETS[brief.designPreset];
+          setPreset(brief.designPreset);
+          if (!brief.fontStyle) setFontStyle(choice.font);
+          if (!brief.placement) setPlacement(choice.placement);
+          setStyle(choice.treatment);
+          setAccent(choice.accent);
+        }
+        if (brief.accentColor) setAccent(boundedAccent(brief.accentColor));
+        if (brief.highlightWord) setHighlightWord(cleanVisibleCopy(brief.highlightWord));
+        setHookType(brief.hookType ?? '');
+        setCreativeNotes(brief.notes ?? '');
+      })
+      .catch(() => undefined); // Missing analysis falls back to editable video title.
+    return () => {
+      cancelled = true;
+    };
   }, [projectId, itemId, accountId]);
 
   // Canvas does not wait for web fonts automatically; load the exact selected face
@@ -134,14 +257,19 @@ export function SocialThumbnailStudio({
     setFontReady(false);
     if (!family) {
       setFontReady(true);
-      return () => { cancelled = true; };
+      return () => {
+        cancelled = true;
+      };
     }
     const loadFont = () => {
-      void document.fonts.load(`800 48px "${family}"`).then(() => {
-        if (!cancelled) setFontReady(document.fonts.check(`800 48px "${family}"`));
-      }).catch(() => {
-        if (!cancelled) setError('Selected font failed to load. Try a system font.');
-      });
+      void document.fonts
+        .load(`800 48px "${family}"`)
+        .then(() => {
+          if (!cancelled) setFontReady(document.fonts.check(`800 48px "${family}"`));
+        })
+        .catch(() => {
+          if (!cancelled) setError('Selected font failed to load. Try a system font.');
+        });
     };
     let link = document.getElementById(FONTS_STYLESHEET) as HTMLLinkElement | null;
     if (!link) {
@@ -149,15 +277,23 @@ export function SocialThumbnailStudio({
       link.id = FONTS_STYLESHEET;
       link.rel = 'stylesheet';
       link.href = FONTS_URL;
-      link.onload = () => { link!.dataset.loaded = 'yes'; loadFont(); };
-      link.onerror = () => { if (!cancelled) setError('Font stylesheet unavailable. Select a system font.'); };
+      link.onload = () => {
+        link!.dataset.loaded = 'yes';
+        loadFont();
+      };
+      link.onerror = () => {
+        if (!cancelled) setError('Font stylesheet unavailable. Select a system font.');
+      };
       document.head.appendChild(link);
     } else if (link.dataset.loaded === 'yes' || document.fonts.check(`800 48px "${family}"`)) {
       loadFont();
     } else {
       link.addEventListener('load', loadFont, { once: true });
     }
-    return () => { cancelled = true; link?.removeEventListener('load', loadFont); };
+    return () => {
+      cancelled = true;
+      link?.removeEventListener('load', loadFont);
+    };
   }, [fontStyle]);
 
   function applyPreset(value: TextPreset) {
@@ -175,7 +311,8 @@ export function SocialThumbnailStudio({
     const video = videoRef.current;
     if (!canvas || !video || !video.videoWidth || !video.videoHeight) return;
     const { w, h } = format;
-    canvas.width = w; canvas.height = h;
+    canvas.width = w;
+    canvas.height = h;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
     drawImageCover(ctx, video, video.videoWidth, video.videoHeight, w, h, focalX);
@@ -230,14 +367,20 @@ export function SocialThumbnailStudio({
       if (preset === 'highlight-box' || preset === 'sticker-punch') {
         ctx.fillStyle = preset === 'highlight-box' ? 'rgba(15,15,15,.87)' : emphasis;
         ctx.beginPath();
-        ctx.roundRect(startingX - 16, y - textSize + 5, Math.min(maxWidth + 32, fullWidth + 32), boxHeight, preset === 'sticker-punch' ? 18 : 8);
+        ctx.roundRect(
+          startingX - 16,
+          y - textSize + 5,
+          Math.min(maxWidth + 32, fullWidth + 32),
+          boxHeight,
+          preset === 'sticker-punch' ? 18 : 8,
+        );
         ctx.fill();
       }
       let cursor = startingX;
       ctx.textAlign = 'left';
       for (let j = 0; j < items.length; j++) {
         const word = items[j]!;
-        const selected = highlight && (word.replace(/[^A-Z0-9]/g, '') === highlight.replace(/[^A-Z0-9]/g, ''));
+        const selected = highlight && word.replace(/[^A-Z0-9]/g, '') === highlight.replace(/[^A-Z0-9]/g, '');
         ctx.fillStyle = selected ? emphasis : preset === 'sticker-punch' ? '#111111' : '#ffffff';
         ctx.strokeStyle = preset === 'minimal-clean' ? 'rgba(0,0,0,.3)' : '#0e0d10';
         ctx.lineWidth = preset === 'minimal-clean' ? 2 : outlineWidth;
@@ -260,9 +403,24 @@ export function SocialThumbnailStudio({
       ctx.fillText(cleanVisibleCopy(subhead).toUpperCase().slice(0, 55), leftX, subY + 29, maxWidth);
     }
     setReady(true);
-  }, [format, focalX, headline, style, subhead, placement, fontStyle, preset, accent, highlightWord, typeScale, outline]);
+  }, [
+    format,
+    focalX,
+    headline,
+    style,
+    subhead,
+    placement,
+    fontStyle,
+    preset,
+    accent,
+    highlightWord,
+    typeScale,
+    outline,
+  ]);
 
-  useEffect(() => { if (fontReady) render(); }, [render, fontReady]);
+  useEffect(() => {
+    if (fontReady) render();
+  }, [render, fontReady]);
 
   function seek(seconds: number) {
     const video = videoRef.current;
@@ -273,13 +431,17 @@ export function SocialThumbnailStudio({
   }
 
   async function save(data: string) {
-    setBusy(true); setError('');
+    setBusy(true);
+    setError('');
     try {
       await post(`/projects/${projectId}/social-covers/${itemId}/${accountId}`, { data });
       await refresh(`/projects/${projectId}/social-drafts`);
       onSaved();
-    } catch (e) { setError(e instanceof Error ? e.message : 'Thumbnail could not be saved.'); }
-    finally { setBusy(false); }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Thumbnail could not be saved.');
+    } finally {
+      setBusy(false);
+    }
   }
 
   return (
@@ -288,63 +450,143 @@ export function SocialThumbnailStudio({
         <div className="space-y-2">
           <p className="text-sm font-semibold">{format.label}</p>
           <video
-            ref={videoRef} className="hidden" crossOrigin="anonymous"
-            src={`/api/v1/files/${fileId}/stream`} preload="auto" muted playsInline
+            ref={videoRef}
+            className="hidden"
+            crossOrigin="anonymous"
+            src={`/api/v1/files/${fileId}/stream`}
+            preload="auto"
+            muted
+            playsInline
             onLoadedData={() => seek(frameTime)}
-            onSeeked={() => { if (fontReady) render(); }}
-            onError={() => setError('The video frame could not be loaded. Upload a custom JPG or PNG instead.')}
+            onSeeked={() => {
+              if (fontReady) render();
+            }}
+            onError={() =>
+              setError('The video frame could not be loaded. Upload a custom JPG or PNG instead.')
+            }
           />
-          <canvas ref={canvasRef} className="max-h-[430px] w-full rounded-lg border border-border bg-black object-contain" />
-          {!ready || !fontReady ? <p className="text-xs text-muted">Loading video frame and selected font…</p> : null}
+          <canvas
+            ref={canvasRef}
+            className="max-h-[430px] w-full rounded-lg border border-border bg-black object-contain"
+          />
+          {!ready || !fontReady ? (
+            <p className="text-xs text-muted">Loading video frame and selected font…</p>
+          ) : null}
           <p className="text-xs text-muted">
-            A designed image is saved separately for this video and account. YouTube, Facebook, and Instagram can use custom covers through their publishing APIs. TikTok and Threads may use platform-selected frames instead.
+            A designed image is saved separately for this video and account. YouTube, Facebook, and Instagram
+            can use custom covers through their publishing APIs. TikTok and Threads may use platform-selected
+            frames instead.
           </p>
         </div>
         <div className="space-y-3">
-          <label className="block text-sm font-semibold">Headline
-            <Input maxLength={90} value={headline} onChange={(e) => setHeadline(cleanVisibleCopy(e.target.value))} />
+          <label className="block text-sm font-semibold">
+            Headline
+            <Input
+              maxLength={90}
+              value={headline}
+              onChange={(e) => setHeadline(cleanVisibleCopy(e.target.value))}
+            />
           </label>
-          <label className="block text-sm font-semibold">Subtitle
-            <Input maxLength={55} value={subhead} onChange={(e) => setSubhead(cleanVisibleCopy(e.target.value))} />
+          <label className="block text-sm font-semibold">
+            Subtitle
+            <Input
+              maxLength={55}
+              value={subhead}
+              onChange={(e) => setSubhead(cleanVisibleCopy(e.target.value))}
+            />
           </label>
-          <label className="block text-sm font-semibold">Creator typography preset
-            <select className="mt-1 w-full rounded-lg border border-border bg-panel px-3 py-2" value={preset} onChange={(e) => applyPreset(e.target.value as TextPreset)}>
-              {Object.entries(PRESETS).map(([value, config]) => <option key={value} value={value}>{config.label}</option>)}
+          <label className="block text-sm font-semibold">
+            Creator typography preset
+            <select
+              className="mt-1 w-full rounded-lg border border-border bg-panel px-3 py-2"
+              value={preset}
+              onChange={(e) => applyPreset(e.target.value as TextPreset)}
+            >
+              {Object.entries(PRESETS).map(([value, config]) => (
+                <option key={value} value={value}>
+                  {config.label}
+                </option>
+              ))}
             </select>
           </label>
-          <label className="block text-sm font-semibold">Emphasize one keyword
-            <Input maxLength={24} placeholder="e.g. THUNDER" value={highlightWord} onChange={(e) => setHighlightWord(cleanVisibleCopy(e.target.value))} />
+          <label className="block text-sm font-semibold">
+            Emphasize one keyword
+            <Input
+              maxLength={24}
+              placeholder="e.g. THUNDER"
+              value={highlightWord}
+              onChange={(e) => setHighlightWord(cleanVisibleCopy(e.target.value))}
+            />
           </label>
           <div className="grid grid-cols-2 gap-2">
-            <label className="block text-sm font-semibold">Accent
-              <input type="color" className="mt-1 block h-10 w-full cursor-pointer rounded border border-border" value={accent} onChange={(e) => setAccent(boundedAccent(e.target.value))}/>
+            <label className="block text-sm font-semibold">
+              Accent
+              <input
+                type="color"
+                className="mt-1 block h-10 w-full cursor-pointer rounded border border-border"
+                value={accent}
+                onChange={(e) => setAccent(boundedAccent(e.target.value))}
+              />
             </label>
-            <label className="block text-sm font-semibold">Text size
-              <input className="mt-3 block w-full" type="range" min="0.7" max="1.35" step="0.05" value={typeScale} onChange={(e) => setTypeScale(Number(e.target.value))}/>
+            <label className="block text-sm font-semibold">
+              Text size
+              <input
+                className="mt-3 block w-full"
+                type="range"
+                min="0.7"
+                max="1.35"
+                step="0.05"
+                value={typeScale}
+                onChange={(e) => setTypeScale(Number(e.target.value))}
+              />
               <span className="text-xs text-muted">{Math.round(typeScale * 100)}%</span>
             </label>
           </div>
-          <label className="block text-sm font-semibold">Outline thickness
-            <input className="mt-2 block w-full" type="range" min="0" max="12" step="1" value={outline} onChange={(e) => setOutline(Number(e.target.value))}/>
+          <label className="block text-sm font-semibold">
+            Outline thickness
+            <input
+              className="mt-2 block w-full"
+              type="range"
+              min="0"
+              max="12"
+              step="1"
+              value={outline}
+              onChange={(e) => setOutline(Number(e.target.value))}
+            />
             <span className="text-xs text-muted">{outline}px relative to text size</span>
           </label>
-          <label className="block text-sm font-semibold">Design style
-            <select className="mt-1 w-full rounded-lg border border-border bg-panel px-3 py-2" value={style} onChange={(e) => setStyle(e.target.value as CoverStyle)}>
+          <label className="block text-sm font-semibold">
+            Design style
+            <select
+              className="mt-1 w-full rounded-lg border border-border bg-panel px-3 py-2"
+              value={style}
+              onChange={(e) => setStyle(e.target.value as CoverStyle)}
+            >
               <option value="cinematic">Cinematic · bold headline</option>
               <option value="bold">High-contrast · click-focused</option>
               <option value="minimal">Minimal · clean artist look</option>
             </select>
           </label>
-          <label className="block text-sm font-semibold">Headline position
-            <select className="mt-1 w-full rounded-lg border border-border bg-panel px-3 py-2" value={placement} onChange={(e) => setPlacement(e.target.value as TextPlacement)}>
+          <label className="block text-sm font-semibold">
+            Headline position
+            <select
+              className="mt-1 w-full rounded-lg border border-border bg-panel px-3 py-2"
+              value={placement}
+              onChange={(e) => setPlacement(e.target.value as TextPlacement)}
+            >
               <option value="top-left">Top left</option>
               <option value="top-right">Top right</option>
               <option value="bottom-left">Bottom left</option>
               <option value="bottom-right">Bottom right</option>
             </select>
           </label>
-          <label className="block text-sm font-semibold">Headline font
-            <select className="mt-1 w-full rounded-lg border border-border bg-panel px-3 py-2" value={fontStyle} onChange={(e) => setFontStyle(e.target.value as FontStyle)}>
+          <label className="block text-sm font-semibold">
+            Headline font
+            <select
+              className="mt-1 w-full rounded-lg border border-border bg-panel px-3 py-2"
+              value={fontStyle}
+              onChange={(e) => setFontStyle(e.target.value as FontStyle)}
+            >
               <option value="anton">Anton · heavyweight hook</option>
               <option value="bebas">Bebas Neue · tall poster</option>
               <option value="spartan">League Spartan · premium bold</option>
@@ -358,46 +600,95 @@ export function SocialThumbnailStudio({
           </label>
           {hookType || creativeNotes ? (
             <div className="rounded-lg border border-border p-2 text-xs text-muted">
-              {hookType ? <p><strong>Suggested hook:</strong> {hookType}</p> : null}
-              {creativeNotes ? <p><strong>Design guidance:</strong> {creativeNotes}</p> : null}
+              {hookType ? (
+                <p>
+                  <strong>Suggested hook:</strong> {hookType}
+                </p>
+              ) : null}
+              {creativeNotes ? (
+                <p>
+                  <strong>Design guidance:</strong> {creativeNotes}
+                </p>
+              ) : null}
             </div>
           ) : null}
-          <label className="block text-sm font-semibold">Video frame (seconds)
-            <Input type="number" min={0} max={3600} step={0.5} value={frameTime}
-              onChange={(e) => seek(Number(e.target.value))} />
+          <label className="block text-sm font-semibold">
+            Video frame (seconds)
+            <Input
+              type="number"
+              min={0}
+              max={3600}
+              step={0.5}
+              value={frameTime}
+              onChange={(e) => seek(Number(e.target.value))}
+            />
           </label>
-          <label className="block text-sm font-semibold">Face framing
-            <input className="block w-full" type="range" min="0" max="1" step="0.05"
-              value={focalX} onChange={(e) => setFocalX(Number(e.target.value))}/>
-            <span className="text-xs text-muted">Adjust horizontal crop to keep Mehak's face in the thumbnail.</span>
+          <label className="block text-sm font-semibold">
+            Face framing
+            <input
+              className="block w-full"
+              type="range"
+              min="0"
+              max="1"
+              step="0.05"
+              value={focalX}
+              onChange={(e) => setFocalX(Number(e.target.value))}
+            />
+            <span className="text-xs text-muted">
+              Adjust horizontal crop to keep Mehak's face in the thumbnail.
+            </span>
           </label>
           <label className="block text-sm font-semibold">
             Or upload a custom image
-            <input className="mt-1 block w-full text-xs" type="file" accept="image/png,image/jpeg,image/webp"
+            <input
+              className="mt-1 block w-full text-xs"
+              type="file"
+              accept="image/png,image/jpeg,image/webp"
               onChange={async (e) => {
                 const f = e.target.files?.[0];
                 if (!f) return;
-                if (f.size > maxCoverBytes) { setError(`Image must be ${maxCoverBytes/(1024*1024)} MiB or smaller.`); return; }
+                if (f.size > maxCoverBytes) {
+                  setError(`Image must be ${maxCoverBytes / (1024 * 1024)} MiB or smaller.`);
+                  return;
+                }
                 const reader = new FileReader();
                 reader.onload = () => setImageData(String(reader.result ?? ''));
                 reader.readAsDataURL(f);
               }}
             />
           </label>
-          {imageData ? <p className="text-xs text-muted">Uploaded image selected. Save will use it instead of the frame design.</p> : null}
-          <p className="text-xs text-muted">This editor creates a static JPG cover, not animated burned-in video captions. Text is kept inside conservative vertical safe areas; review platform-specific overlays before publishing.</p>
+          {imageData ? (
+            <p className="text-xs text-muted">
+              Uploaded image selected. Save will use it instead of the frame design.
+            </p>
+          ) : null}
+          <p className="text-xs text-muted">
+            This editor creates a static JPG cover, not animated burned-in video captions. Text is kept inside
+            conservative vertical safe areas; review platform-specific overlays before publishing.
+          </p>
           {error ? <p className="text-sm text-bad">{error}</p> : null}
           <div className="flex flex-wrap gap-2">
-            <Button variant="primary" busy={busy} disabled={(!ready || !fontReady) && !imageData}
-              onClick={() => void save(imageData || canvasRef.current!.toDataURL('image/jpeg', 0.84))}>
+            <Button
+              variant="primary"
+              busy={busy}
+              disabled={(!ready || !fontReady) && !imageData}
+              onClick={() => void save(imageData || canvasRef.current!.toDataURL('image/jpeg', 0.84))}
+            >
               Save this social thumbnail
             </Button>
-            <Button disabled={!ready || !fontReady} onClick={() => {
-              const image = canvasRef.current?.toDataURL('image/jpeg', 0.84);
-              if (!image) return;
-              const a = document.createElement('a');
-              a.href = image; a.download = `${platform}-${itemId}.jpg`; a.click();
-            }}>Download design</Button>
+            <Button
+              disabled={!ready || !fontReady}
+              onClick={() => {
+                const image = canvasRef.current?.toDataURL('image/jpeg', 0.84);
+                if (!image) return;
+                const a = document.createElement('a');
+                a.href = image;
+                a.download = `${platform}-${itemId}.jpg`;
+                a.click();
+              }}
+            >
+              Download design
+            </Button>
           </div>
         </div>
       </div>

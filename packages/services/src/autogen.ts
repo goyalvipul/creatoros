@@ -25,12 +25,14 @@ export async function listAutogen(ctx: Ctx) {
     projectId: string | null;
     audioLengthSec: number | null;
     createdAt: Date;
-  }>(await ctx.db.execute(sql`
+  }>(
+    await ctx.db.execute(sql`
     select id, title, prompt, status, project_id as "projectId", audio_length_sec as "audioLengthSec", created_at as "createdAt"
     from autogen_runs
     where org_id = ${ctx.orgId}
     order by created_at desc
-    limit 20`));
+    limit 20`),
+  );
   const ids = runs.map((run) => run.id);
   const clips = ids.length
     ? rowsOf<{
@@ -44,14 +46,19 @@ export async function listAutogen(ctx: Ctx) {
         workerLabel: string | null;
         promptId: string | null;
         error: string | null;
-      }>(await ctx.db.execute(sql`
+      }>(
+        await ctx.db.execute(sql`
         select c.id, c.run_id as "runId", c.ordinal, c.start_sec as "startSec", c.duration_sec as "durationSec",
                c.status, c.attempt, c.worker_label as "workerLabel", c.error,
                j.prompt_id as "promptId"
         from autogen_clips c
         left join generation_jobs j on j.id = c.job_id
-        where c.org_id = ${ctx.orgId} and c.run_id in (${sql.join(ids.map((id) => sql`${id}`), sql`, `)})
-        order by c.ordinal asc`))
+        where c.org_id = ${ctx.orgId} and c.run_id in (${sql.join(
+          ids.map((id) => sql`${id}`),
+          sql`, `,
+        )})
+        order by c.ordinal asc`),
+      )
     : [];
   const workers = await ctx.db
     .select({ id: gpuWorkers.id, label: gpuWorkers.label, enabled: gpuWorkers.enabled })
@@ -88,26 +95,33 @@ export async function createAutogenRun(
   const audioUploadName = audioFileId ? null : input.audioUploadName?.trim() || null;
   const imageUploadName = imageFileId ? null : input.imageUploadName?.trim() || null;
   if (!audioFileId && !audioUploadName) throw badRequest('Choose a song from the library, or upload one.');
-  if (!imageFileId && !imageUploadName) throw badRequest('Choose a reference image from the library, or upload one.');
-  let audioLengthSec = input.audioLengthSec != null && Number.isFinite(input.audioLengthSec) ? input.audioLengthSec : null;
+  if (!imageFileId && !imageUploadName)
+    throw badRequest('Choose a reference image from the library, or upload one.');
+  let audioLengthSec =
+    input.audioLengthSec != null && Number.isFinite(input.audioLengthSec) ? input.audioLengthSec : null;
   if (audioFileId) {
-    const file = rowsOf<{ durationMs: number | null; fileName: string }>(await ctx.db.execute(sql`
+    const file = rowsOf<{ durationMs: number | null; fileName: string }>(
+      await ctx.db.execute(sql`
       select file_name as "fileName", nullif(tech->>'durationMs', '')::float8 as "durationMs"
       from file_instances
-      where id = ${audioFileId} and org_id = ${ctx.orgId} and archived_at is null`))[0];
+      where id = ${audioFileId} and org_id = ${ctx.orgId} and archived_at is null`),
+    )[0];
     if (!file) throw badRequest('That song is not in the library.');
     if (file.durationMs != null) audioLengthSec = file.durationMs / 1000;
   }
   if (audioLengthSec != null) {
     const late = starts.filter((start) => audioLengthSec! - start < 1);
-    if (late.length) throw badRequest(`These starts do not leave one second of the song: ${late.join(', ')}.`);
+    if (late.length)
+      throw badRequest(`These starts do not leave one second of the song: ${late.join(', ')}.`);
   }
   const title = songTitle(input.songName);
-  const existing = rowsOf<{ id: string }>(await ctx.db.execute(sql`
+  const existing = rowsOf<{ id: string }>(
+    await ctx.db.execute(sql`
     select id from creative_projects
     where org_id = ${ctx.orgId} and deleted_at is null and lower(title) = lower(${title})
     order by created_at asc
-    limit 1`))[0];
+    limit 1`),
+  )[0];
   const project = existing ?? (await createProject(ctx, { title, type: 'OTHER', contentFormat: 'SHORTS' }));
   const now = ctx.now();
   const [run] = await ctx.db
@@ -150,10 +164,16 @@ export async function createAutogenRun(
  */
 export async function cancelAutogenClip(ctx: Ctx, clipId: string) {
   const [clip] = rowsOf<{
-    id: string; runId: string; status: string; workerId: string | null;
-    workerLabel: string | null; jobId: string | null; promptId: string | null;
+    id: string;
+    runId: string;
+    status: string;
+    workerId: string | null;
+    workerLabel: string | null;
+    jobId: string | null;
+    promptId: string | null;
     jobStatus: string | null;
-  }>(await ctx.db.execute(sql`
+  }>(
+    await ctx.db.execute(sql`
     select c.id, c.run_id as "runId", c.status, c.worker_id as "workerId",
       c.worker_label as "workerLabel", c.job_id as "jobId",
       j.prompt_id as "promptId", j.status as "jobStatus"
@@ -161,34 +181,43 @@ export async function cancelAutogenClip(ctx: Ctx, clipId: string) {
     join autogen_runs r on r.id = c.run_id
     left join generation_jobs j on j.id = c.job_id
     where c.id = ${clipId} and c.org_id = ${ctx.orgId} and r.org_id = ${ctx.orgId}
-  `));
+  `),
+  );
   if (!clip) throw notFound('AutoGen clip');
   if (clip.status === 'CANCELLED') return { cancelled: true, clipId, alreadyCancelled: true };
-  if (clip.status === 'READY' || clip.status === 'FAILED') throw conflict('Only waiting or running clips can be cancelled.');
+  if (clip.status === 'READY' || clip.status === 'FAILED')
+    throw conflict('Only waiting or running clips can be cancelled.');
   if (clip.status === 'CLAIMED' || (clip.status === 'RUNNING' && !clip.promptId)) {
-    throw conflict('This clip is being submitted to the PC. Retry in a few seconds once its ComfyUI prompt ID is available.');
+    throw conflict(
+      'This clip is being submitted to the PC. Retry in a few seconds once its ComfyUI prompt ID is available.',
+    );
   }
   if (clip.status === 'WAITING') {
-    const changed = rowsOf<{ id: string }>(await ctx.db.execute(sql`
+    const changed = rowsOf<{ id: string }>(
+      await ctx.db.execute(sql`
       update autogen_clips set status = 'CANCELLED', error = 'Cancelled by owner', updated_at = now()
       where id = ${clipId} and org_id = ${ctx.orgId} and status = 'WAITING'
       returning id
-    `));
+    `),
+    );
     if (!changed.length) throw conflict('This clip was claimed while cancelling. Refresh and try again.');
   } else {
     if (clip.jobStatus !== 'RUNNING' && clip.jobStatus !== 'QUEUED') {
       throw conflict('The render has already finished or stopped. Refresh AutoGen to see its current state.');
     }
-    if (!clip.workerId || !clip.jobId || !clip.promptId) throw conflict('Cannot identify the exact ComfyUI render to stop.');
-    const [worker] = rowsOf<{ baseUrl: string }>(await ctx.db.execute(sql`
+    if (!clip.workerId || !clip.jobId || !clip.promptId)
+      throw conflict('Cannot identify the exact ComfyUI render to stop.');
+    const [worker] = rowsOf<{ baseUrl: string }>(
+      await ctx.db.execute(sql`
       select base_url as "baseUrl" from gpu_workers where id = ${clip.workerId} and org_id = ${ctx.orgId}
-    `));
+    `),
+    );
     if (!worker) throw conflict('The assigned PC is no longer configured.');
     let queue: { queue_running?: unknown[]; queue_pending?: unknown[] };
     try {
       const response = await fetch(new URL('/queue', worker.baseUrl), { signal: AbortSignal.timeout(8000) });
       if (!response.ok) throw new Error('Queue unavailable');
-      queue = await response.json() as typeof queue;
+      queue = (await response.json()) as typeof queue;
     } catch {
       throw conflict('Cannot reach the assigned PC to confirm which render to stop. Nothing was cancelled.');
     }
@@ -203,19 +232,23 @@ export async function cancelAutogenClip(ctx: Ctx, clipId: string) {
       let stopped: Response;
       try {
         stopped = await fetch(new URL(endpoint, worker.baseUrl), {
-          method: 'POST', headers: { 'content-type': 'application/json' },
-          body: JSON.stringify(body), signal: AbortSignal.timeout(10000),
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(body),
+          signal: AbortSignal.timeout(10000),
         });
       } catch {
         throw conflict('The PC could not confirm the stop request. Check its queue and retry.');
       }
       if (!stopped.ok) throw conflict('ComfyUI rejected the stop request. The clip remains active.');
     }
-    const changed = rowsOf<{ id: string }>(await ctx.db.execute(sql`
+    const changed = rowsOf<{ id: string }>(
+      await ctx.db.execute(sql`
       update autogen_clips set status = 'CANCELLED', error = 'Cancelled by owner', updated_at = now()
       where id = ${clipId} and org_id = ${ctx.orgId} and status = 'RUNNING' and job_id = ${clip.jobId}
       returning id
-    `));
+    `),
+    );
     if (!changed.length) throw conflict('The clip finished while cancelling. Refresh its status.');
     await ctx.db.execute(sql`
       update generation_jobs set status = 'CANCELLED',
@@ -230,7 +263,9 @@ export async function cancelAutogenClip(ctx: Ctx, clipId: string) {
         and c.status in ('WAITING','CLAIMED','RUNNING'))
   `);
   await audit(ctx, 'comfy.autogen.clip.cancel', { type: 'autogen_clip', id: clipId }, undefined, {
-    runId: clip.runId, workerId: clip.workerId, workerLabel: clip.workerLabel,
+    runId: clip.runId,
+    workerId: clip.workerId,
+    workerLabel: clip.workerLabel,
     previousStatus: clip.status,
   });
   return { cancelled: true, clipId, machine: clip.workerLabel ?? null };
@@ -245,20 +280,26 @@ export async function dispatchAutogen(db: Db, env: ServiceEnv) {
     workerId: string | null;
     jobStatus: string | null;
     jobError: string | null;
-  }>(await db.execute(sql`
+  }>(
+    await db.execute(sql`
     select c.id, c.run_id as "runId", c.attempt, c.worker_id as "workerId", j.status as "jobStatus", j.error as "jobError"
     from autogen_clips c
     left join generation_jobs j on j.id = c.job_id
-    where c.status = 'RUNNING'`));
+    where c.status = 'RUNNING'`),
+  );
   await db.execute(sql`
     update autogen_clips
     set status = 'WAITING', worker_id = null, worker_label = null, duration_sec = null, updated_at = now()
     where status = 'CLAIMED' and updated_at < now() - interval '10 minutes'`);
   for (const clip of running) {
     if (clip.jobStatus === 'SUCCEEDED') {
-      await db.execute(sql`update autogen_clips set status = 'READY', error = null, updated_at = now() where id = ${clip.id} and status = 'RUNNING'`);
+      await db.execute(
+        sql`update autogen_clips set status = 'READY', error = null, updated_at = now() where id = ${clip.id} and status = 'RUNNING'`,
+      );
     } else if (clip.jobStatus === 'FAILED' || clip.jobStatus === 'CANCELLED' || clip.jobStatus == null) {
-      const message = clip.jobError || (clip.jobStatus == null ? 'The render job is gone.' : 'The PC did not finish this clip.');
+      const message =
+        clip.jobError ||
+        (clip.jobStatus == null ? 'The render job is gone.' : 'The PC did not finish this clip.');
       if (clip.attempt < 1 && clip.workerId) {
         await db.execute(sql`
           update autogen_clips
@@ -287,7 +328,8 @@ export async function dispatchAutogen(db: Db, env: ServiceEnv) {
     imageUploadName: string | null;
     imageUploadWorkerId: string | null;
     audioLengthSec: number | null;
-  }>(await db.execute(sql`
+  }>(
+    await db.execute(sql`
     select r.id, r.org_id as "orgId", r.user_id as "userId", r.project_id as "projectId", r.title, r.prompt,
            r.audio_file_id as "audioFileId", r.image_file_id as "imageFileId",
            r.audio_upload_name as "audioUploadName", r.audio_upload_worker_id as "audioUploadWorkerId",
@@ -295,7 +337,8 @@ export async function dispatchAutogen(db: Db, env: ServiceEnv) {
            r.audio_length_sec as "audioLengthSec"
     from autogen_runs r
     where r.status = 'RUNNING'
-    order by r.created_at asc`));
+    order by r.created_at asc`),
+  );
 
   for (const run of open) {
     const workers = await db
@@ -317,7 +360,9 @@ export async function dispatchAutogen(db: Db, env: ServiceEnv) {
           where id = ${clip.id} and status = 'WAITING'`);
       }
     }
-    const still = waiting.filter((clip) => clip.attempt === 0 || workers.some((worker) => worker.id !== clip.excludeWorkerId));
+    const still = waiting.filter(
+      (clip) => clip.attempt === 0 || workers.some((worker) => worker.id !== clip.excludeWorkerId),
+    );
     const free = [];
     for (const worker of workers) {
       if ((await machineQueue(db, run.orgId, worker)) === 'free') free.push(worker);
@@ -338,12 +383,14 @@ export async function dispatchAutogen(db: Db, env: ServiceEnv) {
           update autogen_clips set status = 'FAILED', error = 'The song ends before this start.', updated_at = now() where id = ${clip.id} and status = 'WAITING'`);
         continue;
       }
-      const claimed = rowsOf<{ id: string }>(await db.execute(sql`
+      const claimed = rowsOf<{ id: string }>(
+        await db.execute(sql`
         update autogen_clips
         set status = 'CLAIMED', duration_sec = ${duration}, worker_id = ${worker.id}, worker_label = ${worker.label},
             error = null, updated_at = now()
         where id = ${clip.id} and status = 'WAITING'
-        returning id`));
+        returning id`),
+      );
       if (!claimed.length) continue;
       try {
         const ctx: Ctx = {
@@ -373,7 +420,12 @@ export async function dispatchAutogen(db: Db, env: ServiceEnv) {
             upscaleWidth: preset.upscale.width,
             upscaleHeight: preset.upscale.height,
             upscaleResizeType: 'target dimensions',
-            upscaleQuality: preset.upscale.quality === 'LOW' || preset.upscale.quality === 'MEDIUM' || preset.upscale.quality === 'HIGH' ? preset.upscale.quality : 'ULTRA',
+            upscaleQuality:
+              preset.upscale.quality === 'LOW' ||
+              preset.upscale.quality === 'MEDIUM' ||
+              preset.upscale.quality === 'HIGH'
+                ? preset.upscale.quality
+                : 'ULTRA',
             wantUpscale: true,
             imageUploadName: run.imageUploadName,
             imageUploadWorkerId: run.imageUploadWorkerId,

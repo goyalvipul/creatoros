@@ -6,7 +6,15 @@ import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { spawn } from 'node:child_process';
 import { fileInstances, sql, type Db } from '@creatoros/db';
-import { accurateTrimArgs, canonicalPath, fastTrimArgs, trimDurationOk, TrimError, planTrimOutput, type PathOs } from '@creatoros/domain';
+import {
+  accurateTrimArgs,
+  canonicalPath,
+  fastTrimArgs,
+  trimDurationOk,
+  TrimError,
+  planTrimOutput,
+  type PathOs,
+} from '@creatoros/domain';
 import { openAgentFile } from './agent-file';
 import { syncFolderAssets } from './assets';
 import { audit } from './audit';
@@ -230,7 +238,9 @@ export async function cancelVideoTrim(ctx: Ctx, editId: string) {
       returning id, source_file_instance_id as "fileId"`),
   )[0];
   if (!updated) throw badRequest('The PC already started this trim, or there is nothing waiting.');
-  await audit(ctx, 'video.trim.cancel', { type: 'file_instance', id: updated.fileId }, undefined, { editId: updated.id });
+  await audit(ctx, 'video.trim.cancel', { type: 'file_instance', id: updated.fileId }, undefined, {
+    editId: updated.id,
+  });
   return { ok: true };
 }
 
@@ -285,7 +295,11 @@ export async function claimVideoEdits(db: Db, agent: AuthedAgent) {
   });
 }
 
-export async function progressVideoEdit(db: Db, agent: AuthedAgent, input: { id: string; progressPct: number }) {
+export async function progressVideoEdit(
+  db: Db,
+  agent: AuthedAgent,
+  input: { id: string; progressPct: number },
+) {
   const pct = Math.max(0, Math.min(99, Math.round(input.progressPct)));
   await db.execute(sql`
     update video_edits
@@ -340,7 +354,12 @@ export async function finishVideoEdit(
   if (!edit) throw notFound('Trim');
   if (edit.status === 'SUCCEEDED') return { ok: true };
   if (edit.status === 'CANCELLED' || edit.status === 'FAILED') return { ok: false };
-  const actor = { db, orgId: edit.orgId, userId: null, actor: { type: 'agent' as const, id: agent.deviceId } };
+  const actor = {
+    db,
+    orgId: edit.orgId,
+    userId: null,
+    actor: { type: 'agent' as const, id: agent.deviceId },
+  };
   const fail = async (message: string) => {
     await db.execute(sql`
       update video_edits
@@ -356,11 +375,17 @@ export async function finishVideoEdit(
   const reported = (input.toPath || '').trim();
   const staged = siblingPath(edit.sourcePath || edit.toPath, `cos-trim-${edit.id.slice(0, 8)}.mp4`);
   const replacing = Boolean(
-    edit.replaceOriginal && edit.sourcePath && sameTrimPath(edit.toPath, edit.sourcePath) && sameTrimPath(reported, staged),
+    edit.replaceOriginal &&
+    edit.sourcePath &&
+    sameTrimPath(edit.toPath, edit.sourcePath) &&
+    sameTrimPath(reported, staged),
   );
-  if (!reported || (!replacing && reported !== edit.toPath)) return fail('The PC reported a different output path.');
+  if (!reported || (!replacing && reported !== edit.toPath))
+    return fail('The PC reported a different output path.');
   const savedPath = replacing ? staged : edit.toPath;
-  const savedKey = replacing ? canonicalPath(staged, edit.sourcePath.includes('\\') ? 'windows' : 'posix') : edit.canonical;
+  const savedKey = replacing
+    ? canonicalPath(staged, edit.sourcePath.includes('\\') ? 'windows' : 'posix')
+    : edit.canonical;
   const probe = input.probe ?? {};
   const actualMs = num(probe.durationMs);
   if (actualMs == null || !trimDurationOk(edit.mode, edit.endMs - edit.startMs, actualMs, edit.fps)) {
@@ -496,7 +521,9 @@ function probeFromFfprobe(raw: string): Record<string, unknown> {
     }[];
     format?: { duration?: string; format_name?: string };
   };
-  const video = (body.streams ?? []).find((stream) => stream.codec_type === 'video' && stream.disposition?.attached_pic !== 1);
+  const video = (body.streams ?? []).find(
+    (stream) => stream.codec_type === 'video' && stream.disposition?.attached_pic !== 1,
+  );
   const audio = (body.streams ?? []).find((stream) => stream.codec_type === 'audio');
   const duration = Number(body.format?.duration ?? video?.duration);
   let rotation = 0;
@@ -517,7 +544,11 @@ function probeFromFfprobe(raw: string): Record<string, unknown> {
   };
 }
 
-function runProcess(bin: string, args: string[], onLine?: (line: string) => void): Promise<{ code: number; stderr: string }> {
+function runProcess(
+  bin: string,
+  args: string[],
+  onLine?: (line: string) => void,
+): Promise<{ code: number; stderr: string }> {
   return new Promise((resolve, reject) => {
     const child = spawn(bin, args, { stdio: ['ignore', 'pipe', 'pipe'] });
     let stderr = '';
@@ -596,17 +627,22 @@ export async function runServerVideoTrims(db: Db, env: ServiceEnv): Promise<numb
   const outputPath = join(dir, 'clip.mp4');
   try {
     const opened = await openAgentFile(db, env, edit.orgId, edit.sourceId);
-    await pipeline(Readable.fromWeb(opened.body as import('node:stream/web').ReadableStream), createWriteStream(sourcePath));
-    const args = (edit.mode === 'FAST' ? fastTrimArgs({ startMs: edit.startMs, endMs: edit.endMs }) : accurateTrimArgs({ startMs: edit.startMs, endMs: edit.endMs, rotate: edit.rotate })).map(
-      (arg) => (arg === 'INPUT' ? sourcePath : arg === 'OUTPUT' ? outputPath : arg),
+    await pipeline(
+      Readable.fromWeb(opened.body as import('node:stream/web').ReadableStream),
+      createWriteStream(sourcePath),
     );
+    const args = (
+      edit.mode === 'FAST'
+        ? fastTrimArgs({ startMs: edit.startMs, endMs: edit.endMs })
+        : accurateTrimArgs({ startMs: edit.startMs, endMs: edit.endMs, rotate: edit.rotate })
+    ).map((arg) => (arg === 'INPUT' ? sourcePath : arg === 'OUTPUT' ? outputPath : arg));
     const span = (edit.endMs - edit.startMs) / 1000;
     let lastPct = -1;
     const encoded = await runProcess('ffmpeg', args, (line) => {
       if (!line.startsWith('out_time_ms=') || span <= 0) return;
       const usec = Number(line.slice('out_time_ms='.length));
       if (!Number.isFinite(usec)) return;
-      const pct = Math.max(0, Math.min(99, Math.round(usec / 1_000_000 / span * 100)));
+      const pct = Math.max(0, Math.min(99, Math.round((usec / 1_000_000 / span) * 100)));
       if (pct === lastPct) return;
       lastPct = pct;
       void db.execute(sql`
@@ -619,19 +655,28 @@ export async function runServerVideoTrims(db: Db, env: ServiceEnv): Promise<numb
       return 1;
     }
     const probeJson = await new Promise<string>((resolve, reject) => {
-      const child = spawn('ffprobe', ['-v', 'error', '-print_format', 'json', '-show_format', '-show_streams', outputPath], {
-        stdio: ['ignore', 'pipe', 'pipe'],
-      });
+      const child = spawn(
+        'ffprobe',
+        ['-v', 'error', '-print_format', 'json', '-show_format', '-show_streams', outputPath],
+        {
+          stdio: ['ignore', 'pipe', 'pipe'],
+        },
+      );
       let out = '';
       child.stdout.on('data', (chunk: Buffer) => {
         out += chunk.toString('utf8');
       });
       child.on('error', reject);
-      child.on('close', (code) => (code === 0 ? resolve(out) : reject(new Error('The new clip could not be checked.'))));
+      child.on('close', (code) =>
+        code === 0 ? resolve(out) : reject(new Error('The new clip could not be checked.')),
+      );
     });
     const checked = probeFromFfprobe(probeJson);
     const actualMs = num(checked.durationMs);
-    if (actualMs == null || !trimDurationOk(edit.mode, edit.endMs - edit.startMs, actualMs, edit.fps ?? num(checked.fps))) {
+    if (
+      actualMs == null ||
+      !trimDurationOk(edit.mode, edit.endMs - edit.startMs, actualMs, edit.fps ?? num(checked.fps))
+    ) {
       await fail('The new clip did not match the selected length, so it was not added.');
       return 1;
     }
@@ -648,7 +693,9 @@ export async function runServerVideoTrims(db: Db, env: ServiceEnv): Promise<numb
     )[0];
     const os: PathOs = source?.pathOs === 'windows' ? 'windows' : 'posix';
     const inPlace = Boolean(source && edit.replaceOriginal && sameTrimPath(edit.toPath, source.displayPath));
-    const uploadPath = inPlace ? siblingPath(source!.displayPath, `cos-trim-${edit.id.slice(0, 8)}.mp4`) : edit.toPath;
+    const uploadPath = inPlace
+      ? siblingPath(source!.displayPath, `cos-trim-${edit.id.slice(0, 8)}.mp4`)
+      : edit.toPath;
     const uploadCanonical = inPlace ? canonicalPath(uploadPath, os) : edit.canonical;
     await uploadTrim(db, env, { ...edit, toPath: uploadPath }, info.size, outputPath);
     const savedId = await storeTrimResult(
@@ -660,7 +707,15 @@ export async function runServerVideoTrims(db: Db, env: ServiceEnv): Promise<numb
       { complete: !edit.replaceOriginal },
     );
     if (edit.replaceOriginal && source) {
-      await replaceOriginalWithClip(db, edit, source, savedId, info.size, inPlace ? uploadPath : edit.toPath, os);
+      await replaceOriginalWithClip(
+        db,
+        edit,
+        source,
+        savedId,
+        info.size,
+        inPlace ? uploadPath : edit.toPath,
+        os,
+      );
     }
     return 1;
   } catch (e) {
@@ -690,7 +745,9 @@ async function uploadTrim(
   const exp = Math.floor(Date.now() / 1000) + 60 * 60;
   const sig = signAgentFetch(key, edit.rootId, edit.toPath, exp);
   const loopback = env.processEnv.AGENT_LOOPBACK_HOST;
-  const urls = (root.listenUrls ?? []).map((u) => (loopback ? u.replace(/\/\/(127\.0\.0\.1|localhost)/, `//${loopback}`) : u));
+  const urls = (root.listenUrls ?? []).map((u) =>
+    loopback ? u.replace(/\/\/(127\.0\.0\.1|localhost)/, `//${loopback}`) : u,
+  );
   if (!urls.length) throw new Error('The scanner has not reported an address the server can reach.');
   let lastErr = '';
   for (const base of urls) {
@@ -704,7 +761,8 @@ async function uploadTrim(
         duplex: 'half',
       } as RequestInit);
       const text = await upstream.text();
-      if (upstream.status === 409) throw new Error('A file with this name is already in that folder. The original was not changed.');
+      if (upstream.status === 409)
+        throw new Error('A file with this name is already in that folder. The original was not changed.');
       if (!upstream.ok) {
         lastErr = text.trim() || `HTTP ${upstream.status}`;
         continue;
@@ -715,7 +773,9 @@ async function uploadTrim(
       lastErr = (e as Error).message;
     }
   }
-  throw new Error(`Could not copy the new clip onto ${root.deviceName} (${lastErr}). The original was not changed.`);
+  throw new Error(
+    `Could not copy the new clip onto ${root.deviceName} (${lastErr}). The original was not changed.`,
+  );
 }
 
 async function storeTrimResult(
@@ -811,16 +871,26 @@ async function storeTrimResult(
         updated_at = now()
     where id = ${edit.id}`);
   if (opts.complete !== false) await syncFolderAssets(db, edit.orgId).catch(() => undefined);
-  await audit(actor, opts.complete === false ? 'video.trim.staged' : 'video.trim.finish', { type: 'file_instance', id: row.id }, undefined, {
-    editId: edit.id,
-    sourceId: edit.sourceId,
-    displayPath: edit.toPath,
-  });
+  await audit(
+    actor,
+    opts.complete === false ? 'video.trim.staged' : 'video.trim.finish',
+    { type: 'file_instance', id: row.id },
+    undefined,
+    {
+      editId: edit.id,
+      sourceId: edit.sourceId,
+      displayPath: edit.toPath,
+    },
+  );
   return row.id;
 }
 
 function sameTrimPath(a: string, b: string) {
-  const key = (value: string) => value.replace(/[\\/]+/g, '/').replace(/\/$/, '').toLowerCase();
+  const key = (value: string) =>
+    value
+      .replace(/[\\/]+/g, '/')
+      .replace(/\/$/, '')
+      .toLowerCase();
   return key(a) === key(b);
 }
 
@@ -863,7 +933,9 @@ async function waitFileChange(db: Db, editId: string, opId: string) {
     if (row?.status === 'FAILED' || row?.status === 'CANCELLED') {
       throw new Error(row.error || 'The PC could not change the file.');
     }
-    await db.execute(sql`update video_edits set updated_at = now() where id = ${editId} and status = 'RUNNING'`);
+    await db.execute(
+      sql`update video_edits set updated_at = now() where id = ${editId} and status = 'RUNNING'`,
+    );
     await new Promise((resolve) => setTimeout(resolve, 2000));
   }
   throw new Error('The PC did not finish changing the file.');
@@ -871,7 +943,9 @@ async function waitFileChange(db: Db, editId: string, opId: string) {
 
 async function dropReplacedLinks(db: Db, orgId: string, sourceId: string) {
   await db.execute(sql`delete from publish_items where org_id = ${orgId} and file_instance_id = ${sourceId}`);
-  await db.execute(sql`delete from asset_file_links where org_id = ${orgId} and file_instance_id = ${sourceId}`);
+  await db.execute(
+    sql`delete from asset_file_links where org_id = ${orgId} and file_instance_id = ${sourceId}`,
+  );
 }
 
 async function finishReplacedTrim(
@@ -906,17 +980,43 @@ async function replaceOriginalWithClip(
   const inPlace = sameTrimPath(edit.toPath, source.displayPath);
   if (inPlace) {
     const bak = siblingPath(source.displayPath, `cosbak-${edit.id.slice(0, 8)}.mp4`);
-    const aside = await queueFileChange(db, edit, edit.sourceId, 'RENAME', source.displayPath, bak, source.size);
+    const aside = await queueFileChange(
+      db,
+      edit,
+      edit.sourceId,
+      'RENAME',
+      source.displayPath,
+      bak,
+      source.size,
+    );
     try {
       await waitFileChange(db, edit.id, aside);
     } catch (e) {
-      throw new Error(`The new clip is next to the original, and the original was not replaced. ${(e as Error).message}`);
+      throw new Error(
+        `The new clip is next to the original, and the original was not replaced. ${(e as Error).message}`,
+      );
     }
     try {
-      const onto = await queueFileChange(db, edit, savedId, 'RENAME', stagedPath, source.displayPath, newSize);
+      const onto = await queueFileChange(
+        db,
+        edit,
+        savedId,
+        'RENAME',
+        stagedPath,
+        source.displayPath,
+        newSize,
+      );
       await waitFileChange(db, edit.id, onto);
     } catch (e) {
-      const back = await queueFileChange(db, edit, edit.sourceId, 'RENAME', bak, source.displayPath, source.size).catch(() => '');
+      const back = await queueFileChange(
+        db,
+        edit,
+        edit.sourceId,
+        'RENAME',
+        bak,
+        source.displayPath,
+        source.size,
+      ).catch(() => '');
       if (back) await waitFileChange(db, edit.id, back).catch(() => undefined);
       throw new Error(`The original was not replaced. ${(e as Error).message}`);
     }
@@ -930,13 +1030,24 @@ async function replaceOriginalWithClip(
         db,
         edit,
         savedId,
-        `The cut is in place of the original. The previous video is still on that PC as ${bak.split(/[/\\]/).pop()}. ${(e as Error).message}`.slice(0, 500),
+        `The cut is in place of the original. The previous video is still on that PC as ${bak.split(/[/\\]/).pop()}. ${(e as Error).message}`.slice(
+          0,
+          500,
+        ),
       );
     }
     return;
   }
   try {
-    const removed = await queueFileChange(db, edit, edit.sourceId, 'DELETE', source.displayPath, null, source.size);
+    const removed = await queueFileChange(
+      db,
+      edit,
+      edit.sourceId,
+      'DELETE',
+      source.displayPath,
+      null,
+      source.size,
+    );
     await waitFileChange(db, edit.id, removed);
     await dropReplacedLinks(db, edit.orgId, edit.sourceId);
     await finishReplacedTrim(db, edit, savedId, null);

@@ -61,16 +61,77 @@ export interface EngagementReport {
 }
 
 const STOP = new Set([
-  'the', 'a', 'an', 'and', 'or', 'to', 'of', 'for', 'in', 'on', 'my', 'your', 'you', 'me', 'it', 'is',
-  'this', 'that', 'with', 'so', 'just', 'im', 'its', 'be', 'are', 'was', 'were', 'have', 'has', 'do',
-  'did', 'can', 'hi', 'hello', 'hey', 'from', 'at', 'by', 'as', 'if', 'but', 'not', 'we', 'they',
-  'them', 'our', 'us', 'am', 'been', 'too', 'very', 'really', 'please', 'pls', 'plz', 'thanks',
-  'thank', 'thanx', 'ok', 'okay', 'bro', 'bhai', 'hii', 'hiii',
+  'the',
+  'a',
+  'an',
+  'and',
+  'or',
+  'to',
+  'of',
+  'for',
+  'in',
+  'on',
+  'my',
+  'your',
+  'you',
+  'me',
+  'it',
+  'is',
+  'this',
+  'that',
+  'with',
+  'so',
+  'just',
+  'im',
+  'its',
+  'be',
+  'are',
+  'was',
+  'were',
+  'have',
+  'has',
+  'do',
+  'did',
+  'can',
+  'hi',
+  'hello',
+  'hey',
+  'from',
+  'at',
+  'by',
+  'as',
+  'if',
+  'but',
+  'not',
+  'we',
+  'they',
+  'them',
+  'our',
+  'us',
+  'am',
+  'been',
+  'too',
+  'very',
+  'really',
+  'please',
+  'pls',
+  'plz',
+  'thanks',
+  'thank',
+  'thanx',
+  'ok',
+  'okay',
+  'bro',
+  'bhai',
+  'hii',
+  'hiii',
 ]);
 
 const REPLIES: Partial<Record<ReplyCategory, string>> = {
-  COMPLIMENT: 'Thank you {{sender.display_name}}! Glad this one landed. (edit this before you turn the workflow on)',
-  QUESTION: 'Hi {{sender.display_name}}, thanks for asking. (write the answer here before you turn the workflow on)',
+  COMPLIMENT:
+    'Thank you {{sender.display_name}}! Glad this one landed. (edit this before you turn the workflow on)',
+  QUESTION:
+    'Hi {{sender.display_name}}, thanks for asking. (write the answer here before you turn the workflow on)',
   REQUEST: 'Hi {{sender.display_name}}, thanks for the request. (edit this before you turn the workflow on)',
   EMOJI: 'Thank you {{sender.display_name}} (edit this before you turn the workflow on)',
   OTHER: 'Hi {{sender.display_name}}, thank you for the message. (edit this before you turn the workflow on)',
@@ -132,7 +193,10 @@ function eventFor(commentCount: number, dmCount: number): TriggerEvent {
 }
 
 function span(rows: TrendMessage[]): { firstAt: string | null; lastAt: string | null } {
-  const times = rows.map((r) => r.at).filter((t): t is string => !!t).sort();
+  const times = rows
+    .map((r) => r.at)
+    .filter((t): t is string => !!t)
+    .sort();
   return { firstAt: times[0] ?? null, lastAt: times[times.length - 1] ?? null };
 }
 
@@ -193,8 +257,7 @@ function buildTrend(built: Built, total: number, usedIds: Set<string>): Engageme
         {
           kind: 'condition',
           id: 'c1',
-          condition:
-            theme == null ? { type: 'emoji', mode: 'any' } : { type: 'keyword_any', keywords },
+          condition: theme == null ? { type: 'emoji', mode: 'any' } : { type: 'keyword_any', keywords },
         },
         {
           kind: 'action',

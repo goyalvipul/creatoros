@@ -19,10 +19,10 @@ export default function About() {
         sign-up and no subscription. A person can sign in only after {LEGAL.operator} invites them.
       </p>
       <p>
-        Invited people use it to keep creative projects, index files that stay on their own computers, and connect
-        social accounts they are allowed to manage. A post or message is sent when they confirm it, or at a time they
-        schedule. Instagram, Facebook, and YouTube can be connected for that work. TikTok posting and TikTok direct
-        messages are not available.
+        Invited people use it to keep creative projects, index files that stay on their own computers, and
+        connect social accounts they are allowed to manage. A post or message is sent when they confirm it, or
+        at a time they schedule. Instagram, Facebook, and YouTube can be connected for that work. TikTok
+        posting and TikTok direct messages are not available.
       </p>
       <p>
         <Link className="text-accent underline" href="/login">

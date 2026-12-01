@@ -19,9 +19,18 @@ describe('Drive resumable media uploads', () => {
     const fetcher = vi.fn(async (_url: string, options?: RequestInit) => {
       const body = options?.body as Uint8Array;
       calls.push({ range: new Headers(options?.headers).get('content-range') || '', bytes: [...body] });
-      return new Response(JSON.stringify({ id: 'new-drive-file', size: String(content.length) }), { status: 200 });
+      return new Response(JSON.stringify({ id: 'new-drive-file', size: String(content.length) }), {
+        status: 200,
+      });
     }) as unknown as typeof fetch;
-    const result = await uploadDriveStream('https://www.googleapis.com/upload/session', 'token', streamOf(content), content.length, 'video/mp4', fetcher);
+    const result = await uploadDriveStream(
+      'https://www.googleapis.com/upload/session',
+      'token',
+      streamOf(content),
+      content.length,
+      'video/mp4',
+      fetcher,
+    );
     expect(result.id).toBe('new-drive-file');
     expect(calls).toEqual([{ range: 'bytes 0-25/26', bytes: [...content] }]);
   });
@@ -35,7 +44,14 @@ describe('Drive resumable media uploads', () => {
         ? new Response('busy', { status: 503 })
         : new Response(JSON.stringify({ id: 'done', size: '6' }), { status: 200 });
     }) as unknown as typeof fetch;
-    await uploadDriveStream('https://www.googleapis.com/upload/session', 'token', streamOf(original), 6, 'video/mp4', fetcher);
+    await uploadDriveStream(
+      'https://www.googleapis.com/upload/session',
+      'token',
+      streamOf(original),
+      6,
+      'video/mp4',
+      fetcher,
+    );
     expect(bodies).toHaveLength(2);
     expect([...bodies[0]!]).toEqual([...bodies[1]!]);
     expect(bodies[0]).not.toBe(bodies[1]);
@@ -43,15 +59,36 @@ describe('Drive resumable media uploads', () => {
 
   it('refuses a truncated response stream instead of marking completion', async () => {
     const fetcher = vi.fn() as unknown as typeof fetch;
-    await expect(uploadDriveStream('https://www.googleapis.com/upload/session', 'token', streamOf(new Uint8Array([1,2,3])), 10, 'video/mp4', fetcher))
-      .rejects.toThrow(/ended early/);
+    await expect(
+      uploadDriveStream(
+        'https://www.googleapis.com/upload/session',
+        'token',
+        streamOf(new Uint8Array([1, 2, 3])),
+        10,
+        'video/mp4',
+        fetcher,
+      ),
+    ).rejects.toThrow(/ended early/);
     expect(fetcher).not.toHaveBeenCalled();
   });
 
   it('rejects an untrusted resumable session and mismatched confirmed file size', async () => {
-    const bytes = new Uint8Array([1,2,3]);
-    await expect(uploadDriveStream('https://evil.invalid/upload', 'token', streamOf(bytes), 3, 'video/mp4')).rejects.toThrow(/Untrusted/);
-    const fetcher = vi.fn(async () => new Response(JSON.stringify({ id: 'ok', size: '2' }), { status: 200 })) as unknown as typeof fetch;
-    await expect(uploadDriveStream('https://www.googleapis.com/upload/session', 'token', streamOf(bytes), 3, 'video/mp4', fetcher)).rejects.toThrow(/different uploaded file size/);
+    const bytes = new Uint8Array([1, 2, 3]);
+    await expect(
+      uploadDriveStream('https://evil.invalid/upload', 'token', streamOf(bytes), 3, 'video/mp4'),
+    ).rejects.toThrow(/Untrusted/);
+    const fetcher = vi.fn(
+      async () => new Response(JSON.stringify({ id: 'ok', size: '2' }), { status: 200 }),
+    ) as unknown as typeof fetch;
+    await expect(
+      uploadDriveStream(
+        'https://www.googleapis.com/upload/session',
+        'token',
+        streamOf(bytes),
+        3,
+        'video/mp4',
+        fetcher,
+      ),
+    ).rejects.toThrow(/different uploaded file size/);
   });
 });

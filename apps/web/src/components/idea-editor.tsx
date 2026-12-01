@@ -3,10 +3,22 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
-import { CreativeFields, RichEditor, creativeFrom, creativePayload, type CreativeForm } from '@/components/creative-fields';
+import {
+  CreativeFields,
+  RichEditor,
+  creativeFrom,
+  creativePayload,
+  type CreativeForm,
+} from '@/components/creative-fields';
 import { Button, ErrorNote, Field, Input, Options, PageHeader, Select, Spinner } from '@/components/ui';
 import { patch, post, refresh, useApi } from '@/lib/api';
-import { blankIdea, clearIdeaDraft, readIdeaDraft, writeIdeaDraft, type IdeaFormState } from '@/lib/idea-draft';
+import {
+  blankIdea,
+  clearIdeaDraft,
+  readIdeaDraft,
+  writeIdeaDraft,
+  type IdeaFormState,
+} from '@/lib/idea-draft';
 import { IDEA_FORMATS, PRIORITIES, useBrands } from '@/lib/options';
 import { uxV5 } from '@/components/ux-v5-flag';
 import { useWorkspace } from '@/lib/workspace';
@@ -88,7 +100,8 @@ export function IdeaEditor({ ideaId }: { ideaId: string }) {
     }
   };
 
-  if (!isNew && existing.error && !existing.data) return <ErrorNote error={existing.error} retry={() => void existing.mutate()} />;
+  if (!isNew && existing.error && !existing.data)
+    return <ErrorNote error={existing.error} retry={() => void existing.mutate()} />;
   if (!form) return <Spinner />;
 
   return (
@@ -115,12 +128,18 @@ export function IdeaEditor({ ideaId }: { ideaId: string }) {
       )}
       {!isNew && existing.data?.convertedProjectId && (
         <p className="text-xs text-muted">
-          This idea already has a project. Saving here does not change that project. Edit the project in Production.
+          This idea already has a project. Saving here does not change that project. Edit the project in
+          Production.
         </p>
       )}
       {error ? <ErrorNote error={error} /> : null}
       <Field label="Title">
-        <Input required autoFocus value={form.title} onChange={(e) => update({ ...form, title: e.target.value })} />
+        <Input
+          required
+          autoFocus
+          value={form.title}
+          onChange={(e) => update({ ...form, title: e.target.value })}
+        />
       </Field>
       <Field label="Detailed concept">
         <RichEditor

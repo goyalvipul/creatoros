@@ -28,7 +28,7 @@ import {
   listBackups,
   requestBackup,
 } from '@creatoros/services';
-import { dockerRunner, makeOrg, openDb, pairTestDevice, testEnv } from '../src/helpers';
+import { dockerRunner, freshDb, makeOrg, openDb, pairTestDevice, testEnv } from '../src/helpers';
 
 const h = openDb();
 afterAll(() => h.close());
@@ -156,10 +156,15 @@ describe('worker jobs', () => {
   });
 
   it('sync with nothing configured is a no-op, and maintenance runs cleanly', async () => {
-    const d = deps();
-    const s = await jobSync(d, 'all');
-    expect(s.failed).toBe(0);
-    await jobMaintenance(d);
+    const fixture = await freshDb();
+    try {
+      const d = { ...deps(), db: fixture.handle.db };
+      const s = await jobSync(d, 'all');
+      expect(s).toMatchObject({ connections: 0, failed: 0 });
+      await jobMaintenance(d);
+    } finally {
+      await fixture.drop();
+    }
     expect(Object.keys(JOB_TABLE)).toEqual(
       expect.arrayContaining(['events', 'actions', 'backup', 'restore-test']),
     );

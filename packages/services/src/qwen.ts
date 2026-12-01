@@ -1,15 +1,17 @@
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
-import { resolve } from 'node:path';
+import { resolve, sep } from 'node:path';
 import { generationJobs, generationOutputs, gpuWorkers, qwenDrafts, sql, type Db } from '@creatoros/db';
 import { openAgentFile } from './agent-file';
-import { attachJobToProject, fileForWorker } from './comfy';
+import { attachJobToProject, fileForWorker, readWorkerQueue } from './comfy';
 import { notifyGenerationReady } from './notifications';
 import { audit } from './audit';
-import { AppError, badRequest, notFound, type Ctx, type ServiceEnv } from './types';
+import { AppError, badRequest, conflict, notFound, type Ctx, type ServiceEnv } from './types';
+import { z } from 'zod';
 
 const PROVIDER = 'comfyui-qwen-tts';
+const VOICESTUDIO_PROVIDER = 'comfyui-voicestudio-tts';
 const WORKFLOW = 'Mehak_Qwen3_External_VoiceClone-2API.json';
 const BUILTIN = 'mehakdeepvoice.wav';
 const MISSING = `The voice workflow ${WORKFLOW} is not in this install.`;
@@ -67,7 +69,14 @@ export interface QwenForm {
 
 type Graph = Record<string, { class_type?: string; inputs?: Record<string, unknown> }>;
 
-let cached: { path: string; mtimeMs: number; sha256: string; graph: Graph; referenceText: string; targetText: string } | null = null;
+let cached: {
+  path: string;
+  mtimeMs: number;
+  sha256: string;
+  graph: Graph;
+  referenceText: string;
+  targetText: string;
+} | null = null;
 
 function findFile(name: string): string | null {
   const candidates = [
@@ -105,22 +114,39 @@ function builtinWav(file = BUILTIN): string | null {
 
 export async function getQwenStudio(ctx: Ctx) {
   const workflow = qwenWorkflow();
-  const workers = rowsOf<{ id: string; label: string; baseUrl: string; role: string; expectedVramGb: number | null; enabled: boolean }>(
+  const workers = rowsOf<{
+    id: string;
+    label: string;
+    baseUrl: string;
+    role: string;
+    expectedVramGb: number | null;
+    enabled: boolean;
+  }>(
     await ctx.db.execute(sql`
       select id, label, base_url as "baseUrl", role, expected_vram_gb as "expectedVramGb", enabled
       from gpu_workers where org_id = ${ctx.orgId} and enabled
       order by case when role = 'primary' then 0 else 1 end, label`),
   );
-  const [draft] = await ctx.db.select().from(qwenDrafts).where(sql`${qwenDrafts.orgId} = ${ctx.orgId}`).limit(1);
+  const [draft] = await ctx.db
+    .select()
+    .from(qwenDrafts)
+    .where(sql`${qwenDrafts.orgId} = ${ctx.orgId}`)
+    .limit(1);
   const audioName = draft?.audioFileId
-    ? rowsOf<{ fileName: string }>(
-        await ctx.db.execute(sql`select file_name as "fileName" from file_instances where id = ${draft.audioFileId} and org_id = ${ctx.orgId}`),
-      )[0]?.fileName ?? null
+    ? (rowsOf<{ fileName: string }>(
+        await ctx.db.execute(
+          sql`select file_name as "fileName" from file_instances where id = ${draft.audioFileId} and org_id = ${ctx.orgId}`,
+        ),
+      )[0]?.fileName ?? null)
     : null;
   const jobs = await listQwenJobs(ctx.db, ctx.orgId);
   return {
     ready: workflow != null && builtinWav() != null,
-    blockReason: workflow ? (builtinWav() ? null : `The reference clip ${BUILTIN} is not in this install.`) : MISSING,
+    blockReason: workflow
+      ? builtinWav()
+        ? null
+        : `The reference clip ${BUILTIN} is not in this install.`
+      : MISSING,
     defaults: {
       referenceText: workflow?.referenceText ?? '',
       targetText: workflow?.targetText ?? '',
@@ -146,7 +172,7 @@ async function listQwenJobs(db: Db, orgId: string) {
     settings: Record<string, unknown>;
   }>(
     await db.execute(sql`
-      select id, status, error, created_at as "createdAt", settings
+      select id, status, error, project_id as "projectId", provider, created_at as "createdAt", settings
       from generation_jobs
       where org_id = ${orgId} and provider = ${PROVIDER}
       order by created_at desc
@@ -158,7 +184,10 @@ async function listQwenJobs(db: Db, orgId: string) {
           select o.job_id as "jobId", o.file_instance_id as "fileId", o.expected_path as "expectedPath", f.file_name as "fileName"
           from generation_outputs o
           left join file_instances f on f.id = o.file_instance_id
-          where o.org_id = ${orgId} and o.job_id in (${sql.join(jobs.map((j) => sql`${j.id}::uuid`), sql`, `)})`),
+          where o.org_id = ${orgId} and o.job_id in (${sql.join(
+            jobs.map((j) => sql`${j.id}::uuid`),
+            sql`, `,
+          )})`),
       )
     : [];
   return jobs.map((j) => ({ ...j, files: outputs.filter((o) => o.jobId === j.id) }));
@@ -191,9 +220,12 @@ function checkForm(form: QwenForm) {
   if (!form.workerId) throw badRequest('Choose the PC first.');
   if (!form.referenceText.trim()) throw badRequest('Paste the words spoken in the reference audio.');
   if (!form.targetText.trim()) throw badRequest('Write the line you want spoken.');
-  if (!form.useBuiltin && !form.audioFileId && !form.audioUploadName) throw badRequest('Choose a reference audio, or use the built-in Mehak clip.');
-  if (form.useBuiltin && !isClip(form.builtinClip)) throw badRequest('Choose a reference clip from the list.');
-  if (form.useBuiltin && !builtinWav(form.builtinClip)) throw badRequest(`The clip ${form.builtinClip} is not in this install.`);
+  if (!form.useBuiltin && !form.audioFileId && !form.audioUploadName)
+    throw badRequest('Choose a reference audio, or use the built-in Mehak clip.');
+  if (form.useBuiltin && !isClip(form.builtinClip))
+    throw badRequest('Choose a reference clip from the list.');
+  if (form.useBuiltin && !builtinWav(form.builtinClip))
+    throw badRequest(`The clip ${form.builtinClip} is not in this install.`);
 }
 
 export async function generateQwen(ctx: Ctx, form: QwenForm) {
@@ -201,7 +233,9 @@ export async function generateQwen(ctx: Ctx, form: QwenForm) {
   checkForm(form);
   if (form.projectId) {
     const found = rowsOf<{ id: string }>(
-      await ctx.db.execute(sql`select id from creative_projects where id = ${form.projectId} and org_id = ${ctx.orgId} and deleted_at is null`),
+      await ctx.db.execute(
+        sql`select id from creative_projects where id = ${form.projectId} and org_id = ${ctx.orgId} and deleted_at is null`,
+      ),
     )[0];
     if (!found) throw badRequest('That project is not in this workspace.');
   }
@@ -233,8 +267,95 @@ export async function generateQwen(ctx: Ctx, form: QwenForm) {
       workflow: { format: 'api', source: WORKFLOW, sha256: qwenWorkflow()!.sha256 },
     })
     .returning();
-  await audit(ctx, 'comfy.qwen.generate', { type: 'generation_job', id: job!.id }, undefined, { workerLabel: worker.label });
+  await audit(ctx, 'comfy.qwen.generate', { type: 'generation_job', id: job!.id }, undefined, {
+    workerLabel: worker.label,
+  });
   return { job: { id: job!.id, status: 'QUEUED' as const } };
+}
+
+/** Server-owned voice and transcript pairing. A request ID is immutable and never requeues a failed job. */
+export const qwenPresetInput = z
+  .object({
+    requestId: z.uuid(),
+    workerId: z.uuid(),
+    projectId: z.uuid().nullable().default(null),
+    voice: z.literal('MehakNatural.wav').default('MehakNatural.wav'),
+    text: z.string().trim().min(1).max(4000),
+    rightsConfirmed: z.literal(true),
+  })
+  .strict();
+type QwenPresetInput = z.infer<typeof qwenPresetInput>;
+
+export function verifyQwenPreset(voice: QwenPresetInput['voice']) {
+  const referenceText = CLIP_TEXT[voice];
+  if (!referenceText || !builtinWav(voice) || !qwenWorkflow())
+    throw badRequest('Install the selected voice WAV and Qwen workflow on the API and worker first.');
+  return referenceText;
+}
+
+export async function queueQwenPreset(ctx: Ctx, raw: QwenPresetInput, narrationRunId?: string) {
+  const p = qwenPresetInput.parse(raw);
+  const referenceText = verifyQwenPreset(p.voice);
+  if (
+    p.projectId &&
+    !rowsOf(
+      await ctx.db.execute(sql`select id from creative_projects
+        where id=${p.projectId} and org_id=${ctx.orgId} and deleted_at is null`),
+    ).length
+  )
+    throw notFound('Project');
+  const [worker] = await ctx.db
+    .select()
+    .from(gpuWorkers)
+    .where(sql`${gpuWorkers.id} = ${p.workerId} and ${gpuWorkers.orgId} = ${ctx.orgId}`)
+    .limit(1);
+  if (!worker?.enabled) throw badRequest('Select an enabled GPU worker.');
+  const fingerprint = createHash('sha256')
+    .update(JSON.stringify([p.workerId, p.projectId, p.voice, p.text, narrationRunId ?? null]))
+    .digest('hex');
+  const [job] = await ctx.db
+    .insert(generationJobs)
+    .values({
+      id: p.requestId,
+      orgId: ctx.orgId,
+      projectId: p.projectId,
+      provider: PROVIDER,
+      status: 'QUEUED',
+      settings: {
+        workerId: worker.id,
+        workerLabel: worker.label,
+        useBuiltin: true,
+        builtinClip: p.voice,
+        referenceText,
+        targetText: p.text,
+        presetFingerprint: fingerprint,
+        narrationRunId: narrationRunId ?? null,
+      },
+      workflow: { format: 'api', source: WORKFLOW, sha256: qwenWorkflow()!.sha256 },
+    })
+    .onConflictDoNothing()
+    .returning({ id: generationJobs.id });
+  if (job)
+    await audit(ctx, 'comfy.qwen.preset.generate', { type: 'generation_job', id: job.id }, undefined, {
+      voice: p.voice,
+      workerId: p.workerId,
+    });
+  const [saved] = rowsOf<{ id: string; status: string; fingerprint: string }>(
+    await ctx.db.execute(sql`select id,status,settings->>'presetFingerprint' as fingerprint
+      from generation_jobs where id=${p.requestId} and org_id=${ctx.orgId} and provider=${PROVIDER}`),
+  );
+  if (!saved || saved.fingerprint !== fingerprint)
+    throw conflict('Request ID is already assigned to different audio.');
+  return { job: { id: saved.id, status: saved.status } };
+}
+
+export async function qwenPresetStatus(ctx: Ctx, id: string) {
+  const [job] = rowsOf<{ id: string; status: string; error: string | null; projectId: string | null }>(
+    await ctx.db.execute(sql`select id,status,error,project_id as "projectId" from generation_jobs
+      where id=${id} and org_id=${ctx.orgId} and provider=${PROVIDER} and settings ? 'presetFingerprint'`),
+  );
+  if (!job) throw notFound('Voice job');
+  return { job, audioPath: job.status === 'SUCCEEDED' ? '/api/v1/comfy/jobs/' + id + '/audio' : null };
 }
 
 async function uploadBytes(origin: string, file: { bytes: Buffer; name: string; mime: string }) {
@@ -242,7 +363,11 @@ async function uploadBytes(origin: string, file: { bytes: Buffer; name: string; 
   form.append('image', new Blob([Uint8Array.from(file.bytes)], { type: file.mime }), file.name);
   form.append('overwrite', 'true');
   form.append('type', 'input');
-  const res = await fetch(new URL('/upload/image', origin), { method: 'POST', body: form, signal: AbortSignal.timeout(120_000) });
+  const res = await fetch(new URL('/upload/image', origin), {
+    method: 'POST',
+    body: form,
+    signal: AbortSignal.timeout(120_000),
+  });
   if (!res.ok) throw badRequest(`ComfyUI refused the audio (${res.status}).`);
   const body = (await res.json()) as { name?: string; subfolder?: string };
   if (!body.name) throw badRequest('ComfyUI did not accept the audio.');
@@ -261,10 +386,21 @@ async function readStream(body: ReadableStream<Uint8Array>, name: string, mime: 
     chunks.push(next.value);
   }
   const base = (name.split(/[/\\]/).pop() || 'audio.wav').replace(/[^A-Za-z0-9._-]+/g, '_');
-  return { bytes: Buffer.concat(chunks), name: `cos_${jobId.slice(0, 8)}_${base}`, mime: mime || 'audio/wav' };
+  return {
+    bytes: Buffer.concat(chunks),
+    name: `cos_${jobId.slice(0, 8)}_${base}`,
+    mime: mime || 'audio/wav',
+  };
 }
 
-function buildPrompt(graph: Graph, audioName: string, referenceText: string, targetText: string, prefix: string, seed: number) {
+function buildPrompt(
+  graph: Graph,
+  audioName: string,
+  referenceText: string,
+  targetText: string,
+  prefix: string,
+  seed: number,
+) {
   const copy = structuredClone(graph);
   for (const node of Object.values(copy)) {
     if (node.class_type === 'LoadAudio' && node.inputs) node.inputs.audio = audioName;
@@ -307,13 +443,48 @@ async function failJob(db: Db, id: string, message: string) {
 }
 
 export async function submitQwenJob(db: Db, env: ServiceEnv, jobId: string) {
-  const claimed = rowsOf<QwenJob>(
-    await db.execute(sql`
-      update generation_jobs
-      set status = 'RUNNING', started_at = now(), updated_at = now(), error = null
-      where id = ${jobId} and provider = ${PROVIDER} and status = 'QUEUED'
-      returning id, org_id as "orgId", prompt_id as "promptId", settings, started_at as "startedAt"`),
-  )[0];
+  const claimed = await db.transaction(async (tx) => {
+    const [candidate] = rowsOf<{ orgId: string; workerId: string | null; runId: string | null }>(
+      await tx.execute(sql`select org_id as "orgId",settings->>'workerId' as "workerId",
+        settings->>'narrationRunId' as "runId" from generation_jobs
+        where id=${jobId} and provider=${PROVIDER} and status='QUEUED'`),
+    );
+    if (!candidate) return null;
+    const [worker] = rowsOf<{ id: string; baseUrl: string; enabled: boolean }>(
+      await tx.execute(sql`select id,base_url as "baseUrl",enabled from gpu_workers
+        where org_id=${candidate.orgId} and id::text=${candidate.workerId} for update`),
+    );
+    if (!worker?.enabled) {
+      await failJob(tx, jobId, 'The selected GPU is disabled or removed.');
+      return null;
+    }
+    if (candidate.runId) {
+      const [active] = rowsOf<{ id: string }>(
+        await tx.execute(sql`select r.id from agent_runs r
+          join ai_gateway_connections g on g.org_id=r.org_id
+          join mcp_agent_subscriptions s on s.id=r.snapshot->'config'->>'subscriptionId' and s.org_id=r.org_id
+          join organization_memberships m on m.org_id=r.org_id and m.user_id=r.owner_id
+          join users u on u.id=m.user_id
+          where r.id::text=${candidate.runId} and r.org_id=${candidate.orgId} and r.state='ACTIVE'
+            and g.enabled and g.agent_exclusive and g.mode='hosted' and g.hosted_owner=r.owner_id
+            and s.owner_id=r.owner_id and s.revoked_at is null and s.expires_at>now()
+            and s.credential_hash=g.hosted_hash and m.role='OWNER' and m.status='ACTIVE' and u.status='ACTIVE'`),
+      );
+      if (!active) return null;
+    }
+    if (rowsOf(await tx.execute(sql`select org_id from workflow_resource_settings
+      where org_id=${candidate.orgId} and paused`)).length) return null;
+    const busy = rowsOf(await tx.execute(sql`select id from generation_jobs
+      where org_id=${candidate.orgId} and settings->>'workerId'=${worker.id} and status='RUNNING'
+      union all select id from local_image_jobs where org_id=${candidate.orgId}
+        and worker_id=${worker.id} and state in ('SUBMITTING','RENDERING') limit 1`));
+    if (busy.length || (await readWorkerQueue(worker.baseUrl)) !== 'free') return null;
+    return rowsOf<QwenJob>(
+      await tx.execute(sql`update generation_jobs set status='RUNNING',started_at=now(),updated_at=now(),error=null
+        where id=${jobId} and provider=${PROVIDER} and status='QUEUED'
+        returning id,org_id as "orgId",prompt_id as "promptId",settings,started_at as "startedAt"`),
+    )[0];
+  });
   if (!claimed) return { skipped: true };
   try {
     const workflow = qwenWorkflow();
@@ -337,7 +508,10 @@ export async function submitQwenJob(db: Db, env: ServiceEnv, jobId: string) {
       });
     } else if (settings.audioFileId) {
       const opened = await openAgentFile(db, env, claimed.orgId, settings.audioFileId);
-      audioName = await uploadBytes(worker.baseUrl, await readStream(opened.body, opened.name, opened.mime, claimed.id));
+      audioName = await uploadBytes(
+        worker.baseUrl,
+        await readStream(opened.body, opened.name, opened.mime, claimed.id),
+      );
     } else if (settings.audioUploadName) {
       audioName = await fileForWorker(env.attachmentsDir, claimed.orgId, worker, {
         name: settings.audioUploadName,
@@ -347,7 +521,14 @@ export async function submitQwenJob(db: Db, env: ServiceEnv, jobId: string) {
     if (!audioName) throw badRequest('The reference audio is no longer attached.');
     const prefix = `CreatorOS/qwen_${claimed.id.slice(0, 8)}`;
     const seed = Math.floor(Math.random() * 1_000_000_000);
-    const prompt = buildPrompt(workflow.graph, audioName, settings.referenceText ?? '', settings.targetText ?? '', prefix, seed);
+    const prompt = buildPrompt(
+      workflow.graph,
+      audioName,
+      settings.referenceText ?? '',
+      settings.targetText ?? '',
+      prefix,
+      seed,
+    );
     const res = await fetch(new URL('/prompt', worker.baseUrl), {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -363,7 +544,8 @@ export async function submitQwenJob(db: Db, env: ServiceEnv, jobId: string) {
     const rejected = nodeError
       ? `ComfyUI rejected node ${nodeError[0]}. ${JSON.stringify(nodeError[1]).slice(0, 500)}`
       : body.error?.message;
-    if (!res.ok || rejected || !body.prompt_id) throw badRequest(rejected || `ComfyUI did not start the voice (${res.status}).`);
+    if (!res.ok || rejected || !body.prompt_id)
+      throw badRequest(rejected || `ComfyUI did not start the voice (${res.status}).`);
     await db.execute(sql`
       update generation_jobs
       set prompt_id = ${body.prompt_id}, external_job_id = ${body.prompt_id},
@@ -372,7 +554,8 @@ export async function submitQwenJob(db: Db, env: ServiceEnv, jobId: string) {
       where id = ${claimed.id}`);
     return { promptId: body.prompt_id };
   } catch (e) {
-    const message = e instanceof AppError ? e.message : e instanceof Error ? e.message : 'The voice did not start.';
+    const message =
+      e instanceof AppError ? e.message : e instanceof Error ? e.message : 'The voice did not start.';
     await failJob(db, claimed.id, message);
     return { failed: message };
   }
@@ -397,9 +580,9 @@ type HistoryEntry = {
 };
 
 function audiosFromHistory(entry: HistoryEntry) {
-  const message = (entry.status?.messages ?? []).find((m) => Array.isArray(m) && m[0] === 'execution_error') as
-    | [string, { exception_message?: string }]
-    | undefined;
+  const message = (entry.status?.messages ?? []).find(
+    (m) => Array.isArray(m) && m[0] === 'execution_error',
+  ) as [string, { exception_message?: string }] | undefined;
   const outputs: NonNullable<QwenJob['settings']['outputs']> = [];
   for (const [node, out] of Object.entries(entry.outputs ?? {})) {
     for (const value of Object.values(out ?? {})) {
@@ -407,18 +590,26 @@ function audiosFromHistory(entry: HistoryEntry) {
       for (const file of files) {
         const row = file as { filename?: string; subfolder?: string; type?: string };
         if (!row.filename || !/\.(wav|mp3|flac|ogg|m4a)$/i.test(row.filename)) continue;
-        outputs.push({ node, filename: row.filename, subfolder: row.subfolder ?? '', type: row.type ?? 'output' });
+        outputs.push({
+          node,
+          filename: row.filename,
+          subfolder: row.subfolder ?? '',
+          type: row.type ?? 'output',
+        });
       }
     }
   }
   const status = entry.status?.status_str;
-  const completed = entry.status?.completed === true || status === 'success' || (outputs.length > 0 && status !== 'error');
+  const completed =
+    entry.status?.completed === true || status === 'success' || (outputs.length > 0 && status !== 'error');
   return { outputs, error: message?.[1]?.exception_message, status, completed };
 }
 
 async function loadHistory(baseUrl: string, promptId: string) {
   try {
-    const res = await fetch(new URL(`/history/${promptId}`, baseUrl), { signal: AbortSignal.timeout(15_000) });
+    const res = await fetch(new URL(`/history/${promptId}`, baseUrl), {
+      signal: AbortSignal.timeout(15_000),
+    });
     if (res.ok) {
       const body = (await res.json()) as Record<string, HistoryEntry>;
       if (body[promptId]) return audiosFromHistory(body[promptId]);
@@ -448,7 +639,13 @@ async function keepVoiceCopy(dir: string, orgId: string, jobId: string, filename
   return rel;
 }
 
-async function copyVoiceFromPc(baseUrl: string, dir: string, orgId: string, jobId: string, audio: { filename: string; subfolder: string; type: string }) {
+async function copyVoiceFromPc(
+  baseUrl: string,
+  dir: string,
+  orgId: string,
+  jobId: string,
+  audio: { filename: string; subfolder: string; type: string },
+) {
   const url = new URL('/view', baseUrl);
   url.searchParams.set('filename', audio.filename);
   url.searchParams.set('subfolder', audio.subfolder);
@@ -564,7 +761,12 @@ export function audioMime(filename: string): string {
 }
 
 function wavPcm16(input: Buffer): Buffer | null {
-  if (input.length < 44 || input.toString('ascii', 0, 4) !== 'RIFF' || input.toString('ascii', 8, 12) !== 'WAVE') return null;
+  if (
+    input.length < 44 ||
+    input.toString('ascii', 0, 4) !== 'RIFF' ||
+    input.toString('ascii', 8, 12) !== 'WAVE'
+  )
+    return null;
   let offset = 12;
   let format = 0;
   let channels = 0;
@@ -634,34 +836,43 @@ export function toPlayableAudio(filename: string, input: Buffer): { body: Buffer
 }
 
 /** One range, the only kind a phone audio element sends. */
-export function sliceAudioRange(body: Buffer, header: string | undefined): { status: 200 | 206 | 416; body: Buffer; contentRange?: string } {
+export function sliceAudioRange(
+  body: Buffer,
+  header: string | undefined,
+): { status: 200 | 206 | 416; body: Buffer; contentRange?: string } {
   if (!header) return { status: 200, body };
   const match = /^bytes=(\d+)-(\d*)$/.exec(header.trim());
   if (!match) return { status: 200, body };
   const start = Number(match[1]);
-  if (start >= body.length) return { status: 416, body: Buffer.alloc(0), contentRange: `bytes */${body.length}` };
+  if (start >= body.length)
+    return { status: 416, body: Buffer.alloc(0), contentRange: `bytes */${body.length}` };
   const end = match[2] ? Math.min(Number(match[2]), body.length - 1) : body.length - 1;
   if (end < start) return { status: 416, body: Buffer.alloc(0), contentRange: `bytes */${body.length}` };
-  return { status: 206, body: body.subarray(start, end + 1), contentRange: `bytes ${start}-${end}/${body.length}` };
+  return {
+    status: 206,
+    body: body.subarray(start, end + 1),
+    contentRange: `bytes ${start}-${end}/${body.length}`,
+  };
 }
 
 export async function openQwenAudio(db: Db, attachmentsDir: string, orgId: string, jobId: string) {
   const [job] = rowsOf<{ settings: QwenJob['settings'] }>(
     await db.execute(sql`
       select settings from generation_jobs
-      where id = ${jobId} and org_id = ${orgId} and provider = ${PROVIDER}`),
+      where id = ${jobId} and org_id = ${orgId} and provider in (${PROVIDER}, ${VOICESTUDIO_PROVIDER}) and status='SUCCEEDED'`),
   );
   if (!job) throw notFound('Voice');
   const kept = job.settings?.localAudio;
   if (kept) {
     const root = resolve(attachmentsDir);
     const abs = resolve(root, kept);
-    if (abs.startsWith(root) && existsSync(abs)) {
+    if (abs.startsWith(root + sep) && existsSync(abs)) {
       return { bytes: readFileSync(abs), filename: kept.split('/').pop() || 'voice.flac' };
     }
   }
   const audio = (job.settings?.outputs ?? []).find((o) => /\.(wav|mp3|flac|ogg|m4a)$/i.test(o.filename));
-  if (!audio || audio.type === 'temp') throw notFound('That voice was only a preview on the PC and is no longer there. Generate it again.');
+  if (!audio || audio.type === 'temp')
+    throw notFound('That voice was only a preview on the PC and is no longer there. Generate it again.');
   const [worker] = await db
     .select()
     .from(gpuWorkers)

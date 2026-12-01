@@ -232,13 +232,18 @@ export const WORKFLOW_TEMPLATES: WorkflowTemplate[] = [
           keywords: ['duet', 'stitch', 'use this sound', 'can i use your song', 'remix'],
         },
       },
-      { kind: 'action', id: 'a1', action: { type: 'create_task', title: 'Decide on a sound-use request', dueInHours: 48 } },
+      {
+        kind: 'action',
+        id: 'a1',
+        action: { type: 'create_task', title: 'Decide on a sound-use request', dueInHours: 48 },
+      },
       {
         kind: 'action',
         id: 'a2',
         action: {
           type: 'queue_approval',
-          template: 'Hi {{sender.display_name}}, thanks for asking about using the song. (say yes, no, or the terms)',
+          template:
+            'Hi {{sender.display_name}}, thanks for asking about using the song. (say yes, no, or the terms)',
           reason: 'permission to use the sound',
         },
       },
@@ -259,13 +264,18 @@ export const WORKFLOW_TEMPLATES: WorkflowTemplate[] = [
         },
       },
       { kind: 'action', id: 'a1', action: { type: 'create_lead' } },
-      { kind: 'action', id: 'a2', action: { type: 'create_task', title: 'Reply to a booking inquiry', dueInHours: 24 } },
+      {
+        kind: 'action',
+        id: 'a2',
+        action: { type: 'create_task', title: 'Reply to a booking inquiry', dueInHours: 24 },
+      },
       {
         kind: 'action',
         id: 'a3',
         action: {
           type: 'queue_approval',
-          template: 'Hi {{sender.display_name}}, thanks for the booking inquiry. What is the date, city and event?',
+          template:
+            'Hi {{sender.display_name}}, thanks for the booking inquiry. What is the date, city and event?',
           reason: 'booking',
         },
       },
@@ -274,7 +284,8 @@ export const WORKFLOW_TEMPLATES: WorkflowTemplate[] = [
   {
     key: 'press-interview',
     name: 'Press, podcast or interview',
-    description: 'Queues a reply when someone asks for an interview or a podcast. You approve it before it sends.',
+    description:
+      'Queues a reply when someone asks for an interview or a podcast. You approve it before it sends.',
     mode: 'APPROVAL',
     definition: d('MESSAGE_RECEIVED', [
       {
@@ -307,20 +318,27 @@ export const WORKFLOW_TEMPLATES: WorkflowTemplate[] = [
       {
         kind: 'action',
         id: 'a1',
-        action: { type: 'draft_reply', template: 'Hi {{sender.display_name}}, the shop is here: (paste the shop link).' },
+        action: {
+          type: 'draft_reply',
+          template: 'Hi {{sender.display_name}}, the shop is here: (paste the shop link).',
+        },
       },
     ]),
   },
   {
     key: 'song-credits',
     name: 'Song name and credits',
-    description: 'A comment asks who is singing or what the song is called. Saves a draft. Nothing is posted.',
+    description:
+      'A comment asks who is singing or what the song is called. Saves a draft. Nothing is posted.',
     mode: 'DRAFT_ONLY',
     definition: d('COMMENT_RECEIVED', [
       {
         kind: 'condition',
         id: 'c1',
-        condition: { type: 'keyword_any', keywords: ['what song is this', 'song name', 'who is singing', 'who produced'] },
+        condition: {
+          type: 'keyword_any',
+          keywords: ['what song is this', 'song name', 'who is singing', 'who produced'],
+        },
       },
       {
         kind: 'action',
@@ -335,7 +353,11 @@ export const WORKFLOW_TEMPLATES: WorkflowTemplate[] = [
     description: 'The comment contains ❤️, 🔥, 😍 or 🎶. Saves a short thank-you. Nothing is posted.',
     mode: 'DRAFT_ONLY',
     definition: d('COMMENT_RECEIVED', [
-      { kind: 'condition', id: 'c1', condition: { type: 'emoji', mode: 'includes', emojis: ['❤️', '🔥', '😍', '🎶'] } },
+      {
+        kind: 'condition',
+        id: 'c1',
+        condition: { type: 'emoji', mode: 'includes', emojis: ['❤️', '🔥', '😍', '🎶'] },
+      },
       {
         kind: 'action',
         id: 'a1',
@@ -355,7 +377,10 @@ export const WORKFLOW_TEMPLATES: WorkflowTemplate[] = [
       {
         kind: 'action',
         id: 'a2',
-        action: { type: 'draft_reply', template: 'Thank you {{sender.display_name}}! (edit this before you use it)' },
+        action: {
+          type: 'draft_reply',
+          template: 'Thank you {{sender.display_name}}! (edit this before you use it)',
+        },
       },
     ]),
   },
@@ -391,7 +416,10 @@ export const WORKFLOW_TEMPLATES: WorkflowTemplate[] = [
       {
         kind: 'action',
         id: 'a2',
-        action: { type: 'draft_reply', template: 'Hi {{sender.display_name}}, thanks for asking. (decide yes or no)' },
+        action: {
+          type: 'draft_reply',
+          template: 'Hi {{sender.display_name}}, thanks for asking. (decide yes or no)',
+        },
       },
     ]),
   },

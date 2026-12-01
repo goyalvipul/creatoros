@@ -136,7 +136,10 @@ export async function setTarget(
 }
 
 /** Variants x accounts grid. Each cell is the record state, an explicit N/A, or NOT_PLANNED; nothing is inferred as published. */
-export async function publishingMatrix(ctx: Ctx, q: { assetId?: string; brandId?: string; projectId?: string } = {}) {
+export async function publishingMatrix(
+  ctx: Ctx,
+  q: { assetId?: string; brandId?: string; projectId?: string } = {},
+) {
   const accWhere = [sql`sa.org_id = ${ctx.orgId}`, sql`sa.deleted_at is null`, sql`sa.active`];
   if (q.brandId) accWhere.push(sql`c.brand_id = ${q.brandId}`);
   const accounts = rowsOf<any>(
@@ -199,8 +202,7 @@ export async function publishingMatrix(ctx: Ctx, q: { assetId?: string; brandId?
     )) {
       const key = `${s.variantId}:${s.accountId}`;
       const cur = cells.get(key) ?? { state: 'SCHEDULED', recordId: null };
-      const published =
-        cur.state === 'PUBLISHED_VERIFIED' || cur.state === 'PUBLISHED_MANUAL';
+      const published = cur.state === 'PUBLISHED_VERIFIED' || cur.state === 'PUBLISHED_MANUAL';
       cells.set(key, {
         ...cur,
         scheduledAt: s.scheduledAt,
@@ -657,7 +659,9 @@ export async function calendar(ctx: Ctx, from: Date, to: Date, tz?: string, bran
       left join file_instances f on f.id = r.file_instance_id
       where r.org_id = ${ctx.orgId} and r.state <> 'REMOVED'
         and coalesce(r.published_at, r.planned_at) >= ${from.toISOString()}::timestamptz and coalesce(r.published_at, r.planned_at) < ${to.toISOString()}::timestamptz
-        ${brandId ? sql`and (
+        ${
+          brandId
+            ? sql`and (
           exists (
             select 1 from channels c
             where c.id = sa.channel_id and c.brand_id = ${brandId}
@@ -667,7 +671,9 @@ export async function calendar(ctx: Ctx, from: Date, to: Date, tz?: string, bran
             left join creative_projects cp on cp.id = v.project_id
             where v.id = r.variant_id and (v.brand_id = ${brandId} or cp.brand_id = ${brandId})
           )
-        )` : sql``}
+        )`
+            : sql``
+        }
       order by coalesce(r.published_at, r.planned_at)`),
   );
   const days: Record<string, any[]> = {};

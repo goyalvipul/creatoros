@@ -117,7 +117,7 @@ export function ThumbnailPicker({
     }
   }
 
-  async function useAutomaticFrame() {
+  async function applyAutomaticFrame() {
     setBusy(true);
     setError(null);
     try {
@@ -142,9 +142,12 @@ export function ThumbnailPicker({
       <div className="flex items-center justify-between gap-2">
         <p className="text-sm font-semibold">Thumbnail</p>
         {activeHasCover ? (
-          <button type="button" disabled={busy}
+          <button
+            type="button"
+            disabled={busy}
             className="text-xs font-semibold text-muted underline"
-            onClick={() => void useAutomaticFrame()}>
+            onClick={() => void applyAutomaticFrame()}
+          >
             Use video/default cover
           </button>
         ) : null}
@@ -160,14 +163,22 @@ export function ThumbnailPicker({
       />
       <div className="flex gap-2 overflow-x-auto pb-1">
         {accountCovers.map((cover) => (
-          <button type="button" key={cover.accountId} className={`relative h-16 w-12 shrink-0 overflow-hidden rounded-md border ${selectedCoverAccount === cover.accountId ? 'border-[#1d5748] ring-2 ring-[#1d5748]' : 'border-border'}`}
+          <button
+            type="button"
+            key={cover.accountId}
+            className={`relative h-16 w-12 shrink-0 overflow-hidden rounded-md border ${selectedCoverAccount === cover.accountId ? 'border-[#1d5748] ring-2 ring-[#1d5748]' : 'border-border'}`}
             aria-label={`Show saved ${cover.platform} cover for ${cover.handle}`}
             aria-pressed={selectedCoverAccount === cover.accountId}
-            onClick={() => onSelectAccount?.(cover.accountId)}>
-            <img alt={`${cover.platform} custom thumbnail with text`}
+            onClick={() => onSelectAccount?.(cover.accountId)}
+          >
+            <img
+              alt={`${cover.platform} custom thumbnail with text`}
               src={`/api/v1/publish-items/${itemId}/social-covers/${cover.accountId}?v=${coverVersion}`}
-              className="size-full object-cover"/>
-            <span className="absolute bottom-0 inset-x-0 truncate bg-black/75 px-0.5 text-[8px] text-white">{cover.platform}</span>
+              className="size-full object-cover"
+            />
+            <span className="absolute bottom-0 inset-x-0 truncate bg-black/75 px-0.5 text-[8px] text-white">
+              {cover.platform}
+            </span>
           </button>
         ))}
         {hasCover ? (
@@ -186,7 +197,10 @@ export function ThumbnailPicker({
             className={`h-16 w-12 shrink-0 overflow-hidden rounded-md border ${picked === frame.at ? 'border-[#1d5748] ring-2 ring-[#1d5748]' : 'border-border'}`}
             onClick={() => {
               void shot(frame.at, true)
-                .then(async (big) => { await save(big, 'frame', Math.round(frame.at * 1000)); setPicked(frame.at); })
+                .then(async (big) => {
+                  await save(big, 'frame', Math.round(frame.at * 1000));
+                  setPicked(frame.at);
+                })
                 .catch((e) => setError(e instanceof Error ? e.message : 'That frame could not be read.'));
             }}
           >
@@ -238,16 +252,27 @@ export function ThumbnailPicker({
         </label>
       </div>
       {specificCover ? (
-        <p className="text-xs text-muted">For this account, click any original frame or upload a picture to REPLACE its custom cover. Use video/default cover to remove this account's custom cover. If a shared fallback cover exists, that may still be used. Other social accounts are unchanged.</p>
+        <p className="text-xs text-muted">
+          For this account, click any original frame or upload a picture to REPLACE its custom cover. Use
+          video/default cover to remove this account's custom cover. If a shared fallback cover exists, that
+          may still be used. Other social accounts are unchanged.
+        </p>
       ) : accountCovers.length ? (
-        <p className="text-xs text-muted">The first thumbnails are social-specific saved covers. The six following frames are selectable.</p>
+        <p className="text-xs text-muted">
+          The first thumbnails are social-specific saved covers. The six following frames are selectable.
+        </p>
       ) : null}
       {!online ? (
-        <p className="text-xs text-muted">The PC that holds this video is off, so frames cannot be read. You can still upload a picture.</p>
+        <p className="text-xs text-muted">
+          The PC that holds this video is off, so frames cannot be read. You can still upload a picture.
+        </p>
       ) : null}
-      {!frames.length && online ? <p className="text-xs text-muted">Frames appear when the video can play.</p> : null}
+      {!frames.length && online ? (
+        <p className="text-xs text-muted">Frames appear when the video can play.</p>
+      ) : null}
       <p className="text-xs text-muted">
-        YouTube and Facebook get this picture. Instagram uses the frame time, or the uploaded picture. TikTok uses the frame time only. Threads picks its own frame.
+        YouTube and Facebook get this picture. Instagram uses the frame time, or the uploaded picture. TikTok
+        uses the frame time only. Threads picks its own frame.
       </p>
       {error ? <p className="text-xs text-red-700">{error}</p> : null}
       {busy ? <p className="text-xs text-muted">Saving thumbnail…</p> : null}

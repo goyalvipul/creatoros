@@ -58,8 +58,8 @@ describe('analyseEngagement', () => {
   });
 
   it('returns nothing when there is only one message', () => {
-    expect(analyseEngagement([{ text: 'hello there friend', kind: 'DM', platform: 'INSTAGRAM' }]).trends).toEqual(
-      [],
-    );
+    expect(
+      analyseEngagement([{ text: 'hello there friend', kind: 'DM', platform: 'INSTAGRAM' }]).trends,
+    ).toEqual([]);
   });
 });

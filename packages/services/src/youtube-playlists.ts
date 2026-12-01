@@ -21,14 +21,16 @@ async function youtubeAccess(ctx: Ctx, socialAccountId: string) {
   const [conn] = await ctx.db
     .select()
     .from(providerConnections)
-    .where(eq(providerConnections.id, account.providerConnectionId));
+    .where(
+      and(eq(providerConnections.id, account.providerConnectionId), eq(providerConnections.orgId, ctx.orgId)),
+    );
   if (!conn) throw conflict('Connect this YouTube account in Integrations first.');
   const creds = loadCredentials(ctx.env, conn);
   const fresh = await refreshGoogleToken(connectorContext(ctx.db, ctx.env, conn, {})).catch(() => creds);
   const token = fresh.accessToken ?? creds.accessToken ?? '';
   if (!token) throw conflict('YouTube needs to be connected again.');
   const scopes: string[] = conn.scopes ?? [];
-  return { token, canCreate: scopes.includes(MANAGE) || scopes.includes(FULL) };
+  return { token, canCreate: scopes.some((scope) => scope === MANAGE || scope === FULL) };
 }
 
 export async function listAccountPlaylists(ctx: Ctx, socialAccountId: string) {
@@ -57,7 +59,8 @@ export async function createAccountPlaylist(
       'PLAYLIST_PERMISSION',
     );
   }
-  const privacy = input.privacy === 'PUBLIC' ? 'public' : input.privacy === 'PRIVATE' ? 'private' : 'unlisted';
+  const privacy =
+    input.privacy === 'PUBLIC' ? 'public' : input.privacy === 'PRIVATE' ? 'private' : 'unlisted';
   try {
     return await createYoutubePlaylist(fetch, access.token, { title, privacy });
   } catch (e) {

@@ -14,13 +14,19 @@ export type LtxUpscaleQuality = (typeof LTX_UPSCALE_QUALITIES)[number];
 
 /** Upscale must face the same way as the frame. A 16:9 frame with Upscale On was still finished at 1152×2048. */
 export function ltxUpscaleSize(width: number, height: number, upscaleWidth?: number, upscaleHeight?: number) {
-  const preset = width > height ? { upscaleWidth: 1920, upscaleHeight: 1080 } : height > width ? { upscaleWidth: 1152, upscaleHeight: 2048 } : { upscaleWidth: 1152, upscaleHeight: 1152 };
+  const preset =
+    width > height
+      ? { upscaleWidth: 1920, upscaleHeight: 1080 }
+      : height > width
+        ? { upscaleWidth: 1152, upscaleHeight: 2048 }
+        : { upscaleWidth: 1152, upscaleHeight: 1152 };
   if (!upscaleWidth || !upscaleHeight) return preset;
   const wide = width > height;
   const tall = height > width;
   const upWide = upscaleWidth > upscaleHeight;
   const upTall = upscaleHeight > upscaleWidth;
-  if ((wide && !upWide) || (tall && !upTall) || (!wide && !tall && upscaleWidth !== upscaleHeight)) return preset;
+  if ((wide && !upWide) || (tall && !upTall) || (!wide && !tall && upscaleWidth !== upscaleHeight))
+    return preset;
   return { upscaleWidth, upscaleHeight };
 }
 
@@ -146,17 +152,22 @@ export function ltxPresetFromUi(graph: unknown): LtxPreset {
   const negative = node(g, 364);
   const upscale = node(g, 609);
   const save = node(g, 400);
-  if (lora.mode !== 0) throw new Error('The active LoRA node (446) is bypassed, so the strength 0.8 is not the live value.');
-  if (loraOff.mode !== 4) throw new Error('The second LoRA node (449) is not bypassed. Its strength must not be used.');
-  const linked = g.links.some(
-    (l) => Array.isArray(l) && l[1] === 378 && l[3] === 383 && l[5] === 'FLOAT',
-  );
-  if (!linked) throw new Error('Duration is not wired into the audio trim, so the stored trim number cannot be ignored.');
+  if (lora.mode !== 0)
+    throw new Error('The active LoRA node (446) is bypassed, so the strength 0.8 is not the live value.');
+  if (loraOff.mode !== 4)
+    throw new Error('The second LoRA node (449) is not bypassed. Its strength must not be used.');
+  const linked = g.links.some((l) => Array.isArray(l) && l[1] === 378 && l[3] === 383 && l[5] === 'FLOAT');
+  if (!linked)
+    throw new Error(
+      'Duration is not wired into the audio trim, so the stored trim number cannot be ignored.',
+    );
   const fpsLinked = g.links.some((l) => Array.isArray(l) && l[1] === 379 && l[5] === 'INT');
-  if (!fpsLinked) throw new Error('The FPS node is not wired onward, so the save node’s own frame rate cannot be ignored.');
+  if (!fpsLinked)
+    throw new Error('The FPS node is not wired onward, so the save node’s own frame rate cannot be ignored.');
   const bypassed = [602, 601, 604].map((id) => {
     const n = node(g, id);
-    if (n.mode !== 4) throw new Error(`Node ${id} is not bypassed. The manual prompt is not the one that would run.`);
+    if (n.mode !== 4)
+      throw new Error(`Node ${id} is not bypassed. The manual prompt is not the one that would run.`);
     return id;
   });
   const saveFps = num(save, 'frame_rate');
@@ -234,17 +245,33 @@ export function validateLtxDraft(
     if (!ok) errors.push({ field, message });
   };
   if (opts.requireMedia) {
-    const imageReady = !!input.imageFileId || (!!input.imageUploadName && (opts.allowUploadCopy || input.imageUploadWorkerId === input.workerId));
-    const audioReady = !!input.audioFileId || (!!input.audioUploadName && (opts.allowUploadCopy || input.audioUploadWorkerId === input.workerId));
-    need('imageFileId', imageReady, input.imageUploadName && input.imageUploadWorkerId !== input.workerId
-      ? 'That image was uploaded to a different PC. Upload it again, or choose one from the library.'
-      : 'Choose a starting image from the library, or upload one to the PC you picked.');
-    need('audioFileId', audioReady, input.audioUploadName && input.audioUploadWorkerId !== input.workerId
-      ? 'That song was uploaded to a different PC. Upload it again, or choose one from the library.'
-      : 'Choose a song from the library, or upload one to the PC you picked.');
+    const imageReady =
+      !!input.imageFileId ||
+      (!!input.imageUploadName && (opts.allowUploadCopy || input.imageUploadWorkerId === input.workerId));
+    const audioReady =
+      !!input.audioFileId ||
+      (!!input.audioUploadName && (opts.allowUploadCopy || input.audioUploadWorkerId === input.workerId));
+    need(
+      'imageFileId',
+      imageReady,
+      input.imageUploadName && input.imageUploadWorkerId !== input.workerId
+        ? 'That image was uploaded to a different PC. Upload it again, or choose one from the library.'
+        : 'Choose a starting image from the library, or upload one to the PC you picked.',
+    );
+    need(
+      'audioFileId',
+      audioReady,
+      input.audioUploadName && input.audioUploadWorkerId !== input.workerId
+        ? 'That song was uploaded to a different PC. Upload it again, or choose one from the library.'
+        : 'Choose a song from the library, or upload one to the PC you picked.',
+    );
     need('prompt', input.prompt.trim().length > 0, 'The prompt is empty.');
   }
-  need('audioStartSec', input.audioStartSec >= 0 && input.audioStartSec <= 3600, 'The start time has to be zero or later.');
+  need(
+    'audioStartSec',
+    input.audioStartSec >= 0 && input.audioStartSec <= 3600,
+    'The start time has to be zero or later.',
+  );
   need(
     'durationSec',
     input.durationSec > 0 && input.durationSec <= 120,
@@ -265,25 +292,63 @@ export function validateLtxDraft(
       message: 'This audio has no duration yet, so the trim was not checked against the file length.',
     });
   }
-  need('width', Number.isInteger(input.width) && input.width >= 64 && input.width <= 2048, 'Width must be a whole number from 64 to 2048. The saved graph uses 576.');
-  need('height', Number.isInteger(input.height) && input.height >= 64 && input.height <= 2048, 'Height must be a whole number from 64 to 2048. The saved graph uses 1024.');
-  if (errors.every((e) => e.field !== 'width' && e.field !== 'height') && (input.width % 32 !== 0 || input.height % 32 !== 0)) {
-    warnings.push({ field: 'width', message: 'Width or height is not a multiple of 32. The saved graph uses 576×1024.' });
+  need(
+    'width',
+    Number.isInteger(input.width) && input.width >= 64 && input.width <= 2048,
+    'Width must be a whole number from 64 to 2048. The saved graph uses 576.',
+  );
+  need(
+    'height',
+    Number.isInteger(input.height) && input.height >= 64 && input.height <= 2048,
+    'Height must be a whole number from 64 to 2048. The saved graph uses 1024.',
+  );
+  if (
+    errors.every((e) => e.field !== 'width' && e.field !== 'height') &&
+    (input.width % 32 !== 0 || input.height % 32 !== 0)
+  ) {
+    warnings.push({
+      field: 'width',
+      message: 'Width or height is not a multiple of 32. The saved graph uses 576×1024.',
+    });
   }
-  need('fps', Number.isInteger(input.fps) && input.fps >= 1 && input.fps <= 60, 'Frame rate must be a whole number from 1 to 60. The saved graph uses 30.');
+  need(
+    'fps',
+    Number.isInteger(input.fps) && input.fps >= 1 && input.fps <= 60,
+    'Frame rate must be a whole number from 1 to 60. The saved graph uses 30.',
+  );
   need(
     'loraName',
     input.loraName.trim().length > 0 && input.loraName.length <= 180 && !/[\\/]/.test(input.loraName),
     'Choose a LoRA file name, without a folder.',
   );
-  need('loraStrength', input.loraStrength >= 0 && input.loraStrength <= 2, 'LoRA strength must be from 0 to 2.');
-  need('upscaleWidth', Number.isInteger(input.upscaleWidth) && input.upscaleWidth >= 64 && input.upscaleWidth <= 4096, 'Upscale width must be a whole number from 64 to 4096.');
-  need('upscaleHeight', Number.isInteger(input.upscaleHeight) && input.upscaleHeight >= 64 && input.upscaleHeight <= 4096, 'Upscale height must be a whole number from 64 to 4096.');
+  need(
+    'loraStrength',
+    input.loraStrength >= 0 && input.loraStrength <= 2,
+    'LoRA strength must be from 0 to 2.',
+  );
+  need(
+    'upscaleWidth',
+    Number.isInteger(input.upscaleWidth) && input.upscaleWidth >= 64 && input.upscaleWidth <= 4096,
+    'Upscale width must be a whole number from 64 to 4096.',
+  );
+  need(
+    'upscaleHeight',
+    Number.isInteger(input.upscaleHeight) && input.upscaleHeight >= 64 && input.upscaleHeight <= 4096,
+    'Upscale height must be a whole number from 64 to 4096.',
+  );
   if (input.upscaleResizeType != null) {
-    need('upscaleResizeType', LTX_RESIZE_TYPES.includes(input.upscaleResizeType), 'Choose target dimensions or scale by multiplier.');
+    need(
+      'upscaleResizeType',
+      LTX_RESIZE_TYPES.includes(input.upscaleResizeType),
+      'Choose target dimensions or scale by multiplier.',
+    );
   }
   if (input.upscaleQuality != null) {
-    need('upscaleQuality', LTX_UPSCALE_QUALITIES.includes(input.upscaleQuality), 'Choose LOW, MEDIUM, HIGH, or ULTRA.');
+    need(
+      'upscaleQuality',
+      LTX_UPSCALE_QUALITIES.includes(input.upscaleQuality),
+      'Choose LOW, MEDIUM, HIGH, or ULTRA.',
+    );
   }
   if ((input.upscaleResizeType ?? 'target dimensions') === 'scale by multiplier') {
     const scale = input.upscaleScale ?? 2;
@@ -292,7 +357,10 @@ export function validateLtxDraft(
   if (opts.requireWorker && !input.workerId) {
     errors.push({ field: 'workerId', message: 'Choose the PC that should run this.' });
   } else if (!input.workerId) {
-    warnings.push({ field: 'workerId', message: 'No PC is selected yet. Add the 3090 or the 3060 and choose one before generating.' });
+    warnings.push({
+      field: 'workerId',
+      message: 'No PC is selected yet. Add the 3090 or the 3060 and choose one before generating.',
+    });
   }
   if (input.expectedVramGb != null && input.expectedVramGb < 20) {
     warnings.push({
@@ -315,7 +383,8 @@ export function assertPrivateComfyUrl(input: string): string {
   }
   if (url.username || url.password) throw new Error('Do not put a username or password in the address.');
   if (url.protocol !== 'http:' && url.protocol !== 'https:') throw new Error('Use http or https.');
-  if (url.pathname !== '/' && url.pathname !== '') throw new Error('Use the ComfyUI address only, without a path.');
+  if (url.pathname !== '/' && url.pathname !== '')
+    throw new Error('Use the ComfyUI address only, without a path.');
   const host = url.hostname.replace(/^\[|\]$/g, '').toLowerCase();
   if (!isPrivateHost(host)) {
     throw new Error('Use the private Tailscale or LAN address of that PC. A public address is refused.');

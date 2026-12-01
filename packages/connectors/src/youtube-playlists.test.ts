@@ -11,7 +11,14 @@ describe('youtube playlists', () => {
         return new Response(
           JSON.stringify({
             nextPageToken: 'next',
-            items: [{ id: 'PLabc', snippet: { title: 'Singles' }, status: { privacyStatus: 'unlisted' }, contentDetails: { itemCount: 2 } }],
+            items: [
+              {
+                id: 'PLabc',
+                snippet: { title: 'Singles' },
+                status: { privacyStatus: 'unlisted' },
+                contentDetails: { itemCount: 2 },
+              },
+            ],
           }),
         );
       }
@@ -29,7 +36,10 @@ describe('youtube playlists', () => {
       body = String(init.body);
       return new Response(JSON.stringify({ id: 'PLnew', snippet: { title: 'Mehak live' } }));
     };
-    const created = await createYoutubePlaylist(fetchImpl, 'token', { title: 'Mehak live', privacy: 'unlisted' });
+    const created = await createYoutubePlaylist(fetchImpl, 'token', {
+      title: 'Mehak live',
+      privacy: 'unlisted',
+    });
     expect(created.id).toBe('PLnew');
     expect(JSON.parse(body)).toEqual({
       snippet: { title: 'Mehak live' },

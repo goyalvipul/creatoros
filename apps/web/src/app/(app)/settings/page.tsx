@@ -34,7 +34,8 @@ import { defaultDelivery, NOTIFICATION_CATALOG, NOTIFICATION_CATEGORIES } from '
 import { AiProviders } from './ai-providers';
 import { CreatorProfiles } from './creator-profiles';
 
-type Tab = 'workspace' | 'team' | 'reminders' | 'security' | 'backups' | 'demo' | 'system' | 'ai' | 'creators';
+type Tab =
+  'workspace' | 'team' | 'reminders' | 'security' | 'backups' | 'demo' | 'system' | 'ai' | 'creators';
 const TABS: { id: Tab; label: string }[] = [
   { id: 'ai', label: 'AI' },
   { id: 'creators', label: 'Creator profiles' },
@@ -94,7 +95,8 @@ function WorkspacesCard() {
     <Card>
       <CardTitle>Workspaces</CardTitle>
       <p className="mb-3 text-sm text-muted">
-        Switch the workspace you are working in, or add one. Today, Studio, Production, Publishing, and Calendar follow it. The library stays shared.
+        Switch the workspace you are working in, or add one. Today, Studio, Production, Publishing, and
+        Calendar follow it. The library stays shared.
       </p>
       <ul className="mb-3 space-y-1">
         {brands.map((item) => (
@@ -134,7 +136,12 @@ function WorkspacesCard() {
           }}
         >
           <Field label="New workspace">
-            <Input aria-label="New workspace name" value={name} placeholder="Channel name" onChange={(event) => setName(event.target.value)} />
+            <Input
+              aria-label="New workspace name"
+              value={name}
+              placeholder="Channel name"
+              onChange={(event) => setName(event.target.value)}
+            />
           </Field>
           <Button type="submit" variant="primary" busy={busy}>
             Create workspace
@@ -574,7 +581,10 @@ function Reminders() {
                     onChange={(e) => setP({ ...v, timezone: e.target.value })}
                   />
                 </Field>
-                <Field label="Weekly summary" hint="0 is Sunday. The daily summary still uses the hour above.">
+                <Field
+                  label="Weekly summary"
+                  hint="0 is Sunday. The daily summary still uses the hour above."
+                >
                   <Input
                     type="number"
                     min={0}
@@ -661,7 +671,7 @@ function AccountChannels({ v, setP }: { v: any; setP: (next: any) => void }) {
   return (
     <div className="grid gap-3 sm:col-span-3 sm:grid-cols-2">
       {rows.map((a) => (
-        <Field key={a.id} label={`${a.platform ?? 'Account'} ${a.handle ? '@' + a.handle : a.name ?? ''}`}>
+        <Field key={a.id} label={`${a.platform ?? 'Account'} ${a.handle ? '@' + a.handle : (a.name ?? '')}`}>
           <Select
             aria-label={`Delivery for ${a.handle ?? a.name ?? a.id}`}
             value={(v.channels ?? {})[`account:${a.id}`] ?? ''}
@@ -709,7 +719,9 @@ function PushDevices() {
     setInstall(here);
     setAllowed(here.push && Notification.permission === 'granted');
     if (here.ios && !here.installed) {
-      setStatus('This is a Safari tab. On iPhone, notifications work only from the Home Screen app. In Safari, tap Share, then Add to Home Screen, then open the Kemokem icon.');
+      setStatus(
+        'This is a Safari tab. On iPhone, notifications work only from the Home Screen app. In Safari, tap Share, then Add to Home Screen, then open the Kemokem icon.',
+      );
       return;
     }
     if (!here.push) {
@@ -740,10 +752,13 @@ function PushDevices() {
       <CardTitle>This device</CardTitle>
       <p className="mb-3 text-sm text-muted">{status}</p>
       <p className="mb-3 text-sm text-muted">
-        A test asks Apple or Google to deliver one message. Kemokem can record that they accepted it. It cannot see whether the lock screen showed it.
+        A test asks Apple or Google to deliver one message. Kemokem can record that they accepted it. It
+        cannot see whether the lock screen showed it.
       </p>
       {key.data && !key.data.publicKey && (
-        <p className="mb-3 text-sm text-muted">Push is not configured on this server yet. In-app notifications still work.</p>
+        <p className="mb-3 text-sm text-muted">
+          Push is not configured on this server yet. In-app notifications still work.
+        </p>
       )}
       <div className="mb-3 flex flex-wrap gap-2">
         <Button
@@ -754,7 +769,9 @@ function PushDevices() {
             try {
               if (!key.data?.publicKey) return;
               const permission = await Notification.requestPermission();
-              setStatus(permission === 'granted' ? 'This app allowed notifications.' : 'Permission was not granted.');
+              setStatus(
+                permission === 'granted' ? 'This app allowed notifications.' : 'Permission was not granted.',
+              );
               setAllowed(permission === 'granted');
               if (permission !== 'granted') return;
               const reg = await navigator.serviceWorker.ready;
@@ -763,7 +780,11 @@ function PushDevices() {
                 applicationServerKey: vapidKey(key.data.publicKey),
               });
               const json = sub.toJSON();
-              await post('/notifications/push/subscriptions', { endpoint: json.endpoint, keys: json.keys, label });
+              await post('/notifications/push/subscriptions', {
+                endpoint: json.endpoint,
+                keys: json.keys,
+                label,
+              });
               await refresh('/notifications/push/subscriptions');
               toast.ok('This phone is registered');
             } catch (err) {
@@ -777,7 +798,9 @@ function PushDevices() {
           type="button"
           onClick={async () => {
             try {
-              const out = await post<{ push: string; delivery?: { sent?: number; skipped?: string } }>('/notifications/push/test');
+              const out = await post<{ push: string; delivery?: { sent?: number; skipped?: string } }>(
+                '/notifications/push/test',
+              );
               toast.ok(
                 out.delivery?.sent
                   ? 'The push service accepted the test. Check the lock screen with Kemokem closed.'
@@ -1038,8 +1061,8 @@ function Backups() {
       <Notice tone="info" title="What is backed up">
         The database dump contains all your records but not your media files (those stay on your PCs) and not
         your encryption key. Keep <code>ENCRYPTION_KEY</code> from <code>.env</code> in a password manager, or
-        stored integration credentials cannot be restored. An automatic backup runs once a day at 3:15am Pacific.
-        Back up now still makes one immediately.
+        stored integration credentials cannot be restored. An automatic backup runs once a day at 3:15am
+        Pacific. Back up now still makes one immediately.
       </Notice>
       <div className="flex">
         <ActionButton

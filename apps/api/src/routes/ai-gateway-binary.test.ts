@@ -12,10 +12,10 @@ describe('binary upload parser isolation', () => {
     app.addContentTypeParser('application/octet-stream', { parseAs: 'buffer' }, (_req, body, done) => {
       done(null, body);
     });
-    app.post('/legacy-binary', async req => ({ buffered: Buffer.isBuffer(req.body) }));
+    app.post('/legacy-binary', async (req) => ({ buffered: Buffer.isBuffer(req.body) }));
     registerBinaryUploadRoutes(
       app,
-      async req => {
+      async (req) => {
         // Exercise parsing without real credentials, a database or a scanner.
         expect(req.body).toBeInstanceOf(Readable);
         received = await readBinaryBody(

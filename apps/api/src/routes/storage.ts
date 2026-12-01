@@ -14,6 +14,11 @@ import {
   AppError,
   acceptSuggestion,
   agentHeartbeat,
+  pollVoiceStudioAgent,
+  finishVoiceStudioAgent,
+  voiceStudioPollInput,
+  voiceStudioResultInput,
+  VOICESTUDIO_RESULT_BODY_LIMIT,
   authenticateAgent,
   createPairingCode,
   createPhysicalShare,
@@ -149,6 +154,26 @@ export function storageRoutes(app: FastifyInstance, deps: AppDeps) {
     ({ agent, body }) => agentHeartbeat(db, agent, body),
   );
   agentRoute(
+    {
+      method: 'POST',
+      url: '/agents/voicestudio/poll',
+      summary: 'Report local VoiceStudio capabilities and claim eligible speech',
+      body: voiceStudioPollInput,
+      bodyLimit: 512 * 1024,
+    },
+    ({ agent, body }) => pollVoiceStudioAgent(db, agent, body),
+  );
+  agentRoute(
+    {
+      method: 'POST',
+      url: '/agents/voicestudio/result',
+      summary: 'Persist signed speech result and verified GPU release',
+      body: voiceStudioResultInput,
+      bodyLimit: VOICESTUDIO_RESULT_BODY_LIMIT,
+    },
+    ({ agent, body }) => finishVoiceStudioAgent(db, env, agent, body),
+  );
+  agentRoute(
     { method: 'GET', url: '/agents/config', summary: 'Scan configuration for this device' },
     async ({ agent }) => agentConfigSchema.parse(await getAgentConfig(db, agent)),
   );
@@ -188,7 +213,11 @@ export function storageRoutes(app: FastifyInstance, deps: AppDeps) {
     ({ agent }) => claimFileOperations(db, agent),
   );
   agentRoute(
-    { method: 'GET', url: '/agents/windows-tasks', summary: 'Scheduled tasks this PC should check, and any restart the owner asked for' },
+    {
+      method: 'GET',
+      url: '/agents/windows-tasks',
+      summary: 'Scheduled tasks this PC should check, and any restart the owner asked for',
+    },
     ({ agent }) => agentWindowsTasks(db, agent),
   );
   agentRoute(
@@ -579,8 +608,16 @@ export function storageRoutes(app: FastifyInstance, deps: AppDeps) {
       role: 'EDITOR',
       params: idParam,
       body: z.object({
-        startMs: z.number().int().min(0).max(6 * 60 * 60 * 1000),
-        endMs: z.number().int().min(1).max(6 * 60 * 60 * 1000),
+        startMs: z
+          .number()
+          .int()
+          .min(0)
+          .max(6 * 60 * 60 * 1000),
+        endMs: z
+          .number()
+          .int()
+          .min(1)
+          .max(6 * 60 * 60 * 1000),
         mode: z.enum(['ACCURATE', 'FAST']).optional(),
         projectId: z.uuid().nullable().optional(),
         variantId: z.uuid().nullable().optional(),

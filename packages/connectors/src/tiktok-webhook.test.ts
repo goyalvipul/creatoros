@@ -3,7 +3,8 @@ import { describe, expect, it } from 'vitest';
 import { parseTikTokSignature, verifyTikTokSignature } from './tiktok-webhook';
 
 const secret = 'client-secret';
-const body = '{"client_key":"ck","event":"authorization.removed","create_time":1633174587,"user_openid":"openid","content":"{\\"reason\\":1}"}';
+const body =
+  '{"client_key":"ck","event":"authorization.removed","create_time":1633174587,"user_openid":"openid","content":"{\\"reason\\":1}"}';
 const now = 1_633_174_587_000;
 
 function sign(raw: string, ts = '1633174587', key = secret) {

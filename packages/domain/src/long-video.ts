@@ -16,7 +16,12 @@ export function isDefaultClipTitle(label: string) {
 }
 
 export function longVideoOutputFolder(title: string) {
-  const clean = title.trim().replace(/[^\w.-]+/g, '_').replace(/_+/g, '_').replace(/^_+|_+$/g, '').slice(0, 48);
+  const clean = title
+    .trim()
+    .replace(/[^\w.-]+/g, '_')
+    .replace(/_+/g, '_')
+    .replace(/^_|_$/g, '')
+    .slice(0, 48);
   const base = clean || 'video';
   return base.endsWith('_longvideo') ? base : `${base}_longvideo`;
 }
@@ -64,7 +69,11 @@ function alreadyDone(scene: GenerationScene) {
 }
 
 /** Groups scenes into MiniMax jobs. Context continues the current group. A finished or already linked scene is left out of Generate all. Generate on one context section walks back to the shot that starts that chain. A group holds at most 8 scenes. */
-export function planGenerationGroups(scenes: GenerationScene[], mode: 'one' | 'all', selectedId?: string): string[][] {
+export function planGenerationGroups(
+  scenes: GenerationScene[],
+  mode: 'one' | 'all',
+  selectedId?: string,
+): string[][] {
   if (mode === 'one') {
     const index = scenes.findIndex((scene) => scene.id === selectedId);
     const scene = index >= 0 ? scenes[index] : undefined;
@@ -116,12 +125,17 @@ export interface SceneResize {
  * A section left with less than 1 second is refused, so a 1 second stub is not created.
  * The last section trades with the sections before it. The song still starts at 0 and ends at its full length.
  */
-export function resizeSceneSpan(spans: SceneSpan[], index: number, durationMs: number): SceneResize | { error: string } {
+export function resizeSceneSpan(
+  spans: SceneSpan[],
+  index: number,
+  durationMs: number,
+): SceneResize | { error: string } {
   const scene = spans[index];
   if (!scene) return { error: 'That section is not on this song.' };
   const want = Math.round(durationMs);
   if (want < 1000) return { error: 'A scene needs at least 1 second.' };
-  if (spans.length < 2) return { error: 'This is the only scene, so its length stays the length of the song.' };
+  if (spans.length < 2)
+    return { error: 'This is the only scene, so its length stays the length of the song.' };
   const current = scene.endMs - scene.startMs;
   const delta = want - current;
   if (delta === 0) return { spans, removed: [], tradedWithPrevious: false };
@@ -153,7 +167,11 @@ export function resizeSceneSpan(spans: SceneSpan[], index: number, durationMs: n
         continue;
       }
       const left = len - eat;
-      if (left < 1000) return { error: 'That would leave the next section under 1 second. Lengthen this section enough to take the whole next section, or stop 1 second short of it.' };
+      if (left < 1000)
+        return {
+          error:
+            'That would leave the next section under 1 second. Lengthen this section enough to take the whole next section, or stop 1 second short of it.',
+        };
       eat = 0;
       kept.push({ startMs: newEnd, endMs: newEnd + left });
       for (let k = j + 1; k < spans.length; k++) {
@@ -192,7 +210,11 @@ export function resizeSceneSpan(spans: SceneSpan[], index: number, durationMs: n
       continue;
     }
     const left = len - eat;
-    if (left < 1000) return { error: 'That would leave the previous section under 1 second. Lengthen this section enough to take the whole previous section, or stop 1 second short of it.' };
+    if (left < 1000)
+      return {
+        error:
+          'That would leave the previous section under 1 second. Lengthen this section enough to take the whole previous section, or stop 1 second short of it.',
+      };
     eat = 0;
     const head = spans.slice(0, j).map((span) => ({ ...span }));
     head.push({ startMs: spans[j]!.startMs, endMs: spans[j]!.startMs + left });
@@ -212,11 +234,19 @@ export function imageFileKey(name: string) {
 
 /** File names that differ only by a browser copy suffix, such as "clip (1).mp4". */
 function looseMotionKey(name: string) {
-  return imageFileKey(name).replace(/\s*\(\d+\)(?=\.[a-z0-9]+$)/, '');
+  const key = imageFileKey(name);
+  const dot = key.lastIndexOf('.');
+  if (dot < 0 || !/^[a-z0-9]+$/.test(key.slice(dot + 1)) || key.charAt(dot - 1) !== ')') return key;
+  const open = key.lastIndexOf('(', dot - 1);
+  if (open < 0 || !/^\d+$/.test(key.slice(open + 1, dot - 1))) return key;
+  return key.slice(0, open).trimEnd() + key.slice(dot);
 }
 
 /** The dance video for a clip. An exact name wins, then a name without a copy suffix, then the only uploaded video. */
-export function matchMotionFile<T extends { name: string }>(files: T[], wanted: string | null): T | undefined {
+export function matchMotionFile<T extends { name: string }>(
+  files: T[],
+  wanted: string | null,
+): T | undefined {
   if (wanted) {
     const exact = files.find((item) => imageFileKey(item.name) === imageFileKey(wanted));
     if (exact) return exact;
@@ -226,7 +256,11 @@ export function matchMotionFile<T extends { name: string }>(files: T[], wanted: 
   return files.length === 1 ? files[0] : undefined;
 }
 
-export function clipVideoFit(startMs: number, endMs: number, file: { durationMs?: number | null } | undefined) {
+export function clipVideoFit(
+  startMs: number,
+  endMs: number,
+  file: { durationMs?: number | null } | undefined,
+) {
   if (!file) return 'missing' as const;
   if (file.durationMs != null && endMs > file.durationMs + 50) return 'outside' as const;
   const length = endMs - startMs;
@@ -285,17 +319,22 @@ export interface ParsedClipPlan {
 
 function clipText(value: unknown, field: string, index: number) {
   if (value == null) return '';
-  if (typeof value !== 'string') return { error: `Clip ${String(index + 1).padStart(2, '0')} ${field} must be text.` };
+  if (typeof value !== 'string')
+    return { error: `Clip ${String(index + 1).padStart(2, '0')} ${field} must be text.` };
   return value;
 }
 
 function clipImages(value: unknown, index: number): string[] | { error: string } {
   const raw = Array.isArray(value) ? value : typeof value === 'string' ? value.split(',') : null;
-  if (!raw) return { error: `Clip ${String(index + 1).padStart(2, '0')} images_attached must be a list of file names, or one comma-separated line.` };
+  if (!raw)
+    return {
+      error: `Clip ${String(index + 1).padStart(2, '0')} images_attached must be a list of file names, or one comma-separated line.`,
+    };
   const images: string[] = [];
   const seen = new Set<string>();
   for (const item of raw) {
-    if (typeof item !== 'string') return { error: `Clip ${String(index + 1).padStart(2, '0')} images_attached must be file names.` };
+    if (typeof item !== 'string')
+      return { error: `Clip ${String(index + 1).padStart(2, '0')} images_attached must be file names.` };
     const name = item.trim();
     if (!name) continue;
     const key = imageFileKey(name);
@@ -307,8 +346,14 @@ function clipImages(value: unknown, index: number): string[] | { error: string }
 }
 
 function clipSeconds(value: unknown, index: number): number | { error: string } {
-  const raw = typeof value === 'number' ? value : typeof value === 'string' ? Number(value.trim().replace(/s$/i, '')) : Number.NaN;
-  if (!Number.isFinite(raw) || raw < 1 || raw > 120) return { error: `Clip ${String(index + 1).padStart(2, '0')} needs a duration from 1 to 120 seconds.` };
+  const raw =
+    typeof value === 'number'
+      ? value
+      : typeof value === 'string'
+        ? Number(value.trim().replace(/s$/i, ''))
+        : Number.NaN;
+  if (!Number.isFinite(raw) || raw < 1 || raw > 120)
+    return { error: `Clip ${String(index + 1).padStart(2, '0')} needs a duration from 1 to 120 seconds.` };
   return raw;
 }
 
@@ -316,7 +361,8 @@ function clipVocal(value: unknown, index: number): boolean | { error: string } {
   if (typeof value === 'boolean') return value;
   const text = typeof value === 'string' ? value.trim().toLowerCase() : '';
   if (text === 'yes' || text === 'y' || text === 'true' || text === 'vocal') return true;
-  if (text === 'no' || text === 'n' || text === 'false' || text === 'broll' || text === 'b-roll') return false;
+  if (text === 'no' || text === 'n' || text === 'false' || text === 'broll' || text === 'b-roll')
+    return false;
   return { error: `Clip ${String(index + 1).padStart(2, '0')} vocal must be yes or no.` };
 }
 
@@ -326,30 +372,53 @@ function clipContext(value: unknown, index: number): boolean | { error: string }
   return { error: `Clip ${String(index + 1).padStart(2, '0')} context must be true or false.` };
 }
 
-const SONG_TIME = /song\s*time:\s*(\d+(?:\.\d+)?)\s*[–\-]\s*(\d+(?:\.\d+)?)/gi;
+const SONG_TIME = /song\s*time:\s*(\d+(?:\.\d+)?)\s*[–-]\s*(\d+(?:\.\d+)?)/gi;
 
-function songRange(item: Record<string, unknown>, details: string, index: number): { start: number | null; end: number | null } | { error: string } {
+function songRange(
+  item: Record<string, unknown>,
+  details: string,
+  index: number,
+): { start: number | null; end: number | null } | { error: string } {
   const label = `Clip ${String(index + 1).padStart(2, '0')}`;
   if (item.song_start_ms != null || item.song_end_ms != null) {
-    if (typeof item.song_start_ms !== 'number' || typeof item.song_end_ms !== 'number' || !Number.isFinite(item.song_start_ms) || !Number.isFinite(item.song_end_ms)) {
+    if (
+      typeof item.song_start_ms !== 'number' ||
+      typeof item.song_end_ms !== 'number' ||
+      !Number.isFinite(item.song_start_ms) ||
+      !Number.isFinite(item.song_end_ms)
+    ) {
       return { error: `${label} song_start_ms and song_end_ms must both be numbers in milliseconds.` };
     }
     return { start: item.song_start_ms, end: item.song_end_ms };
   }
   const found = [...details.matchAll(SONG_TIME)];
-  if (found.length > 1) return { error: `${label} song_details has more than one Song time. Keep one range.` };
+  if (found.length > 1)
+    return { error: `${label} song_details has more than one Song time. Keep one range.` };
   const match = found[0];
   if (!match) return { start: null, end: null };
   return { start: Number(match[1]) * 1000, end: Number(match[2]) * 1000 };
 }
 
-function videoTrim(item: Record<string, unknown>, index: number): { name: string | null; start: number | null; end: number | null } | { error: string } {
+function videoTrim(
+  item: Record<string, unknown>,
+  index: number,
+): { name: string | null; start: number | null; end: number | null } | { error: string } {
   const label = `Clip ${String(index + 1).padStart(2, '0')}`;
   if (item.video_start_ms == null) return { name: null, start: null, end: null };
-  if (typeof item.video_start_ms !== 'number' || !Number.isFinite(item.video_start_ms) || item.video_start_ms < 0) {
-    return { error: `${label} video_start_ms must be a number of milliseconds, or null when this clip has no reference video.` };
+  if (
+    typeof item.video_start_ms !== 'number' ||
+    !Number.isFinite(item.video_start_ms) ||
+    item.video_start_ms < 0
+  ) {
+    return {
+      error: `${label} video_start_ms must be a number of milliseconds, or null when this clip has no reference video.`,
+    };
   }
-  if (typeof item.video_end_ms !== 'number' || !Number.isFinite(item.video_end_ms) || item.video_end_ms <= item.video_start_ms) {
+  if (
+    typeof item.video_end_ms !== 'number' ||
+    !Number.isFinite(item.video_end_ms) ||
+    item.video_end_ms <= item.video_start_ms
+  ) {
     return { error: `${label} video_end_ms must be after video_start_ms.` };
   }
   const name = typeof item.video_attached === 'string' ? item.video_attached.trim() : '';
@@ -357,13 +426,22 @@ function videoTrim(item: Record<string, unknown>, index: number): { name: string
   return { name, start: Math.round(item.video_start_ms), end: Math.round(item.video_end_ms) };
 }
 
-function motionRef(item: Record<string, unknown>, index: number, tracks: MotionTrackPlan[]): string | null | { error: string } {
+function motionRef(
+  item: Record<string, unknown>,
+  index: number,
+  tracks: MotionTrackPlan[],
+): string | null | { error: string } {
   const raw = item.motion_ref;
   if (raw == null) return null;
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { error: `Clip ${String(index + 1).padStart(2, '0')} motion_ref must be an object.` };
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw))
+    return { error: `Clip ${String(index + 1).padStart(2, '0')} motion_ref must be an object.` };
   const trackId = (raw as { track_id?: unknown }).track_id;
-  if (typeof trackId !== 'string' || !trackId.trim()) return { error: `Clip ${String(index + 1).padStart(2, '0')} motion_ref needs a track_id.` };
-  if (!tracks.some((track) => track.id === trackId)) return { error: `Clip ${String(index + 1).padStart(2, '0')} motion track ${trackId} is not in motion_tracks.` };
+  if (typeof trackId !== 'string' || !trackId.trim())
+    return { error: `Clip ${String(index + 1).padStart(2, '0')} motion_ref needs a track_id.` };
+  if (!tracks.some((track) => track.id === trackId))
+    return {
+      error: `Clip ${String(index + 1).padStart(2, '0')} motion track ${trackId} is not in motion_tracks.`,
+    };
   return trackId;
 }
 
@@ -372,17 +450,25 @@ function numberField(value: unknown, label: string): number | { error: string } 
   return Math.round(value);
 }
 
-function parseMotion(record: Record<string, unknown> | null): { sources: MotionSourcePlan[]; tracks: MotionTrackPlan[] } | { error: string } {
+function parseMotion(
+  record: Record<string, unknown> | null,
+): { sources: MotionSourcePlan[]; tracks: MotionTrackPlan[] } | { error: string } {
   const sourcesRaw = record?.motion_sources;
   const tracksRaw = record?.motion_tracks;
   if (sourcesRaw == null && tracksRaw == null) return { sources: [], tracks: [] };
-  if (!Array.isArray(sourcesRaw) || !Array.isArray(tracksRaw)) return { error: 'motion_sources and motion_tracks must both be lists.' };
+  if (!Array.isArray(sourcesRaw) || !Array.isArray(tracksRaw))
+    return { error: 'motion_sources and motion_tracks must both be lists.' };
   const sources: MotionSourcePlan[] = [];
   const sourceIds = new Set<string>();
   for (const item of sourcesRaw) {
     if (!item || typeof item !== 'object') return { error: 'Each motion source needs an id and a filename.' };
     const row = item as { id?: unknown; filename?: unknown };
-    if (typeof row.id !== 'string' || !row.id.trim() || typeof row.filename !== 'string' || !row.filename.trim()) {
+    if (
+      typeof row.id !== 'string' ||
+      !row.id.trim() ||
+      typeof row.filename !== 'string' ||
+      !row.filename.trim()
+    ) {
       return { error: 'Each motion source needs an id and a filename.' };
     }
     if (sourceIds.has(row.id)) return { error: `Motion source ${row.id} is listed twice.` };
@@ -392,39 +478,63 @@ function parseMotion(record: Record<string, unknown> | null): { sources: MotionS
   const tracks: MotionTrackPlan[] = [];
   const trackIds = new Set<string>();
   for (const item of tracksRaw) {
-    if (!item || typeof item !== 'object') return { error: 'Each motion track needs an id, a source, and anchors.' };
-    const row = item as { id?: unknown; source_id?: unknown; song_start_ms?: unknown; song_end_ms?: unknown; anchors?: unknown };
+    if (!item || typeof item !== 'object')
+      return { error: 'Each motion track needs an id, a source, and anchors.' };
+    const row = item as {
+      id?: unknown;
+      source_id?: unknown;
+      song_start_ms?: unknown;
+      song_end_ms?: unknown;
+      anchors?: unknown;
+    };
     if (typeof row.id !== 'string' || !row.id.trim()) return { error: 'Each motion track needs an id.' };
     if (trackIds.has(row.id)) return { error: `Motion track ${row.id} is listed twice.` };
-    if (typeof row.source_id !== 'string' || !sourceIds.has(row.source_id)) return { error: `Motion track ${String(row.id)} uses a source that is not in motion_sources.` };
+    if (typeof row.source_id !== 'string' || !sourceIds.has(row.source_id))
+      return { error: `Motion track ${String(row.id)} uses a source that is not in motion_sources.` };
     const songStart = numberField(row.song_start_ms, `Motion track ${row.id} song_start_ms`);
     if (typeof songStart !== 'number') return songStart;
     const songEnd = numberField(row.song_end_ms, `Motion track ${row.id} song_end_ms`);
     if (typeof songEnd !== 'number') return songEnd;
     if (songEnd <= songStart) return { error: `Motion track ${row.id} must end after it starts.` };
-    if (!Array.isArray(row.anchors) || row.anchors.length < 2) return { error: `Motion track ${row.id} needs at least two anchors.` };
+    if (!Array.isArray(row.anchors) || row.anchors.length < 2)
+      return { error: `Motion track ${row.id} needs at least two anchors.` };
     const anchors: MotionAnchor[] = [];
     for (const anchor of row.anchors) {
-      if (!anchor || typeof anchor !== 'object') return { error: `Motion track ${row.id} has an anchor that is not an object.` };
+      if (!anchor || typeof anchor !== 'object')
+        return { error: `Motion track ${row.id} has an anchor that is not an object.` };
       const pair = anchor as { song_ms?: unknown; video_ms?: unknown };
       const song = numberField(pair.song_ms, `Motion track ${row.id} anchor song_ms`);
       if (typeof song !== 'number') return song;
       const video = numberField(pair.video_ms, `Motion track ${row.id} anchor video_ms`);
       if (typeof video !== 'number') return video;
       const prev = anchors[anchors.length - 1];
-      if (prev && (song <= prev.songMs || video <= prev.videoMs)) return { error: `Motion track ${row.id} anchors must move forward in both the song and the video.` };
+      if (prev && (song <= prev.songMs || video <= prev.videoMs))
+        return { error: `Motion track ${row.id} anchors must move forward in both the song and the video.` };
       anchors.push({ songMs: song, videoMs: video });
     }
     trackIds.add(row.id);
-    tracks.push({ id: row.id.trim(), sourceId: row.source_id, songStartMs: songStart, songEndMs: songEnd, anchors });
+    tracks.push({
+      id: row.id.trim(),
+      sourceId: row.source_id,
+      songStartMs: songStart,
+      songEndMs: songEnd,
+      anchors,
+    });
   }
   return { sources, tracks };
 }
 
 /** Read a clip plan. The prompt is the JSON string after parsing, with nothing removed. */
 export function parseClipPlan(value: unknown): { plan: ParsedClipPlan } | { error: string } {
-  const record = value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
-  const rows = Array.isArray(value) ? value : Array.isArray(record?.clips) ? record.clips : Array.isArray(record?.sections) ? record.sections : null;
+  const record =
+    value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
+  const rows = Array.isArray(value)
+    ? value
+    : Array.isArray(record?.clips)
+      ? record.clips
+      : Array.isArray(record?.sections)
+        ? record.sections
+        : null;
   if (!rows) return { error: 'The clip plan must be a JSON list of clips, or an object with a clips list.' };
   if (!rows.length) return { error: 'The clip plan has no clips.' };
   if (rows.length > 80) return { error: 'A long video can hold 80 clips.' };
@@ -433,11 +543,13 @@ export function parseClipPlan(value: unknown): { plan: ParsedClipPlan } | { erro
   const clips: ParsedClip[] = [];
   for (let i = 0; i < rows.length; i++) {
     const row = rows[i];
-    if (!row || typeof row !== 'object' || Array.isArray(row)) return { error: `Clip ${String(i + 1).padStart(2, '0')} must be an object.` };
+    if (!row || typeof row !== 'object' || Array.isArray(row))
+      return { error: `Clip ${String(i + 1).padStart(2, '0')} must be an object.` };
     const item = row as Record<string, unknown>;
     const name = typeof item.clip_name === 'string' ? item.clip_name.trim() : '';
     if (!name) return { error: `Clip ${String(i + 1).padStart(2, '0')} needs a clip_name.` };
-    if (name.length > 160) return { error: `Clip ${String(i + 1).padStart(2, '0')} name can be 160 characters.` };
+    if (name.length > 160)
+      return { error: `Clip ${String(i + 1).padStart(2, '0')} name can be 160 characters.` };
     const images = clipImages(item.images_attached, i);
     if ('error' in images) return images;
     const durationSec = clipSeconds(item.clip_duration, i);
@@ -458,7 +570,8 @@ export function parseClipPlan(value: unknown): { plan: ParsedClipPlan } | { erro
     if (typeof trackId !== 'string' && trackId !== null) return trackId;
     const attached = videoTrim(item, i);
     if ('error' in attached) return attached;
-    const clipId = typeof item.clip_id === 'string' && item.clip_id.trim() ? item.clip_id.trim().slice(0, 80) : null;
+    const clipId =
+      typeof item.clip_id === 'string' && item.clip_id.trim() ? item.clip_id.trim().slice(0, 80) : null;
     clips.push({
       name,
       images,
@@ -481,7 +594,8 @@ export function parseClipPlan(value: unknown): { plan: ParsedClipPlan } | { erro
   for (const name of clips[0]?.images ?? []) {
     const key = imageFileKey(name);
     if (globalImages.some((item) => imageFileKey(item) === key)) continue;
-    if (clips.every((clip) => clip.images.some((item) => imageFileKey(item) === key))) globalImages.push(name);
+    if (clips.every((clip) => clip.images.some((item) => imageFileKey(item) === key)))
+      globalImages.push(name);
   }
   return { plan: { clips, globalImages, motion } };
 }
@@ -500,12 +614,18 @@ export function songSpansForClips(
 ): { spans: SceneSpan[]; songDifferenceMs: number; fromSongTime: boolean } | { error: string } {
   const ranged = clips.filter((clip) => clip.songStartMs != null || clip.songEndMs != null);
   if (!ranged.length) {
-    const laid = spansFromClipSeconds(durationMs, clips.map((clip) => clip.durationSec));
+    const laid = spansFromClipSeconds(
+      durationMs,
+      clips.map((clip) => clip.durationSec),
+    );
     if ('error' in laid) return laid;
     return { ...laid, fromSongTime: false };
   }
   if (ranged.length !== clips.length) {
-    return { error: 'Every clip needs a song range, or none of them. Add song_start_ms and song_end_ms, or one Song time line in song_details, on each clip.' };
+    return {
+      error:
+        'Every clip needs a song range, or none of them. Add song_start_ms and song_end_ms, or one Song time line in song_details, on each clip.',
+    };
   }
   const total = Math.round(durationMs);
   if (total <= 0) return { error: 'Upload the song before applying a clip plan.' };
@@ -516,11 +636,15 @@ export function songSpansForClips(
     const end = Math.round(clips[i]!.songEndMs!);
     if (end - start < 1000) return { error: `${label} song range must be at least 1 second.` };
     if (i === 0 && Math.abs(start) > SONG_RANGE_TOLERANCE_MS) {
-      return { error: `${label} must start at 0 seconds of the song. It starts at ${(start / 1000).toFixed(3)} seconds.` };
+      return {
+        error: `${label} must start at 0 seconds of the song. It starts at ${(start / 1000).toFixed(3)} seconds.`,
+      };
     }
     const prev = spans[i - 1];
     if (prev && start !== prev.endMs) {
-      return { error: `${label} starts at ${(start / 1000).toFixed(3)}s and the previous clip ends at ${(prev.endMs / 1000).toFixed(3)}s. Song ranges must meet with no gap.` };
+      return {
+        error: `${label} starts at ${(start / 1000).toFixed(3)}s and the previous clip ends at ${(prev.endMs / 1000).toFixed(3)}s. Song ranges must meet with no gap.`,
+      };
     }
     spans.push({ startMs: i === 0 ? 0 : start, endMs: end });
   }
@@ -537,17 +661,31 @@ export function songSpansForClips(
 }
 
 /** The H3 render length and the song excerpt are separate. The audio excerpt is never stretched to fill extra video. */
-export function h3RequestSeconds(songMs: number, renderMs: number | null): { audioSec: number; renderSec: number; note: string | null } {
+export function h3RequestSeconds(
+  songMs: number,
+  renderMs: number | null,
+): { audioSec: number; renderSec: number; note: string | null } {
   const audioSec = Math.max(0, songMs) / 1000;
   if (audioSec > 15) {
-    return { audioSec, renderSec: audioSec, note: 'This song section is over 15 seconds. Split it before generating. The song time is kept.' };
+    return {
+      audioSec,
+      renderSec: audioSec,
+      note: 'This song section is over 15 seconds. Split it before generating. The song time is kept.',
+    };
   }
   const asked = renderMs != null ? renderMs / 1000 : audioSec;
   if (asked > 15) {
-    return { audioSec, renderSec: asked, note: 'The render length is over 15 seconds. MiniMax H3 on this install stops at 15 seconds. Shorten clip_duration or split the section.' };
+    return {
+      audioSec,
+      renderSec: asked,
+      note: 'The render length is over 15 seconds. MiniMax H3 on this install stops at 15 seconds. Shorten clip_duration or split the section.',
+    };
   }
   const renderSec = Math.min(15, Math.max(4, Math.ceil(Math.max(audioSec, asked) * 1000) / 1000));
-  const note = audioSec > 0 && audioSec < 4 ? 'This slice is under 4 seconds. MiniMax renders 4 seconds and the export trims it back to the song.' : null;
+  const note =
+    audioSec > 0 && audioSec < 4
+      ? 'This slice is under 4 seconds. MiniMax renders 4 seconds and the export trims it back to the song.'
+      : null;
   return { audioSec, renderSec: Math.max(renderSec, Math.min(15, audioSec)), note };
 }
 
@@ -578,13 +716,24 @@ export function motionVideoRange(
 ): { videoStartMs: number; videoEndMs: number; status: MotionFit } {
   const start = videoAt(track.anchors, startMs);
   const end = videoAt(track.anchors, endMs);
-  if (start == null || end == null || end <= start || startMs < track.songStartMs - 1 || endMs > track.songEndMs + 1) {
-    return { videoStartMs: Math.max(0, Math.round(start ?? 0)), videoEndMs: Math.max(0, Math.round(end ?? 0)), status: 'outside' };
+  if (
+    start == null ||
+    end == null ||
+    end <= start ||
+    startMs < track.songStartMs - 1 ||
+    endMs > track.songEndMs + 1
+  ) {
+    return {
+      videoStartMs: Math.max(0, Math.round(start ?? 0)),
+      videoEndMs: Math.max(0, Math.round(end ?? 0)),
+      status: 'outside',
+    };
   }
   const videoStartMs = Math.max(0, Math.round(start));
   const videoEndMs = Math.round(end);
   if (sourceDurationMs == null) return { videoStartMs, videoEndMs, status: 'missing' };
-  if (videoStartMs < 0 || videoEndMs > sourceDurationMs + 50) return { videoStartMs, videoEndMs, status: 'outside' };
+  if (videoStartMs < 0 || videoEndMs > sourceDurationMs + 50)
+    return { videoStartMs, videoEndMs, status: 'outside' };
   const length = videoEndMs - videoStartMs;
   if (length < 2000) return { videoStartMs, videoEndMs, status: 'short' };
   if (length > 15_000) return { videoStartMs, videoEndMs, status: 'long' };
@@ -600,7 +749,10 @@ export function clipPlanCard(durationMs: number): '3060' | '3090' {
 export const CLIP_PLAN_SONG_LEEWAY_MS = 15_000;
 
 /** Place each clip at the duration written in the plan. The total may differ from the song by up to 15 seconds. */
-export function spansFromClipSeconds(durationMs: number, seconds: number[]): { spans: SceneSpan[]; songDifferenceMs: number } | { error: string } {
+export function spansFromClipSeconds(
+  durationMs: number,
+  seconds: number[],
+): { spans: SceneSpan[]; songDifferenceMs: number } | { error: string } {
   const total = Math.round(durationMs);
   if (total <= 0) return { error: 'Upload the song before applying a clip plan.' };
   if (!seconds.length) return { error: 'The clip plan has no clips.' };
@@ -615,10 +767,14 @@ export function spansFromClipSeconds(durationMs: number, seconds: number[]): { s
   const songDifferenceMs = cursor - total;
   const leewaySec = CLIP_PLAN_SONG_LEEWAY_MS / 1000;
   if (songDifferenceMs > CLIP_PLAN_SONG_LEEWAY_MS) {
-    return { error: `The clips run ${(songDifferenceMs / 1000).toFixed(1)} seconds past the song. They can run up to ${leewaySec} seconds past it.` };
+    return {
+      error: `The clips run ${(songDifferenceMs / 1000).toFixed(1)} seconds past the song. They can run up to ${leewaySec} seconds past it.`,
+    };
   }
   if (songDifferenceMs < -CLIP_PLAN_SONG_LEEWAY_MS) {
-    return { error: `The clips end ${(Math.abs(songDifferenceMs) / 1000).toFixed(1)} seconds before the song ends. They can end up to ${leewaySec} seconds early.` };
+    return {
+      error: `The clips end ${(Math.abs(songDifferenceMs) / 1000).toFixed(1)} seconds before the song ends. They can end up to ${leewaySec} seconds early.`,
+    };
   }
   return { spans, songDifferenceMs };
 }

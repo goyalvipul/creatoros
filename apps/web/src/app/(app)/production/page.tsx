@@ -46,7 +46,9 @@ type Project = {
 const FILE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function coverFileId(tags: unknown) {
-  const hit = (Array.isArray(tags) ? tags : []).find((tag) => typeof tag === 'string' && tag.startsWith('cover:'));
+  const hit = (Array.isArray(tags) ? tags : []).find(
+    (tag) => typeof tag === 'string' && tag.startsWith('cover:'),
+  );
   const id = typeof hit === 'string' ? hit.slice('cover:'.length) : '';
   return FILE_ID.test(id) ? id : '';
 }
@@ -79,7 +81,11 @@ function CardCover({ project, upload, toolbar }: { project: Project; upload?: st
         </Link>
       </div>
       {toolbar && (
-        <div className="absolute right-1 top-1 flex items-center" data-marks onMouseDown={(e) => e.stopPropagation()}>
+        <div
+          className="absolute right-1 top-1 flex items-center"
+          data-marks
+          onMouseDown={(e) => e.stopPropagation()}
+        >
           {toolbar}
         </div>
       )}
@@ -111,9 +117,7 @@ function ProjectProgress({ project, tz }: { project: Project; tz?: string }) {
         </div>
       )}
       {(project.openRequired ?? 0) > 0 && (
-        <p className="mt-1 text-[11px] text-muted">
-          {project.openRequired} required still open
-        </p>
+        <p className="mt-1 text-[11px] text-muted">{project.openRequired} required still open</p>
       )}
     </div>
   );
@@ -157,7 +161,11 @@ function ProjectMarks({
           {titleCase(project.type)}
         </button>
         {open === 'type' && (
-          <div role="menu" aria-label="Project type" className="absolute left-0 top-full z-20 mt-1 flex w-52 flex-wrap gap-1.5 rounded-xl border border-border bg-panel p-2 shadow-lg">
+          <div
+            role="menu"
+            aria-label="Project type"
+            className="absolute left-0 top-full z-20 mt-1 flex w-52 flex-wrap gap-1.5 rounded-xl border border-border bg-panel p-2 shadow-lg"
+          >
             {PROJECT_TYPES.map((type) => (
               <button
                 key={type}
@@ -191,7 +199,11 @@ function ProjectMarks({
           {brand ?? 'Add brand'}
         </button>
         {open === 'brand' && (
-          <div role="menu" aria-label="Brand" className="absolute left-0 top-full z-20 mt-1 flex w-52 flex-wrap gap-1.5 rounded-xl border border-border bg-panel p-2 shadow-lg">
+          <div
+            role="menu"
+            aria-label="Brand"
+            className="absolute left-0 top-full z-20 mt-1 flex w-52 flex-wrap gap-1.5 rounded-xl border border-border bg-panel p-2 shadow-lg"
+          >
             {brands.length === 0 ? (
               <p className="px-1 text-[11px] text-[#5c6b7a]">No brand yet</p>
             ) : (
@@ -224,7 +236,9 @@ export default function ProductionPage() {
   const isOwner = me.data?.user?.role === 'OWNER';
   const tz = me.data?.organization?.timezone;
   const { id: workspaceId } = useWorkspace();
-  const projects = useApi<Project[]>(workspaceId ? '/projects' : null, { query: { limit: 200, brandId: workspaceId } });
+  const projects = useApi<Project[]>(workspaceId ? '/projects' : null, {
+    query: { limit: 200, brandId: workspaceId },
+  });
   const brands = useBrands();
   const [adding, setAdding] = useState(false);
   const [view, setView] = useState<'board' | 'list'>('board');
@@ -303,11 +317,23 @@ export default function ProductionPage() {
         actions={
           <div className="flex flex-wrap items-center gap-2">
             {uxV5() && (
-              <div className="flex rounded-lg border border-border p-0.5" role="group" aria-label="Production layout">
-                <Button size="sm" variant={view === 'board' ? 'primary' : 'ghost'} onClick={() => setView('board')}>
+              <div
+                className="flex rounded-lg border border-border p-0.5"
+                role="group"
+                aria-label="Production layout"
+              >
+                <Button
+                  size="sm"
+                  variant={view === 'board' ? 'primary' : 'ghost'}
+                  onClick={() => setView('board')}
+                >
                   Board
                 </Button>
-                <Button size="sm" variant={view === 'list' ? 'primary' : 'ghost'} onClick={() => setView('list')}>
+                <Button
+                  size="sm"
+                  variant={view === 'list' ? 'primary' : 'ghost'}
+                  onClick={() => setView('list')}
+                >
                   List
                 </Button>
               </div>
@@ -337,7 +363,11 @@ export default function ProductionPage() {
                 Cancel
               </Button>
               {isOwner && (
-                <Button size="sm" variant="danger" onClick={() => void moveProject(blocked.id, blocked.to, true)}>
+                <Button
+                  size="sm"
+                  variant="danger"
+                  onClick={() => void moveProject(blocked.id, blocked.to, true)}
+                >
                   Override and move to {projectStageLabel(blocked.to)}
                 </Button>
               )}
@@ -383,146 +413,148 @@ export default function ProductionPage() {
               ))}
             </ul>
           ) : (
-          <div className="-mx-1 overflow-x-auto pb-2">
-            <div className="flex min-w-max gap-3 px-1">
-              {LANES.map((lane) => {
-                const cards = rows.filter((p) => p.stage === lane.id);
-                const dropTarget = overLane === lane.id && dragId != null;
-                return (
-                  <section
-                    key={lane.id}
-                    aria-label={`${lane.label} lane`}
-                    onDragOver={(e) => {
-                      e.preventDefault();
-                      if (overLane !== lane.id) setOverLane(lane.id);
-                    }}
-                    onDragLeave={() => {
-                      if (overLane === lane.id) setOverLane(null);
-                    }}
-                    onDrop={(e) => {
-                      e.preventDefault();
-                      const id = e.dataTransfer.getData('text/project-id') || dragId;
-                      setOverLane(null);
-                      if (!id || moving) return;
-                      const current = rows.find((p) => p.id === id);
-                      if (!current || current.stage === lane.id) {
-                        setDragId(null);
-                        return;
-                      }
-                      void moveProject(id, lane.id);
-                    }}
-                    className={`flex w-72 shrink-0 flex-col rounded-[14px] border ${
-                      uxV5() ? 'bg-[#eef2ec]' : 'bg-panel2/40'
-                    } ${dropTarget ? 'border-accent bg-accent/5' : 'border-[#e5eae4]'}`}
-                  >
-                    <header className="flex items-center justify-between gap-2 border-b border-border px-3 py-2">
-                      <h2 className="text-sm font-medium">{lane.label}</h2>
-                      <span className="text-xs text-muted">{cards.length}</span>
-                    </header>
-                    <ul className="flex min-h-40 flex-1 flex-col gap-2 p-2">
-                      {cards.map((p) => (
-                        <li key={p.id}>
-                          <Card
-                            draggable={!moving}
-                            onDragStart={(e) => {
-                              if ((e.target as HTMLElement).closest('[data-marks]')) {
-                                e.preventDefault();
-                                return;
-                              }
-                              setDragId(p.id);
-                              e.dataTransfer.setData('text/project-id', p.id);
-                              e.dataTransfer.effectAllowed = 'move';
-                            }}
-                            onDragEnd={() => {
-                              setDragId(null);
-                              setOverLane(null);
-                            }}
-                            className={`cursor-grab active:cursor-grabbing transition-opacity hover:border-accent/60 ${
-                              dragId === p.id ? 'opacity-60' : ''
-                            }`}
-                          >
-                            <CardCover
-                              project={p}
-                              upload={uploads[p.id]}
-                              toolbar={
-                                <>
-                                  {p.pinned && <Pin className="size-4 text-white" aria-label="Pinned" />}
-                                  {isOwner && (
-                                    <ActionButton
-                                      size="sm"
-                                      variant="ghost"
-                                      aria-label={`Delete ${p.title}`}
-                                      confirm={`Delete “${p.title}”? It leaves Production. Linked files and posts stay where they are.`}
-                                      onAction={async () => {
-                                        await del(`/projects/${p.id}`);
-                                        await refresh('/projects');
-                                      }}
-                                      className="text-white hover:text-white"
-                                    >
-                                      <X className="size-4" />
-                                    </ActionButton>
-                                  )}
-                                </>
-                              }
-                            />
-                            {!coverFileId(p.tags) && !uploads[p.id] && (
-                            <div className="flex items-start gap-2">
-                              <Link
-                                href={`/production/${p.id}`}
-                                className="min-w-0 flex-1 font-medium hover:text-accent focus-visible:outline-2"
-                                onClick={(e) => e.stopPropagation()}
-                              >
-                                {p.title}
-                              </Link>
-                              {p.pinned && <Pin className="mt-0.5 size-4 shrink-0 text-accent" aria-label="Pinned" />}
-                              {isOwner && (
-                                <span
-                                  className="shrink-0"
-                                  onMouseDown={(e) => e.stopPropagation()}
-                                  onClick={(e) => e.stopPropagation()}
-                                >
-                                  <ActionButton
-                                    size="sm"
-                                    variant="ghost"
-                                    aria-label={`Delete ${p.title}`}
-                                    confirm={`Delete “${p.title}”? It leaves Production. Linked files and posts stay where they are.`}
-                                    onAction={async () => {
-                                      await del(`/projects/${p.id}`);
-                                      await refresh('/projects');
-                                    }}
-                                    className="text-muted hover:text-bad"
-                                  >
-                                    <X className="size-4" />
-                                  </ActionButton>
-                                </span>
-                              )}
-                            </div>
-                            )}
-                            <div className="mt-2">
-                              <ProjectMarks
+            <div className="-mx-1 overflow-x-auto pb-2">
+              <div className="flex min-w-max gap-3 px-1">
+                {LANES.map((lane) => {
+                  const cards = rows.filter((p) => p.stage === lane.id);
+                  const dropTarget = overLane === lane.id && dragId != null;
+                  return (
+                    <section
+                      key={lane.id}
+                      aria-label={`${lane.label} lane`}
+                      onDragOver={(e) => {
+                        e.preventDefault();
+                        if (overLane !== lane.id) setOverLane(lane.id);
+                      }}
+                      onDragLeave={() => {
+                        if (overLane === lane.id) setOverLane(null);
+                      }}
+                      onDrop={(e) => {
+                        e.preventDefault();
+                        const id = e.dataTransfer.getData('text/project-id') || dragId;
+                        setOverLane(null);
+                        if (!id || moving) return;
+                        const current = rows.find((p) => p.id === id);
+                        if (!current || current.stage === lane.id) {
+                          setDragId(null);
+                          return;
+                        }
+                        void moveProject(id, lane.id);
+                      }}
+                      className={`flex w-72 shrink-0 flex-col rounded-[14px] border ${
+                        uxV5() ? 'bg-[#eef2ec]' : 'bg-panel2/40'
+                      } ${dropTarget ? 'border-accent bg-accent/5' : 'border-[#e5eae4]'}`}
+                    >
+                      <header className="flex items-center justify-between gap-2 border-b border-border px-3 py-2">
+                        <h2 className="text-sm font-medium">{lane.label}</h2>
+                        <span className="text-xs text-muted">{cards.length}</span>
+                      </header>
+                      <ul className="flex min-h-40 flex-1 flex-col gap-2 p-2">
+                        {cards.map((p) => (
+                          <li key={p.id}>
+                            <Card
+                              draggable={!moving}
+                              onDragStart={(e) => {
+                                if ((e.target as HTMLElement).closest('[data-marks]')) {
+                                  e.preventDefault();
+                                  return;
+                                }
+                                setDragId(p.id);
+                                e.dataTransfer.setData('text/project-id', p.id);
+                                e.dataTransfer.effectAllowed = 'move';
+                              }}
+                              onDragEnd={() => {
+                                setDragId(null);
+                                setOverLane(null);
+                              }}
+                              className={`cursor-grab active:cursor-grabbing transition-opacity hover:border-accent/60 ${
+                                dragId === p.id ? 'opacity-60' : ''
+                              }`}
+                            >
+                              <CardCover
                                 project={p}
-                                brands={brands}
-                                editable={canEdit}
-                                picker={picker}
-                                onPick={setPicker}
-                                onSave={(id, body) => void saveMark(id, body)}
+                                upload={uploads[p.id]}
+                                toolbar={
+                                  <>
+                                    {p.pinned && <Pin className="size-4 text-white" aria-label="Pinned" />}
+                                    {isOwner && (
+                                      <ActionButton
+                                        size="sm"
+                                        variant="ghost"
+                                        aria-label={`Delete ${p.title}`}
+                                        confirm={`Delete “${p.title}”? It leaves Production. Linked files and posts stay where they are.`}
+                                        onAction={async () => {
+                                          await del(`/projects/${p.id}`);
+                                          await refresh('/projects');
+                                        }}
+                                        className="text-white hover:text-white"
+                                      >
+                                        <X className="size-4" />
+                                      </ActionButton>
+                                    )}
+                                  </>
+                                }
                               />
-                            </div>
-                            <ProjectProgress project={p} tz={tz} />
-                          </Card>
-                        </li>
-                      ))}
-                      {cards.length === 0 && (
-                        <li className="rounded-lg border border-dashed border-border px-3 py-6 text-center text-xs text-muted">
-                          Drop here
-                        </li>
-                      )}
-                    </ul>
-                  </section>
-                );
-              })}
+                              {!coverFileId(p.tags) && !uploads[p.id] && (
+                                <div className="flex items-start gap-2">
+                                  <Link
+                                    href={`/production/${p.id}`}
+                                    className="min-w-0 flex-1 font-medium hover:text-accent focus-visible:outline-2"
+                                    onClick={(e) => e.stopPropagation()}
+                                  >
+                                    {p.title}
+                                  </Link>
+                                  {p.pinned && (
+                                    <Pin className="mt-0.5 size-4 shrink-0 text-accent" aria-label="Pinned" />
+                                  )}
+                                  {isOwner && (
+                                    <span
+                                      className="shrink-0"
+                                      onMouseDown={(e) => e.stopPropagation()}
+                                      onClick={(e) => e.stopPropagation()}
+                                    >
+                                      <ActionButton
+                                        size="sm"
+                                        variant="ghost"
+                                        aria-label={`Delete ${p.title}`}
+                                        confirm={`Delete “${p.title}”? It leaves Production. Linked files and posts stay where they are.`}
+                                        onAction={async () => {
+                                          await del(`/projects/${p.id}`);
+                                          await refresh('/projects');
+                                        }}
+                                        className="text-muted hover:text-bad"
+                                      >
+                                        <X className="size-4" />
+                                      </ActionButton>
+                                    </span>
+                                  )}
+                                </div>
+                              )}
+                              <div className="mt-2">
+                                <ProjectMarks
+                                  project={p}
+                                  brands={brands}
+                                  editable={canEdit}
+                                  picker={picker}
+                                  onPick={setPicker}
+                                  onSave={(id, body) => void saveMark(id, body)}
+                                />
+                              </div>
+                              <ProjectProgress project={p} tz={tz} />
+                            </Card>
+                          </li>
+                        ))}
+                        {cards.length === 0 && (
+                          <li className="rounded-lg border border-dashed border-border px-3 py-6 text-center text-xs text-muted">
+                            Drop here
+                          </li>
+                        )}
+                      </ul>
+                    </section>
+                  );
+                })}
+              </div>
             </div>
-          </div>
           )
         }
       </Async>

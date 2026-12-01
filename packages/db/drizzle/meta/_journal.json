@@ -435,6 +435,97 @@
       "when": 1797200000007,
       "tag": "0061_mcp_diagnostics",
       "breakpoints": true
+    },
+    {
+      "idx": 62,
+      "version": "7",
+      "when": 1797200000008,
+      "tag": "0062_agent_tasks",
+      "breakpoints": true
+    },
+    {
+      "idx": 63,
+      "version": "7",
+      "when": 1797200000009,
+      "tag": "0063_agent_studio",
+      "breakpoints": true
+    },
+    {
+      "idx": 64,
+      "version": "7",
+      "when": 1797200000010,
+      "tag": "0064_agent_quality",
+      "breakpoints": true
+    },
+    {
+      "idx": 65,
+      "version": "7",
+      "when": 1797200000011,
+      "tag": "0065_agent_workflows_learning",
+      "breakpoints": true
+    },
+    {
+      "idx": 66,
+      "version": "7",
+      "when": 1797200000012,
+      "tag": "0066_agent_asset_categories",
+      "breakpoints": true
+    },
+    {
+      "idx": 67,
+      "version": "7",
+      "when": 1797200000013,
+      "tag": "0067_reusable_agent_workflows",
+      "breakpoints": true
+    },
+    {
+      "idx": 68,
+      "version": "7",
+      "when": 1797200000014,
+      "tag": "0068_workflow_dag_nodes",
+      "breakpoints": true
+    },
+    {
+      "idx": 69,
+      "version": "7",
+      "when": 1797200000015,
+      "tag": "0069_workflow_segment_duration",
+      "breakpoints": true
+    },
+    {
+      "idx": 70,
+      "version": "7",
+      "when": 1797200000016,
+      "tag": "0070_playground_test_config",
+      "breakpoints": true
+    },
+    {
+      "idx": 71,
+      "version": "7",
+      "when": 1797200000017,
+      "tag": "0071_manual_production_runs",
+      "breakpoints": true
+    },
+    {
+      "idx": 72,
+      "version": "7",
+      "when": 1797200000018,
+      "tag": "0072_queued_agent_runs",
+      "breakpoints": true
+    },
+    {
+      "idx": 73,
+      "version": "7",
+      "when": 1797200000019,
+      "tag": "0073_workflow_daily_limits",
+      "breakpoints": true
+    },
+    {
+      "idx": 74,
+      "version": "7",
+      "when": 1797200000020,
+      "tag": "0074_voicestudio_agent",
+      "breakpoints": true
     }
   ]
 }

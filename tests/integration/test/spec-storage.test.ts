@@ -311,7 +311,11 @@ describe('counts never multiply (T14, T17, T35)', () => {
     const copies = await rowsFor(w.org.orgId);
     expect(copies.length).toBe(3);
 
-    const asset = await createAsset(w.ctx, { title: 'Song video', fileInstanceId: copies[0]!.id });
+    const asset = await createAsset(w.ctx, {
+      title: 'Song video',
+      brandId: brand.id,
+      fileInstanceId: copies[0]!.id,
+    });
     const versionId = asset.versions[0]!.id;
     await linkFile(w.ctx, versionId, copies[1]!.id, 'manual', 1);
     await linkFile(w.ctx, versionId, copies[2]!.id, 'manual', 1);
@@ -338,7 +342,7 @@ describe('counts never multiply (T14, T17, T35)', () => {
     }
 
     // the "dangerous" joins: asset list (versions x files), analytics (publications), library (instances)
-    const assets = await listAssets(w.ctx, {});
+    const assets = await listAssets(w.ctx, { brandId: brand.id });
     expect(assets.items.length).toBe(1);
     expect(assets.items[0].versionCount).toBe(1);
     expect(assets.items[0].fileCount).toBe(3);

@@ -118,7 +118,7 @@ function extractDeadline(text: string): string | undefined {
   const iso = /\b(20\d{2}-\d{2}-\d{2})\b/.exec(text);
   if (iso) return iso[1];
   const named =
-    /\b(?:by|before|due|deadline[: ]*)\s*(?:on\s*)?((?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+\d{1,2}(?:st|nd|rd|th)?(?:,?\s*20\d{2})?)/i.exec(
+    /\b(?:by\s*|before\s*|due\s*|deadline[:\s]*)(?:on\s*)?((?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+\d{1,2}(?:st|nd|rd|th)?(?:,?\s*20\d{2})?)/i.exec(
       text,
     );
   return named?.[1];

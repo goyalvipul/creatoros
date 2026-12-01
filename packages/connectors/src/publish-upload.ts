@@ -47,7 +47,10 @@ async function readUploadBytes(file: UploadBytes): Promise<Uint8Array> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<never>((_, reject) => {
     timer = setTimeout(
-      () => reject(new UploadOutcome('Reading the video from the computer took too long. Press Try again.', false)),
+      () =>
+        reject(
+          new UploadOutcome('Reading the video from the computer took too long. Press Try again.', false),
+        ),
       5 * 60_000,
     );
   });
@@ -112,7 +115,8 @@ export async function uploadInstagramReel(
     access_token: input.accessToken,
   });
   if (input.coverUrl) startQuery.set('cover_url', input.coverUrl);
-  else if (input.thumbOffsetMs != null) startQuery.set('thumb_offset', String(Math.max(0, Math.round(input.thumbOffsetMs))));
+  else if (input.thumbOffsetMs != null)
+    startQuery.set('thumb_offset', String(Math.max(0, Math.round(input.thumbOffsetMs))));
   if (input.trial) startQuery.set('trial_params', JSON.stringify({ graduation_strategy: 'MANUAL' }));
   if (input.aiGenerated) startQuery.set('is_ai_generated', 'true');
   const start = await call(`${base}/${encodeURIComponent(input.igUserId)}/media?${startQuery}`, {
@@ -146,7 +150,8 @@ export async function uploadInstagramReel(
   const pub = await call(`${base}/${encodeURIComponent(input.igUserId)}/media_publish?${pubQuery}`, {
     method: 'POST',
   });
-  if (!pub.ok) throw new UploadOutcome(`Instagram did not publish the reel: ${await readError(pub)}`, true, pub.status);
+  if (!pub.ok)
+    throw new UploadOutcome(`Instagram did not publish the reel: ${await readError(pub)}`, true, pub.status);
   const done = (await pub.json()) as { id?: string };
   if (!done.id) throw new UploadOutcome('Instagram published the container but returned no post id.', true);
   const permalink = await mediaPermalink(
@@ -234,7 +239,10 @@ export async function uploadYoutubeVideo(
       location,
       withFile(input.file, {
         method: 'PUT',
-        headers: { 'content-type': input.file.mime || 'video/mp4', 'content-length': String(input.file.size) },
+        headers: {
+          'content-type': input.file.mime || 'video/mp4',
+          'content-length': String(input.file.size),
+        },
       }),
     );
     sent = true;
@@ -279,11 +287,18 @@ export async function setFacebookThumbnail(
   const body = new FormData();
   body.set('access_token', input.accessToken);
   body.set('is_preferred', 'true');
-  body.set('source', new Blob([input.bytes as unknown as BlobPart], { type: input.mime || 'image/jpeg' }), 'cover.jpg');
-  const res = await call(`https://graph.facebook.com/${input.version}/${encodeURIComponent(input.videoId)}/thumbnails`, {
-    method: 'POST',
-    body,
-  });
+  body.set(
+    'source',
+    new Blob([input.bytes as unknown as BlobPart], { type: input.mime || 'image/jpeg' }),
+    'cover.jpg',
+  );
+  const res = await call(
+    `https://graph.facebook.com/${input.version}/${encodeURIComponent(input.videoId)}/thumbnails`,
+    {
+      method: 'POST',
+      body,
+    },
+  );
   if (!res.ok) throw new Error(await readError(res));
 }
 
@@ -333,7 +348,10 @@ export async function uploadFacebookVideo(
     let guard = 0;
     while (offset < bytes.byteLength) {
       if (guard++ > 10_000) throw new UploadOutcome('Facebook upload did not advance.', sent);
-      const chunkEnd = Math.min(bytes.byteLength, Number.isFinite(end) && end > offset ? end : bytes.byteLength);
+      const chunkEnd = Math.min(
+        bytes.byteLength,
+        Number.isFinite(end) && end > offset ? end : bytes.byteLength,
+      );
       const form = new FormData();
       form.set('upload_phase', 'transfer');
       form.set('upload_session_id', session.upload_session_id);
@@ -349,7 +367,11 @@ export async function uploadFacebookVideo(
       );
       const transfer = await call(url, { method: 'POST', body: form });
       if (!transfer.ok)
-        throw new UploadOutcome(`Facebook upload failed: ${await readError(transfer)}`, sent, transfer.status);
+        throw new UploadOutcome(
+          `Facebook upload failed: ${await readError(transfer)}`,
+          sent,
+          transfer.status,
+        );
       sent = true;
       const progress = (await transfer.json()) as { start_offset?: string; end_offset?: string };
       const next = Number(progress.start_offset ?? chunkEnd);
@@ -370,7 +392,11 @@ export async function uploadFacebookVideo(
       }),
     });
     if (!finish.ok)
-      throw new UploadOutcome(`Facebook did not finish the video: ${await readError(finish)}`, true, finish.status);
+      throw new UploadOutcome(
+        `Facebook did not finish the video: ${await readError(finish)}`,
+        true,
+        finish.status,
+      );
     const permalink = await mediaPermalink(
       call,
       `https://graph.facebook.com/${input.version}/${encodeURIComponent(session.video_id)}?fields=permalink_url&access_token=${encodeURIComponent(input.accessToken)}`,
@@ -421,7 +447,12 @@ export async function uploadThreadsPost(
     headers: { 'content-type': 'application/x-www-form-urlencoded' },
     body: form(fields),
   });
-  if (!start.ok) throw new UploadOutcome(`Threads refused the post: ${scrub(await readError(start))}`, false, start.status);
+  if (!start.ok)
+    throw new UploadOutcome(
+      `Threads refused the post: ${scrub(await readError(start))}`,
+      false,
+      start.status,
+    );
   const started = (await start.json()) as { id?: string };
   if (!started.id) throw new UploadOutcome('Threads did not return an upload id.', false);
   const deadline = Date.now() + 5 * 60_000;
@@ -448,7 +479,12 @@ export async function uploadThreadsPost(
     headers: { 'content-type': 'application/x-www-form-urlencoded' },
     body: form({ creation_id: started.id, access_token: input.accessToken }),
   });
-  if (!pub.ok) throw new UploadOutcome(`Threads did not publish the post: ${scrub(await readError(pub))}`, true, pub.status);
+  if (!pub.ok)
+    throw new UploadOutcome(
+      `Threads did not publish the post: ${scrub(await readError(pub))}`,
+      true,
+      pub.status,
+    );
   const done = (await pub.json()) as { id?: string };
   if (!done.id) throw new UploadOutcome('Threads published the container but returned no post id.', true);
   const permalink = await mediaPermalink(
@@ -490,7 +526,10 @@ export interface TikTokCreatorInfo {
 }
 
 function tiktokRefusal(code: string | undefined, message: string, status: number, privacy?: string): string {
-  if (code === 'unaudited_client_can_only_post_to_private_accounts' || /integration guidelines/i.test(message)) {
+  if (
+    code === 'unaudited_client_can_only_post_to_private_accounts' ||
+    /integration guidelines/i.test(message)
+  ) {
     return privacy === 'SELF_ONLY'
       ? 'TikTok has not reviewed this app yet. In the TikTok app, set this account to Private, keep Who can watch on Only me, and publish again.'
       : 'TikTok has not reviewed this app yet. Set Who can watch to Only me, and in the TikTok app set this account to Private, then publish again.';
@@ -499,14 +538,20 @@ function tiktokRefusal(code: string | undefined, message: string, status: number
 }
 
 async function tiktokJson<T>(res: Response, sent: boolean, privacy?: string): Promise<T> {
-  const body = (await res.json().catch(() => ({}))) as { data?: T; error?: { code?: string; message?: string } };
+  const body = (await res.json().catch(() => ({}))) as {
+    data?: T;
+    error?: { code?: string; message?: string };
+  };
   const code = body.error?.code;
   if (!res.ok || (code && code !== 'ok'))
     throw new UploadOutcome(tiktokRefusal(code, body.error?.message ?? '', res.status, privacy), sent);
   return (body.data ?? {}) as T;
 }
 
-export async function queryTikTokCreator(fetchImpl: FetchFn, accessToken: string): Promise<TikTokCreatorInfo> {
+export async function queryTikTokCreator(
+  fetchImpl: FetchFn,
+  accessToken: string,
+): Promise<TikTokCreatorInfo> {
   const call = bounded(fetchImpl);
   const res = await call('https://open.tiktokapis.com/v2/post/publish/creator_info/query/', {
     method: 'POST',
@@ -557,7 +602,10 @@ export async function uploadTikTokVideo(
   const plan = tiktokChunkPlan(bytes.byteLength);
   const init = await call('https://open.tiktokapis.com/v2/post/publish/video/init/', {
     method: 'POST',
-    headers: { authorization: `Bearer ${input.accessToken}`, 'content-type': 'application/json; charset=UTF-8' },
+    headers: {
+      authorization: `Bearer ${input.accessToken}`,
+      'content-type': 'application/json; charset=UTF-8',
+    },
     body: JSON.stringify({
       post_info: {
         title: input.title,
@@ -568,7 +616,9 @@ export async function uploadTikTokVideo(
         brand_content_toggle: false,
         brand_organic_toggle: false,
         ...(typeof input.isAigc === 'boolean' ? { is_aigc: input.isAigc } : {}),
-        ...(input.coverTimestampMs != null ? { video_cover_timestamp_ms: Math.max(0, Math.round(input.coverTimestampMs)) } : {}),
+        ...(input.coverTimestampMs != null
+          ? { video_cover_timestamp_ms: Math.max(0, Math.round(input.coverTimestampMs)) }
+          : {}),
       },
       source_info: {
         source: 'FILE_UPLOAD',
@@ -578,8 +628,13 @@ export async function uploadTikTokVideo(
       },
     }),
   });
-  const started = await tiktokJson<{ publish_id?: string; upload_url?: string }>(init, false, input.privacyLevel);
-  if (!started.publish_id || !started.upload_url) throw new UploadOutcome('TikTok did not return an upload.', false);
+  const started = await tiktokJson<{ publish_id?: string; upload_url?: string }>(
+    init,
+    false,
+    input.privacyLevel,
+  );
+  if (!started.publish_id || !started.upload_url)
+    throw new UploadOutcome('TikTok did not return an upload.', false);
   let sent = false;
   try {
     for (let i = 0; i < plan.totalChunkCount; i++) {
@@ -608,10 +663,17 @@ export async function uploadTikTokVideo(
     while (Date.now() < deadline) {
       const poll = await call('https://open.tiktokapis.com/v2/post/publish/status/fetch/', {
         method: 'POST',
-        headers: { authorization: `Bearer ${input.accessToken}`, 'content-type': 'application/json; charset=UTF-8' },
+        headers: {
+          authorization: `Bearer ${input.accessToken}`,
+          'content-type': 'application/json; charset=UTF-8',
+        },
         body: JSON.stringify({ publish_id: started.publish_id }),
       });
-      const data = await tiktokJson<{ status?: string; publicaly_available_post_id?: string[]; fail_reason?: string }>(poll, true);
+      const data = await tiktokJson<{
+        status?: string;
+        publicaly_available_post_id?: string[];
+        fail_reason?: string;
+      }>(poll, true);
       status = data.status ?? status;
       postId = data.publicaly_available_post_id?.[0] ?? postId;
       failReason = data.fail_reason ?? '';
@@ -619,9 +681,15 @@ export async function uploadTikTokVideo(
       await new Promise((r) => setTimeout(r, 3000));
     }
     if (status === 'SEND_TO_USER_INBOX')
-      throw new UploadOutcome('TikTok put the video in your inbox instead of posting it. Finish it in the TikTok app, or post as Only me if the app is not audited.', true);
+      throw new UploadOutcome(
+        'TikTok put the video in your inbox instead of posting it. Finish it in the TikTok app, or post as Only me if the app is not audited.',
+        true,
+      );
     if (status !== 'PUBLISH_COMPLETE')
-      throw new UploadOutcome(`TikTok did not publish the video (${status}${failReason ? `: ${failReason}` : ''}).`, true);
+      throw new UploadOutcome(
+        `TikTok did not publish the video (${status}${failReason ? `: ${failReason}` : ''}).`,
+        true,
+      );
     const url = postId
       ? input.username
         ? `https://www.tiktok.com/@${input.username}/video/${postId}`

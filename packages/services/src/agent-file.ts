@@ -55,13 +55,15 @@ export async function openAgentFile(
   const urls = (f.listenUrls ?? []).map((u) =>
     loopback ? u.replace(/\/\/(127\.0\.0\.1|localhost)/, `//${loopback}`) : u,
   );
-  if (!urls.length) throw new AppError(503, 'NO_LISTEN_URL', 'The agent has not reported an address the server can reach.');
+  if (!urls.length)
+    throw new AppError(503, 'NO_LISTEN_URL', 'The agent has not reported an address the server can reach.');
   let lastErr = '';
   for (const base of urls) {
     try {
       const u = `${base.replace(/\/$/, '')}/v1/stream?root=${encodeURIComponent(f.rootId)}&path=${encodeURIComponent(f.displayPath)}&exp=${exp}&sig=${sig}`;
       const upstream = await fetchImpl(u, { redirect: 'error' });
-      if (upstream.status === 404) throw new AppError(410, 'FILE_MISSING', 'The agent could not find this file on disk.');
+      if (upstream.status === 404)
+        throw new AppError(410, 'FILE_MISSING', 'The agent could not find this file on disk.');
       if (!upstream.ok || !upstream.body) {
         lastErr = `HTTP ${upstream.status}`;
         continue;

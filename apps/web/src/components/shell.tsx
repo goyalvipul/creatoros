@@ -82,7 +82,9 @@ export function ThemeToggle() {
         const next = theme === 'dark' ? 'light' : 'dark';
         document.documentElement.dataset.theme = next;
         localStorage.setItem('cos-theme', next);
-        document.querySelector('meta[name="theme-color"]')?.setAttribute('content', next === 'dark' ? '#101816' : '#f7f7f3');
+        document
+          .querySelector('meta[name="theme-color"]')
+          ?.setAttribute('content', next === 'dark' ? '#101816' : '#f7f7f3');
         setTheme(next);
       }}
     >
@@ -94,7 +96,8 @@ export function ThemeToggle() {
 function OfflineSyncBanner() {
   const box = useOutbox();
   if (!box.count && !box.note) return null;
-  const waiting = box.count === 1 ? '1 change is saved on this phone.' : `${box.count} changes are saved on this phone.`;
+  const waiting =
+    box.count === 1 ? '1 change is saved on this phone.' : `${box.count} changes are saved on this phone.`;
   return (
     <div className="border-b border-warn/30 bg-warn/10 px-4 py-2 text-sm">
       {box.syncing
@@ -145,53 +148,57 @@ function NotificationBell() {
       </Button>
       {open &&
         createPortal(
-        <>
-          <div className="fixed inset-0 z-40" onClick={() => setOpen(false)} />
-          <div className="fixed inset-x-3 z-50 max-h-[70dvh] overflow-hidden rounded-xl border border-border bg-panel text-text shadow-xl top-[calc(env(safe-area-inset-top)+4.5rem)] md:inset-x-auto md:right-3 md:w-[22rem]">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-3 py-2">
-              <span className="flex items-center gap-2 text-sm font-semibold">
-                Notifications
-                <Link href="/notifications" className="text-xs font-medium text-accent" onClick={() => setOpen(false)}>
-                  Open page
-                </Link>
-              </span>
-              {unread > 0 && (
-                <button
-                  className="text-xs text-accent"
-                  onClick={async () => {
-                    await post('/notifications/read', { ids: 'all' });
-                    await mutate();
-                  }}
-                >
-                  Mark all read
-                </button>
-              )}
-            </div>
-            <ul className="max-h-80 divide-y divide-border overflow-y-auto">
-              {(data ?? []).length === 0 && (
-                <li className="p-4 text-sm text-muted">Nothing new. Quiet is good.</li>
-              )}
-              {(data ?? []).map((n) => (
-                <li key={n.id}>
+          <>
+            <div className="fixed inset-0 z-40" onClick={() => setOpen(false)} />
+            <div className="fixed inset-x-3 z-50 max-h-[70dvh] overflow-hidden rounded-xl border border-border bg-panel text-text shadow-xl top-[calc(env(safe-area-inset-top)+4.5rem)] md:inset-x-auto md:right-3 md:w-[22rem]">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-3 py-2">
+                <span className="flex items-center gap-2 text-sm font-semibold">
+                  Notifications
+                  <Link
+                    href="/notifications"
+                    className="text-xs font-medium text-accent"
+                    onClick={() => setOpen(false)}
+                  >
+                    Open page
+                  </Link>
+                </span>
+                {unread > 0 && (
                   <button
-                    className="block w-full px-3 py-2 text-left hover:bg-panel2"
+                    className="text-xs text-accent"
                     onClick={async () => {
-                      await post('/notifications/read', { ids: [n.id] });
+                      await post('/notifications/read', { ids: 'all' });
                       await mutate();
-                      setOpen(false);
-                      if (n.deepLink) router.push(n.deepLink);
                     }}
                   >
-                    <div className="text-sm font-medium">{n.title}</div>
-                    {n.body && <div className="text-xs text-muted">{n.body}</div>}
+                    Mark all read
                   </button>
-                </li>
-              ))}
-            </ul>
-          </div>
-        </>,
-        document.body,
-      )}
+                )}
+              </div>
+              <ul className="max-h-80 divide-y divide-border overflow-y-auto">
+                {(data ?? []).length === 0 && (
+                  <li className="p-4 text-sm text-muted">Nothing new. Quiet is good.</li>
+                )}
+                {(data ?? []).map((n) => (
+                  <li key={n.id}>
+                    <button
+                      className="block w-full px-3 py-2 text-left hover:bg-panel2"
+                      onClick={async () => {
+                        await post('/notifications/read', { ids: [n.id] });
+                        await mutate();
+                        setOpen(false);
+                        if (n.deepLink) router.push(n.deepLink);
+                      }}
+                    >
+                      <div className="text-sm font-medium">{n.title}</div>
+                      {n.body && <div className="text-xs text-muted">{n.body}</div>}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          </>,
+          document.body,
+        )}
     </div>
   );
 }
@@ -290,21 +297,40 @@ export function Shell({ children }: { children: ReactNode }) {
   return (
     <div className={clsx('min-h-dvh md:grid', v5 ? 'md:grid-cols-[238px_1fr]' : 'md:grid-cols-[15rem_1fr]')}>
       {/* Desktop sidebar */}
-      <aside className={clsx('sticky top-0 hidden h-dvh flex-col border-r border-border bg-panel md:flex', v5 ? 'px-[13px] pt-2' : '')}>
+      <aside
+        className={clsx(
+          'sticky top-0 hidden h-dvh flex-col border-r border-border bg-panel md:flex',
+          v5 ? 'px-[13px] pt-2' : '',
+        )}
+      >
         <Link href="/" className={clsx('block', v5 ? 'px-[11px] pb-1' : 'px-4 py-4')}>
           {installed ? <BrandSymbol className="size-9" /> : <BrandLogo className={v5 ? 'h-14' : 'h-12'} />}
         </Link>
         <nav aria-label="Main" className="flex-1 space-y-0.5 overflow-y-auto px-2 pb-2">
           {v5
             ? NAV_GROUPS.map((group, groupIndex) => {
-                const order = ['/', '/today', '/content', '/production', '/comfy', '/library', '/publishing', '/calendar'];
+                const order = [
+                  '/',
+                  '/today',
+                  '/content',
+                  '/production',
+                  '/comfy',
+                  '/library',
+                  '/publishing',
+                  '/calendar',
+                ];
                 const items = nav
                   .filter((n) => n.group === group.id)
                   .sort((a, b) => order.indexOf(a.href) - order.indexOf(b.href));
                 if (!items.length) return null;
                 return (
                   <div key={group.id} className="mb-3">
-                    <div className={clsx('px-3 pb-2 text-[10px] font-extrabold uppercase tracking-[0.14em] text-[#a0aca3]', groupIndex === 0 ? 'pt-2' : 'pt-[18px]')}>
+                    <div
+                      className={clsx(
+                        'px-3 pb-2 text-[10px] font-extrabold uppercase tracking-[0.14em] text-[#a0aca3]',
+                        groupIndex === 0 ? 'pt-2' : 'pt-[18px]',
+                      )}
+                    >
                       {group.label}
                     </div>
                     {items.map((n) => (
@@ -322,7 +348,13 @@ export function Shell({ children }: { children: ReactNode }) {
                 );
               })
             : nav.map((n) => (
-                <NavLink key={n.href} href={n.href} active={isActive(path, n.href)} v5={false} label={n.label}>
+                <NavLink
+                  key={n.href}
+                  href={n.href}
+                  active={isActive(path, n.href)}
+                  v5={false}
+                  label={n.label}
+                >
                   <n.icon className="size-4" aria-hidden />
                 </NavLink>
               ))}
@@ -339,67 +371,75 @@ export function Shell({ children }: { children: ReactNode }) {
             </span>
             <span className="min-w-0 flex-1">
               <span className="block truncate font-medium text-text">{me.data.user.name}</span>
-              <span className="block truncate">{me.data.user.role === 'OWNER' ? 'Owner' : me.data.user.role}</span>
+              <span className="block truncate">
+                {me.data.user.role === 'OWNER' ? 'Owner' : me.data.user.role}
+              </span>
             </span>
           </div>
         </div>
       </aside>
 
       <div className="min-w-0">
-        <header className={clsx('sticky top-0 z-30 border-b border-border backdrop-blur', v5 ? 'bg-bg/95' : 'bg-panel/95')}>
+        <header
+          className={clsx(
+            'sticky top-0 z-30 border-b border-border backdrop-blur',
+            v5 ? 'bg-bg/95' : 'bg-panel/95',
+          )}
+        >
           <div className="safe-top md:hidden" />
-          <div className={clsx('flex flex-wrap items-center gap-1.5 md:flex-nowrap md:gap-3', v5 ? 'min-h-[70px] px-3 py-2 md:px-[30px]' : 'px-3 py-2 md:px-6')}>
-          <Link
-            href="/"
-            className="mr-1 md:hidden"
-            aria-label="Home"
-          >
-            {installed ? <BrandSymbol className="size-9" /> : <BrandLogo className="h-11" />}
-          </Link>
-          {v5 && <WorkspaceBar canCreate={role === 'OWNER' || role === 'EDITOR'} />}
-          <button
-            onClick={() => setPaletteOpen(true)}
-            aria-label="Search workspace"
+          <div
             className={clsx(
-              'flex min-h-10 min-w-0 items-center gap-2 overflow-hidden border border-border px-3 text-left text-sm text-muted',
-              v5
-                ? 'order-last basis-full flex-1 rounded-[10px] bg-panel md:order-none md:ml-auto md:w-[230px] md:flex-none md:basis-auto'
-                : 'flex-1 rounded-full bg-bg md:max-w-md',
+              'flex flex-wrap items-center gap-1.5 md:flex-nowrap md:gap-3',
+              v5 ? 'min-h-[70px] px-3 py-2 md:px-[30px]' : 'px-3 py-2 md:px-6',
             )}
           >
-            <Search className="size-4 shrink-0" aria-hidden />
-            <span className="flex-1 truncate">{v5 ? 'Search workspace' : 'Search everything…'}</span>
-            <kbd className="hidden rounded border border-border px-1.5 text-[10px] md:inline">Ctrl K</kbd>
-          </button>
-          <div className="ml-auto flex shrink-0 items-center gap-0.5 md:ml-0 md:gap-2">
-            {!v5 && (
-              <Button variant="primary" size="sm" onClick={() => setAddOpen(true)} aria-label="Quick add">
-                <Plus className="size-4" /> <span className="hidden sm:inline">Quick add</span>
-              </Button>
-            )}
-            <NotificationBell />
-            <ThemeToggle />
-            {v5 && (
-              <Button
-                variant="primary"
-                size="sm"
-                onClick={() => setAddOpen(true)}
-                aria-label="Quick add"
-                className="!rounded-[10px] !bg-[#233f36] !px-4 !text-white"
-              >
-                <Plus className="size-4" /> <span className="hidden sm:inline">New</span>
-              </Button>
-            )}
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={logout}
-              aria-label="Sign out"
-              className="hidden md:inline-flex"
+            <Link href="/" className="mr-1 md:hidden" aria-label="Home">
+              {installed ? <BrandSymbol className="size-9" /> : <BrandLogo className="h-11" />}
+            </Link>
+            {v5 && <WorkspaceBar canCreate={role === 'OWNER' || role === 'EDITOR'} />}
+            <button
+              onClick={() => setPaletteOpen(true)}
+              aria-label="Search workspace"
+              className={clsx(
+                'flex min-h-10 min-w-0 items-center gap-2 overflow-hidden border border-border px-3 text-left text-sm text-muted',
+                v5
+                  ? 'order-last basis-full flex-1 rounded-[10px] bg-panel md:order-none md:ml-auto md:w-[230px] md:flex-none md:basis-auto'
+                  : 'flex-1 rounded-full bg-bg md:max-w-md',
+              )}
             >
-              <LogOut className="size-4" />
-            </Button>
-          </div>
+              <Search className="size-4 shrink-0" aria-hidden />
+              <span className="flex-1 truncate">{v5 ? 'Search workspace' : 'Search everything…'}</span>
+              <kbd className="hidden rounded border border-border px-1.5 text-[10px] md:inline">Ctrl K</kbd>
+            </button>
+            <div className="ml-auto flex shrink-0 items-center gap-0.5 md:ml-0 md:gap-2">
+              {!v5 && (
+                <Button variant="primary" size="sm" onClick={() => setAddOpen(true)} aria-label="Quick add">
+                  <Plus className="size-4" /> <span className="hidden sm:inline">Quick add</span>
+                </Button>
+              )}
+              <NotificationBell />
+              <ThemeToggle />
+              {v5 && (
+                <Button
+                  variant="primary"
+                  size="sm"
+                  onClick={() => setAddOpen(true)}
+                  aria-label="Quick add"
+                  className="!rounded-[10px] !bg-[#233f36] !px-4 !text-white"
+                >
+                  <Plus className="size-4" /> <span className="hidden sm:inline">New</span>
+                </Button>
+              )}
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={logout}
+                aria-label="Sign out"
+                className="hidden md:inline-flex"
+              >
+                <LogOut className="size-4" />
+              </Button>
+            </div>
           </div>
         </header>
 
@@ -435,19 +475,19 @@ export function Shell({ children }: { children: ReactNode }) {
         className="safe-bottom fixed inset-x-0 bottom-0 z-40 grid grid-cols-5 border-t border-border bg-panel md:hidden"
       >
         {mobileNav.map((n) => (
-            <Link
-              key={n.href}
-              href={n.href}
-              aria-current={isActive(path, n.href) ? 'page' : undefined}
-              className={clsx(
-                'flex min-h-14 flex-col items-center justify-center gap-0.5 text-[11px]',
-                isActive(path, n.href) ? (v5 ? 'text-[color:var(--nav)]' : 'text-accent') : 'text-muted',
-              )}
-            >
-              <n.icon className="size-5" aria-hidden />
-              {n.href === '/comfy' ? 'Studio' : labelOf(n).split(' ')[0]}
-            </Link>
-          ))}
+          <Link
+            key={n.href}
+            href={n.href}
+            aria-current={isActive(path, n.href) ? 'page' : undefined}
+            className={clsx(
+              'flex min-h-14 flex-col items-center justify-center gap-0.5 text-[11px]',
+              isActive(path, n.href) ? (v5 ? 'text-[color:var(--nav)]' : 'text-accent') : 'text-muted',
+            )}
+          >
+            <n.icon className="size-5" aria-hidden />
+            {n.href === '/comfy' ? 'Studio' : labelOf(n).split(' ')[0]}
+          </Link>
+        ))}
         <button
           onClick={() => setMoreOpen(true)}
           className="flex min-h-14 flex-col items-center justify-center gap-0.5 text-[11px] text-muted"
@@ -460,8 +500,18 @@ export function Shell({ children }: { children: ReactNode }) {
 
       {moreOpen && (
         <div className="fixed inset-0 z-50 md:hidden" role="dialog" aria-label="All sections">
-          <div className={clsx('absolute inset-0', v5 ? 'bg-bg' : 'bg-black/50')} onClick={() => setMoreOpen(false)} />
-          <div className={clsx('safe-bottom bg-panel p-4', v5 ? 'absolute inset-0 overflow-y-auto' : 'absolute inset-x-0 bottom-0 rounded-t-2xl border-t border-border')}>
+          <div
+            className={clsx('absolute inset-0', v5 ? 'bg-bg' : 'bg-black/50')}
+            onClick={() => setMoreOpen(false)}
+          />
+          <div
+            className={clsx(
+              'safe-bottom bg-panel p-4',
+              v5
+                ? 'absolute inset-0 overflow-y-auto'
+                : 'absolute inset-x-0 bottom-0 rounded-t-2xl border-t border-border',
+            )}
+          >
             <WorkspaceSwitch canCreate={role === 'OWNER' || role === 'EDITOR'} layout="inline" />
             <div className="mb-3 flex items-center justify-between">
               <span className="font-semibold">All sections</span>
@@ -500,7 +550,7 @@ export function Shell({ children }: { children: ReactNode }) {
       )}
 
       <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} role={role} />
-            <QuickAdd open={addOpen} onClose={() => setAddOpen(false)} role={role} />
+      <QuickAdd open={addOpen} onClose={() => setAddOpen(false)} role={role} />
     </div>
   );
 }

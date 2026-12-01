@@ -9,7 +9,13 @@ import {
   type Db,
   type Executor,
 } from '@creatoros/db';
-import { deliveryChoice, inQuietHours, notificationMeta, safeNotificationPath, type EventType } from '@creatoros/domain';
+import {
+  deliveryChoice,
+  inQuietHours,
+  notificationMeta,
+  safeNotificationPath,
+  type EventType,
+} from '@creatoros/domain';
 import { badRequest, type Ctx } from './types';
 
 const rowsOf = <T>(r: unknown): T[] => (r as { rows: T[] }).rows;
@@ -123,6 +129,7 @@ const JOB_KIND: Record<string, string> = {
   'comfyui-ltx': 'LTX',
   'comfyui-h3': 'MiniMax',
   'comfyui-qwen-tts': 'Audio',
+  'comfyui-voicestudio-tts': 'VoiceStudio audio',
 };
 
 /** One in-app notice per finished LTX, MiniMax, or voice job. A repeat poll does not add another. */
@@ -191,7 +198,10 @@ export async function actionBadgeCount(db: Executor, orgId: string, userId: stri
           and (
             severity in ('WARNING', 'CRITICAL')
             or priority in ('high', 'urgent')
-            or type in (${sql.join(ACTION_TYPES.map((t) => sql`${t}`), sql`, `)})
+            or type in (${sql.join(
+              ACTION_TYPES.map((t) => sql`${t}`),
+              sql`, `,
+            )})
           )
       `),
     )[0]?.n ?? 0
@@ -208,8 +218,7 @@ export async function unreadCount(ctx: Ctx) {
   );
 }
 
-const ownNotes = (ctx: Ctx) =>
-  sql`org_id = ${ctx.orgId} and (user_id is null or user_id = ${ctx.userId})`;
+const ownNotes = (ctx: Ctx) => sql`org_id = ${ctx.orgId} and (user_id is null or user_id = ${ctx.userId})`;
 
 export async function markRead(ctx: Ctx, ids: string[] | 'all', read = true) {
   const stamp = read ? sql`now()` : sql`null`;

@@ -26,7 +26,13 @@ describe('Threads login', () => {
       appSecret: 'meta-secret',
       redirectUri: 'https://os.goyalfamily.ca/api/v1/integrations/threads/callback',
     });
-    const url = new URL(buildThreadsAuthUrl({ client: client!, scopes: ['threads_basic', 'threads_manage_insights'], state: 'abc' }));
+    const url = new URL(
+      buildThreadsAuthUrl({
+        client: client!,
+        scopes: ['threads_basic', 'threads_manage_insights'],
+        state: 'abc',
+      }),
+    );
     expect(url.origin + url.pathname).toBe('https://threads.net/oauth/authorize');
     expect(url.searchParams.get('scope')).toBe('threads_basic,threads_manage_insights');
     expect(url.searchParams.get('redirect_uri')).toBe(client!.redirectUri);
@@ -46,18 +52,24 @@ describe('Threads login', () => {
     );
     expect(client?.appId).toBe('threads-app');
     expect(client?.appSecret).toBe('threads-secret');
-    expect(threadsCapabilityMatrix(['threads_basic']).flags).toMatchObject({ importMedia: true, insights: false, publish: false });
-    expect(threadsCapabilityMatrix([
-      'threads_basic',
-      'threads_content_publish',
-      'threads_delete',
-      'threads_manage_insights',
-      'threads_manage_mentions',
-      'threads_manage_replies',
-      'threads_profile_discovery',
-      'threads_read_replies',
-      'threads_share_to_instagram',
-    ]).flags).toMatchObject({
+    expect(threadsCapabilityMatrix(['threads_basic']).flags).toMatchObject({
+      importMedia: true,
+      insights: false,
+      publish: false,
+    });
+    expect(
+      threadsCapabilityMatrix([
+        'threads_basic',
+        'threads_content_publish',
+        'threads_delete',
+        'threads_manage_insights',
+        'threads_manage_mentions',
+        'threads_manage_replies',
+        'threads_profile_discovery',
+        'threads_read_replies',
+        'threads_share_to_instagram',
+      ]).flags,
+    ).toMatchObject({
       importMedia: true,
       insights: true,
       publish: true,
@@ -68,7 +80,14 @@ describe('Threads login', () => {
       readReplies: true,
       shareToInstagram: true,
     });
-    expect(parseThreadsInsightValues({ data: [{ name: 'views', total_value: { value: 12 } }, { name: 'likes', values: [{ value: 3 }] }] })).toEqual({
+    expect(
+      parseThreadsInsightValues({
+        data: [
+          { name: 'views', total_value: { value: 12 } },
+          { name: 'likes', values: [{ value: 3 }] },
+        ],
+      }),
+    ).toEqual({
       views: 12,
       likes: 3,
     });

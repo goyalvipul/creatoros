@@ -17,7 +17,14 @@ import { badRequest, conflict, notFound, type Ctx } from './types';
 
 const rowsOf = <T>(r: unknown): T[] => (r as { rows: T[] }).rows;
 const MAIL = { mail: true } as const;
-const EMAIL_RE = /^[^\s@<>,;]+@[^\s@<>,;]+\.[^\s@<>,;]+$/;
+function validEmail(value: string): boolean {
+  if (value.length > 254 || /[\s<>,;]/.test(value)) return false;
+  const at = value.indexOf('@');
+  if (at <= 0 || at !== value.lastIndexOf('@')) return false;
+  const domain = value.slice(at + 1);
+  const dot = domain.lastIndexOf('.');
+  return dot > 0 && dot < domain.length - 1;
+}
 
 /** Connected mailboxes with their own tab counts, so the Inbox can offer a named account picker. */
 export async function mailAccounts(ctx: Ctx) {
@@ -103,7 +110,7 @@ function addrList(v: string | null | undefined): string[] {
       const m = /<([^>]+)>/.exec(p);
       return (m?.[1] ?? p).trim().toLowerCase();
     })
-    .filter((e) => EMAIL_RE.test(e));
+    .filter((e) => validEmail(e));
 }
 
 const uniq = (xs: string[]) => [...new Set(xs)];
@@ -257,7 +264,7 @@ export async function replyToEmail(
   if (text.length > 20000) throw badRequest('The reply is too long.');
   const given = (xs: string[] | undefined) => (xs ?? []).map((x) => x.trim().toLowerCase()).filter(Boolean);
   for (const e of [...given(input.to), ...given(input.cc)])
-    if (!EMAIL_RE.test(e)) throw badRequest(`"${e}" is not a valid email address.`);
+    if (!validEmail(e)) throw badRequest(`"${e}" is not a valid email address.`);
 
   const base = await loadMailContext(ctx, threadId);
   const { t, conn } = base;

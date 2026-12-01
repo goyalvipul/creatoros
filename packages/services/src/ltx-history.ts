@@ -11,7 +11,10 @@ export function isUpscaleVideo(video: { node: string; filename: string }) {
  * The run stopped after the original clip was saved and before an upscale file existed.
  * That clip is the result. A run with no original clip stays a failure.
  */
-export function originalAfterUpscaleFailure(input: { status?: string; outputs: SavedVideo[] }): SavedVideo[] | null {
+export function originalAfterUpscaleFailure(input: {
+  status?: string;
+  outputs: SavedVideo[];
+}): SavedVideo[] | null {
   if (input.status !== 'error') return null;
   if (input.outputs.some(isUpscaleVideo)) return null;
   const original = input.outputs.filter((video) => video.node === '400');

@@ -51,7 +51,11 @@ export async function uploadPublishVideo(
   if (!root) throw notFound('Folder');
   if (root.state !== 'ACTIVE') throw badRequest('That folder is not being scanned.');
   if (root.deviceState !== 'ONLINE') {
-    throw new AppError(503, 'DEVICE_OFFLINE', `${root.deviceName} is off. Turn it on and try the upload again.`);
+    throw new AppError(
+      503,
+      'DEVICE_OFFLINE',
+      `${root.deviceName} is off. Turn it on and try the upload again.`,
+    );
   }
   const os: PathOs = root.pathOs === 'windows' ? 'windows' : 'posix';
   let planned;
@@ -67,7 +71,8 @@ export async function uploadPublishVideo(
       where root_id = ${root.id} and canonical_path = ${planned.canonicalPath} and archived_at is null
       limit 1`),
   )[0];
-  if (existing) throw conflict('A file with this name is already in that folder. The file on the PC was not changed.');
+  if (existing)
+    throw conflict('A file with this name is already in that folder. The file on the PC was not changed.');
 
   const key = await getDeviceSigningKey(ctx.env, root.deviceId, ctx.db);
   if (!key) throw new AppError(503, 'NO_KEY', 'This PC cannot receive a file until its scanner is paired.');
@@ -77,7 +82,8 @@ export async function uploadPublishVideo(
   const urls = (root.listenUrls ?? []).map((u) =>
     loopback ? u.replace(/\/\/(127\.0\.0\.1|localhost)/, `//${loopback}`) : u,
   );
-  if (!urls.length) throw new AppError(503, 'NO_LISTEN_URL', 'The scanner has not reported an address the server can reach.');
+  if (!urls.length)
+    throw new AppError(503, 'NO_LISTEN_URL', 'The scanner has not reported an address the server can reach.');
 
   let saved: { size: number } | null = null;
   let lastErr = '';
@@ -99,7 +105,8 @@ export async function uploadPublishVideo(
           `${root.deviceName} is running an older scanner. Copy the new agent onto that PC and restart the service, then upload again. Do not re-pair.`,
         );
       }
-      if (upstream.status === 409) throw conflict(text.trim() || 'A file with this name is already in that folder.');
+      if (upstream.status === 409)
+        throw conflict(text.trim() || 'A file with this name is already in that folder.');
       if (upstream.status === 413) throw badRequest('The file is larger than 4 GB.');
       if (!upstream.ok) {
         lastErr = text.trim() || `HTTP ${upstream.status}`;
@@ -123,7 +130,11 @@ export async function uploadPublishVideo(
     }
   }
   if (!saved) {
-    throw new AppError(503, 'AGENT_UNREACHABLE', `Could not copy the file onto ${root.deviceName} (${lastErr}).`);
+    throw new AppError(
+      503,
+      'AGENT_UNREACHABLE',
+      `Could not copy the file onto ${root.deviceName} (${lastErr}).`,
+    );
   }
 
   const [row] = await ctx.db

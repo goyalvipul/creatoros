@@ -54,7 +54,13 @@ export function longVideoRoutes(app: FastifyInstance, deps: AppDeps) {
 
   app.post('/long-videos', async (req) => {
     editor(req, deps);
-    const body = z.object({ title: z.string().min(1).max(160), brandId: z.string().uuid().nullable().optional(), aspect: z.string().max(80).optional() }).parse(req.body);
+    const body = z
+      .object({
+        title: z.string().min(1).max(160),
+        brandId: z.string().uuid().nullable().optional(),
+        aspect: z.string().max(80).optional(),
+      })
+      .parse(req.body);
     const row = await createLongVideo(ctxFor(deps, req), body);
     return { data: row, meta: { requestId: req.correlationId }, error: null };
   });
@@ -62,7 +68,11 @@ export function longVideoRoutes(app: FastifyInstance, deps: AppDeps) {
   app.get('/long-videos/:id', async (req) => {
     if (!req.session) throw unauthorized();
     const { id } = idParam.parse(req.params);
-    return { data: await getLongVideo(ctxFor(deps, req), id), meta: { requestId: req.correlationId }, error: null };
+    return {
+      data: await getLongVideo(ctxFor(deps, req), id),
+      meta: { requestId: req.correlationId },
+      error: null,
+    };
   });
 
   app.patch('/long-videos/:id', async (req) => {
@@ -81,7 +91,11 @@ export function longVideoRoutes(app: FastifyInstance, deps: AppDeps) {
         targetSceneMs: z.number().int().optional(),
       })
       .parse(req.body);
-    return { data: await updateLongVideo(ctxFor(deps, req), id, body), meta: { requestId: req.correlationId }, error: null };
+    return {
+      data: await updateLongVideo(ctxFor(deps, req), id, body),
+      meta: { requestId: req.correlationId },
+      error: null,
+    };
   });
 
   app.post('/long-videos/:id/audio', { bodyLimit: 90 * 1024 * 1024 }, async (req) => {
@@ -89,7 +103,10 @@ export function longVideoRoutes(app: FastifyInstance, deps: AppDeps) {
     const { id } = idParam.parse(req.params);
     const incoming = await req.file();
     if (!incoming) throw badRequest('Choose a song file.');
-    const saved = await saveLongVideoAudio(ctxFor(deps, req), id, { bytes: await incoming.toBuffer(), name: incoming.filename });
+    const saved = await saveLongVideoAudio(ctxFor(deps, req), id, {
+      bytes: await incoming.toBuffer(),
+      name: incoming.filename,
+    });
     return { data: saved, meta: { requestId: req.correlationId }, error: null };
   });
 
@@ -99,7 +116,14 @@ export function longVideoRoutes(app: FastifyInstance, deps: AppDeps) {
     const file = await openLongVideoFile(ctxFor(deps, req), id, 'audio');
     const info = await stat(file.abs);
     const ext = file.abs.split('.').pop();
-    const type = ext === 'wav' ? 'audio/wav' : ext === 'flac' ? 'audio/flac' : ext === 'm4a' || ext === 'aac' ? 'audio/mp4' : 'audio/mpeg';
+    const type =
+      ext === 'wav'
+        ? 'audio/wav'
+        : ext === 'flac'
+          ? 'audio/flac'
+          : ext === 'm4a' || ext === 'aac'
+            ? 'audio/mp4'
+            : 'audio/mpeg';
     reply.header('content-type', type);
     reply.header('accept-ranges', 'bytes');
     const range = req.headers.range;
@@ -158,8 +182,17 @@ export function longVideoRoutes(app: FastifyInstance, deps: AppDeps) {
       const body = bytes;
       files.push({ name: part.name, open: () => Readable.from(body) });
     }
-    if (!files.length) throw badRequest(missing.length ? `No section video could be read. Missing: ${missing.join(', ')}` : 'No section video could be read.');
-    const safe = pack.title.replace(/[^\w.-]+/g, '-').replace(/-+/g, '-').slice(0, 60) || 'long-video';
+    if (!files.length)
+      throw badRequest(
+        missing.length
+          ? `No section video could be read. Missing: ${missing.join(', ')}`
+          : 'No section video could be read.',
+      );
+    const safe =
+      pack.title
+        .replace(/[^\w.-]+/g, '-')
+        .replace(/-+/g, '-')
+        .slice(0, 60) || 'long-video';
     for (const [key, value] of Object.entries(attachmentHeaders(`${safe}.zip`))) reply.header(key, value);
     return reply.send(zipStored(files));
   });
@@ -167,8 +200,15 @@ export function longVideoRoutes(app: FastifyInstance, deps: AppDeps) {
   app.get('/long-videos/:id/scenes/:sceneId/video', async (req, reply) => {
     if (!req.session) throw unauthorized();
     const params = sceneParam.parse(req.params);
-    const query = z.object({ take: z.enum(['current', 'prior']).optional(), download: z.string().optional() }).parse(req.query);
-    const file = await openLongVideoFile(ctxFor(deps, req), params.id, query.take === 'prior' ? 'prior-take' : 'take', params.sceneId);
+    const query = z
+      .object({ take: z.enum(['current', 'prior']).optional(), download: z.string().optional() })
+      .parse(req.query);
+    const file = await openLongVideoFile(
+      ctxFor(deps, req),
+      params.id,
+      query.take === 'prior' ? 'prior-take' : 'take',
+      params.sceneId,
+    );
     if (query.download === '1') {
       for (const [key, value] of Object.entries(attachmentHeaders(file.name))) reply.header(key, value);
       return reply.send(createReadStream(file.abs));
@@ -183,7 +223,18 @@ export function longVideoRoutes(app: FastifyInstance, deps: AppDeps) {
     const params = z.object({ id: z.string().uuid(), refId: z.string().uuid() }).parse(req.params);
     const file = await openLongVideoFile(ctxFor(deps, req), params.id, 'ref', params.refId);
     const ext = file.abs.split('.').pop()?.toLowerCase();
-    const type = ext === 'png' ? 'image/png' : ext === 'webp' ? 'image/webp' : ext === 'mp4' ? 'video/mp4' : ext === 'webm' ? 'video/webm' : ext === 'mov' ? 'video/quicktime' : 'image/jpeg';
+    const type =
+      ext === 'png'
+        ? 'image/png'
+        : ext === 'webp'
+          ? 'image/webp'
+          : ext === 'mp4'
+            ? 'video/mp4'
+            : ext === 'webm'
+              ? 'video/webm'
+              : ext === 'mov'
+                ? 'video/quicktime'
+                : 'image/jpeg';
     reply.header('content-type', type);
     reply.header('cache-control', 'private, max-age=3600');
     return reply.send(createReadStream(file.abs));
@@ -193,33 +244,64 @@ export function longVideoRoutes(app: FastifyInstance, deps: AppDeps) {
     editor(req, deps);
     const { id } = idParam.parse(req.params);
     const body = z.object({ seconds: z.number().min(4).max(15).optional() }).parse(req.body ?? {});
-    return { data: await rebalanceLongVideo(ctxFor(deps, req), id, body.seconds), meta: { requestId: req.correlationId }, error: null };
+    return {
+      data: await rebalanceLongVideo(ctxFor(deps, req), id, body.seconds),
+      meta: { requestId: req.correlationId },
+      error: null,
+    };
   });
 
   app.patch('/long-videos/:id/scenes/:sceneId', async (req) => {
     editor(req, deps);
     const params = sceneParam.parse(req.params);
-    const body = z.object({ label: z.string().max(160).optional(), prompt: z.string().optional(), mode: z.enum(['vocal', 'broll']).optional(), continuity: z.enum(['shot', 'context']).optional(), durationSec: z.number().min(1).max(120).optional(), workerId: z.string().uuid().nullable().optional() }).parse(req.body);
-    return { data: await updateLongVideoScene(ctxFor(deps, req), params.id, params.sceneId, body), meta: { requestId: req.correlationId }, error: null };
+    const body = z
+      .object({
+        label: z.string().max(160).optional(),
+        prompt: z.string().optional(),
+        mode: z.enum(['vocal', 'broll']).optional(),
+        continuity: z.enum(['shot', 'context']).optional(),
+        durationSec: z.number().min(1).max(120).optional(),
+        workerId: z.string().uuid().nullable().optional(),
+      })
+      .parse(req.body);
+    return {
+      data: await updateLongVideoScene(ctxFor(deps, req), params.id, params.sceneId, body),
+      meta: { requestId: req.correlationId },
+      error: null,
+    };
   });
 
   app.post('/long-videos/:id/scenes/:sceneId/split', async (req) => {
     editor(req, deps);
     const params = sceneParam.parse(req.params);
-    return { data: await splitLongVideoScene(ctxFor(deps, req), params.id, params.sceneId), meta: { requestId: req.correlationId }, error: null };
+    return {
+      data: await splitLongVideoScene(ctxFor(deps, req), params.id, params.sceneId),
+      meta: { requestId: req.correlationId },
+      error: null,
+    };
   });
 
   app.delete('/long-videos/:id/scenes/:sceneId', async (req) => {
     editor(req, deps);
     const params = sceneParam.parse(req.params);
-    return { data: await deleteLongVideoScene(ctxFor(deps, req), params.id, params.sceneId), meta: { requestId: req.correlationId }, error: null };
+    return {
+      data: await deleteLongVideoScene(ctxFor(deps, req), params.id, params.sceneId),
+      meta: { requestId: req.correlationId },
+      error: null,
+    };
   });
 
   app.post('/long-videos/:id/library', async (req) => {
     editor(req, deps);
     const { id } = idParam.parse(req.params);
-    const body = z.object({ fileId: z.string().uuid(), sceneId: z.string().uuid().nullable().optional() }).parse(req.body);
-    return { data: await addLongVideoFromLibrary(ctxFor(deps, req), id, body.fileId, body.sceneId ?? null), meta: { requestId: req.correlationId }, error: null };
+    const body = z
+      .object({ fileId: z.string().uuid(), sceneId: z.string().uuid().nullable().optional() })
+      .parse(req.body);
+    return {
+      data: await addLongVideoFromLibrary(ctxFor(deps, req), id, body.fileId, body.sceneId ?? null),
+      meta: { requestId: req.correlationId },
+      error: null,
+    };
   });
 
   app.post('/long-videos/:id/plan', { bodyLimit: 220 * 1024 * 1024 }, async (req) => {
@@ -243,23 +325,37 @@ export function longVideoRoutes(app: FastifyInstance, deps: AppDeps) {
     const { id } = idParam.parse(req.params);
     const incoming = await req.file();
     if (!incoming) throw badRequest('Choose a video.');
-    const saved = await addLongVideoMotion(ctxFor(deps, req), id, { bytes: await incoming.toBuffer(), name: incoming.filename });
+    const saved = await addLongVideoMotion(ctxFor(deps, req), id, {
+      bytes: await incoming.toBuffer(),
+      name: incoming.filename,
+    });
     return { data: saved, meta: { requestId: req.correlationId }, error: null };
   });
 
   app.post('/long-videos/:id/undo', async (req) => {
     editor(req, deps);
     const { id } = idParam.parse(req.params);
-    return { data: await undoLongVideoResize(ctxFor(deps, req), id), meta: { requestId: req.correlationId }, error: null };
+    return {
+      data: await undoLongVideoResize(ctxFor(deps, req), id),
+      meta: { requestId: req.correlationId },
+      error: null,
+    };
   });
 
   app.post('/long-videos/:id/refs', { bodyLimit: 25 * 1024 * 1024 }, async (req) => {
     editor(req, deps);
     const { id } = idParam.parse(req.params);
-    const sceneId = z.string().uuid().optional().parse((req.query as { sceneId?: string }).sceneId);
+    const sceneId = z
+      .string()
+      .uuid()
+      .optional()
+      .parse((req.query as { sceneId?: string }).sceneId);
     const incoming = await req.file();
     if (!incoming) throw badRequest('Choose a picture.');
-    const saved = await addLongVideoRef(ctxFor(deps, req), id, sceneId ?? null, { bytes: await incoming.toBuffer(), name: incoming.filename });
+    const saved = await addLongVideoRef(ctxFor(deps, req), id, sceneId ?? null, {
+      bytes: await incoming.toBuffer(),
+      name: incoming.filename,
+    });
     return { data: saved, meta: { requestId: req.correlationId }, error: null };
   });
 
@@ -273,31 +369,51 @@ export function longVideoRoutes(app: FastifyInstance, deps: AppDeps) {
   app.post('/long-videos/:id/scenes/:sceneId/cancel', async (req) => {
     editor(req, deps);
     const params = sceneParam.parse(req.params);
-    return { data: await cancelLongVideoScene(ctxFor(deps, req), params.id, params.sceneId), meta: { requestId: req.correlationId }, error: null };
+    return {
+      data: await cancelLongVideoScene(ctxFor(deps, req), params.id, params.sceneId),
+      meta: { requestId: req.correlationId },
+      error: null,
+    };
   });
 
   app.delete('/long-videos/:id', async (req) => {
     editor(req, deps);
     const { id } = idParam.parse(req.params);
-    return { data: await deleteLongVideo(ctxFor(deps, req), id), meta: { requestId: req.correlationId }, error: null };
+    return {
+      data: await deleteLongVideo(ctxFor(deps, req), id),
+      meta: { requestId: req.correlationId },
+      error: null,
+    };
   });
 
   app.post('/long-videos/:id/scenes/:sceneId/generate', async (req) => {
     editor(req, deps);
     const params = sceneParam.parse(req.params);
-    return { data: await queueLongVideoScene(ctxFor(deps, req), params.id, params.sceneId), meta: { requestId: req.correlationId }, error: null };
+    return {
+      data: await queueLongVideoScene(ctxFor(deps, req), params.id, params.sceneId),
+      meta: { requestId: req.correlationId },
+      error: null,
+    };
   });
 
   app.post('/long-videos/:id/batch', async (req) => {
     editor(req, deps);
     const { id } = idParam.parse(req.params);
     const body = z.object({ state: z.enum(['run', 'pause', 'off']) }).parse(req.body);
-    return { data: await setLongVideoBatch(ctxFor(deps, req), id, body.state), meta: { requestId: req.correlationId }, error: null };
+    return {
+      data: await setLongVideoBatch(ctxFor(deps, req), id, body.state),
+      meta: { requestId: req.correlationId },
+      error: null,
+    };
   });
 
   app.post('/long-videos/:id/export', async (req) => {
     editor(req, deps);
     const { id } = idParam.parse(req.params);
-    return { data: await requestLongVideoExport(ctxFor(deps, req), id), meta: { requestId: req.correlationId }, error: null };
+    return {
+      data: await requestLongVideoExport(ctxFor(deps, req), id),
+      meta: { requestId: req.correlationId },
+      error: null,
+    };
   });
 }

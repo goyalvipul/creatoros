@@ -27,7 +27,7 @@ import {
   type ConnectorContext,
 } from '@creatoros/connectors';
 import { audit } from './audit';
-import { encrypt, encryptJson, sha256Hex } from './crypto';
+import { encrypt, encryptJson, oauthStateDigest, sha256Hex } from './crypto';
 import { connectorContext } from './integrations';
 import { autoReconcileConnection } from './identity';
 import { backfillReplyCategories, ingestSocialEvent, syncInstagramAccount } from './social';
@@ -78,7 +78,7 @@ export async function startFacebookOAuth(
     orgId: ctx.orgId,
     userId: ctx.userId,
     provider: 'facebook',
-    stateHash: sha256Hex(state),
+    stateHash: oauthStateDigest(ctx.env.encryptionKey, state),
     codeVerifierEnc: encrypt('n/a', ctx.env.encryptionKey),
     scopes,
     redirectUri: client.redirectUri,

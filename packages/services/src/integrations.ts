@@ -2,6 +2,8 @@ import {
   and,
   conversationThreads,
   eq,
+  gt,
+  isNull,
   oauthStates,
   providerConnections,
   socialAccounts,
@@ -49,7 +51,7 @@ import { completeFacebookOAuth, startFacebookOAuth } from './facebook';
 import { scanEmailInvoices } from './invoice-suggestions';
 import { syncGmailInvoices, syncGmailStars } from './gmail-extras';
 import { audit, emit } from './audit';
-import { decrypt, decryptJson, encrypt, encryptJson, sha256Hex } from './crypto';
+import { decrypt, decryptJson, encrypt, encryptJson, oauthStateDigest } from './crypto';
 import { importPublications } from './publishing';
 import { ingestMessage } from './crm';
 import { workspaceOrigin } from '@creatoros/connectors';
@@ -329,7 +331,7 @@ export async function startOAuth(
     orgId: ctx.orgId,
     userId: ctx.userId,
     provider,
-    stateHash: sha256Hex(res.oauth.state),
+    stateHash: oauthStateDigest(ctx.env.encryptionKey, res.oauth.state),
     codeVerifierEnc: encrypt(res.oauth.verifier, ctx.env.encryptionKey),
     scopes: res.oauth.scopes,
     redirectUri:
@@ -354,17 +356,25 @@ export async function completeOAuth(
   input: { state: string; code?: string; error?: string },
   overrides: Partial<ConnectorContext> = {},
 ) {
+  // Consume exactly once, even if two callbacks arrive concurrently.
+  const now = new Date();
   const [st] = await db
-    .select()
-    .from(oauthStates)
-    .where(eq(oauthStates.stateHash, sha256Hex(input.state)));
-  if (!st || st.usedAt || st.expiresAt < new Date())
+    .update(oauthStates)
+    .set({ usedAt: now })
+    .where(
+      and(
+        eq(oauthStates.stateHash, oauthStateDigest(env.encryptionKey, input.state)),
+        isNull(oauthStates.usedAt),
+        gt(oauthStates.expiresAt, now),
+      ),
+    )
+    .returning();
+  if (!st)
     throw badRequest(
       'This authorization request is invalid or has expired. Start the connection again.',
       undefined,
       'OAUTH_STATE_INVALID',
     );
-  await db.update(oauthStates).set({ usedAt: new Date() }).where(eq(oauthStates.id, st.id));
   if (input.error || !input.code)
     throw badRequest(
       `Authorization was not granted${input.error ? `: ${input.error}` : ''}.`,

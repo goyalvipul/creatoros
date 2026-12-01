@@ -480,3 +480,8 @@ POST /workflows/:id/preflight under Agent Studio is owner-scoped and read-only. 
 See [VoiceStudio integration](VOICESTUDIO_INTEGRATION.md). The earlier ComfyUI custom node design is superseded. VoiceStudio is the preferred manual audio provider; Qwen is explicit only. Signed existing scanner agent polling, shared GPU row lock, confirmed unloading, NVIDIA memory checks, and durable reservations protect same-machine video/audio scheduling. Ambiguous recovery and full physical tests remain release gates.
 
 VoiceStudio now has a separate Creative Studio tab and a provider choice in the existing H3 V2 Agent Studio narration configuration. All UI/API/workflow speech goes through the same device-bound queue, verified unload and persistent WAV result. See docs/VOICESTUDIO_INTEGRATION.md. Keep existing Qwen workflows backward compatible; do not silently substitute profiles or providers.
+
+
+## OAuth state hardening
+
+OAuth state lookups now use a domain-separated HMAC derived from the existing credential encryption key, and callbacks atomically consume unexpired state. Previously issued, unfinished OAuth redirects (10-minute lifetime) must be restarted after deployment; existing connections, refresh tokens, password hashes, session tokens and agent credentials are unchanged. No database migration or encryption-key rotation is needed. The unkeyed SHA-256 helper remains for content digests and existing high-entropy token fingerprints, not human passwords.

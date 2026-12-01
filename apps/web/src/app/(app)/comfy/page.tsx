@@ -3244,6 +3244,94 @@ function LastOnMachine({
   );
 }
 
+function VoiceStudioPanel({
+  workerId,
+  projectId,
+  onQueued,
+}: {
+  workerId: string | null;
+  projectId: string | null;
+  onQueued: () => void;
+}) {
+  const profiles = useApi<{
+    engine: string;
+    profiles: { id: string; name: string; kind: string; locked: boolean; revision: string }[];
+  }>(workerId ? '/comfy/audio/voicestudio/' + workerId : null, { keepPreviousData: false });
+  const [profileId, setProfileId] = useState('');
+  const [script, setScript] = useState('');
+  const [speed, setSpeed] = useState(1);
+  const [rights, setRights] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [message, setMessage] = useState('');
+  const request = useRef<{ key: string; id: string } | null>(null);
+  const selected = profiles.data?.profiles.find((p) => p.id === profileId);
+  const canGenerate = !!workerId && !!selected && !profiles.error && script.trim().length > 0 &&
+    script.length <= 4000 && rights && Number.isFinite(speed) && speed >= 0.75 && speed <= 1.25;
+  async function generate() {
+    if (!canGenerate || !selected || !workerId || submitting) return;
+    const body = {
+      workerId, projectId, profileId: selected.id, profileRevision: selected.revision,
+      text: script, speed, rightsConfirmed: true,
+    };
+    const key = JSON.stringify(body);
+    if (!request.current || request.current.key !== key) request.current = { key, id: crypto.randomUUID() };
+    setSubmitting(true);
+    setMessage('');
+    try {
+      await post('/comfy/audio/voicestudio', { ...body, requestId: request.current.id });
+      request.current = null;
+      setMessage('VoiceStudio audio queued. Check the audio preview for progress.');
+      onQueued();
+    } catch (e) {
+      setMessage(e instanceof Error ? e.message : 'VoiceStudio job could not be queued.');
+    } finally {
+      setSubmitting(false);
+    }
+  }
+  return (
+    <Card>
+      <CardTitle>VoiceStudio — VoxCPM2</CardTitle>
+      <p className="mb-3 text-sm text-muted">
+        Uses the selected PC and project above. Saved VoiceStudio voices are discovered locally.
+        Keep VoiceStudio open; avoid manual speech generation while Kemokem owns the GPU.
+      </p>
+      {!workerId ? <Notice tone="warn">Choose a GPU worker first.</Notice> : null}
+      {profiles.error ? <Notice tone="warn">{profiles.error.message}</Notice> : null}
+      {profiles.isLoading ? <Spinner /> : null}
+      <div className="space-y-3">
+        <Field label="Saved voice">
+          <Select value={profileId} onChange={(e) => setProfileId(e.target.value)}>
+            <option value="">Select a voice</option>
+            {(profiles.data?.profiles ?? []).map((p) => (
+              <option key={p.id} value={p.id}>{p.name}{p.locked ? ' (locked)' : ' (not locked)'}</option>
+            ))}
+          </Select>
+        </Field>
+        {selected && !selected.locked ? (
+          <Notice tone="warn">This voice is not locked. Verify identity consistency before commercial production.</Notice>
+        ) : null}
+        <Field label="Script">
+          <Textarea value={script} maxLength={4000} rows={5} onChange={(e) => setScript(e.target.value)} />
+        </Field>
+        <Field label="Speaking speed (0.75–1.25)">
+          <Input type="number" min={0.75} max={1.25} step={0.05} value={speed} onChange={(e) => setSpeed(Number(e.target.value))} />
+        </Field>
+        <label className="flex items-center gap-2 text-sm">
+          <input type="checkbox" checked={rights} onChange={(e) => setRights(e.target.checked)} />
+          I have permission to use this voice and script for the intended production.
+        </label>
+        <div className="flex gap-2">
+          <Button onClick={() => void profiles.mutate()}>Refresh voices</Button>
+          <Button variant="primary" busy={submitting} disabled={!canGenerate || submitting} onClick={() => void generate()}>
+            Generate with VoiceStudio
+          </Button>
+        </div>
+        {message ? <p className="text-sm">{message}</p> : null}
+      </div>
+    </Card>
+  );
+}
+
 function AudioTab({ onHistory = () => {}, active = true }: { onHistory?: () => void; active?: boolean }) {
   const scope = useWorkspaceProjectIds();
   const studio = useApi<{
@@ -3534,6 +3622,12 @@ function AudioTab({ onHistory = () => {}, active = true }: { onHistory?: () => v
                     </Button>
                   </div>
                   {error ? <p className="text-sm text-bad">{error}</p> : null}
+                  <VoiceStudioPanel
+                    key={form.workerId}
+                    workerId={form.workerId}
+                    projectId={form.projectId}
+                    onQueued={() => void refresh('/comfy/audio')}
+                  />
                 </div>
               }
               right={
@@ -3717,6 +3811,20 @@ function AudioTab({ onHistory = () => {}, active = true }: { onHistory?: () => v
               </div>
               {error ? <p className="mt-3 text-sm text-bad">{error}</p> : null}
             </Card>
+            <VoiceStudioPanel
+              key={form.workerId}
+              workerId={form.workerId}
+              projectId={form.projectId}
+              onQueued={() => void refresh('/comfy/audio')}
+            />
+            <div className="mt-3">
+              {data.jobs.filter((job) => inWorkspace(job, scope)).slice(0, 5).map((job) => (
+                <div className="mb-2" key={job.id}>
+                  <p className="text-sm">{job.status}{job.error ? ' — ' + job.error : ''}</p>
+                  {job.status === 'SUCCEEDED' && voiceSrc(job) ? <audio controls src={voiceSrc(job) ?? undefined} /> : null}
+                </div>
+              ))}
+            </div>
           </div>
         );
       }}

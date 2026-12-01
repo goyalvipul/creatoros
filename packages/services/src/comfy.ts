@@ -309,7 +309,18 @@ export async function readWorkerQueue(baseUrl: string): Promise<'busy' | 'free' 
     if (!Array.isArray(body.queue_running) || !Array.isArray(body.queue_pending)) return 'offline';
     const running = body.queue_running.length;
     const pending = body.queue_pending.length;
-    return running + pending > 0 ? 'busy' : 'free';
+    if (running + pending > 0) return 'busy';
+    // The optional local VoiceStudio bridge holds a durable guard when a
+    // speech request has uncertain completion or GPU cleanup has failed.
+    const guard = await fetch(new URL('/kemokem/voicestudio/status', baseUrl), {
+      signal: AbortSignal.timeout(5_000),
+      redirect: 'error',
+    });
+    if (guard.status === 404) return 'free'; // Legacy ComfyUI machines.
+    if (!guard.ok) return 'offline';
+    const state = (await guard.json()) as { blocked?: boolean };
+    if (typeof state.blocked !== 'boolean') return 'offline';
+    return state.blocked ? 'busy' : 'free';
   } catch {
     return 'offline';
   }
@@ -1187,10 +1198,10 @@ async function attachLtxVariantToProject(db: Db, job: ClaimedJob) {
   const source =
     job.provider === 'comfyui-h3'
       ? 'comfyui-h3'
-      : job.provider === 'comfyui-qwen-tts'
-        ? 'comfyui-qwen-tts'
+      : job.provider === 'comfyui-qwen-tts' || job.provider === 'comfyui-voicestudio-tts'
+        ? job.provider
         : 'comfyui-ltx';
-  const label = source === 'comfyui-h3' ? 'MiniMax' : source === 'comfyui-qwen-tts' ? 'Voice' : 'LTX';
+  const label = source === 'comfyui-h3' ? 'MiniMax' : source === 'comfyui-voicestudio-tts' ? 'VoiceStudio' : source === 'comfyui-qwen-tts' ? 'Voice' : 'LTX';
   let variantId = job.settings?.variantId ?? null;
   let assetId = job.settings?.assetId ?? null;
   let assetVersionId = job.settings?.assetVersionId ?? null;
@@ -1201,7 +1212,7 @@ async function attachLtxVariantToProject(db: Db, job: ClaimedJob) {
         from distribution_variants v
         left join logical_assets a on a.id = v.asset_id
         where v.org_id = ${job.orgId} and v.project_id = ${job.projectId}
-        order by case when a.source in ('comfyui-ltx', 'comfyui-h3', 'comfyui-qwen-tts') then 0 else 1 end, v.created_at asc
+        order by case when a.source in ('comfyui-ltx', 'comfyui-h3', 'comfyui-qwen-tts', 'comfyui-voicestudio-tts') then 0 else 1 end, v.created_at asc
         limit 1`),
     )[0];
     if (existing) {
@@ -1264,7 +1275,7 @@ async function attachLtxVariantToProject(db: Db, job: ClaimedJob) {
     .values({
       orgId: job.orgId,
       title,
-      kind: source === 'comfyui-qwen-tts' ? 'AUDIO' : 'VIDEO',
+      kind: source === 'comfyui-qwen-tts' || source === 'comfyui-voicestudio-tts' ? 'AUDIO' : 'VIDEO',
       brandId: project.brandId,
       projectId: job.projectId,
       source,
@@ -1498,7 +1509,7 @@ export async function linkRecentGeneratedOutputs(db: Db) {
     await db.execute(sql`
       select id, org_id as "orgId", prompt_id as "promptId", project_id as "projectId", provider, settings, started_at as "startedAt"
       from generation_jobs
-      where provider in ('comfyui-ltx', 'comfyui-h3', 'comfyui-qwen-tts') and status = 'SUCCEEDED' and project_id is not null
+      where provider in ('comfyui-ltx', 'comfyui-h3', 'comfyui-qwen-tts', 'comfyui-voicestudio-tts') and status = 'SUCCEEDED' and project_id is not null
         and finished_at > now() - interval '14 days'
         and (settings->>'variantId' is null or settings->>'assetVersionId' is not null)
         and coalesce(settings->>'productionSuperseded','false')<>'true'

@@ -172,7 +172,7 @@ export async function workflowQueue(ctx: Ctx) {
     await ctx.db
       .execute(sql`select j.id,j.provider,j.status,j.settings->>'workerId' as "workerId",p.title,j.created_at as "createdAt"
     from generation_jobs j left join creative_projects p on p.id=j.project_id and p.org_id=j.org_id
-    where j.org_id=${ctx.orgId} and j.provider in ('comfyui-h3','comfyui-ltx','comfyui-qwen-tts') and j.status in ('QUEUED','RUNNING')
+    where j.org_id=${ctx.orgId} and j.provider in ('comfyui-h3','comfyui-ltx','comfyui-qwen-tts','comfyui-voicestudio-tts') and j.status in ('QUEUED','RUNNING')
     order by j.created_at,j.id limit 100`),
   );
   const hosted = rows(

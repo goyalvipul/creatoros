@@ -28,6 +28,9 @@ import {
   getH3Studio,
   getLtxStudio,
   getQwenStudio,
+  getVoiceStudioProfiles,
+  queueVoiceStudio,
+  voiceStudioInput,
   listAutogen,
   listWorkerLoras,
   openLtxVideo,
@@ -307,6 +310,28 @@ export async function comfyRoutes(app: FastifyInstance, deps: AppDeps): Promise<
       params: idParam,
     },
     ({ ctx, params }) => qwenPresetStatus(ctx, params.id),
+  );
+  route(
+    {
+      method: 'GET',
+      url: '/comfy/audio/voicestudio/:id',
+      tag: 'ComfyUI',
+      summary: 'Discover saved VoiceStudio profiles on an enabled GPU worker',
+      role: 'OWNER',
+      params: idParam,
+    },
+    ({ ctx, params }) => getVoiceStudioProfiles(ctx, params.id),
+  );
+  route(
+    {
+      method: 'POST',
+      url: '/comfy/audio/voicestudio',
+      tag: 'ComfyUI',
+      summary: 'Queue local VoiceStudio speech on the shared GPU queue',
+      role: 'OWNER',
+      body: voiceStudioInput,
+    },
+    ({ ctx, body }) => queueVoiceStudio(ctx, body),
   );
   const h3Image = z.object({
     fileId: uuid.nullable(),

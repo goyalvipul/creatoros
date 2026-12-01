@@ -129,6 +129,7 @@ const JOB_KIND: Record<string, string> = {
   'comfyui-ltx': 'LTX',
   'comfyui-h3': 'MiniMax',
   'comfyui-qwen-tts': 'Audio',
+  'comfyui-voicestudio-tts': 'VoiceStudio audio',
 };
 
 /** One in-app notice per finished LTX, MiniMax, or voice job. A repeat poll does not add another. */

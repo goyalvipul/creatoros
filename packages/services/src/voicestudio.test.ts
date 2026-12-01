@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { voiceStudioGpuReady, voiceStudioCleanupVerified, voiceStudioInput, validateVoiceStudioWav } from './voicestudio';
+import { voiceStudioGpuReady, voiceStudioCleanupVerified, voiceStudioInput, validateVoiceStudioWav, enhanceVoiceStudioWav } from './voicestudio';
 
 describe('VoiceStudio agent contract', () => {
   it('blocks resident, unavailable and low-memory devices', () => {
@@ -35,5 +35,57 @@ describe('VoiceStudio agent contract', () => {
     wav.writeUInt16LE(16, 34); wav.write('data', 36); wav.writeUInt32LE(48000, 40);
     expect(validateVoiceStudioWav(wav).durationMs).toBe(1000);
     expect(() => validateVoiceStudioWav(wav.subarray(0, 45))).toThrow();
+  });
+});
+
+
+describe('VoiceStudio automatic noise reduction', () => {
+  it('reduces low-frequency rumble while preserving WAV duration and the input', async () => {
+    const rate = 24000;
+    const samples = rate * 2;
+    const wav = Buffer.alloc(44 + samples * 2);
+    wav.write('RIFF', 0);
+    wav.writeUInt32LE(wav.length - 8, 4);
+    wav.write('WAVEfmt ', 8);
+    wav.writeUInt32LE(16, 16);
+    wav.writeUInt16LE(1, 20);
+    wav.writeUInt16LE(1, 22);
+    wav.writeUInt32LE(rate, 24);
+    wav.writeUInt32LE(rate * 2, 28);
+    wav.writeUInt16LE(2, 32);
+    wav.writeUInt16LE(16, 34);
+    wav.write('data', 36);
+    wav.writeUInt32LE(samples * 2, 40);
+    for (let i = 0; i < samples; i++) {
+      wav.writeInt16LE(Math.round(5000 * Math.sin(2 * Math.PI * 30 * i / rate) +
+        10000 * Math.sin(2 * Math.PI * 440 * i / rate)), 44 + i * 2);
+    }
+    const before = Buffer.from(wav);
+    const cleaned = await enhanceVoiceStudioWav(wav);
+    expect(wav.equals(before)).toBe(true);
+    expect(validateVoiceStudioWav(cleaned).durationMs).toBe(2000);
+    // Find the PCM data chunk even if FFmpeg includes ancillary chunks.
+    let offset = 12;
+    while (offset + 8 <= cleaned.length && cleaned.toString('ascii', offset, offset + 4) !== 'data') {
+      const size = cleaned.readUInt32LE(offset + 4);
+      offset += 8 + size + size % 2;
+    }
+    expect(cleaned.toString('ascii', offset, offset + 4)).toBe('data');
+    const amplitude = (audio: Buffer, start: number, hz: number) => {
+      let real = 0, imaginary = 0;
+      for (let i = rate; i < samples; i++) {
+        const sample = audio.readInt16LE(start + i * 2);
+        const phase = 2 * Math.PI * hz * i / rate;
+        real += sample * Math.cos(phase);
+        imaginary += sample * Math.sin(phase);
+      }
+      return Math.hypot(real, imaginary);
+    };
+    expect(amplitude(cleaned, offset + 8, 30)).toBeLessThan(amplitude(wav, 44, 30) * 0.4);
+    expect(amplitude(cleaned, offset + 8, 440)).toBeGreaterThan(amplitude(wav, 44, 440) * 0.7);
+  }, 40_000);
+
+  it('rejects invalid input before running the filter', async () => {
+    await expect(enhanceVoiceStudioWav(Buffer.from('not a wav'))).rejects.toThrow();
   });
 });

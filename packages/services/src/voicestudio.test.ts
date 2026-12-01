@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { voiceStudioGraph, voiceStudioInput, VOICESTUDIO_ENGINE } from './voicestudio';
+import { voiceStudioGraph, voiceStudioInput, voiceStudioOutputMatches, VOICESTUDIO_ENGINE } from './voicestudio';
 
 const input = {
   requestId: '00000000-0000-4000-8000-000000000001',
@@ -27,6 +27,14 @@ describe('VoiceStudio bridge contract', () => {
         },
       },
     });
+  });
+
+  it('accepts only the exact job WAV and rejects preview or unrelated output', () => {
+    const output = { filename: 'voicestudio_' + input.requestId + '.wav', subfolder: 'CreatorOS', type: 'output' };
+    expect(voiceStudioOutputMatches(input.requestId, output)).toBe(true);
+    expect(voiceStudioOutputMatches(input.requestId, { ...output, type: 'temp' })).toBe(false);
+    expect(voiceStudioOutputMatches(input.requestId, { ...output, subfolder: '../elsewhere' })).toBe(false);
+    expect(voiceStudioOutputMatches(input.requestId, { ...output, filename: 'other.wav' })).toBe(false);
   });
 
   it('requires rights, a safe profile ID, a fixed revision, and bounded speed', () => {

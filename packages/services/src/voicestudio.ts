@@ -40,6 +40,14 @@ export async function discoverVoiceStudio(baseUrl: string) {
   return result.data;
 }
 
+export function voiceStudioOutputMatches(
+  jobId: string,
+  output: { filename: string; subfolder: string; type: string },
+) {
+  return output.filename === 'voicestudio_' + jobId + '.wav' &&
+    output.subfolder === 'CreatorOS' && output.type === 'output';
+}
+
 /** Only a fixed, local bridge node is submitted. User input never selects a URL or output path. */
 export function voiceStudioGraph(
   input: Pick<VoiceStudioInput, 'requestId' | 'profileId' | 'profileRevision' | 'text' | 'speed'>,

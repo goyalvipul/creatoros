@@ -1,6 +1,6 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, readFileSync, statSync } from 'node:fs';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, rename, unlink, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { generationJobs, generationOutputs, gpuWorkers, qwenDrafts, sql, type Db } from '@creatoros/db';
 import { openAgentFile } from './agent-file';
@@ -13,6 +13,7 @@ import {
   discoverVoiceStudio,
   voiceStudioGraph,
   voiceStudioInput,
+  voiceStudioOutputMatches,
   VOICESTUDIO_PROVIDER,
   type VoiceStudioInput,
 } from './voicestudio';
@@ -759,6 +760,61 @@ async function copyVoiceFromPc(
   return keepVoiceCopy(dir, orgId, jobId, audio.filename, bytes);
 }
 
+async function persistVoiceStudioResult(
+  db: Db,
+  env: ServiceEnv,
+  job: QwenJob,
+  workerUrl: string,
+  output: NonNullable<QwenJob['settings']['outputs']>[number],
+) {
+  if (!voiceStudioOutputMatches(job.id, output))
+    throw badRequest('VoiceStudio history did not identify the exact requested WAV.');
+  const url = new URL('/view', workerUrl);
+  url.searchParams.set('filename', output.filename);
+  url.searchParams.set('subfolder', output.subfolder);
+  url.searchParams.set('type', output.type);
+  const response = await fetch(url, { signal: AbortSignal.timeout(60_000), redirect: 'error' });
+  if (!response.ok || !response.body) throw badRequest('VoiceStudio WAV is not accessible.');
+  const { bytes } = await readStream(response.body, output.filename, 'audio/wav', job.id);
+  if (!wavPcm16(bytes)) throw badRequest('VoiceStudio returned an invalid or unsupported WAV.');
+  const sha256 = createHash('sha256').update(bytes).digest('hex');
+  const localAudio = `voices/${job.orgId}/${job.id}.wav`;
+  const dir = resolve(env.attachmentsDir, 'voices', job.orgId);
+  const destination = resolve(dir, job.id + '.wav');
+  const temp = destination + '.' + randomUUID() + '.partial';
+  await mkdir(dir, { recursive: true });
+  try {
+    await writeFile(temp, bytes, { flag: 'wx' });
+    await rename(temp, destination);
+  } finally {
+    await unlink(temp).catch(() => undefined);
+  }
+  // A success is visible only when the durable copy and output evidence exist.
+  return db.transaction(async (tx) => {
+    const saved = rowsOf<{ id: string }>(
+      await tx.execute(sql`update generation_jobs set status='SUCCEEDED',finished_at=now(),
+        updated_at=now(),error=null,
+        settings=settings||${JSON.stringify({
+          outputs: [output],
+          localAudio,
+          audioSha256: sha256,
+          audioBytes: bytes.length,
+          progress: { phase: 'done', detail: 'VoiceStudio WAV saved; library indexing may still be pending.' },
+        })}::jsonb where id=${job.id} and org_id=${job.orgId} and status='RUNNING' returning id`),
+    );
+    if (!saved.length) return false;
+    await tx.insert(generationOutputs).values({
+      orgId: job.orgId,
+      jobId: job.id,
+      node: output.node,
+      outputRole: 'voice',
+      expectedPath: output.subfolder + '/' + output.filename,
+      sha256,
+    });
+    return true;
+  });
+}
+
 export async function pollRunningQwen(db: Db, env: ServiceEnv) {
   const running = rowsOf<QwenJob>(
     await db.execute(sql`
@@ -811,6 +867,28 @@ export async function pollRunningQwen(db: Db, env: ServiceEnv) {
       continue;
     }
     if (!entry.completed || !entry.outputs.length) continue;
+    if (job.provider === VOICESTUDIO_PROVIDER) {
+      const audio = entry.outputs.find((item) => voiceStudioOutputMatches(job.id, item));
+      if (!audio) {
+        await failJob(db, job.id, 'VoiceStudio did not return the exact requested WAV.');
+        continue;
+      }
+      try {
+        if (await persistVoiceStudioResult(db, env, job, worker.baseUrl, audio)) {
+          await notifyGenerationReady(db, {
+            id: job.id,
+            orgId: job.orgId,
+            provider: job.provider,
+            settings: { prompt: job.settings.targetText },
+          }).catch(() => undefined);
+          updated += 1;
+        }
+      } catch {
+        if (age > 20 * 60_000)
+          await failJob(db, job.id, 'VoiceStudio WAV could not be verified and copied. Check the worker output.');
+      }
+      continue;
+    }
     const audio = entry.outputs.find((item) => item.type !== 'temp') ?? entry.outputs[0];
     let localAudio: string | null = null;
     if (audio) {
@@ -820,12 +898,7 @@ export async function pollRunningQwen(db: Db, env: ServiceEnv) {
         localAudio = null;
       }
     }
-    if (job.provider === VOICESTUDIO_PROVIDER && !localAudio) {
-      if (age > 20 * 60_000)
-        await failJob(db, job.id, 'VoiceStudio WAV could not be copied. Check the worker output.');
-      continue;
-    }
-    const saved = rowsOf<{ id: string }>(
+     const saved = rowsOf<{ id: string }>(
       await db.execute(sql`
         update generation_jobs
         set status = 'SUCCEEDED', finished_at = now(), updated_at = now(), error = null,

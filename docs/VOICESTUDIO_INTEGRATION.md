@@ -56,3 +56,5 @@ bytes of referenced recordings. Keep approved voice reference assets immutable.
   (punctuation, original/prepared text, emotional direction), provider-specific advanced
   controls and H3/LTX narration workflow acceptance remain subsequent work. Do not enable
   unattended VoiceStudio production yet. No automatic publishing.
+
+VoiceStudio results use an atomic local WAV copy and SHA-256 output evidence. The scanner must find the exact UUID filename, byte count and matching full SHA-256 before a separate DRAFT audio asset is created. It does not change video publishing variants or mark them READY. The ComfyUI output folder must be indexed by the existing scanner and full hashing must be enabled. Playback of the server WAV is available before library indexing. Test the indexing gate with the actual storage roots.

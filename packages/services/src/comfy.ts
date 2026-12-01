@@ -1478,7 +1478,48 @@ export async function attachJobToProject(db: Db, jobId: string) {
       from generation_jobs where id = ${jobId}`),
   );
   if (!job?.projectId) return;
+  if (job.provider === 'comfyui-voicestudio-tts') return attachVoiceStudioAsset(db, job.id);
   await attachLtxVariantToProject(db, job);
+}
+
+/** Narration is its own audio asset, never the project's video publishing variant. */
+async function attachVoiceStudioAsset(db: Db, jobId: string) {
+  await db.transaction(async (tx) => {
+    const [job] = rowsOf<{
+      id: string; orgId: string; projectId: string; brandId: string | null; title: string;
+    }>(await tx.execute(sql`select j.id,j.org_id as "orgId",p.id as "projectId",
+      p.brand_id as "brandId",p.title from generation_jobs j
+      join creative_projects p on p.id=j.project_id and p.org_id=j.org_id and p.deleted_at is null
+      where j.id=${jobId} and j.provider='comfyui-voicestudio-tts' and j.status='SUCCEEDED'
+      and j.settings->>'audioAssetId' is null for update of j`));
+    if (!job) return;
+    const [file] = rowsOf<{ outputId: string; fileId: string; mediaObjectId: string | null }>(
+      await tx.execute(sql`select o.id as "outputId",f.id as "fileId",f.media_object_id as "mediaObjectId"
+      from generation_outputs o join file_instances f on f.id=o.file_instance_id and f.org_id=o.org_id
+      where o.job_id=${job.id} and o.org_id=${job.orgId} and o.sha256 is not null
+        and f.full_hash=o.sha256 and f.hash_alg='sha256' and f.file_type='AUDIO'
+        and f.archived_at is null and f.availability='AVAILABLE' limit 1`),
+    );
+    if (!file) return;
+    const [asset] = await tx.insert(logicalAssets).values({
+      orgId: job.orgId, brandId: job.brandId, projectId: job.projectId,
+      kind: 'AUDIO', title: job.title + ' — VoiceStudio narration',
+      source: 'comfyui-voicestudio-tts', creativeState: 'DRAFT',
+    }).returning({ id: logicalAssets.id });
+    const [version] = await tx.insert(assetVersions).values({
+      orgId: job.orgId, assetId: asset!.id, label: 'VoiceStudio', number: 1,
+      mediaObjectId: file.mediaObjectId, isMaster: true, approvalState: 'PENDING',
+    }).returning({ id: assetVersions.id });
+    await tx.insert(assetFileLinks).values({
+      orgId: job.orgId, assetVersionId: version!.id, fileInstanceId: file.fileId,
+      linkReason: 'comfyui-voicestudio-tts', primaryPreference: true,
+    });
+    await tx.execute(sql`update generation_outputs set asset_version_id=${version!.id}
+      where id=${file.outputId} and org_id=${job.orgId}`);
+    await tx.execute(sql`update generation_jobs set settings=settings||
+      ${JSON.stringify({audioAssetId:asset!.id,audioAssetVersionId:version!.id})}::jsonb,updated_at=now()
+      where id=${job.id} and org_id=${job.orgId}`);
+  });
 }
 
 export async function linkRecentGeneratedOutputs(db: Db) {
@@ -1496,7 +1537,33 @@ export async function linkRecentGeneratedOutputs(db: Db) {
       and o.created_at > now() - interval '14 days'
       and f.org_id = o.org_id
       and f.file_name = regexp_replace(o.expected_path, '^.*/', '')
-      and not exists(select 1 from generation_jobs j where j.id=o.job_id and j.org_id=o.org_id and j.settings->>'productionPlanId' is not null)`);
+      and not exists(select 1 from generation_jobs j where j.id=o.job_id and j.org_id=o.org_id
+        and (j.settings->>'productionPlanId' is not null or j.provider='comfyui-voicestudio-tts'))`);
+  // Narration must match the actual bytes copied from the exact job output.
+  await db.execute(sql`update generation_outputs o set file_instance_id=matched.id
+    from generation_jobs j
+    join lateral (
+      select f.id from file_instances f where f.org_id=j.org_id
+        and f.file_name='voicestudio_'||j.id::text||'.wav'
+        and f.full_hash=j.settings->>'audioSha256' and f.hash_alg='sha256'
+        and f.size::text=j.settings->>'audioBytes'
+        and f.file_type='AUDIO' and f.archived_at is null and f.availability='AVAILABLE'
+      order by f.last_seen_at desc,f.id limit 1
+    ) matched on true
+    where o.job_id=j.id and o.org_id=j.org_id and j.provider='comfyui-voicestudio-tts'
+      and j.status='SUCCEEDED' and o.file_instance_id is null and o.sha256=j.settings->>'audioSha256'`);
+  const voiceJobs = rowsOf<{id:string}>(await db.execute(sql`select j.id from generation_jobs j
+    join generation_outputs o on o.job_id=j.id and o.org_id=j.org_id
+    where j.provider='comfyui-voicestudio-tts' and j.status='SUCCEEDED' and j.project_id is not null
+      and j.settings->>'audioAssetId' is null and o.file_instance_id is not null
+    order by j.finished_at limit 20`));
+  for (const voice of voiceJobs) {
+    try {
+      await attachVoiceStudioAsset(db, voice.id);
+    } catch {
+      // Next scanner pass retries this transaction without duplicate assets.
+    }
+  }
   // Managed production must use the exact indexed worker root and relative output path, never basename fallback.
   await db.execute(sql`update generation_outputs o set file_instance_id=f.id
     from generation_jobs j join storage_roots r on r.org_id=j.org_id and r.id::text=j.settings->>'outputScanRootId'
@@ -1509,7 +1576,7 @@ export async function linkRecentGeneratedOutputs(db: Db) {
     await db.execute(sql`
       select id, org_id as "orgId", prompt_id as "promptId", project_id as "projectId", provider, settings, started_at as "startedAt"
       from generation_jobs
-      where provider in ('comfyui-ltx', 'comfyui-h3', 'comfyui-qwen-tts', 'comfyui-voicestudio-tts') and status = 'SUCCEEDED' and project_id is not null
+      where provider in ('comfyui-ltx', 'comfyui-h3', 'comfyui-qwen-tts') and status = 'SUCCEEDED' and project_id is not null
         and finished_at > now() - interval '14 days'
         and (settings->>'variantId' is null or settings->>'assetVersionId' is not null)
         and coalesce(settings->>'productionSuperseded','false')<>'true'

@@ -366,7 +366,6 @@ export async function saveWorkflowBundle(ctx: Ctx, raw: Bundle) {
   });
 }
 
-
 /** Portable import resolves workspace resources without trusting external IDs or
  * changing existing role revisions. The returned ordinary bundle is the exact
  * review/save payload; the existing transactional importer validates it again. */
@@ -378,10 +377,7 @@ export const smartWorkflowImportInput = z
   })
   .strict();
 
-export async function previewSmartWorkflowImport(
-  ctx: Ctx,
-  raw: z.infer<typeof smartWorkflowImportInput>,
-) {
+export async function previewSmartWorkflowImport(ctx: Ctx, raw: z.infer<typeof smartWorkflowImportInput>) {
   const { file, creatorId, workerId } = smartWorkflowImportInput.parse(raw);
   const { creatorName, workerName, ...document } = file;
   if (creatorName !== undefined) z.string().trim().min(1).max(100).parse(creatorName);
@@ -399,12 +395,13 @@ export async function previewSmartWorkflowImport(
       schemaVersion: z.union([z.literal(1), z.literal(2)]),
       kind: z.literal('workflow-bundle'),
       agents: z.array(bundleRole).max(33),
-      workflow: z.object({ config: z.record(z.string(), z.unknown()), bindings: z.array(bundleBinding) }).strict(),
+      workflow: z
+        .object({ config: z.record(z.string(), z.unknown()), bindings: z.array(bundleBinding) })
+        .strict(),
     })
     .strict();
-  const incoming = document.kind === 'workflow-bundle'
-    ? portableBundle.parse(document)
-    : envelope.parse(document);
+  const incoming =
+    document.kind === 'workflow-bundle' ? portableBundle.parse(document) : envelope.parse(document);
   const originalConfig = incoming.kind === 'workflow-bundle' ? incoming.workflow.config : incoming.config;
   const config: Record<string, unknown> = { subscriptionId: '', ...originalConfig };
   const name = z.string().trim().min(1).max(100).parse(config.name);
@@ -430,7 +427,9 @@ export async function previewSmartWorkflowImport(
 
   if (config.workflow === 'H3_SHORT' || config.workflow === 'LTX_SHORT') {
     const workers = rows<{ id: string; name: string }>(
-      await ctx.db.execute(sql`select id,label as name from gpu_workers where org_id=${ctx.orgId} and enabled`),
+      await ctx.db.execute(
+        sql`select id,label as name from gpu_workers where org_id=${ctx.orgId} and enabled`,
+      ),
     );
     if (workerId || workerName || config.workerMode !== 'AUTO') {
       const selected = workers.filter((w) =>
@@ -464,10 +463,11 @@ export async function previewSmartWorkflowImport(
     const ids = new Set(candidates.map((r) => r.id));
     if (ids.size !== 1)
       throw badRequest(
-        ids.size ? 'Multiple reusable roles for ' + stage + '. Import a named bundle or explicitly pin a role.'
+        ids.size
+          ? 'Multiple reusable roles for ' + stage + '. Import a named bundle or explicitly pin a role.'
           : 'Missing reusable role for ' + stage + '. Import a self-contained workflow bundle.',
       );
-    return candidates.reduce((best, r) => r.revision > best.revision ? r : best);
+    return candidates.reduce((best, r) => (r.revision > best.revision ? r : best));
   };
   let bundle: Bundle;
   if (incoming.kind === 'workflow-bundle') {
@@ -477,15 +477,24 @@ export async function previewSmartWorkflowImport(
     const reused = new Map<string, RoleVersion>();
     const newRoles = bundle.agents.filter((entry) => {
       const sameName = library.filter((r) => r.name.trim().toLowerCase() === entry.agent.name.toLowerCase());
-      const exact = sameName.filter((r) => r.stage === entry.agent.stage && r.instructions === entry.agent.instructions);
+      const exact = sameName.filter(
+        (r) => r.stage === entry.agent.stage && r.instructions === entry.agent.instructions,
+      );
       if (new Set(exact.map((r) => r.id)).size > 1)
         throw badRequest('Multiple identical reusable roles: ' + entry.agent.name);
       if (!exact.length) {
         if (sameName.length)
-          throw badRequest('Existing role has different instructions or capability: ' + entry.agent.name + '. Export a pinned workflow or rename the imported role.');
+          throw badRequest(
+            'Existing role has different instructions or capability: ' +
+              entry.agent.name +
+              '. Export a pinned workflow or rename the imported role.',
+          );
         return true;
       }
-      reused.set(entry.key, exact.reduce((best, r) => r.revision > best.revision ? r : best));
+      reused.set(
+        entry.key,
+        exact.reduce((best, r) => (r.revision > best.revision ? r : best)),
+      );
       return false;
     });
     bundle = workflowBundleInput.parse({
@@ -504,18 +513,33 @@ export async function previewSmartWorkflowImport(
     const parsed = agentConfigSchema.parse(config);
     const existing = composedWorkflowInput.shape.bindings.parse(incoming.bindings);
     const pin = (stage: z.infer<typeof reusableStage>, binding?: { agentId?: string; revision?: number }) => {
-      if (binding?.agentId && binding.revision) return { stage, agentId: binding.agentId, revision: binding.revision };
+      if (binding?.agentId && binding.revision)
+        return { stage, agentId: binding.agentId, revision: binding.revision };
       const role = pinnedForStage(stage);
       return { stage, agentId: role.id, revision: role.revision };
     };
-    const legacyStages: z.infer<typeof reusableStage>[] = parsed.graph?.map((n) => n.stage) ?? defaultWorkflowStages(parsed);
+    const legacyStages: z.infer<typeof reusableStage>[] =
+      parsed.graph?.map((n) => n.stage) ?? defaultWorkflowStages(parsed);
     if (parsed.assetQuality) legacyStages.push('IMAGE_REVIEW');
-    const bindings = incoming.schemaVersion === 2
-      ? [
-          ...(parsed.dag ?? []).map((n) => ({ ...pin(n.stage, n), nodeId: n.id })),
-          ...(parsed.assetQuality ? [pin('IMAGE_REVIEW', existing.find((b) => b.stage === 'IMAGE_REVIEW'))] : []),
-        ]
-      : legacyStages.map((stage) => pin(stage, existing.find((b) => b.stage === stage)));
+    const bindings =
+      incoming.schemaVersion === 2
+        ? [
+            ...(parsed.dag ?? []).map((n) => ({ ...pin(n.stage, n), nodeId: n.id })),
+            ...(parsed.assetQuality
+              ? [
+                  pin(
+                    'IMAGE_REVIEW',
+                    existing.find((b) => b.stage === 'IMAGE_REVIEW'),
+                  ),
+                ]
+              : []),
+          ]
+        : legacyStages.map((stage) =>
+            pin(
+              stage,
+              existing.find((b) => b.stage === stage),
+            ),
+          );
     bundle = workflowBundleInput.parse({
       schemaVersion: incoming.schemaVersion,
       kind: 'workflow-bundle',
@@ -524,7 +548,8 @@ export async function previewSmartWorkflowImport(
     });
   }
   const preview = await previewWorkflowBundle(ctx, bundle);
-  const reusedRoles = new Set(bundle.workflow.bindings.flatMap((b) => 'agentId' in b ? [b.agentId] : [])).size;
+  const reusedRoles = new Set(bundle.workflow.bindings.flatMap((b) => ('agentId' in b ? [b.agentId] : [])))
+    .size;
   return {
     ...preview,
     raw: bundle,

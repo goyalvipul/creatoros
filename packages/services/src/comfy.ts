@@ -206,15 +206,23 @@ export async function saveGpuWorker(
 
 export async function removeGpuWorker(ctx: Ctx, id: string) {
   const row = await ctx.db.transaction(async (tx) => {
-    const [worker] = rowsOf<{ id: string }>(await tx.execute(sql`select id from gpu_workers
-      where id=${id} and org_id=${ctx.orgId} for update`));
+    const [worker] = rowsOf<{ id: string }>(
+      await tx.execute(sql`select id from gpu_workers
+      where id=${id} and org_id=${ctx.orgId} for update`),
+    );
     if (!worker) return null;
-    const active = rowsOf(await tx.execute(sql`select id from generation_jobs
+    const active = rowsOf(
+      await tx.execute(sql`select id from generation_jobs
       where org_id=${ctx.orgId} and settings->>'workerId'=${id} and status='RUNNING'
       union all select id from local_image_jobs where org_id=${ctx.orgId} and worker_id=${id}
-        and state in ('SUBMITTING','RENDERING') limit 1`));
-    if (active.length) throw badRequest('This GPU has an active job or unresolved reservation. Finish or recover it before removing the worker.');
-    const [removed] = await tx.delete(gpuWorkers)
+        and state in ('SUBMITTING','RENDERING') limit 1`),
+    );
+    if (active.length)
+      throw badRequest(
+        'This GPU has an active job or unresolved reservation. Finish or recover it before removing the worker.',
+      );
+    const [removed] = await tx
+      .delete(gpuWorkers)
       .where(sql`${gpuWorkers.id} = ${id} and ${gpuWorkers.orgId} = ${ctx.orgId}`)
       .returning({ id: gpuWorkers.id, label: gpuWorkers.label });
     return removed;

@@ -374,7 +374,10 @@ export function agentResultSchema(type: AgentTaskInput['taskType']) {
   } satisfies Record<AgentTaskInput['taskType'], z.ZodType>;
   return z.toJSONSchema(schemas[type], { io: 'input' });
 }
-export function mandatoryAssetChecks(role: z.infer<typeof assetRole>, faceless = false): z.infer<typeof reviewCriterion>[] {
+export function mandatoryAssetChecks(
+  role: z.infer<typeof assetRole>,
+  faceless = false,
+): z.infer<typeof reviewCriterion>[] {
   if (faceless && role === 'SCENE') return ['setting', 'artifacts'];
   if (faceless && role === 'WARDROBE') return ['wardrobe', 'artifacts'];
   switch (role) {
@@ -389,7 +392,11 @@ export function mandatoryAssetChecks(role: z.infer<typeof assetRole>, faceless =
   }
 }
 export function imageReviewAccepted(
-  input: { role: z.infer<typeof assetRole>; requiredChecks: z.infer<typeof reviewCriterion>[]; faceless?: boolean },
+  input: {
+    role: z.infer<typeof assetRole>;
+    requiredChecks: z.infer<typeof reviewCriterion>[];
+    faceless?: boolean;
+  },
   review: z.infer<typeof imageReviewResult>,
 ) {
   const required = [...mandatoryAssetChecks(input.role, input.faceless), ...input.requiredChecks];
@@ -441,7 +448,9 @@ export function validateAgentResult(input: AgentTaskInput, result: unknown): Age
       throw new Error('agent_asset_scene_mismatch');
     if (
       parsed.assets.some((a) =>
-        mandatoryAssetChecks(a.role, input.faceless).some((criterion) => !a.requiredChecks.includes(criterion)),
+        mandatoryAssetChecks(a.role, input.faceless).some(
+          (criterion) => !a.requiredChecks.includes(criterion),
+        ),
       )
     )
       throw new Error('agent_required_asset_checks_missing');

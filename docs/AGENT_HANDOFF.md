@@ -473,15 +473,16 @@ Agent Studio Queue exposes owner-configured daily task/image/GPU/vidIQ ceilings,
 
 POST /workflows/:id/preflight under Agent Studio is owner-scoped and read-only. It does not create projects, reserve credits or submit jobs. A valid manual request is accepted even with future-stage warnings. Pre-dispatch dependency waits are bounded at six hours per stage/reason and reset on explicit resume. Existing provider failures and uncertain writes remain owner-reviewed. The native render-plan service accepts exact generated run images as quality references, without auto-inserting unrelated creator refs.
 
-
-
 ## VoiceStudio native Windows agent (draft)
 
 See [VoiceStudio integration](VOICESTUDIO_INTEGRATION.md). The earlier ComfyUI custom node design is superseded. VoiceStudio is the preferred manual audio provider; Qwen is explicit only. Signed existing scanner agent polling, shared GPU row lock, confirmed unloading, NVIDIA memory checks, and durable reservations protect same-machine video/audio scheduling. Ambiguous recovery and full physical tests remain release gates.
 
 VoiceStudio now has a separate Creative Studio tab and a provider choice in the existing H3 V2 Agent Studio narration configuration. All UI/API/workflow speech goes through the same device-bound queue, verified unload and persistent WAV result. See docs/VOICESTUDIO_INTEGRATION.md. Keep existing Qwen workflows backward compatible; do not silently substitute profiles or providers.
 
-
 ## OAuth state hardening
 
 OAuth state lookups now use a domain-separated HMAC derived from the existing credential encryption key, and callbacks atomically consume unexpired state. Previously issued, unfinished OAuth redirects (10-minute lifetime) must be restarted after deployment; existing connections, refresh tokens, password hashes, session tokens and agent credentials are unchanged. No database migration or encryption-key rotation is needed. The unkeyed SHA-256 helper remains for content digests and existing high-entropy token fingerprints, not human passwords.
+
+### Automatic VoiceStudio speech noise reduction
+
+All new VoiceStudio speech completions, manual and agent/API, use the server-side CPU FFmpeg gentle-v1 filter (`highpass=f=80,afftdn=nr=8:nf=-45:tn=1`) automatically after confirmed GPU cleanup. Do not instruct agents to run a separate denoising step. The original successful recording is retained separately; the normal audio endpoint and narration attachment use the enhanced WAV. Failure is explicit and terminal, with no raw-audio fallback. No scanner update, voice-reference modification or Qwen/music change is required. Rebuild API and web; see [VoiceStudio integration](VOICESTUDIO_INTEGRATION.md).

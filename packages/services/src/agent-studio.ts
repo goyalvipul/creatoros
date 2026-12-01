@@ -366,9 +366,11 @@ export async function enableAgentDefinition(ctx: Ctx, id: string, enabled: boole
 }
 /** Read-only diagnostics: no provider calls, project creation or resource reservation. */
 export async function preflightAgentRun(ctx: Ctx, id: string) {
-  const [definition] = rows<Definition>(await ctx.db.execute(sql`
+  const [definition] = rows<Definition>(
+    await ctx.db.execute(sql`
     select * from agent_definitions where id=${id} and org_id=${ctx.orgId} and owner_id=${ctx.userId}
-  `));
+  `),
+  );
   if (!definition) throw notFound('Workflow');
   const checks: { stage: string; status: 'PASS' | 'WARNING' | 'BLOCKED'; message: string }[] = [];
   const add = (stage: string, status: 'PASS' | 'WARNING' | 'BLOCKED', message: string) =>
@@ -380,20 +382,48 @@ export async function preflightAgentRun(ctx: Ctx, id: string) {
   }
   const config = parsed.data;
   const stages = workflowStages(config);
-  async function inspect(stage: string, status: 'WARNING' | 'BLOCKED', fn: () => Promise<unknown>, success: string) {
+  async function inspect(
+    stage: string,
+    status: 'WARNING' | 'BLOCKED',
+    fn: () => Promise<unknown>,
+    success: string,
+  ) {
     try {
       await fn();
       add(stage, 'PASS', success);
     } catch (e) {
-      add(stage, status, e instanceof AppError ? e.message : e instanceof Error ? e.message.slice(0, 500) : 'Check unavailable.');
+      add(
+        stage,
+        status,
+        e instanceof AppError
+          ? e.message
+          : e instanceof Error
+            ? e.message.slice(0, 500)
+            : 'Check unavailable.',
+      );
     }
   }
-  await inspect('Configuration', 'BLOCKED', async () => verifyConfig(ctx, config, false, true), 'Creator, subscription selection and configured resource IDs are valid.');
-  await inspect('Agent context', 'BLOCKED', async () => resolveAgentContext(ctx, config), 'Pinned skills and creator memory resolved.');
-  if (await isolated(ctx, config.subscriptionId)) add('Execution provider', 'PASS', 'Authorized exclusive production subscription is active.');
+  await inspect(
+    'Configuration',
+    'BLOCKED',
+    async () => verifyConfig(ctx, config, false, true),
+    'Creator, subscription selection and configured resource IDs are valid.',
+  );
+  await inspect(
+    'Agent context',
+    'BLOCKED',
+    async () => resolveAgentContext(ctx, config),
+    'Pinned skills and creator memory resolved.',
+  );
+  if (await isolated(ctx, config.subscriptionId))
+    add('Execution provider', 'PASS', 'Authorized exclusive production subscription is active.');
   else add('Execution provider', 'BLOCKED', 'Reconnect authorized exclusive ChatGPT execution.');
   const prefs = await runPrefs(ctx);
-  add('Creator', prefs[config.brandId]?.paused ? 'BLOCKED' : 'PASS', prefs[config.brandId]?.paused ? 'Creator production is paused.' : 'Creator production is not paused.');
+  add(
+    'Creator',
+    prefs[config.brandId]?.paused ? 'BLOCKED' : 'PASS',
+    prefs[config.brandId]?.paused ? 'Creator production is paused.' : 'Creator production is not paused.',
+  );
   const settings = await workflowResourceSettings(ctx);
   if (settings.paused) add('Queue', 'WARNING', 'Resource dispatch is paused; accepted executions will wait.');
   const needs = plannedResources(config);
@@ -401,49 +431,161 @@ export async function preflightAgentRun(ctx: Ctx, id: string) {
   const limits = await effectiveAgentResourceLimits(ctx);
   for (const key of Object.keys(needs) as (keyof typeof needs)[]) {
     if (!needs[key]) continue;
-    add('Budget: ' + key, needs[key] > available[key] ? 'WARNING' : 'PASS',
-      'Requires ' + needs[key] + '; available ' + Math.max(0, available[key]) + ' of ' + limits[key] +
-      (needs[key] > limits[key] ? '. Increase the configured budget or reduce the workflow reservation.' : needs[key] > available[key] ? '. The execution will wait for capacity.' : '.'));
+    add(
+      'Budget: ' + key,
+      needs[key] > available[key] ? 'WARNING' : 'PASS',
+      'Requires ' +
+        needs[key] +
+        '; available ' +
+        Math.max(0, available[key]) +
+        ' of ' +
+        limits[key] +
+        (needs[key] > limits[key]
+          ? '. Increase the configured budget or reduce the workflow reservation.'
+          : needs[key] > available[key]
+            ? '. The execution will wait for capacity.'
+            : '.'),
+    );
   }
-  if (rows(await ctx.db.execute(sql`select id from agent_runs where org_id=${ctx.orgId} and state in ('ACTIVE','PAUSED')
-    and (agent_id=${id} or (${isVideo(config)} and brand_id=${config.brandId} and production_run_id is not null)) limit 1`)).length)
+  if (
+    rows(
+      await ctx.db
+        .execute(sql`select id from agent_runs where org_id=${ctx.orgId} and state in ('ACTIVE','PAUSED')
+    and (agent_id=${id} or (${isVideo(config)} and brand_id=${config.brandId} and production_run_id is not null)) limit 1`),
+    ).length
+  )
     add('Queue', 'WARNING', 'Another execution is active or paused; this request will wait.');
   if (stages.includes('IMAGE_GENERATION') || isVideo(config)) {
-    const [profile] = rows<{ reference_file_ids: string[] }>(await ctx.db.execute(sql`
-      select reference_file_ids from ai_profiles where org_id=${ctx.orgId} and brand_id=${config.brandId}`));
+    const [profile] = rows<{ reference_file_ids: string[] }>(
+      await ctx.db.execute(sql`
+      select reference_file_ids from ai_profiles where org_id=${ctx.orgId} and brand_id=${config.brandId}`),
+    );
     const refs = workflowIdentityReferences(config.identityPolicy, profile?.reference_file_ids ?? []);
-    if (!refs.length) add('Identity', config.identityPolicy === 'PRESERVE' ? 'WARNING' : 'PASS',
-      config.identityPolicy === 'PRESERVE' ? 'Approved identity references needed at image execution.' : 'Scene images will be generated; no canonical image is required.');
-    for (const ref of refs) await inspect('Identity', 'WARNING', async () => imageFingerprint(ctx.db, ctx.orgId, ref), 'Selected reference is available: ' + ref);
+    if (!refs.length)
+      add(
+        'Identity',
+        config.identityPolicy === 'PRESERVE' ? 'WARNING' : 'PASS',
+        config.identityPolicy === 'PRESERVE'
+          ? 'Approved identity references needed at image execution.'
+          : 'Scene images will be generated; no canonical image is required.',
+      );
+    for (const ref of refs)
+      await inspect(
+        'Identity',
+        'WARNING',
+        async () => imageFingerprint(ctx.db, ctx.orgId, ref),
+        'Selected reference is available: ' + ref,
+      );
     const scanner = await workflowUploadScanner(ctx);
-    add('Image upload', scanner === 'READY' ? 'PASS' : 'WARNING', scanner === 'READY' ? 'Dedicated scanner is online.' : scanner === 'OFFLINE' ? 'Scanner is offline; image generation waits before dispatch.' : 'Configure the dedicated scanner before image upload.');
-    const [connection] = rows<{ hosted_scopes: string[] }>(await ctx.db.execute(sql`select hosted_scopes from ai_gateway_connections where org_id=${ctx.orgId}`));
-    for (const scope of ['media.upload.image', ...(isVideo(config) ? ['references.read', 'frames.read'] : refs.length ? ['references.read'] : [])])
-      add('Permission: ' + scope, connection?.hosted_scopes.includes(scope) ? 'PASS' : 'WARNING', connection?.hosted_scopes.includes(scope) ? 'Granted.' : 'Required before the corresponding media task.');
+    add(
+      'Image upload',
+      scanner === 'READY' ? 'PASS' : 'WARNING',
+      scanner === 'READY'
+        ? 'Dedicated scanner is online.'
+        : scanner === 'OFFLINE'
+          ? 'Scanner is offline; image generation waits before dispatch.'
+          : 'Configure the dedicated scanner before image upload.',
+    );
+    const [connection] = rows<{ hosted_scopes: string[] }>(
+      await ctx.db.execute(sql`select hosted_scopes from ai_gateway_connections where org_id=${ctx.orgId}`),
+    );
+    for (const scope of [
+      'media.upload.image',
+      ...(isVideo(config) ? ['references.read', 'frames.read'] : refs.length ? ['references.read'] : []),
+    ])
+      add(
+        'Permission: ' + scope,
+        connection?.hosted_scopes.includes(scope) ? 'PASS' : 'WARNING',
+        connection?.hosted_scopes.includes(scope)
+          ? 'Granted.'
+          : 'Required before the corresponding media task.',
+      );
   }
   const tts = config.ttsAudio;
   if (tts?.provider === 'VOICESTUDIO')
-    await inspect('Audio: VoiceStudio', 'WARNING', () => verifyVoiceStudioSelection(ctx, tts), 'Approved saved voice and paired Windows agent are available.');
+    await inspect(
+      'Audio: VoiceStudio',
+      'WARNING',
+      () => verifyVoiceStudioSelection(ctx, tts),
+      'Approved saved voice and paired Windows agent are available.',
+    );
   else if (tts)
-    await inspect('Audio: Qwen', 'WARNING', async () => verifyQwenPreset(tts.voice), 'Selected voice WAV and workflow are installed.');
-  if (config.h3Audio) await inspect('Audio', 'WARNING', async () => verifyCreatorAudio(ctx, config, config.h3Audio!), 'Selected creator audio is available.');
-  if (config.ltx) await inspect('Audio: LTX', 'WARNING', async () => verifyLtxAudio(ctx, config), 'Selected LTX audio is available.');
-  if (config.referenceAudio) await inspect('Reference audio', 'WARNING', async () => verifyReferenceAudio(ctx, config.brandId, config.referenceAudio!, config.durationSec), 'Authorized reference audio source is available.');
+    await inspect(
+      'Audio: Qwen',
+      'WARNING',
+      async () => verifyQwenPreset(tts.voice),
+      'Selected voice WAV and workflow are installed.',
+    );
+  if (config.h3Audio)
+    await inspect(
+      'Audio',
+      'WARNING',
+      async () => verifyCreatorAudio(ctx, config, config.h3Audio!),
+      'Selected creator audio is available.',
+    );
+  if (config.ltx)
+    await inspect(
+      'Audio: LTX',
+      'WARNING',
+      async () => verifyLtxAudio(ctx, config),
+      'Selected LTX audio is available.',
+    );
+  if (config.referenceAudio)
+    await inspect(
+      'Reference audio',
+      'WARNING',
+      async () => verifyReferenceAudio(ctx, config.brandId, config.referenceAudio!, config.durationSec),
+      'Authorized reference audio source is available.',
+    );
   if (config.referenceFromResearch) {
     const sources = await listReferenceSources(ctx, config.brandId);
-    add('Reference ingestion', sources.length ? 'PASS' : 'WARNING', sources.length ? 'Approved research sources exist.' : 'Approve a downloadable reference source before ingestion.');
+    add(
+      'Reference ingestion',
+      sources.length ? 'PASS' : 'WARNING',
+      sources.length
+        ? 'Approved research sources exist.'
+        : 'Approve a downloadable reference source before ingestion.',
+    );
   }
   if (isVideo(config)) {
     const workers = await listWorkflowWorkers(ctx);
-    const seconds = config.workflow === 'H3_SHORT' ? Math.max(...h3SegmentDurations(config.durationSec, config.h3SegmentSeconds ?? settings.h3SegmentSeconds)) : config.durationSec;
-    const candidates = workers.filter((w) => w.enabled && (config.workerMode === 'AUTO' ? w.configured : w.id === config.workerId) &&
-      (!w.configured || (config.workflow === 'H3_SHORT' ? w.h3MaxSeconds !== null && seconds <= w.h3MaxSeconds : w.ltxEnabled)));
-    add('GPU', candidates.length ? 'PASS' : 'WARNING', candidates.length ? 'Compatible worker configuration exists; live availability checked at execution.' : 'No compatible configured worker; render will wait.');
+    const seconds =
+      config.workflow === 'H3_SHORT'
+        ? Math.max(
+            ...h3SegmentDurations(config.durationSec, config.h3SegmentSeconds ?? settings.h3SegmentSeconds),
+          )
+        : config.durationSec;
+    const candidates = workers.filter(
+      (w) =>
+        w.enabled &&
+        (config.workerMode === 'AUTO' ? w.configured : w.id === config.workerId) &&
+        (!w.configured ||
+          (config.workflow === 'H3_SHORT'
+            ? w.h3MaxSeconds !== null && seconds <= w.h3MaxSeconds
+            : w.ltxEnabled)),
+    );
+    add(
+      'GPU',
+      candidates.length ? 'PASS' : 'WARNING',
+      candidates.length
+        ? 'Compatible worker configuration exists; live availability checked at execution.'
+        : 'No compatible configured worker; render will wait.',
+    );
     add('Publishing', 'PASS', 'Connected accounts are optional for video production.');
   }
   const missing = await missingAgentCapabilities(ctx, config);
-  if (missing.length) add('Scheduled execution', 'WARNING', 'Manual execution permitted. Scheduled execution needs fresh capability evidence: ' + missing.join(', '));
-  return { checks, canStart: !checks.some((check) => check.status === 'BLOCKED'), revision: definition.revision };
+  if (missing.length)
+    add(
+      'Scheduled execution',
+      'WARNING',
+      'Manual execution permitted. Scheduled execution needs fresh capability evidence: ' +
+        missing.join(', '),
+    );
+  return {
+    checks,
+    canStart: !checks.some((check) => check.status === 'BLOCKED'),
+    revision: definition.revision,
+  };
 }
 export async function startAgentRun(ctx: Ctx, id: string, scheduled = false) {
   return ctx.db.transaction(async (tx) => {
@@ -505,9 +647,11 @@ export async function startAgentRun(ctx: Ctx, id: string, scheduled = false) {
     const referenceFingerprints: Record<string, string> = {};
     const warnings: string[] = [];
     if (isVideo(c) && !refs.length)
-      warnings.push(c.identityPolicy === 'PRESERVE'
-        ? 'Identity preservation requires approved references at the image stage.'
-        : 'No canonical identity images selected; the workflow will generate its own visual references.');
+      warnings.push(
+        c.identityPolicy === 'PRESERVE'
+          ? 'Identity preservation requires approved references at the image stage.'
+          : 'No canonical identity images selected; the workflow will generate its own visual references.',
+      );
     if (c.assetQuality) {
       for (const ref of refs) {
         try {
@@ -527,9 +671,7 @@ export async function startAgentRun(ctx: Ctx, id: string, scheduled = false) {
      values(${ctx.orgId},${c.brandId},${clock.day}::date,${c.videosPerRun},${!scheduled}) on conflict do nothing returning id`),
       );
       if (!pr)
-        throw conflict(
-          'A scheduled production run already exists for this creator and Vancouver day.',
-        );
+        throw conflict('A scheduled production run already exists for this creator and Vancouver day.');
       productionRunId = pr.id;
       planId = c.workflow === 'H3_SHORT' ? randomUUID() : null;
       const project = await createDraftProject(tx, scoped, {
@@ -569,15 +711,20 @@ export async function startAgentRun(ctx: Ctx, id: string, scheduled = false) {
 async function promoteQueuedRun(ctx: Ctx, r: Run): Promise<Run> {
   let detail = '';
   const c = agentConfigSchema.parse(r.snapshot.config);
-  if (!(await isolated(ctx, c.subscriptionId))) detail = 'Action required: reconnect authorized exclusive execution.';
+  if (!(await isolated(ctx, c.subscriptionId)))
+    detail = 'Action required: reconnect authorized exclusive execution.';
   else if ((await runPrefs(ctx))[r.brand_id]?.paused || (await workflowResourceSettings(ctx)).paused)
     detail = 'Waiting: creator or resource queue paused.';
-  else if (rows(await ctx.db.execute(sql`
+  else if (
+    rows(
+      await ctx.db.execute(sql`
     select id from agent_runs where org_id=${ctx.orgId} and id<>${r.id}
     and (state in ('ACTIVE','PAUSED') or (state='QUEUED' and (created_at,id) <
       (select created_at,id from agent_runs where id=${r.id})))
     and (agent_id=${r.agent_id} or (${!!r.production_run_id} and brand_id=${r.brand_id} and production_run_id is not null))
-    limit 1`)).length)
+    limit 1`),
+    ).length
+  )
     detail = 'Waiting for an earlier execution of this workflow or creator.';
   else {
     try {
@@ -589,14 +736,18 @@ async function promoteQueuedRun(ctx: Ctx, r: Run): Promise<Run> {
   }
   if (!detail) detail = 'Run admitted; complete-run capacity reserved.';
   const state = detail.startsWith('Run admitted') ? 'ACTIVE' : 'QUEUED';
-  const [saved] = rows<Run>(await ctx.db.execute(sql`
+  const [saved] = rows<Run>(
+    await ctx.db.execute(sql`
     update agent_runs set state=${state},detail=${detail},updated_at=now()
-    where id=${r.id} and state='QUEUED' returning *`));
+    where id=${r.id} and state='QUEUED' returning *`),
+  );
   if (saved && (r.state !== state || r.detail !== detail))
     await ctx.db.execute(sql`insert into agent_run_events(run_id,state,stage,detail)
       values(${r.id},${state},${r.stage},${detail})`);
   if (saved?.production_run_id && state === 'ACTIVE')
-    await ctx.db.execute(sql`update production_runs set updated_at=now() where id=${saved.production_run_id} and org_id=${ctx.orgId}`);
+    await ctx.db.execute(
+      sql`update production_runs set updated_at=now() where id=${saved.production_run_id} and org_id=${ctx.orgId}`,
+    );
   return saved ?? r;
 }
 function stageKey(r: Run, key: string) {
@@ -697,25 +848,43 @@ async function updateRun(
 async function workflowUploadScanner(ctx: Ctx): Promise<'READY' | 'OFFLINE' | 'MISSING'> {
   const root = ctx.env.processEnv.AI_GATEWAY_CHATGPT_UPLOAD_ROOT_ID;
   if (!root || !/^[0-9a-f-]{36}$/i.test(root)) return 'MISSING';
-  const [row] = rows<{ path: string; pathOs: string; state: string; retired: boolean; deviceState: string | null }>(
-    await ctx.db.execute(sql`select r.display_path as path,r.path_os as "pathOs",r.state,r.retired_at is not null as retired,d.state as "deviceState"
+  const [row] = rows<{
+    path: string;
+    pathOs: string;
+    state: string;
+    retired: boolean;
+    deviceState: string | null;
+  }>(
+    await ctx.db
+      .execute(sql`select r.display_path as path,r.path_os as "pathOs",r.state,r.retired_at is not null as retired,d.state as "deviceState"
       from storage_roots r left join devices d on d.id=r.device_id and d.org_id=r.org_id
       where r.id=${root} and r.org_id=${ctx.orgId}`),
   );
-  if (!row || row.retired || row.pathOs !== 'windows' || row.path.toLowerCase().replace(/[\\/]+$/, '') !== 'd:\\chatgpt_uploads') return 'MISSING';
+  if (
+    !row ||
+    row.retired ||
+    row.pathOs !== 'windows' ||
+    row.path.toLowerCase().replace(/[\\/]+$/, '') !== 'd:\\chatgpt_uploads'
+  )
+    return 'MISSING';
   return row.state === 'ACTIVE' && row.deviceState === 'ONLINE' ? 'READY' : 'OFFLINE';
 }
 /** Bounded pre-dispatch dependency rechecks. Never retry an uncertain external write. */
 async function waitForDependency(ctx: Ctx, r: Run, reason: string) {
   const stage = (r.snapshot.videoIndex ?? 1) + ':' + (r.dagNode?.id ?? r.stage);
   const previous = r.snapshot.dependencyWait;
-  const since = previous?.stage === stage && previous.reason === reason ? previous.since : ctx.now().getTime();
+  const since =
+    previous?.stage === stage && previous.reason === reason ? previous.since : ctx.now().getTime();
   if (ctx.now().getTime() - since >= 6 * 60 * 60 * 1000) {
-    await updateRun(ctx, r, 'Action required: dependency still unavailable after six hours. ' + reason, { state: 'BLOCKED' });
+    await updateRun(ctx, r, 'Action required: dependency still unavailable after six hours. ' + reason, {
+      state: 'BLOCKED',
+    });
     return;
   }
   if (previous?.stage !== stage || previous.reason !== reason)
-    await ctx.db.execute(sql`update agent_runs set snapshot=snapshot||${JSON.stringify({ dependencyWait: { stage, reason, since } })}::jsonb where id=${r.id} and state='ACTIVE'`);
+    await ctx.db.execute(
+      sql`update agent_runs set snapshot=snapshot||${JSON.stringify({ dependencyWait: { stage, reason, since } })}::jsonb where id=${r.id} and state='ACTIVE'`,
+    );
   await updateRun(ctx, r, reason);
 }
 async function imageStageAvailable(ctx: Ctx, r: Run, input: AgentTaskInput) {
@@ -726,12 +895,21 @@ async function imageStageAvailable(ctx: Ctx, r: Run, input: AgentTaskInput) {
   const scopes = [
     ...(input.taskType === 'IMAGE_GENERATION' ? ['media.upload.image'] : []),
     ...(input.taskType === 'VIDEO_REVIEW' ? ['frames.read'] : []),
-    ...(('referenceFileIds' in input && input.referenceFileIds.length) || input.taskType === 'IMAGE_REVIEW' ? ['references.read'] : []),
+    ...(('referenceFileIds' in input && input.referenceFileIds.length) || input.taskType === 'IMAGE_REVIEW'
+      ? ['references.read']
+      : []),
   ];
   if (scopes.some((scope) => !connection?.hosted_scopes.includes(scope)))
-    throw conflict('Action required at ' + input.taskType + ': missing hosted permissions ' + scopes.filter((scope) => !connection?.hosted_scopes.includes(scope)).join(', '));
+    throw conflict(
+      'Action required at ' +
+        input.taskType +
+        ': missing hosted permissions ' +
+        scopes.filter((scope) => !connection?.hosted_scopes.includes(scope)).join(', '),
+    );
   if (r.snapshot.config.identityPolicy === 'PRESERVE' && !r.snapshot.referenceFileIds.length)
-    throw conflict('Identity preservation requires approved canonical images. Configure the creator and start a new run, or select Generate from scratch.');
+    throw conflict(
+      'Identity preservation requires approved canonical images. Configure the creator and start a new run, or select Generate from scratch.',
+    );
   if (input.taskType === 'IMAGE_GENERATION') {
     const scanner = await workflowUploadScanner(ctx);
     if (scanner === 'MISSING') throw conflict('Configure the dedicated ChatGPT image upload root.');
@@ -800,7 +978,9 @@ async function sceneAssets(ctx: Ctx, r: Run, prepare: boolean): Promise<Prepared
   for (const ref of refs) {
     const fingerprint = await imageFingerprint(ctx.db, ctx.orgId, ref);
     if (r.snapshot.referenceFingerprints?.[ref] && r.snapshot.referenceFingerprints[ref] !== fingerprint)
-      throw conflict('Canonical creator reference changed after run admission. Stop and review the creator profile.');
+      throw conflict(
+        'Canonical creator reference changed after run admission. Stop and review the creator profile.',
+      );
     if (!r.snapshot.referenceFingerprints?.[ref]) {
       await ctx.db.execute(sql`update agent_runs set snapshot=jsonb_set(snapshot,'{referenceFingerprints}',
         coalesce(snapshot->'referenceFingerprints','{}'::jsonb)||${JSON.stringify({ [ref]: fingerprint })}::jsonb)
@@ -1107,9 +1287,16 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
     }
     const narration = c.ttsAudio
       ? 'Return only the exact words to be spoken in the script field, without labels, timecodes, stage directions, quotes or markdown. Write original dialogue that fits comfortably in ' +
-        c.durationSec + ' seconds, with natural pauses. Leave time for a brief ending pause.\n\n'
+        c.durationSec +
+        ' seconds, with natural pauses. Leave time for a brief ending pause.\n\n'
       : '';
-    if (await queueStage(ctx, r, key, { ...common, taskType: key, instructions: (narration + instructions(prior)).slice(0, 19000) }))
+    if (
+      await queueStage(ctx, r, key, {
+        ...common,
+        taskType: key,
+        instructions: (narration + instructions(prior)).slice(0, 19000),
+      })
+    )
       await next();
     return;
   }
@@ -1165,9 +1352,11 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
         faceless: c.identityPolicy === 'FACELESS',
         sceneRequirements: plan.segments.map((s) => s.prompt),
         candidates,
-        instructions: ((c.identityPolicy === 'FACELESS'
-          ? 'No character required: for SCENE require setting and artifacts; for WARDROBE require wardrobe and artifacts. Do not require identity or anatomy unless actually relevant.\n\n'
-          : '') + instructions({ brief: plan.brief, imagePrompt: plan.imagePrompt })).slice(0, 20000),
+        instructions: (
+          (c.identityPolicy === 'FACELESS'
+            ? 'No character required: for SCENE require setting and artifacts; for WARDROBE require wardrobe and artifacts. Do not require identity or anatomy unless actually relevant.\n\n'
+            : '') + instructions({ brief: plan.brief, imagePrompt: plan.imagePrompt })
+        ).slice(0, 20000),
       })
     )
       await next();
@@ -1251,26 +1440,45 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
           }
           await verifyVoiceStudioSelection(ctx, tts);
           await spendAgentReservation(ctx, r.id, { renders: 1 });
-          await queueVoiceStudio(ctx, {
-            requestId: r.plan_id, projectId: r.project_id, brandId: c.brandId,
-            workerId: tts.workerId, profileId: tts.profileId, profileRevision: tts.profileRevision,
-            text: script.script, speed: tts.speed, rightsConfirmed: true,
-          }, r.id);
+          await queueVoiceStudio(
+            ctx,
+            {
+              requestId: r.plan_id,
+              projectId: r.project_id,
+              brandId: c.brandId,
+              workerId: tts.workerId,
+              profileId: tts.profileId,
+              profileRevision: tts.profileRevision,
+              text: script.script,
+              speed: tts.speed,
+              rightsConfirmed: true,
+            },
+            r.id,
+          );
           await updateRun(ctx, r, 'Original narration queued on VoiceStudio.');
         } else {
           verifyQwenPreset(tts.voice);
-          const workerId = c.workerMode === 'AUTO'
-            ? await selectWorkflowWorker(ctx, 'H3_SHORT', Math.min(c.durationSec, c.h3SegmentSeconds ?? 9))
-            : c.workerId;
+          const workerId =
+            c.workerMode === 'AUTO'
+              ? await selectWorkflowWorker(ctx, 'H3_SHORT', Math.min(c.durationSec, c.h3SegmentSeconds ?? 9))
+              : c.workerId;
           if (!workerId || !(await workflowWorkerReachable(ctx, workerId))) {
             await waitForDependency(ctx, r, 'Waiting for a compatible narration GPU.');
             return;
           }
           await spendAgentReservation(ctx, r.id, { renders: 1 });
-          await queueQwenPreset(ctx, {
-            requestId: r.plan_id, projectId: r.project_id, workerId,
-            voice: tts.voice, text: script.script, rightsConfirmed: true,
-          }, r.id);
+          await queueQwenPreset(
+            ctx,
+            {
+              requestId: r.plan_id,
+              projectId: r.project_id,
+              workerId,
+              voice: tts.voice,
+              text: script.script,
+              rightsConfirmed: true,
+            },
+            r.id,
+          );
           await updateRun(ctx, r, 'Original narration queued on Qwen.');
         }
         return;
@@ -1612,7 +1820,11 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
         lipSyncObserved: false,
       },
       requireAudio:
-        c.workflow === 'LTX_SHORT' || !!c.h3Audio || !!c.referenceAudio || !!c.referenceFromResearch || !!c.ttsAudio,
+        c.workflow === 'LTX_SHORT' ||
+        !!c.h3Audio ||
+        !!c.referenceAudio ||
+        !!c.referenceFromResearch ||
+        !!c.ttsAudio,
       requireLipSync: false,
       requirePhysicalAccuracy: true,
     });
@@ -1695,8 +1907,7 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
       throw conflict('Missing publishing package.');
     const target = { jobId: r.job_id!, fileId: r.file_id! };
     const readiness = await productionReadiness(ctx, target);
-    if (!readiness.eligible || !readiness.itemId)
-      throw conflict('Publishing readiness changed.');
+    if (!readiness.eligible || !readiness.itemId) throw conflict('Publishing readiness changed.');
     const expected = readiness.accounts.map((a) => a.accountId).sort();
     if (JSON.stringify(expected) !== JSON.stringify(seo.drafts.map((d) => d.accountId).sort()))
       throw conflict('Creator accounts changed; regenerate metadata.');
@@ -1756,7 +1967,8 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
         await saveSocialCoverBytes(ctx, r.project_id!, readiness.itemId, d.accountId, bytes);
     }
     if (!readiness.accounts.length) {
-      if (!seo.standalone || !bytes.length) throw conflict('Standalone publishing metadata or thumbnail is missing.');
+      if (!seo.standalone || !bytes.length)
+        throw conflict('Standalone publishing metadata or thumbnail is missing.');
       await ctx.db.execute(sql`update generation_jobs set settings=settings||${JSON.stringify({
         standalonePublishingPackage: {
           fileId: target.fileId,
@@ -1921,12 +2133,18 @@ export async function runDueAgentStudio(db: Db, env: ServiceEnv) {
       await db.transaction(async (tx) => {
         const scoped = ownerCtx(tx as Db, env, r);
         await lockOrg(scoped);
-        const [current] = rows<Run>(await tx.execute(sql`select * from agent_runs where id=${r.id} and state='QUEUED' for update skip locked`));
+        const [current] = rows<Run>(
+          await tx.execute(
+            sql`select * from agent_runs where id=${r.id} and state='QUEUED' for update skip locked`,
+          ),
+        );
         if (current) await promoteQueuedRun(scoped, current);
       });
     } catch (e) {
       const detail = e instanceof AppError ? e.message : 'Queued admission failed; inspect worker logs.';
-      await db.execute(sql`update agent_runs set detail=${detail.slice(0, 2000)},updated_at=now() where id=${r.id} and state='QUEUED'`);
+      await db.execute(
+        sql`update agent_runs set detail=${detail.slice(0, 2000)},updated_at=now() where id=${r.id} and state='QUEUED'`,
+      );
     }
   }
   const pending = rows<Run>(
@@ -2088,8 +2306,12 @@ export async function retryAgentStage(ctx: Ctx, runId: string, taskId: string) {
     );
     if (!r) throw notFound('Agent run');
     if (r.state !== 'BLOCKED') throw conflict('Only a blocked run can recover a task.');
-    if (rows(await tx.execute(sql`select id from agent_runs where org_id=${ctx.orgId} and id<>${r.id}
-      and state in ('ACTIVE','PAUSED') and (agent_id=${r.agent_id} or (${!!r.production_run_id} and brand_id=${r.brand_id} and production_run_id is not null))`)).length)
+    if (
+      rows(
+        await tx.execute(sql`select id from agent_runs where org_id=${ctx.orgId} and id<>${r.id}
+      and state in ('ACTIVE','PAUSED') and (agent_id=${r.agent_id} or (${!!r.production_run_id} and brand_id=${r.brand_id} and production_run_id is not null))`),
+      ).length
+    )
       throw conflict('Wait for the other active execution before recovery.');
     await renewAgentReservation(scoped, r.id);
     const c = agentConfigSchema.parse(r.snapshot.config);

@@ -32,12 +32,14 @@ const payloadSchema = z.union([
       requestId: z.uuid(),
     })
     .strict(),
-  z.object({
-    kind: z.literal('AUDIO_PREPARATION'),
-    ttsJobId: z.uuid(),
-    duration: z.number().int().min(3).max(30),
-    requestId: z.uuid(),
-  }).strict(),
+  z
+    .object({
+      kind: z.literal('AUDIO_PREPARATION'),
+      ttsJobId: z.uuid(),
+      duration: z.number().int().min(3).max(30),
+      requestId: z.uuid(),
+    })
+    .strict(),
 ]);
 type Payload = z.infer<typeof payloadSchema>;
 type Job = {
@@ -77,25 +79,82 @@ export async function indexWorkflowNarration(
     const input = join(dir, 'input.audio');
     const output = join(dir, 'narration.flac');
     await writeFile(input, audio.bytes, { mode: 0o600 });
-    const probe = await exec('ffprobe', [
-      '-v', 'error', '-protocol_whitelist', 'file,pipe', '-select_streams', 'a:0',
-      '-show_entries', 'stream=codec_type:format=duration', '-of', 'json', input,
-    ], { timeout: 30000, maxBuffer: 65536 });
-    const info = JSON.parse(probe.stdout) as { streams?: { codec_type?: string }[]; format?: { duration?: string } };
+    const probe = await exec(
+      'ffprobe',
+      [
+        '-v',
+        'error',
+        '-protocol_whitelist',
+        'file,pipe',
+        '-select_streams',
+        'a:0',
+        '-show_entries',
+        'stream=codec_type:format=duration',
+        '-of',
+        'json',
+        input,
+      ],
+      { timeout: 30000, maxBuffer: 65536 },
+    );
+    const info = JSON.parse(probe.stdout) as {
+      streams?: { codec_type?: string }[];
+      format?: { duration?: string };
+    };
     const seconds = Number(info.format?.duration);
-    if (!info.streams?.some((stream) => stream.codec_type === 'audio') || !Number.isFinite(seconds) || seconds <= 0)
+    if (
+      !info.streams?.some((stream) => stream.codec_type === 'audio') ||
+      !Number.isFinite(seconds) ||
+      seconds <= 0
+    )
       throw conflict('Cannot measure generated narration.');
     if (seconds > p.duration)
-      throw conflict('Narration is ' + seconds.toFixed(2) + ' seconds, longer than the ' + p.duration + ' second video. Shorten the script or increase the duration; no speech was cut.');
-    await exec('ffmpeg', [
-      '-nostdin', '-v', 'error', '-protocol_whitelist', 'file,pipe', '-i', input,
-      '-map', '0:a:0', '-vn', '-ac', '2', '-ar', '48000', '-af', 'apad',
-      '-t', String(p.duration), '-c:a', 'flac', output,
-    ], { timeout: 30000, maxBuffer: 65536 });
-    const imported = await importBinaryMedia(ctx, {
-      rootId, brandId: j.brandId, projectId: j.projectId,
-      fileName: 'original-narration.flac', mime: 'audio/flac',
-    }, p.requestId, 'AUDIO', await readFile(output));
+      throw conflict(
+        'Narration is ' +
+          seconds.toFixed(2) +
+          ' seconds, longer than the ' +
+          p.duration +
+          ' second video. Shorten the script or increase the duration; no speech was cut.',
+      );
+    await exec(
+      'ffmpeg',
+      [
+        '-nostdin',
+        '-v',
+        'error',
+        '-protocol_whitelist',
+        'file,pipe',
+        '-i',
+        input,
+        '-map',
+        '0:a:0',
+        '-vn',
+        '-ac',
+        '2',
+        '-ar',
+        '48000',
+        '-af',
+        'apad',
+        '-t',
+        String(p.duration),
+        '-c:a',
+        'flac',
+        output,
+      ],
+      { timeout: 30000, maxBuffer: 65536 },
+    );
+    const imported = await importBinaryMedia(
+      ctx,
+      {
+        rootId,
+        brandId: j.brandId,
+        projectId: j.projectId,
+        fileName: 'original-narration.flac',
+        mime: 'audio/flac',
+      },
+      p.requestId,
+      'AUDIO',
+      await readFile(output),
+    );
     return { fileId: imported.fileId };
   } finally {
     await rm(dir, { recursive: true, force: true });
@@ -187,15 +246,15 @@ export async function runDueWorkflowNativeJobs(db: Db, env: ServiceEnv) {
             : 'ttsJobId' in p
               ? await indexWorkflowNarration(ctx, j, p)
               : {
-                fileId: await extractReferenceAudio(
-                  ctx,
-                  j.brandId,
-                  j.projectId,
-                  p.source,
-                  p.duration,
-                  p.requestId,
-                ),
-              };
+                  fileId: await extractReferenceAudio(
+                    ctx,
+                    j.brandId,
+                    j.projectId,
+                    p.source,
+                    p.duration,
+                    p.requestId,
+                  ),
+                };
         await db.execute(sql`update workflow_native_jobs set state=case when cancel_requested then 'CANCELLED' else 'COMPLETED' end,output=${JSON.stringify(output)}::jsonb,
         detail=case when cancel_requested then 'Operation finished after cancellation; retained media for inspection.' else 'Indexed output verified.' end,finished_at=now(),updated_at=now() where id=${j.id} and state='RUNNING'`);
       } catch (e) {

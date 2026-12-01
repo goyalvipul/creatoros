@@ -145,7 +145,9 @@ it('runs the persisted two-stage workflow, deduplicates ticks and prevents broad
   expect(queued.status).toBe(200);
   expect(queued.body.data.id).not.toBe(run);
   expect(queued.body.data.state).toBe('QUEUED');
-  expect((await get()).tasks.filter((t: { runId: string }) => t.runId === queued.body.data.id)).toHaveLength(0);
+  expect((await get()).tasks.filter((t: { runId: string }) => t.runId === queued.body.data.id)).toHaveLength(
+    0,
+  );
   expect((await post('/runs/' + queued.body.data.id + '/control', { action: 'stop' })).status).toBe(200);
   const tick = () => runDueAgentStudio(fresh.handle.db, api.config.env);
   await tick();

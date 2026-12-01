@@ -333,7 +333,10 @@ export function ReusableAgentLibrary({
               onChange={(e) => setSearch(e.target.value)}
             />
           </div>
-          <div className="flex flex-wrap gap-1 rounded-lg border border-border p-1" aria-label="Agent library views">
+          <div
+            className="flex flex-wrap gap-1 rounded-lg border border-border p-1"
+            aria-label="Agent library views"
+          >
             {(['Cards', 'Compact', 'Coverage'] as const).map((mode) => (
               <Button
                 key={mode}
@@ -361,14 +364,20 @@ export function ReusableAgentLibrary({
               </label>
               <label className="text-xs text-muted">
                 Usage
-                <select className={field} value={usageFilter} onChange={(e) => setUsageFilter(e.target.value)}>
+                <select
+                  className={field}
+                  value={usageFilter}
+                  onChange={(e) => setUsageFilter(e.target.value)}
+                >
                   <option value="ALL">All roles</option>
                   <option value="USED">In workflows</option>
                   <option value="UNUSED">Not used</option>
                   <option value="NATIVE">Native operations</option>
                 </select>
               </label>
-              <p className="ml-auto text-xs text-muted">{visible.length} of {latest.length} agents</p>
+              <p className="ml-auto text-xs text-muted">
+                {visible.length} of {latest.length} agents
+              </p>
             </div>
             {groups.map((g) => {
               const list = visible.filter((r) => g.stages.includes(r.stage));
@@ -381,11 +390,16 @@ export function ReusableAgentLibrary({
                   {g.name === 'Native operations' && (
                     <p className="text-xs text-muted">Executed by Kemokem, not by a ChatGPT prompt.</p>
                   )}
-                  <div className={layout === 'Cards' ? 'grid gap-2 sm:grid-cols-2 xl:grid-cols-3' : 'space-y-1'}>
+                  <div
+                    className={layout === 'Cards' ? 'grid gap-2 sm:grid-cols-2 xl:grid-cols-3' : 'space-y-1'}
+                  >
                     {list.map((r) => {
                       const count = uses(r.id).length;
                       return (
-                        <article key={r.id} className="min-w-0 rounded-xl border border-border bg-panel hover:border-accent">
+                        <article
+                          key={r.id}
+                          className="min-w-0 rounded-xl border border-border bg-panel hover:border-accent"
+                        >
                           <button
                             type="button"
                             aria-label={'Inspect ' + r.name}
@@ -404,17 +418,29 @@ export function ReusableAgentLibrary({
                                   <Bot className="size-4 text-muted" />
                                 )}
                               </span>
-                              {layout === 'Cards' && <span className="text-xs text-muted">{label(r.stage)}</span>}
+                              {layout === 'Cards' && (
+                                <span className="text-xs text-muted">{label(r.stage)}</span>
+                              )}
                             </span>
                             <span className="min-w-0 grow">
                               <strong className="block text-sm break-words">{r.name}</strong>
                               {layout === 'Cards' && (
-                                <span className="mt-1 block text-xs text-muted">{roleDescriptions[r.stage]}</span>
+                                <span className="mt-1 block text-xs text-muted">
+                                  {roleDescriptions[r.stage]}
+                                </span>
                               )}
                             </span>
-                            <span className={layout === 'Cards' ? 'flex w-full items-center justify-between gap-2 border-t border-border pt-2' : 'flex shrink-0 items-center gap-2'}>
+                            <span
+                              className={
+                                layout === 'Cards'
+                                  ? 'flex w-full items-center justify-between gap-2 border-t border-border pt-2'
+                                  : 'flex shrink-0 items-center gap-2'
+                              }
+                            >
                               <span className="text-xs text-muted">v{r.revision}</span>
-                              <span className="text-xs text-muted">{count ? count + ' workflows' : 'Unused'}</span>
+                              <span className="text-xs text-muted">
+                                {count ? count + ' workflows' : 'Unused'}
+                              </span>
                               <ChevronRight className="size-4 shrink-0 text-muted" />
                             </span>
                           </button>
@@ -427,7 +453,9 @@ export function ReusableAgentLibrary({
             })}
             {!visible.length && (
               <p className="rounded-xl border border-border p-4 text-sm text-muted">
-                {latest.length ? 'No matching agents. Adjust the filters.' : 'No reusable agents yet. Create or import your first role.'}
+                {latest.length
+                  ? 'No matching agents. Adjust the filters.'
+                  : 'No reusable agents yet. Create or import your first role.'}
               </p>
             )}
           </>
@@ -436,39 +464,63 @@ export function ReusableAgentLibrary({
             <div className="rounded-xl border border-border bg-panel p-4">
               <h3 className="font-semibold">Production capability coverage</h3>
               <p className="mt-1 text-sm text-muted">
-                {stages.filter((stage) => latest.some((r) => r.stage === stage)).length} of {stages.length} capabilities have a reusable role.
-                Role presence is not proof of provider or execution readiness.
+                {stages.filter((stage) => latest.some((r) => r.stage === stage)).length} of {stages.length}{' '}
+                capabilities have a reusable role. Role presence is not proof of provider or execution
+                readiness.
               </p>
             </div>
             {groups.map((g) => (
               <section key={g.name} className="space-y-2">
                 <h3 className="font-medium">{g.name}</h3>
-                {g.stages.filter((stage) =>
-                  (label(stage) + ' ' + roleDescriptions[stage] + ' ' + latest.filter((r) => r.stage === stage).map((r) => r.name).join(' ')).toLowerCase().includes(search.toLowerCase()),
-                ).map((stage) => {
-                  const matching = latest.filter((r) => r.stage === stage);
-                  return (
-                    <div key={stage} className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-panel p-3">
-                      <div className="min-w-0 grow">
-                        <strong className="block text-sm capitalize">{label(stage)}</strong>
-                        <p className="text-xs text-muted">{roleDescriptions[stage]}</p>
+                {g.stages
+                  .filter((stage) =>
+                    (
+                      label(stage) +
+                      ' ' +
+                      roleDescriptions[stage] +
+                      ' ' +
+                      latest
+                        .filter((r) => r.stage === stage)
+                        .map((r) => r.name)
+                        .join(' ')
+                    )
+                      .toLowerCase()
+                      .includes(search.toLowerCase()),
+                  )
+                  .map((stage) => {
+                    const matching = latest.filter((r) => r.stage === stage);
+                    return (
+                      <div
+                        key={stage}
+                        className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-panel p-3"
+                      >
+                        <div className="min-w-0 grow">
+                          <strong className="block text-sm capitalize">{label(stage)}</strong>
+                          <p className="text-xs text-muted">{roleDescriptions[stage]}</p>
+                        </div>
+                        <Badge tone={matching.length ? 'ok' : 'warn'}>
+                          {matching.length ? matching.length + ' role(s)' : 'Missing role'}
+                        </Badge>
+                        {matching.length ? (
+                          <Button
+                            size="sm"
+                            onClick={() => {
+                              setLayout('Cards');
+                              setCategory(g.name);
+                              setUsageFilter('ALL');
+                              setSearch(label(stage));
+                            }}
+                          >
+                            View roles
+                          </Button>
+                        ) : (
+                          <Button size="sm" disabled={busy} onClick={() => editRole(undefined, false, stage)}>
+                            Create role
+                          </Button>
+                        )}
                       </div>
-                      <Badge tone={matching.length ? 'ok' : 'warn'}>
-                        {matching.length ? matching.length + ' role(s)' : 'Missing role'}
-                      </Badge>
-                      {matching.length ? (
-                        <Button size="sm" onClick={() => {
-                          setLayout('Cards');
-                          setCategory(g.name);
-                          setUsageFilter('ALL');
-                          setSearch(label(stage));
-                        }}>View roles</Button>
-                      ) : (
-                        <Button size="sm" disabled={busy} onClick={() => editRole(undefined, false, stage)}>Create role</Button>
-                      )}
-                    </div>
-                  );
-                })}
+                    );
+                  })}
               </section>
             ))}
           </section>
@@ -482,9 +534,15 @@ export function ReusableAgentLibrary({
       >
         <section aria-label="Agent inspector" className="min-w-0 space-y-4">
           {error && (
-            <p role="alert" className="text-sm text-bad whitespace-pre-wrap break-words">{error}</p>
+            <p role="alert" className="text-sm text-bad whitespace-pre-wrap break-words">
+              {error}
+            </p>
           )}
-          {notice && <p role="status" className="text-sm text-muted">{notice}</p>}
+          {notice && (
+            <p role="status" className="text-sm text-muted">
+              {notice}
+            </p>
+          )}
           {open ? (
             <>
               <div>
@@ -618,14 +676,27 @@ export function ReusableAgentLibrary({
                   </div>
                   <div>
                     <h4 className="font-medium">Execution provider</h4>
-                    <p className="mt-1 text-sm text-muted">{nativeRoles.includes(selected.stage) ? 'Kemokem native execution' : 'ChatGPT via MCP'}</p>
+                    <p className="mt-1 text-sm text-muted">
+                      {nativeRoles.includes(selected.stage) ? 'Kemokem native execution' : 'ChatGPT via MCP'}
+                    </p>
                   </div>
                   <p className="text-xs text-muted">
-                    A saved role does not prove runtime readiness. Test the role and review workflow bindings before enabling a schedule.
+                    A saved role does not prove runtime readiness. Test the role and review workflow bindings
+                    before enabling a schedule.
                   </p>
-                  <Button size="sm" onClick={() => setView('Instructions')}>Inspect instructions</Button>
+                  <Button size="sm" onClick={() => setView('Instructions')}>
+                    Inspect instructions
+                  </Button>
                   {!nativeRoles.includes(selected.stage) && (
-                    <Button size="sm" onClick={() => { setView('Instructions'); startFixture(selected); }}>Test role</Button>
+                    <Button
+                      size="sm"
+                      onClick={() => {
+                        setView('Instructions');
+                        startFixture(selected);
+                      }}
+                    >
+                      Test role
+                    </Button>
                   )}
                 </div>
               )}
@@ -832,7 +903,12 @@ export function IndependentWorkflows({
   const [status, setStatus] = useState('ALL');
   const [selectedId, setSelectedId] = useState(initialWorkflowId);
   const [view, setView] = useState<'Canvas' | 'Configuration'>('Canvas');
-  const [preflight, setPreflight] = useState<{ id: string; revision: number; canStart: boolean; checks: { stage: string; status: 'PASS' | 'WARNING' | 'BLOCKED'; message: string }[] } | null>(null);
+  const [preflight, setPreflight] = useState<{
+    id: string;
+    revision: number;
+    canStart: boolean;
+    checks: { stage: string; status: 'PASS' | 'WARNING' | 'BLOCKED'; message: string }[];
+  } | null>(null);
   const [canvasDraft, setCanvasDraft] = useState<{
     id: string;
     revision: number;
@@ -976,7 +1052,10 @@ export function IndependentWorkflows({
     setBusy(true);
     setError('');
     try {
-      const result = await post<Omit<NonNullable<typeof preflight>, 'id'>>(base + '/workflows/' + w.id + '/preflight', {});
+      const result = await post<Omit<NonNullable<typeof preflight>, 'id'>>(
+        base + '/workflows/' + w.id + '/preflight',
+        {},
+      );
       setPreflight({ ...result, id: w.id });
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not inspect readiness.');
@@ -994,7 +1073,11 @@ export function IndependentWorkflows({
       await onSaved();
       onHistory(w.executorId, run.id);
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Cannot start workflow. Open Run history to inspect existing executions.');
+      setError(
+        e instanceof Error
+          ? e.message
+          : 'Cannot start workflow. Open Run history to inspect existing executions.',
+      );
     } finally {
       setBusy(false);
     }
@@ -1096,11 +1179,7 @@ export function IndependentWorkflows({
           </p>
         </div>
         {!draft && (
-          <Button
-            variant="primary"
-            disabled={busy || canvasDirty}
-            onClick={() => newDraft(false, 2, '')}
-          >
+          <Button variant="primary" disabled={busy || canvasDirty} onClick={() => newDraft(false, 2, '')}>
             <Plus className="size-4" />
             New workflow
           </Button>
@@ -1113,8 +1192,8 @@ export function IndependentWorkflows({
             <section className="space-y-3 rounded-lg border border-border p-3">
               <h3 className="font-medium">Smart workflow import</h3>
               <p className="text-xs text-muted">
-                Upload a workflow or bundle. Kemokem resolves the creator, GPU and reusable agents.
-                No UUIDs or external tools needed.
+                Upload a workflow or bundle. Kemokem resolves the creator, GPU and reusable agents. No UUIDs
+                or external tools needed.
               </p>
               <div className="grid gap-2 sm:grid-cols-2">
                 <label className="block text-sm">
@@ -1123,10 +1202,17 @@ export function IndependentWorkflows({
                     className={field}
                     value={importCreator}
                     disabled={busy}
-                    onChange={(e) => { setImportCreator(e.target.value); setBundle(null); }}
+                    onChange={(e) => {
+                      setImportCreator(e.target.value);
+                      setBundle(null);
+                    }}
                   >
                     <option value="">Match creator name from file</option>
-                    {brands.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+                    {brands.map((b) => (
+                      <option key={b.id} value={b.id}>
+                        {b.name}
+                      </option>
+                    ))}
                   </select>
                 </label>
                 <label className="block text-sm">
@@ -1135,10 +1221,17 @@ export function IndependentWorkflows({
                     className={field}
                     value={importWorker}
                     disabled={busy}
-                    onChange={(e) => { setImportWorker(e.target.value); setBundle(null); }}
+                    onChange={(e) => {
+                      setImportWorker(e.target.value);
+                      setBundle(null);
+                    }}
                   >
                     <option value="">Use file configuration</option>
-                    {workers.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
+                    {workers.map((w) => (
+                      <option key={w.id} value={w.id}>
+                        {w.name}
+                      </option>
+                    ))}
                   </select>
                 </label>
               </div>
@@ -1149,7 +1242,10 @@ export function IndependentWorkflows({
                   type="file"
                   accept=".json,application/json"
                   disabled={busy}
-                  onChange={(e) => { setImportFile(e.target.files?.[0] ?? null); setBundle(null); }}
+                  onChange={(e) => {
+                    setImportFile(e.target.files?.[0] ?? null);
+                    setBundle(null);
+                  }}
                 />
               </label>
               <Button
@@ -1271,8 +1367,12 @@ export function IndependentWorkflows({
             <div className="space-y-1 text-sm">
               <p>Creator: {bundle.creatorName}</p>
               <p>Existing reusable roles: {bundle.reusedRoles ?? 0}</p>
-              <p>Execution subscription: {bundle.subscriptionAssigned ? 'Resolved' : 'Select after import'}</p>
-              <p className="text-xs text-muted">Nothing will run or publish until you explicitly start a run.</p>
+              <p>
+                Execution subscription: {bundle.subscriptionAssigned ? 'Resolved' : 'Select after import'}
+              </p>
+              <p className="text-xs text-muted">
+                Nothing will run or publish until you explicitly start a run.
+              </p>
             </div>
           )}
           <div className="flex flex-wrap gap-2">
@@ -1776,8 +1876,8 @@ export function IndependentWorkflows({
                     <Badge tone={w.enabled ? 'ok' : 'warn'}>{w.enabled ? 'Enabled' : 'Disabled'}</Badge>
                   </div>
                   <p className="mt-1 text-xs text-muted">
-                    {brands.find((b) => b.id === w.definition.config.brandId)?.name ?? 'Unknown creator'} ·
-                    v{w.revision} · {label(w.definition.config.schedule.kind)}
+                    {brands.find((b) => b.id === w.definition.config.brandId)?.name ?? 'Unknown creator'} · v
+                    {w.revision} · {label(w.definition.config.schedule.kind)}
                   </p>
                 </button>
               ))}
@@ -1810,7 +1910,9 @@ export function IndependentWorkflows({
                   </div>
                   <div className="rounded-lg bg-panel2 p-3">
                     <p className="text-xs text-muted">Trigger</p>
-                    <p className="text-sm font-medium capitalize">{label(w.definition.config.schedule.kind)}</p>
+                    <p className="text-sm font-medium capitalize">
+                      {label(w.definition.config.schedule.kind)}
+                    </p>
                   </div>
                   <div className="rounded-lg bg-panel2 p-3">
                     <p className="text-xs text-muted">Execution provider</p>
@@ -1833,7 +1935,9 @@ export function IndependentWorkflows({
                   <Button size="sm" disabled={canvasDirty} onClick={() => onHistory(w.executorId)}>
                     Run history
                   </Button>
-                  <Button size="sm" disabled={busy || canvasDirty} onClick={() => void inspectReadiness(w)}>Check readiness</Button>
+                  <Button size="sm" disabled={busy || canvasDirty} onClick={() => void inspectReadiness(w)}>
+                    Check readiness
+                  </Button>
                   <Button
                     size="sm"
                     disabled={busy || canvasDirty || (!w.enabled && !exclusive)}
@@ -1856,13 +1960,34 @@ export function IndependentWorkflows({
                   </Button>
                 </div>
                 {preflight?.id === w.id && preflight.revision === w.revision && (
-                  <section className="rounded-lg border border-border p-3 space-y-2" aria-label="Workflow readiness">
-                    <div className="flex justify-between gap-2"><h3 className="font-medium">Workflow readiness</h3><Badge tone={preflight.canStart ? 'ok' : 'bad'}>{preflight.canStart ? 'Can accept run' : 'Admission blocked'}</Badge></div>
-                    <p className="text-xs text-muted">Snapshot of current configuration. Warnings describe future stage checks or queue waits; they do not prevent admission.</p>
+                  <section
+                    className="rounded-lg border border-border p-3 space-y-2"
+                    aria-label="Workflow readiness"
+                  >
+                    <div className="flex justify-between gap-2">
+                      <h3 className="font-medium">Workflow readiness</h3>
+                      <Badge tone={preflight.canStart ? 'ok' : 'bad'}>
+                        {preflight.canStart ? 'Can accept run' : 'Admission blocked'}
+                      </Badge>
+                    </div>
+                    <p className="text-xs text-muted">
+                      Snapshot of current configuration. Warnings describe future stage checks or queue waits;
+                      they do not prevent admission.
+                    </p>
                     {preflight.checks.map((check, index) => (
-                      <div key={index} className="flex flex-wrap gap-2 items-start border-t border-border pt-2 text-sm">
-                        <Badge tone={check.status === 'PASS' ? 'ok' : check.status === 'WARNING' ? 'warn' : 'bad'}>{check.status}</Badge>
-                        <div className="min-w-0 flex-1"><strong>{check.stage}</strong><p className="text-xs break-words text-muted">{check.message}</p></div>
+                      <div
+                        key={index}
+                        className="flex flex-wrap gap-2 items-start border-t border-border pt-2 text-sm"
+                      >
+                        <Badge
+                          tone={check.status === 'PASS' ? 'ok' : check.status === 'WARNING' ? 'warn' : 'bad'}
+                        >
+                          {check.status}
+                        </Badge>
+                        <div className="min-w-0 flex-1">
+                          <strong>{check.stage}</strong>
+                          <p className="text-xs break-words text-muted">{check.message}</p>
+                        </div>
                       </div>
                     ))}
                   </section>
@@ -1999,7 +2124,9 @@ export function IndependentWorkflows({
                     )}
                     {canvasDefinition.bindings.length > 0 && (
                       <details className="rounded-lg border border-border p-3">
-                        <summary className="cursor-pointer text-sm font-medium">Additional pinned roles</summary>
+                        <summary className="cursor-pointer text-sm font-medium">
+                          Additional pinned roles
+                        </summary>
                         <div className="mt-2 space-y-1">
                           {canvasDefinition.bindings.map((b) => (
                             <p key={b.stage} className="text-sm break-words">
@@ -2024,7 +2151,9 @@ export function IndependentWorkflows({
                       {w.definition.config.instructions || 'No workflow instructions.'}
                     </p>
                     <details className="rounded-lg border border-border p-3">
-                      <summary className="cursor-pointer text-sm font-medium">Full configuration JSON</summary>
+                      <summary className="cursor-pointer text-sm font-medium">
+                        Full configuration JSON
+                      </summary>
                       <pre className="mt-2 max-h-80 overflow-auto whitespace-pre-wrap break-all text-xs">
                         {JSON.stringify(w.definition, null, 2)}
                       </pre>

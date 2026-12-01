@@ -74,9 +74,7 @@ test('reuse a role in an independently saved workflow', async ({ page }, testInf
   await expect(card.getByText('Unsaved canvas changes')).toBeVisible();
   await card.getByRole('button', { name: 'Discard changes' }).click();
   await expect(card.getByText('Unsaved canvas changes')).toHaveCount(0);
-  await expect
-    .poll(async () => Math.abs((await node.boundingBox())!.x - start.x))
-    .toBeLessThan(2);
+  await expect.poll(async () => Math.abs((await node.boundingBox())!.x - start.x)).toBeLessThan(2);
   await card.getByLabel('Node-specific instructions').fill('Canvas revision instructions.');
   await expect(card.getByRole('button', { name: 'Run workflow' })).toBeDisabled();
   await card.getByRole('button', { name: 'Save canvas revision' }).click();
@@ -125,9 +123,7 @@ test('reuse a role in an independently saved workflow', async ({ page }, testInf
         dailyTasks: 1,
         dailyImages: 0,
         vidiqCredits: 0,
-        dag: [
-          { id: 'CONTENT_STRATEGY', stage: 'CONTENT_STRATEGY', dependsOn: [], join: 'ALL_SETTLED' },
-        ],
+        dag: [{ id: 'CONTENT_STRATEGY', stage: 'CONTENT_STRATEGY', dependsOn: [], join: 'ALL_SETTLED' }],
       },
       bindings: [{ stage: 'CONTENT_STRATEGY', nodeId: 'CONTENT_STRATEGY', agentKey: 'strategy' }],
     },
@@ -139,9 +135,13 @@ test('reuse a role in an independently saved workflow', async ({ page }, testInf
   });
   await page.getByRole('button', { name: 'Resolve and preview workflow' }).click();
   await expect(page.getByText('Existing reusable roles: 1')).toBeVisible();
-  await expect(page.getByText('Create 0 new reusable roles and a disabled workflow with 1 stages.')).toBeVisible();
+  await expect(
+    page.getByText('Create 0 new reusable roles and a disabled workflow with 1 stages.'),
+  ).toBeVisible();
   await page.getByRole('button', { name: 'Create from bundle' }).click();
-  await expect(page.getByRole('region', { name: 'Workflow inspector' }).getByRole('heading', { name: portableName })).toBeVisible();
+  await expect(
+    page.getByRole('region', { name: 'Workflow inspector' }).getByRole('heading', { name: portableName }),
+  ).toBeVisible();
   await page.getByLabel('Search workflows').fill(workflowName);
   await page.getByRole('button', { name: new RegExp(workflowName) }).click();
   await expect(card.getByRole('heading', { name: workflowName })).toBeVisible();
@@ -171,7 +171,9 @@ test('reuse a role in an independently saved workflow', async ({ page }, testInf
     .click();
   await page.getByRole('button', { name: 'Open ' + workflowName, exact: true }).click();
   await expect(
-    page.getByRole('region', { name: 'Workflow inspector' }).getByRole('heading', { name: workflowName, exact: true }),
+    page
+      .getByRole('region', { name: 'Workflow inspector' })
+      .getByRole('heading', { name: workflowName, exact: true }),
   ).toBeVisible();
   await nav.getByRole('button', { name: 'Agents', exact: true }).click();
   await page.setViewportSize({ width: 360, height: 740 });

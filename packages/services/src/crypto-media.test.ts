@@ -39,7 +39,6 @@ describe('organization-scoped signed media URLs', () => {
   });
 });
 
-
 describe('OAuth state authentication', () => {
   const secret = Buffer.alloc(32, 0x11);
   const nonce = Buffer.alloc(24, 0x22).toString('base64url');

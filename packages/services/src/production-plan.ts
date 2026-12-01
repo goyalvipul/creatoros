@@ -192,12 +192,14 @@ export async function submitProductionPlan(ctx: Ctx, input: Input, id: string, n
   let reviewRefs = [...new Set([...(profile?.referenceFileIds ?? []), ...input.qualityReferenceFileIds])];
   if (nativeRunId) {
     // This argument is server-internal, never part of the public production-plan schema.
-    const [native] = rows<{ refs: string[] }>(await ctx.db.execute(sql`
+    const [native] = rows<{ refs: string[] }>(
+      await ctx.db.execute(sql`
       select snapshot->'referenceFileIds' as refs from agent_runs
       where id=${nativeRunId} and org_id=${ctx.orgId} and owner_id=${ctx.userId}
         and project_id=${f.projectId} and production_run_id=${input.runId}
         and plan_id=${id} and state='ACTIVE'
-    `));
+    `),
+    );
     if (!native) throw conflict('Missing exact active workflow render context.');
     reviewRefs = [...new Set(input.qualityReferenceFileIds)];
     for (const ref of reviewRefs) {

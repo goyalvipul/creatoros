@@ -2,7 +2,12 @@ import { sql } from '@creatoros/db';
 import { z } from 'zod';
 import { readWorkerQueue } from './comfy';
 import { machineMonitor } from './machine-monitor';
-import { effectiveAgentResourceLimits, resourceHeadroom, workflowDailyLimitCeilings, workflowDailyLimitsSchema } from './agent-p0';
+import {
+  effectiveAgentResourceLimits,
+  resourceHeadroom,
+  workflowDailyLimitCeilings,
+  workflowDailyLimitsSchema,
+} from './agent-p0';
 import { badRequest, notFound, type Ctx } from './types';
 
 const rows = <T>(v: unknown) => (v as { rows: T[] }).rows;
@@ -186,10 +191,19 @@ export async function workflowQueue(ctx: Ctx) {
       sql`select n.id,n.run_id as "runId",n.node_id as "nodeId",n.kind,n.state,n.detail,n.created_at as "createdAt" from workflow_native_jobs n join agent_runs r on r.id=n.run_id where r.org_id=${ctx.orgId} and r.owner_id=${ctx.userId} order by n.created_at desc limit 100`,
     ),
   );
-  const queuedRuns = rows(await ctx.db.execute(sql`select r.id,d.name,r.detail
+  const queuedRuns = rows(
+    await ctx.db.execute(sql`select r.id,d.name,r.detail
     from agent_runs r join agent_definitions d on d.id=r.agent_id
-    where r.org_id=${ctx.orgId} and r.owner_id=${ctx.userId} and r.state='QUEUED' order by r.created_at limit 100`));
-  return { workers, monitor, nodes, gpuJobs, hosted, native, queuedRuns,
+    where r.org_id=${ctx.orgId} and r.owner_id=${ctx.userId} and r.state='QUEUED' order by r.created_at limit 100`),
+  );
+  return {
+    workers,
+    monitor,
+    nodes,
+    gpuJobs,
+    hosted,
+    native,
+    queuedRuns,
     settings: await workflowResourceSettings(ctx),
     dailyLimits: await effectiveAgentResourceLimits(ctx),
     dailyCeilings: workflowDailyLimitCeilings(ctx),

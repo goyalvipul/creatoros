@@ -1,67 +1,331 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
+import { resolve } from 'node:path';
+import { generationJobs, generationOutputs, projectAttachments, sql, type Db } from '@creatoros/db';
 import { z } from 'zod';
-import { badRequest } from './types';
+import { audit } from './audit';
+import { readWorkerQueue } from './comfy';
+import type { AuthedAgent } from './devices';
+import { matchMachine } from './machine-monitor';
+import { notifyGenerationReady } from './notifications';
+import { badRequest, conflict, forbidden, notFound, type Ctx, type ServiceEnv } from './types';
 
 export const VOICESTUDIO_PROVIDER = 'comfyui-voicestudio-tts';
 export const VOICESTUDIO_ENGINE = 'voxcpm2';
+export const VOICESTUDIO_MIN_FREE_MIB = 8192;
+export const VOICESTUDIO_MAX_AUDIO_BYTES = 16 * 1024 * 1024;
+const maxBase64 = Math.ceil(VOICESTUDIO_MAX_AUDIO_BYTES / 3) * 4;
+export const VOICESTUDIO_RESULT_BODY_LIMIT = maxBase64 + 8192;
+const rows = <T>(r: unknown) => (r as { rows: T[] }).rows;
+const revision = z.string().regex(/^[a-f0-9]{64}$/);
+const mib = z.number().int().min(0).max(1024 * 1024);
+
 export const voiceStudioProfileSchema = z.object({
   id: z.string().regex(/^[A-Za-z0-9_-]{1,80}$/),
   name: z.string().min(1).max(200),
   kind: z.enum(['design', 'clone']),
   locked: z.boolean(),
-  revision: z.string().regex(/^[a-f0-9]{64}$/),
-});
+  revision,
+}).strict();
 
-export const voiceStudioInput = z
-  .object({
-    requestId: z.uuid(),
-    workerId: z.uuid(),
-    projectId: z.uuid().nullable().default(null),
-    profileId: voiceStudioProfileSchema.shape.id,
-    profileRevision: voiceStudioProfileSchema.shape.revision,
-    text: z.string().trim().min(1).max(4000),
-    speed: z.number().min(0.75).max(1.25).default(1),
-    rightsConfirmed: z.literal(true),
-  })
-  .strict();
+export const voiceStudioInput = z.object({
+  requestId: z.uuid(),
+  workerId: z.uuid(),
+  projectId: z.uuid().nullable().default(null),
+  profileId: voiceStudioProfileSchema.shape.id,
+  profileRevision: revision,
+  text: z.string().trim().min(1).max(4000),
+  speed: z.number().min(0.75).max(1.25).default(1),
+  rightsConfirmed: z.literal(true),
+}).strict();
+type VoiceStudioInput = z.infer<typeof voiceStudioInput>;
 
-export type VoiceStudioInput = z.infer<typeof voiceStudioInput>;
+export const voiceStudioPollInput = z.object({
+  operation: z.literal('voicestudio.poll'),
+  available: z.boolean(),
+  blocked: z.boolean(),
+  resident: z.boolean(),
+  freeMiB: mib.nullable(),
+  profiles: z.array(voiceStudioProfileSchema).max(500),
+}).strict();
 
-export async function discoverVoiceStudio(baseUrl: string) {
-  const response = await fetch(new URL('/kemokem/voicestudio/profiles', baseUrl), {
-    redirect: 'error',
-    signal: AbortSignal.timeout(12_000),
-  }).catch(() => null);
-  if (!response?.ok)
-    throw badRequest('VoiceStudio is unavailable on this PC. Start the app and install the Kemokem bridge.');
-  const result = z
-    .object({ engine: z.literal(VOICESTUDIO_ENGINE), profiles: z.array(voiceStudioProfileSchema).max(500) })
-    .safeParse(await response.json().catch(() => null));
-  if (!result.success) throw badRequest('VoiceStudio returned an invalid profile catalogue.');
-  return result.data;
+export const voiceStudioResultInput = z.object({
+  operation: z.literal('voicestudio.result'),
+  id: z.uuid(),
+  claimToken: z.uuid(),
+  outcome: z.enum(['completed', 'not_started', 'clean_failure', 'blocked']),
+  beforeMiB: mib.optional(),
+  afterMiB: mib.optional(),
+  unloaded: z.boolean().default(false),
+  base64: z.string().max(maxBase64).optional(),
+  error: z.string().max(500).optional(),
+}).strict();
+
+type Poll = z.infer<typeof voiceStudioPollInput>;
+type Result = z.infer<typeof voiceStudioResultInput>;
+type Device = Parameters<typeof matchMachine>[1][number] & { voiceStudio: Record<string, unknown> };
+type Worker = { id: string; baseUrl: string; enabled: boolean };
+
+async function devicesForOrg(db: Db, orgId: string) {
+  return rows<Device>(await db.execute(sql`select id,display_name as name,hostname,os,state,
+    last_seen_at as "seenAt",tailscale_hint as tailscale,listen_urls as urls,
+    load as cpu, null as scanning,voice_studio as "voiceStudio"
+    from devices where org_id=${orgId} and state<>'REVOKED' and revoked_at is null`));
 }
 
-export function voiceStudioOutputMatches(
-  jobId: string,
-  output: { filename: string; subfolder: string; type: string },
-) {
-  return output.filename === 'voicestudio_' + jobId + '.wav' &&
-    output.subfolder === 'CreatorOS' && output.type === 'output';
+export function voiceStudioGpuReady(report: Pick<Poll, 'available' | 'blocked' | 'resident' | 'freeMiB'>) {
+  return report.available && !report.blocked && !report.resident &&
+    report.freeMiB !== null && report.freeMiB >= VOICESTUDIO_MIN_FREE_MIB;
 }
 
-/** Only a fixed, local bridge node is submitted. User input never selects a URL or output path. */
-export function voiceStudioGraph(
-  input: Pick<VoiceStudioInput, 'requestId' | 'profileId' | 'profileRevision' | 'text' | 'speed'>,
-) {
-  return {
-    '1': {
-      class_type: 'KemokemVoiceStudioSpeech',
-      inputs: {
-        request_id: input.requestId,
-        profile_id: input.profileId,
-        profile_revision: input.profileRevision,
-        text: input.text,
-        speed: input.speed,
-      },
+export function voiceStudioCleanupVerified(before?: number, after?: number, unloaded = false) {
+  return unloaded && before !== undefined && after !== undefined &&
+    before >= VOICESTUDIO_MIN_FREE_MIB &&
+    after >= Math.max(VOICESTUDIO_MIN_FREE_MIB, before - 512);
+}
+
+function deviceReport(device: Device) {
+  const parsed = voiceStudioPollInput.safeParse(device.voiceStudio.report);
+  const timestamp = Date.parse(String(device.voiceStudio.reportedAt ?? ''));
+  if (!parsed.success || !Number.isFinite(timestamp) || Date.now() - timestamp > 90_000 ||
+      timestamp > Date.now() + 5000 || device.os?.toLowerCase() !== 'windows' ||
+      device.state !== 'ONLINE' || !parsed.data.available)
+    throw badRequest('VoiceStudio agent is unavailable. Update the paired Windows agent and open VoiceStudio.');
+  return parsed.data;
+}
+
+async function resolveVoiceWorker(ctx: Ctx, workerId: string) {
+  const workers = rows<Worker>(await ctx.db.execute(sql`select id,base_url as "baseUrl",enabled
+    from gpu_workers where org_id=${ctx.orgId} and enabled`));
+  const worker = workers.find((w) => w.id === workerId);
+  if (!worker) throw badRequest('Select an enabled GPU worker.');
+  const devices = await devicesForOrg(ctx.db, ctx.orgId);
+  const device = matchMachine(worker.baseUrl, devices) as Device | null;
+  if (!device || workers.filter((w) => matchMachine(w.baseUrl, devices)?.id === device.id).length !== 1)
+    throw badRequest('The GPU worker must map uniquely to its paired Windows agent. Check its private address.');
+  return { worker, device, report: deviceReport(device) };
+}
+
+export async function getVoiceStudioProfiles(ctx: Ctx, workerId: string) {
+  const { report } = await resolveVoiceWorker(ctx, workerId);
+  return { engine: VOICESTUDIO_ENGINE, profiles: report.profiles, ready: voiceStudioGpuReady(report) };
+}
+
+export async function queueVoiceStudio(ctx: Ctx, raw: VoiceStudioInput) {
+  const p = voiceStudioInput.parse(raw);
+  const fingerprint = createHash('sha256').update(JSON.stringify(p)).digest('hex');
+  const existing = async () => rows<{ id: string; status: string; fingerprint: string }>(
+    await ctx.db.execute(sql`select id,status,settings->>'presetFingerprint' as fingerprint
+      from generation_jobs where id=${p.requestId} and org_id=${ctx.orgId} and provider=${VOICESTUDIO_PROVIDER}`),
+  )[0];
+  const previous = await existing();
+  if (previous) {
+    if (previous.fingerprint !== fingerprint) throw conflict('Request ID is already assigned to different audio.');
+    return { job: { id: previous.id, status: previous.status } };
+  }
+  if (p.projectId && !rows(await ctx.db.execute(sql`select id from creative_projects
+      where id=${p.projectId} and org_id=${ctx.orgId} and deleted_at is null`)).length)
+    throw notFound('Project');
+  const { device, report } = await resolveVoiceWorker(ctx, p.workerId);
+  const profile = report.profiles.find((v) => v.id === p.profileId && v.revision === p.profileRevision);
+  if (!profile) throw badRequest('The selected voice changed or was removed. Refresh voice profiles.');
+  const [inserted] = await ctx.db.insert(generationJobs).values({
+    id: p.requestId, orgId: ctx.orgId, projectId: p.projectId, deviceId: device.id,
+    provider: VOICESTUDIO_PROVIDER, status: 'QUEUED',
+    settings: {
+      workerId: p.workerId, originalText: p.text, targetText: p.text,
+      voiceStudio: { profileId: profile.id, profileName: profile.name, profileRevision: profile.revision, speed: p.speed },
+      presetFingerprint: fingerprint, rightsConfirmed: true,
+      progress: { phase: 'waiting', detail: 'Waiting for Windows agent and free GPU.' },
     },
-  };
+    workflow: { format: 'agent', source: 'voicestudio', engine: VOICESTUDIO_ENGINE },
+  }).onConflictDoNothing().returning({ id: generationJobs.id });
+  if (inserted) await audit(ctx, 'voicestudio.queue', { type: 'generation_job', id: inserted.id },
+    undefined, { workerId: p.workerId, profileId: profile.id });
+  const saved = await existing();
+  if (!saved || saved.fingerprint !== fingerprint) throw conflict('Request ID is already assigned to different audio.');
+  return { job: { id: saved.id, status: saved.status } };
+}
+
+function waitingDetail(report: Poll) {
+  if (report.blocked) return 'Windows agent is holding a safety guard; inspect the prior audio request.';
+  if (!report.available) return 'VoiceStudio is offline.';
+  if (report.resident) return 'Waiting for manually loaded VoiceStudio models to be unloaded.';
+  return 'Waiting for sufficient free GPU memory (8192 MiB).';
+}
+
+export async function pollVoiceStudioAgent(db: Db, agent: AuthedAgent, input: Poll) {
+  const report = voiceStudioPollInput.parse(input);
+  if (agent.device.os?.toLowerCase() !== 'windows') return { job: null };
+  await db.execute(sql`update devices set voice_studio=${JSON.stringify({
+    report, reportedAt: new Date().toISOString(),
+  })}::jsonb where id=${agent.deviceId} and org_id=${agent.orgId} and state<>'REVOKED'`);
+  const candidates = await devicesForOrg(db, agent.orgId);
+  return db.transaction(async (tx) => {
+    const workers = rows<Worker>(await tx.execute(sql`select id,base_url as "baseUrl",enabled
+      from gpu_workers where org_id=${agent.orgId} and enabled order by id`));
+    const matches = workers.filter((w) => matchMachine(w.baseUrl, candidates)?.id === agent.deviceId);
+    if (matches.length !== 1) return { job: null };
+    const workerId = matches[0]!.id;
+    const [worker] = rows<Worker>(await tx.execute(sql`select id,base_url as "baseUrl",enabled
+      from gpu_workers where id=${workerId} and org_id=${agent.orgId} for update`));
+    if (!worker?.enabled || matchMachine(worker.baseUrl, candidates)?.id !== agent.deviceId) return { job: null };
+    const [job] = rows<{ id: string; settings: { targetText: string; voiceStudio: {
+      profileId: string; profileRevision: string; speed: number;
+    } } }>(await tx.execute(sql`select id,settings from generation_jobs
+      where org_id=${agent.orgId} and device_id=${agent.deviceId} and provider=${VOICESTUDIO_PROVIDER}
+        and settings->>'workerId'=${worker.id} and status='QUEUED'
+      order by created_at,id limit 1 for update`));
+    if (!job) return { job: null };
+    const wait = async (detail: string) => {
+      await tx.execute(sql`update generation_jobs set settings=settings||
+        ${JSON.stringify({ progress: { phase: 'waiting', detail } })}::jsonb,updated_at=now()
+        where id=${job.id} and status='QUEUED'`);
+      return { job: null };
+    };
+    if (rows(await tx.execute(sql`select org_id from workflow_resource_settings
+      where org_id=${agent.orgId} and paused`)).length) return wait('Resource Manager is paused.');
+    // The same worker row lock / RUNNING checks used by H3, LTX, Qwen,
+    // and local image dispatch. No provider-specific parallel GPU lane.
+    if (rows(await tx.execute(sql`select id from generation_jobs
+      where org_id=${agent.orgId} and status='RUNNING'
+        and (settings->>'workerId'=${worker.id} or device_id=${agent.deviceId})
+      union all select id from local_image_jobs where org_id=${agent.orgId} and worker_id=${worker.id}
+        and state in ('SUBMITTING','RENDERING') limit 1`)).length)
+      return wait('GPU busy — waiting for the active video, image or audio job to finish.');
+    if ((await readWorkerQueue(worker.baseUrl)) !== 'free')
+      return wait('Waiting for the existing video queue to be reachable and idle.');
+    if (!voiceStudioGpuReady(report)) return wait(waitingDetail(report));
+    const voice = job.settings.voiceStudio;
+    if (!report.profiles.some((p) => p.id === voice.profileId && p.revision === voice.profileRevision)) {
+      await tx.execute(sql`update generation_jobs set status='FAILED',finished_at=now(),updated_at=now(),
+        error='VoiceStudio voice changed before dispatch. Select the approved profile again.' where id=${job.id}`);
+      return { job: null };
+    }
+    const claimToken = randomUUID();
+    await tx.execute(sql`update generation_jobs set status='RUNNING',started_at=now(),updated_at=now(),
+      settings=settings||${JSON.stringify({ claimToken, progress: {
+        phase: 'rendering', detail: 'Windows agent reserved the GPU for VoiceStudio.',
+      } })}::jsonb where id=${job.id} and status='QUEUED'`);
+    return { job: { id: job.id, claimToken, text: job.settings.targetText, ...voice } };
+  });
+}
+
+/** Check bounded, nonempty, structurally valid mono/stereo PCM/float WAV. */
+export function validateVoiceStudioWav(bytes: Buffer) {
+  if (bytes.length < 44 || bytes.length > VOICESTUDIO_MAX_AUDIO_BYTES ||
+    bytes.toString('ascii', 0, 4) !== 'RIFF' || bytes.toString('ascii', 8, 12) !== 'WAVE' ||
+    bytes.readUInt32LE(4) + 8 !== bytes.length) throw badRequest('Invalid VoiceStudio WAV container.');
+  let rate = 0, block = 0, audioBytes = 0;
+  for (let at = 12; at + 8 <= bytes.length;) {
+    const id = bytes.toString('ascii', at, at + 4);
+    const n = bytes.readUInt32LE(at + 4);
+    const start = at + 8;
+    if (start + n > bytes.length) throw badRequest('Truncated VoiceStudio WAV.');
+    if (id === 'fmt ' && n >= 16) {
+      const format = bytes.readUInt16LE(start);
+      const channels = bytes.readUInt16LE(start + 2);
+      rate = bytes.readUInt32LE(start + 4);
+      block = bytes.readUInt16LE(start + 12);
+      const bits = bytes.readUInt16LE(start + 14);
+      if (![1, 3].includes(format) || ![1, 2].includes(channels) || rate < 8000 || rate > 96000 ||
+        (format === 1 ? ![8, 16, 24, 32].includes(bits) : ![32, 64].includes(bits)) ||
+        block !== channels * bits / 8) throw badRequest('Unsupported VoiceStudio WAV format.');
+    } else if (id === 'data') audioBytes = n;
+    at = start + n + n % 2;
+  }
+  const seconds = audioBytes / block / rate;
+  if (!rate || !block || !audioBytes || audioBytes % block || seconds < 0.001 || seconds > 600)
+    throw badRequest('Empty or invalid VoiceStudio WAV data.');
+  return { durationMs: Math.round(seconds * 1000) };
+}
+
+export async function finishVoiceStudioAgent(db: Db, env: ServiceEnv, agent: AuthedAgent, input: Result) {
+  const p = voiceStudioResultInput.parse(input);
+  const result = await db.transaction(async (tx) => {
+    const [job] = rows<{ id: string; status: string; projectId: string | null; settings: {
+      claimToken?: string; resultFingerprint?: string; targetText?: string;
+    } }>(await tx.execute(sql`select id,status,project_id as "projectId",settings from generation_jobs
+      where id=${p.id} and org_id=${agent.orgId} and device_id=${agent.deviceId}
+        and provider=${VOICESTUDIO_PROVIDER} for update`));
+    if (!job || job.settings.claimToken !== p.claimToken) throw forbidden('Invalid VoiceStudio job claim.');
+    const fingerprint = createHash('sha256').update(JSON.stringify(p)).digest('hex');
+    if (job.status !== 'RUNNING') {
+      if (job.settings.resultFingerprint !== fingerprint) throw conflict('VoiceStudio result already finalized.');
+      return { acknowledged: true, status: job.status, notify: false };
+    }
+    const safe = p.outcome === 'not_started' ||
+      (p.outcome !== 'blocked' && voiceStudioCleanupVerified(p.beforeMiB, p.afterMiB, p.unloaded));
+    if (!safe) {
+      await tx.execute(sql`update generation_jobs set error=${p.error || 'GPU cleanup is uncertain.'},
+        settings=settings||${JSON.stringify({ progress: { phase: 'blocked',
+          detail: 'GPU reservation retained: VoiceStudio completion or VRAM recovery is unconfirmed.' } })}::jsonb,
+        updated_at=now() where id=${job.id}`);
+      return { acknowledged: false, status: 'RUNNING', notify: false };
+    }
+    let failure = p.outcome === 'completed' ? '' : (p.error || 'VoiceStudio did not produce audio.');
+    let bytes: Buffer | undefined;
+    let durationMs = 0;
+    if (!failure) {
+      try {
+        if (!p.base64 || !/^[A-Za-z0-9+/]+={0,2}$/.test(p.base64)) throw badRequest('Missing VoiceStudio audio.');
+        bytes = Buffer.from(p.base64, 'base64');
+        if (bytes.toString('base64') !== p.base64) throw badRequest('Invalid VoiceStudio audio encoding.');
+        durationMs = validateVoiceStudioWav(bytes).durationMs;
+      } catch {
+        failure = 'VoiceStudio finished and unloaded, but the WAV failed validation.';
+      }
+    }
+    if (failure || !bytes) {
+      await tx.execute(sql`update generation_jobs set status='FAILED',finished_at=now(),updated_at=now(),
+        error=${failure || 'Missing WAV'},
+        settings=settings||${JSON.stringify({ resultFingerprint: fingerprint,
+          progress: { phase: 'failed', detail: 'No GPU work remains active.' } })}::jsonb where id=${job.id}`);
+      return { acknowledged: true, status: 'FAILED', notify: false };
+    }
+    const sha256 = createHash('sha256').update(bytes).digest('hex');
+    const rel = 'voices/' + agent.orgId + '/' + job.id + '.wav';
+    const dir = resolve(env.attachmentsDir, 'voices', agent.orgId);
+    const destination = resolve(dir, job.id + '.wav');
+    const temp = destination + '.' + randomUUID() + '.partial';
+    await mkdir(dir, { recursive: true });
+    const existing = await readFile(destination).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') return null;
+      throw error;
+    });
+    if (existing) {
+      if (createHash('sha256').update(existing).digest('hex') !== sha256)
+        throw conflict('A different WAV already exists for this request.');
+    } else {
+      try {
+        await writeFile(temp, bytes, { flag: 'wx', mode: 0o600 });
+        await rename(temp, destination);
+      } finally {
+        await unlink(temp).catch(() => undefined);
+      }
+    }
+    await tx.insert(generationOutputs).values({
+      orgId: agent.orgId, jobId: job.id, node: 'voicestudio-agent', outputRole: 'voice', sha256,
+    });
+    let attachmentId: string | null = null;
+    if (job.projectId && rows(await tx.execute(sql`select id from creative_projects
+      where id=${job.projectId} and org_id=${agent.orgId} and deleted_at is null`)).length) {
+      const [attachment] = await tx.insert(projectAttachments).values({
+        orgId: agent.orgId, projectId: job.projectId, label: 'VoiceStudio narration — ' + job.id + '.wav',
+        purpose: 'narration', storedPath: rel, mime: 'audio/wav', sizeBytes: bytes.length,
+      }).returning({ id: projectAttachments.id });
+      attachmentId = attachment!.id;
+    }
+    await tx.execute(sql`update generation_jobs set status='SUCCEEDED',finished_at=now(),updated_at=now(),error=null,
+      settings=settings||${JSON.stringify({
+        resultFingerprint: fingerprint, localAudio: rel, audioSha256: sha256,
+        audioBytes: bytes.length, audioDurationMs: durationMs, attachmentId,
+        beforeMiB: p.beforeMiB, afterMiB: p.afterMiB,
+        progress: { phase: 'done', detail: 'WAV saved; VoiceStudio model unloaded and GPU memory recovered.' },
+      })}::jsonb where id=${job.id}`);
+    return { acknowledged: true, status: 'SUCCEEDED', notify: true };
+  });
+  if (result.notify) await notifyGenerationReady(db, { id: p.id, orgId: agent.orgId,
+    provider: VOICESTUDIO_PROVIDER }).catch(() => undefined);
+  return { acknowledged: result.acknowledged, status: result.status };
 }

@@ -14,6 +14,11 @@ import {
   AppError,
   acceptSuggestion,
   agentHeartbeat,
+  pollVoiceStudioAgent,
+  finishVoiceStudioAgent,
+  voiceStudioPollInput,
+  voiceStudioResultInput,
+  VOICESTUDIO_RESULT_BODY_LIMIT,
   authenticateAgent,
   createPairingCode,
   createPhysicalShare,
@@ -147,6 +152,26 @@ export function storageRoutes(app: FastifyInstance, deps: AppDeps) {
   agentRoute(
     { method: 'POST', url: '/agents/heartbeat', summary: 'Agent heartbeat', body: heartbeatSchema },
     ({ agent, body }) => agentHeartbeat(db, agent, body),
+  );
+  agentRoute(
+    {
+      method: 'POST',
+      url: '/agents/voicestudio/poll',
+      summary: 'Report local VoiceStudio capabilities and claim eligible speech',
+      body: voiceStudioPollInput,
+      bodyLimit: 512 * 1024,
+    },
+    ({ agent, body }) => pollVoiceStudioAgent(db, agent, body),
+  );
+  agentRoute(
+    {
+      method: 'POST',
+      url: '/agents/voicestudio/result',
+      summary: 'Persist signed speech result and verified GPU release',
+      body: voiceStudioResultInput,
+      bodyLimit: VOICESTUDIO_RESULT_BODY_LIMIT,
+    },
+    ({ agent, body }) => finishVoiceStudioAgent(db, env, agent, body),
   );
   agentRoute(
     { method: 'GET', url: '/agents/config', summary: 'Scan configuration for this device' },

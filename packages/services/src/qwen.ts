@@ -1,7 +1,7 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, statSync } from 'node:fs';
-import { mkdir, rename, unlink, writeFile } from 'node:fs/promises';
-import { resolve } from 'node:path';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { resolve, sep } from 'node:path';
 import { generationJobs, generationOutputs, gpuWorkers, qwenDrafts, sql, type Db } from '@creatoros/db';
 import { openAgentFile } from './agent-file';
 import { attachJobToProject, fileForWorker, readWorkerQueue } from './comfy';
@@ -9,17 +9,9 @@ import { notifyGenerationReady } from './notifications';
 import { audit } from './audit';
 import { AppError, badRequest, conflict, notFound, type Ctx, type ServiceEnv } from './types';
 import { z } from 'zod';
-import {
-  discoverVoiceStudio,
-  voiceStudioGraph,
-  voiceStudioInput,
-  voiceStudioOutputMatches,
-  VOICESTUDIO_PROVIDER,
-  type VoiceStudioInput,
-} from './voicestudio';
-export { voiceStudioInput } from './voicestudio';
 
 const PROVIDER = 'comfyui-qwen-tts';
+const VOICESTUDIO_PROVIDER = 'comfyui-voicestudio-tts';
 const WORKFLOW = 'Mehak_Qwen3_External_VoiceClone-2API.json';
 const BUILTIN = 'mehakdeepvoice.wav';
 const MISSING = `The voice workflow ${WORKFLOW} is not in this install.`;
@@ -366,70 +358,6 @@ export async function qwenPresetStatus(ctx: Ctx, id: string) {
   return { job, audioPath: job.status === 'SUCCEEDED' ? '/api/v1/comfy/jobs/' + id + '/audio' : null };
 }
 
-export async function getVoiceStudioProfiles(ctx: Ctx, workerId: string) {
-  const [worker] = await ctx.db
-    .select()
-    .from(gpuWorkers)
-    .where(sql`${gpuWorkers.id} = ${workerId} and ${gpuWorkers.orgId} = ${ctx.orgId}`)
-    .limit(1);
-  if (!worker?.enabled) throw badRequest('Select an enabled GPU worker.');
-  return discoverVoiceStudio(worker.baseUrl);
-}
-
-export async function queueVoiceStudio(ctx: Ctx, raw: VoiceStudioInput) {
-  const p = voiceStudioInput.parse(raw);
-  const fingerprint = createHash('sha256').update(JSON.stringify(p)).digest('hex');
-  const existing = () =>
-    ctx.db.execute(sql`select id,status,settings->>'presetFingerprint' as fingerprint
-      from generation_jobs where id=${p.requestId} and org_id=${ctx.orgId} and provider=${VOICESTUDIO_PROVIDER}`);
-  const [previous] = rowsOf<{ id: string; status: string; fingerprint: string }>(await existing());
-  if (previous) {
-    if (previous.fingerprint !== fingerprint) throw conflict('Request ID is already assigned to different audio.');
-    return { job: { id: previous.id, status: previous.status } };
-  }
-  if (
-    p.projectId &&
-    !rowsOf(
-      await ctx.db.execute(sql`select id from creative_projects
-        where id=${p.projectId} and org_id=${ctx.orgId} and deleted_at is null`),
-    ).length
-  )
-    throw notFound('Project');
-  const catalogue = await getVoiceStudioProfiles(ctx, p.workerId);
-  const profile = catalogue.profiles.find((v) => v.id === p.profileId && v.revision === p.profileRevision);
-  if (!profile) throw badRequest('The selected voice changed or was removed. Refresh voice profiles.');
-  const [job] = await ctx.db
-    .insert(generationJobs)
-    .values({
-      id: p.requestId,
-      orgId: ctx.orgId,
-      projectId: p.projectId,
-      provider: VOICESTUDIO_PROVIDER,
-      status: 'QUEUED',
-      settings: {
-        workerId: p.workerId,
-        targetText: p.text,
-        originalText: p.text,
-        speechProvider: 'voicestudio',
-        voiceStudio: { profileId: profile.id, profileName: profile.name, profileRevision: profile.revision, speed: p.speed },
-        presetFingerprint: fingerprint,
-        rightsConfirmed: true,
-      },
-      workflow: { format: 'api', source: 'KemokemVoiceStudioSpeech', engine: catalogue.engine },
-    })
-    .onConflictDoNothing()
-    .returning({ id: generationJobs.id });
-  if (job)
-    await audit(ctx, 'comfy.voicestudio.generate', { type: 'generation_job', id: job.id }, undefined, {
-      workerId: p.workerId,
-      profileId: profile.id,
-    });
-  const [saved] = rowsOf<{ id: string; status: string; fingerprint: string }>(await existing());
-  if (!saved || saved.fingerprint !== fingerprint)
-    throw conflict('Request ID is already assigned to different audio.');
-  return { job: { id: saved.id, status: saved.status } };
-}
-
 async function uploadBytes(origin: string, file: { bytes: Buffer; name: string; mime: string }) {
   const form = new FormData();
   form.append('image', new Blob([Uint8Array.from(file.bytes)], { type: file.mime }), file.name);
@@ -487,13 +415,11 @@ function buildPrompt(
 }
 
 interface QwenJob {
-  provider: string;
   id: string;
   orgId: string;
   promptId: string | null;
   settings: {
     workerId?: string;
-    voiceStudio?: { profileId: string; profileRevision: string; speed: number };
     audioFileId?: string | null;
     audioUploadName?: string | null;
     audioUploadWorkerId?: string | null;
@@ -521,7 +447,7 @@ export async function submitQwenJob(db: Db, env: ServiceEnv, jobId: string) {
     const [candidate] = rowsOf<{ orgId: string; workerId: string | null; runId: string | null }>(
       await tx.execute(sql`select org_id as "orgId",settings->>'workerId' as "workerId",
         settings->>'narrationRunId' as "runId" from generation_jobs
-        where id=${jobId} and provider in (${PROVIDER}, ${VOICESTUDIO_PROVIDER}) and status='QUEUED'`),
+        where id=${jobId} and provider=${PROVIDER} and status='QUEUED'`),
     );
     if (!candidate) return null;
     const [worker] = rowsOf<{ id: string; baseUrl: string; enabled: boolean }>(
@@ -555,12 +481,14 @@ export async function submitQwenJob(db: Db, env: ServiceEnv, jobId: string) {
     if (busy.length || (await readWorkerQueue(worker.baseUrl)) !== 'free') return null;
     return rowsOf<QwenJob>(
       await tx.execute(sql`update generation_jobs set status='RUNNING',started_at=now(),updated_at=now(),error=null
-        where id=${jobId} and provider in (${PROVIDER}, ${VOICESTUDIO_PROVIDER}) and status='QUEUED'
-        returning id,provider,org_id as "orgId",prompt_id as "promptId",settings,started_at as "startedAt"`),
+        where id=${jobId} and provider=${PROVIDER} and status='QUEUED'
+        returning id,org_id as "orgId",prompt_id as "promptId",settings,started_at as "startedAt"`),
     )[0];
   });
   if (!claimed) return { skipped: true };
   try {
+    const workflow = qwenWorkflow();
+    if (!workflow) throw badRequest(MISSING);
     const settings = claimed.settings ?? {};
     const [worker] = await db
       .select()
@@ -568,37 +496,6 @@ export async function submitQwenJob(db: Db, env: ServiceEnv, jobId: string) {
       .where(sql`${gpuWorkers.id} = ${settings.workerId ?? null} and ${gpuWorkers.orgId} = ${claimed.orgId}`)
       .limit(1);
     if (!worker?.enabled) throw badRequest('The PC for this job is no longer in the list.');
-    if (claimed.provider === VOICESTUDIO_PROVIDER) {
-      const voice = settings.voiceStudio;
-      if (!voice || !settings.targetText) throw badRequest('The saved VoiceStudio job is incomplete.');
-      const catalogue = await discoverVoiceStudio(worker.baseUrl);
-      if (!catalogue.profiles.some((p) => p.id === voice.profileId && p.revision === voice.profileRevision))
-        throw badRequest('The selected VoiceStudio profile changed before dispatch.');
-      const prompt = voiceStudioGraph({ requestId: claimed.id, text: settings.targetText, ...voice });
-      // Do not replay an ambiguous submission. ComfyUI's queue and the local
-      // bridge guard prevent another Kemokem GPU job until it is safe.
-      const response = await fetch(new URL('/prompt', worker.baseUrl), {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ prompt }),
-        redirect: 'error',
-        signal: AbortSignal.timeout(60_000),
-      }).catch(() => null);
-      if (!response || response.status >= 500) {
-        await db.execute(sql`update generation_jobs
-          set settings=settings||${JSON.stringify({ progress: { phase: 'sending', detail: 'VoiceStudio dispatch uncertain; do not resubmit until the PC is checked.' } })}::jsonb
-          where id=${claimed.id} and status='RUNNING'`);
-        return { pending: true };
-      }
-      const result = (await response.json().catch(() => null)) as { prompt_id?: string } | null;
-      if (!response.ok || !result?.prompt_id)
-        throw badRequest('ComfyUI rejected the VoiceStudio bridge prompt. Check the installed node.');
-      await db.execute(sql`update generation_jobs set prompt_id=${result.prompt_id},
-        external_job_id=${result.prompt_id},updated_at=now() where id=${claimed.id} and status='RUNNING'`);
-      return { promptId: result.prompt_id };
-    }
-    const workflow = qwenWorkflow();
-    if (!workflow) throw badRequest(MISSING);
     let audioName = settings.audioUploadName ?? null;
     if (settings.useBuiltin) {
       const clip = isClip(settings.builtinClip ?? '') ? settings.builtinClip! : BUILTIN;
@@ -668,7 +565,7 @@ export async function submitQueuedQwen(db: Db, env: ServiceEnv) {
   const waiting = rowsOf<{ id: string }>(
     await db.execute(sql`
       select id from generation_jobs
-      where provider in (${PROVIDER}, ${VOICESTUDIO_PROVIDER}) and status = 'QUEUED'
+      where provider = ${PROVIDER} and status = 'QUEUED'
       order by created_at asc
       limit 2`),
   );
@@ -760,67 +657,12 @@ async function copyVoiceFromPc(
   return keepVoiceCopy(dir, orgId, jobId, audio.filename, bytes);
 }
 
-async function persistVoiceStudioResult(
-  db: Db,
-  env: ServiceEnv,
-  job: QwenJob,
-  workerUrl: string,
-  output: NonNullable<QwenJob['settings']['outputs']>[number],
-) {
-  if (!voiceStudioOutputMatches(job.id, output))
-    throw badRequest('VoiceStudio history did not identify the exact requested WAV.');
-  const url = new URL('/view', workerUrl);
-  url.searchParams.set('filename', output.filename);
-  url.searchParams.set('subfolder', output.subfolder);
-  url.searchParams.set('type', output.type);
-  const response = await fetch(url, { signal: AbortSignal.timeout(60_000), redirect: 'error' });
-  if (!response.ok || !response.body) throw badRequest('VoiceStudio WAV is not accessible.');
-  const { bytes } = await readStream(response.body, output.filename, 'audio/wav', job.id);
-  if (!wavPcm16(bytes)) throw badRequest('VoiceStudio returned an invalid or unsupported WAV.');
-  const sha256 = createHash('sha256').update(bytes).digest('hex');
-  const localAudio = `voices/${job.orgId}/${job.id}.wav`;
-  const dir = resolve(env.attachmentsDir, 'voices', job.orgId);
-  const destination = resolve(dir, job.id + '.wav');
-  const temp = destination + '.' + randomUUID() + '.partial';
-  await mkdir(dir, { recursive: true });
-  try {
-    await writeFile(temp, bytes, { flag: 'wx' });
-    await rename(temp, destination);
-  } finally {
-    await unlink(temp).catch(() => undefined);
-  }
-  // A success is visible only when the durable copy and output evidence exist.
-  return db.transaction(async (tx) => {
-    const saved = rowsOf<{ id: string }>(
-      await tx.execute(sql`update generation_jobs set status='SUCCEEDED',finished_at=now(),
-        updated_at=now(),error=null,
-        settings=settings||${JSON.stringify({
-          outputs: [output],
-          localAudio,
-          audioSha256: sha256,
-          audioBytes: bytes.length,
-          progress: { phase: 'done', detail: 'VoiceStudio WAV saved; library indexing may still be pending.' },
-        })}::jsonb where id=${job.id} and org_id=${job.orgId} and status='RUNNING' returning id`),
-    );
-    if (!saved.length) return false;
-    await tx.insert(generationOutputs).values({
-      orgId: job.orgId,
-      jobId: job.id,
-      node: output.node,
-      outputRole: 'voice',
-      expectedPath: output.subfolder + '/' + output.filename,
-      sha256,
-    });
-    return true;
-  });
-}
-
 export async function pollRunningQwen(db: Db, env: ServiceEnv) {
   const running = rowsOf<QwenJob>(
     await db.execute(sql`
-      select id, provider, org_id as "orgId", prompt_id as "promptId", settings, started_at as "startedAt"
+      select id, org_id as "orgId", prompt_id as "promptId", settings, started_at as "startedAt"
       from generation_jobs
-      where provider in (${PROVIDER}, ${VOICESTUDIO_PROVIDER}) and status = 'RUNNING'
+      where provider = ${PROVIDER} and status = 'RUNNING'
       order by started_at asc
       limit 5`),
   );
@@ -828,10 +670,7 @@ export async function pollRunningQwen(db: Db, env: ServiceEnv) {
   for (const job of running) {
     const age = Date.now() - new Date(job.startedAt ?? 0).getTime();
     if (!job.promptId) {
-      if (age > 3 * 60_000)
-        await failJob(db, job.id, job.provider === VOICESTUDIO_PROVIDER
-          ? 'VoiceStudio dispatch could not be confirmed. Inspect the PC and bridge before retrying.'
-          : 'The voice did not start. Press Generate again.');
+      if (age > 3 * 60_000) await failJob(db, job.id, 'The voice did not start. Press Generate again.');
       else
         await db.execute(sql`
           update generation_jobs
@@ -867,28 +706,6 @@ export async function pollRunningQwen(db: Db, env: ServiceEnv) {
       continue;
     }
     if (!entry.completed || !entry.outputs.length) continue;
-    if (job.provider === VOICESTUDIO_PROVIDER) {
-      const audio = entry.outputs.find((item) => voiceStudioOutputMatches(job.id, item));
-      if (!audio) {
-        await failJob(db, job.id, 'VoiceStudio did not return the exact requested WAV.');
-        continue;
-      }
-      try {
-        if (await persistVoiceStudioResult(db, env, job, worker.baseUrl, audio)) {
-          await notifyGenerationReady(db, {
-            id: job.id,
-            orgId: job.orgId,
-            provider: job.provider,
-            settings: { prompt: job.settings.targetText },
-          }).catch(() => undefined);
-          updated += 1;
-        }
-      } catch {
-        if (age > 20 * 60_000)
-          await failJob(db, job.id, 'VoiceStudio WAV could not be verified and copied. Check the worker output.');
-      }
-      continue;
-    }
     const audio = entry.outputs.find((item) => item.type !== 'temp') ?? entry.outputs[0];
     let localAudio: string | null = null;
     if (audio) {
@@ -898,7 +715,7 @@ export async function pollRunningQwen(db: Db, env: ServiceEnv) {
         localAudio = null;
       }
     }
-     const saved = rowsOf<{ id: string }>(
+    const saved = rowsOf<{ id: string }>(
       await db.execute(sql`
         update generation_jobs
         set status = 'SUCCEEDED', finished_at = now(), updated_at = now(), error = null,
@@ -910,7 +727,7 @@ export async function pollRunningQwen(db: Db, env: ServiceEnv) {
     await notifyGenerationReady(db, {
       id: job.id,
       orgId: job.orgId,
-      provider: job.provider,
+      provider: PROVIDER,
       settings: { prompt: job.settings.targetText || job.settings.filenamePrefix },
     }).catch(() => undefined);
     await db.execute(sql`delete from generation_outputs where job_id = ${job.id}`);
@@ -1042,14 +859,14 @@ export async function openQwenAudio(db: Db, attachmentsDir: string, orgId: strin
   const [job] = rowsOf<{ settings: QwenJob['settings'] }>(
     await db.execute(sql`
       select settings from generation_jobs
-      where id = ${jobId} and org_id = ${orgId} and provider in (${PROVIDER}, ${VOICESTUDIO_PROVIDER})`),
+      where id = ${jobId} and org_id = ${orgId} and provider in (${PROVIDER}, ${VOICESTUDIO_PROVIDER}) and status='SUCCEEDED'`),
   );
   if (!job) throw notFound('Voice');
   const kept = job.settings?.localAudio;
   if (kept) {
     const root = resolve(attachmentsDir);
     const abs = resolve(root, kept);
-    if (abs.startsWith(root) && existsSync(abs)) {
+    if (abs.startsWith(root + sep) && existsSync(abs)) {
       return { bytes: readFileSync(abs), filename: kept.split('/').pop() || 'voice.flac' };
     }
   }

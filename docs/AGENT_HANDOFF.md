@@ -485,3 +485,7 @@ VoiceStudio now has a separate Creative Studio tab and a provider choice in the 
 ## OAuth state hardening
 
 OAuth state lookups now use a domain-separated HMAC derived from the existing credential encryption key, and callbacks atomically consume unexpired state. Previously issued, unfinished OAuth redirects (10-minute lifetime) must be restarted after deployment; existing connections, refresh tokens, password hashes, session tokens and agent credentials are unchanged. No database migration or encryption-key rotation is needed. The unkeyed SHA-256 helper remains for content digests and existing high-entropy token fingerprints, not human passwords.
+
+### Automatic VoiceStudio speech noise reduction
+
+All new VoiceStudio speech completions, manual and agent/API, use the server-side CPU FFmpeg gentle-v1 filter (`highpass=f=80,afftdn=nr=8:nf=-45:tn=1`) automatically after confirmed GPU cleanup. Do not instruct agents to run a separate denoising step. The original successful recording is retained separately; the normal audio endpoint and narration attachment use the enhanced WAV. Failure is explicit and terminal, with no raw-audio fallback. No scanner update, voice-reference modification or Qwen/music change is required. Rebuild API and web; see [VoiceStudio integration](VOICESTUDIO_INTEGRATION.md).

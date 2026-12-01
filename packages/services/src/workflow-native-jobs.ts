@@ -63,7 +63,7 @@ export async function indexWorkflowNarration(
 ) {
   const [job] = rows<{ id: string }>(
     await ctx.db.execute(sql`select id from generation_jobs where id=${p.ttsJobId}
-      and org_id=${ctx.orgId} and project_id=${j.projectId} and provider='comfyui-qwen-tts'
+      and org_id=${ctx.orgId} and project_id=${j.projectId} and provider in ('comfyui-qwen-tts','comfyui-voicestudio-tts')
       and settings->>'narrationRunId'=${j.runId} and status='SUCCEEDED'`),
   );
   if (!job) throw conflict('Exact completed narration job is unavailable.');

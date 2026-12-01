@@ -31,6 +31,9 @@ import {
   getVoiceStudioProfiles,
   queueVoiceStudio,
   voiceStudioInput,
+  voiceStudioWorkers,
+  voiceStudioJobs,
+  cancelQueuedVoiceStudio,
   listAutogen,
   listWorkerLoras,
   openLtxVideo,
@@ -332,6 +335,21 @@ export async function comfyRoutes(app: FastifyInstance, deps: AppDeps): Promise<
       body: voiceStudioInput,
     },
     ({ ctx, body }) => queueVoiceStudio(ctx, body),
+  );
+  route(
+    { method: 'GET', url: '/comfy/voicestudio/workers', tag: 'ComfyUI',
+      summary: 'Discover VoiceStudio-capable workers and saved voice profiles', role: 'OWNER' },
+    ({ ctx }) => voiceStudioWorkers(ctx),
+  );
+  route(
+    { method: 'GET', url: '/comfy/voicestudio/creators/:id/jobs', tag: 'ComfyUI',
+      summary: 'VoiceStudio job history for a creator', role: 'OWNER', params: idParam },
+    ({ ctx, params }) => voiceStudioJobs(ctx, params.id),
+  );
+  route(
+    { method: 'POST', url: '/comfy/voicestudio/jobs/:id/cancel', tag: 'ComfyUI',
+      summary: 'Cancel a queued manual VoiceStudio job', role: 'OWNER', params: idParam },
+    ({ ctx, params }) => cancelQueuedVoiceStudio(ctx, params.id),
   );
   const h3Image = z.object({
     fileId: uuid.nullable(),

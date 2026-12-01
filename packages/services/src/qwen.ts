@@ -174,7 +174,7 @@ async function listQwenJobs(db: Db, orgId: string) {
     await db.execute(sql`
       select id, status, error, project_id as "projectId", provider, created_at as "createdAt", settings
       from generation_jobs
-      where org_id = ${orgId} and provider in (${PROVIDER}, ${VOICESTUDIO_PROVIDER})
+      where org_id = ${orgId} and provider = ${PROVIDER}
       order by created_at desc
       limit 20`),
   );

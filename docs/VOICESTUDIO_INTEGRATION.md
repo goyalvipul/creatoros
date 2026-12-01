@@ -54,3 +54,7 @@ Full CI, build/update of the existing Windows scanner agent, signed API tests, l
 GPU queue and unload tests, connectivity loss/restart, result replay and blocked recovery.
 No automated Agent Studio voice selection, creator default mapping, speech preparation,
 or video lip-sync acceptance yet. Do not enable unattended VoiceStudio production or publishing.
+
+## PR #27 — Creative Studio and Agent Studio
+
+The dedicated VoiceStudio tab uses the live creator catalogue and existing project picker/create flow, explicit saved voice, worker, script, speed, rights, queued cancellation, current result and creator history. Audio (Qwen) remains separate. The owner API and H3 V2 Agent Studio AUDIO_PREPARATION use the same VoiceStudio queue and mandatory cleanup. Workflow settings snapshot a creator-bound voice ID/revision and separate narration GPU, so H3 can render on another GPU. Existing Qwen configurations remain compatible. Workflow audio is measured/padded and imported using the existing indexed narration pipeline; longer speech blocks the render. Stop cancels queued narration only; in-flight synthesis must finish and unload. No unattended release until CI, physical tests and blocked-reservation recovery pass. Standalone audio-only and LTX narration workflow support remain outside the existing H3 V2 narration contract.

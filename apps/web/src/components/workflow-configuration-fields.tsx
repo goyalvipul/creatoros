@@ -43,6 +43,21 @@ export function WorkflowConfigurationFields({
   const [audioMode, setAudioMode] = useState<'NONE' | 'LIBRARY' | 'REFERENCE' | 'RESEARCH' | 'TTS'>(
     c.ttsAudio ? 'TTS' : c.referenceFromResearch ? 'RESEARCH' : c.referenceAudio ? 'REFERENCE' : c.h3Audio ? 'LIBRARY' : 'NONE',
   );
+  const [ttsProvider, setTtsProvider] = useState<'VOICESTUDIO' | 'QWEN'>(
+    c.ttsAudio && c.ttsAudio.provider !== 'VOICESTUDIO' ? 'QWEN' : 'VOICESTUDIO',
+  );
+  const vs = c.ttsAudio?.provider === 'VOICESTUDIO' ? c.ttsAudio : undefined;
+  const [voiceWorker, setVoiceWorker] = useState(vs?.workerId ?? '');
+  const [voiceId, setVoiceId] = useState(vs?.profileId ?? '');
+  const [voiceSpeed, setVoiceSpeed] = useState(vs?.speed ?? 1);
+  const voiceWorkers = useApi<{ id: string; label: string; available: boolean;
+    profiles: { id: string; name: string; revision: string; locked: boolean }[] }[]>(
+    audioMode === 'TTS' && ttsProvider === 'VOICESTUDIO' ? '/comfy/voicestudio/workers' : null,
+    { keepPreviousData: false },
+  );
+  const voiceWorkerId = voiceWorker || voiceWorkers.data?.find((w) => w.available)?.id || '';
+  const availableVoices = voiceWorkers.data?.find((w) => w.id === voiceWorkerId)?.profiles ?? [];
+  const approvedVoice = availableVoices.find((p) => p.id === voiceId);
   const {
     data: refs,
     error: refsError,
@@ -367,7 +382,7 @@ export function WorkflowConfigurationFields({
                   }}
                 >
                   <option value="NONE">No attached audio</option>
-                  {c.dag && <option value="TTS">Original narration (Qwen TTS)</option>}
+                  {c.dag && <option value="TTS">Original narration (VoiceStudio / Qwen)</option>}
                   <option value="LIBRARY">Creator audio library</option>
                   <option value="REFERENCE">Extract from authorized reference MP4</option>
                   {c.dag && c.research === 'VIDIQ' && (
@@ -378,29 +393,66 @@ export function WorkflowConfigurationFields({
               {audioMode === 'TTS' && (
                 <div className="space-y-2">
                   <label className="block text-sm">
-                    Voice preset
-                    <select className={field} value="MehakNatural.wav" aria-label="Narration voice preset" disabled>
-                      <option value="MehakNatural.wav">MehakNatural.wav</option>
+                    Speech provider
+                    <select className={field} value={ttsProvider} onChange={(e) => {
+                      setTtsProvider(e.target.value as typeof ttsProvider);
+                      update({ ttsAudio: undefined, ...graphReset });
+                    }}>
+                      <option value="VOICESTUDIO">VoiceStudio — preferred</option>
+                      <option value="QWEN">Qwen — alternative</option>
                     </select>
                   </label>
+                  {ttsProvider === 'VOICESTUDIO' ? (
+                    <>
+                      <label className="block text-sm">Narration GPU
+                        <select className={field} value={voiceWorkerId} onChange={(e) => {
+                          setVoiceWorker(e.target.value); setVoiceId('');
+                          update({ ttsAudio: undefined, ...graphReset });
+                        }}>
+                          <option value="">Select a paired Windows PC</option>
+                          {(voiceWorkers.data ?? []).map((w) => <option key={w.id} value={w.id} disabled={!w.available}>{w.label}{w.available ? '' : ' (unavailable)'}</option>)}
+                        </select>
+                      </label>
+                      <label className="block text-sm">Saved creator voice
+                        <select className={field} value={voiceId} onChange={(e) => {
+                          setVoiceId(e.target.value); update({ ttsAudio: undefined, ...graphReset });
+                        }}>
+                          <option value="">Select saved voice</option>
+                          {availableVoices.map((p) => <option key={p.id} value={p.id}>{p.name}{p.locked ? '' : ' (unlocked)'}</option>)}
+                        </select>
+                      </label>
+                      <label className="block text-sm">Speed
+                        <input className={field} type="number" min={0.75} max={1.25} step={0.05}
+                          value={voiceSpeed} onChange={(e) => {
+                            setVoiceSpeed(Number(e.target.value)); update({ ttsAudio: undefined, ...graphReset });
+                          }} />
+                      </label>
+                      {voiceWorkers.error ? <p className="text-xs text-bad">{voiceWorkers.error.message}</p> : null}
+                      {!voiceWorkers.data?.some((w) => w.available) ? <p className="text-xs text-muted">Start VoiceStudio and update the paired Windows agent to discover voices.</p> : null}
+                      {vs && (!approvedVoice || approvedVoice.revision !== vs.profileRevision || vs.creatorId !== c.brandId) ? (
+                        <p className="text-xs text-bad">Saved voice unavailable, changed, or belongs to a different creator selection. Reapprove it before running.</p>
+                      ) : null}
+                    </>
+                  ) : <p className="text-xs text-muted">Qwen preset: MehakNatural.wav</p>}
                   <label className="flex items-start gap-2 text-sm">
-                    <input
-                      type="checkbox"
-                      checked={!!c.ttsAudio}
+                    <input type="checkbox" checked={ttsProvider === 'VOICESTUDIO'
+                        ? !!vs && vs.creatorId === c.brandId && vs.profileRevision === approvedVoice?.revision
+                        : !!c.ttsAudio && c.ttsAudio.provider !== 'VOICESTUDIO'}
+                      disabled={ttsProvider === 'VOICESTUDIO' && (!approvedVoice || !voiceWorkerId || !c.brandId || !Number.isFinite(voiceSpeed) || voiceSpeed < 0.75 || voiceSpeed > 1.25)}
                       onChange={(e) => update({
-                        ttsAudio: e.target.checked
-                          ? { voice: 'MehakNatural.wav', rightsConfirmed: true }
-                          : undefined,
+                        ttsAudio: !e.target.checked ? undefined :
+                          ttsProvider === 'QWEN' ? { provider: 'QWEN', voice: 'MehakNatural.wav', rightsConfirmed: true } :
+                          approvedVoice ? { provider: 'VOICESTUDIO', workerId: voiceWorkerId, profileId: approvedVoice.id,
+                            profileRevision: approvedVoice.revision, creatorId: c.brandId, speed: voiceSpeed, rightsConfirmed: true } : undefined,
                         ...graphReset,
-                      })}
-                    />
-                    I have permission to synthesize new speech with this voice for this creator.
+                      })} />
+                    I approve this voice for this creator and have permission to synthesize original speech.
                   </label>
                   <p className="text-xs text-muted">
-                    The script node supplies new dialogue on each run. Qwen uses the stored transcript,
-                    measures the audio and pads silence to the video duration. Longer narration blocks
-                    instead of cutting speech. Reserves one additional GPU generation per video.
-                    Bind the strategy, script and audio preparation nodes before saving.
+                    The script node supplies dialogue. VoiceStudio waits for its GPU, generates speech and
+                    verifies model unload before releasing the GPU. The audio preparation node measures and
+                    indexes narration, pads shorter clips and blocks longer clips rather than cutting speech.
+                    Reserves one additional GPU generation per video. No automatic provider fallback.
                   </p>
                 </div>
               )}

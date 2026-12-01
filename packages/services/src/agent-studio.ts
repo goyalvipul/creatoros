@@ -37,6 +37,7 @@ import {
 import { runDuePlayground } from './workflow-playground';
 import { nativeWorkflowResult, runDueWorkflowNativeJobs } from './workflow-native-jobs';
 import { queueQwenPreset, verifyQwenPreset } from './qwen';
+import { queueVoiceStudio, verifyVoiceStudioSelection, voiceStudioWorkers } from './voicestudio';
 import {
   selectWorkflowWorker,
   workflowWorkerReachable,
@@ -197,7 +198,8 @@ async function verifyConfig(ctx: Ctx, c: AgentConfig, allowUnconnected = false, 
   if (deferRuntime) return;
   if (c.workflow === 'LTX_SHORT') await verifyLtxAudio(ctx, c);
   if (c.h3Audio) await verifyCreatorAudio(ctx, c, c.h3Audio);
-  if (c.ttsAudio) verifyQwenPreset(c.ttsAudio.voice);
+  if (c.ttsAudio?.provider === 'VOICESTUDIO') await verifyVoiceStudioSelection(ctx, c.ttsAudio);
+  else if (c.ttsAudio) verifyQwenPreset(c.ttsAudio.voice);
   if (c.referenceFromResearch && !(await listReferenceSources(ctx, c.brandId)).length)
     throw badRequest('Approve at least one downloadable research media source first.');
   if (c.referenceAudio) await verifyReferenceAudio(ctx, c.brandId, c.referenceAudio, c.durationSec);
@@ -419,7 +421,11 @@ export async function preflightAgentRun(ctx: Ctx, id: string) {
     for (const scope of ['media.upload.image', ...(isVideo(config) ? ['references.read', 'frames.read'] : refs.length ? ['references.read'] : [])])
       add('Permission: ' + scope, connection?.hosted_scopes.includes(scope) ? 'PASS' : 'WARNING', connection?.hosted_scopes.includes(scope) ? 'Granted.' : 'Required before the corresponding media task.');
   }
-  if (config.ttsAudio) await inspect('Audio: Qwen', 'WARNING', async () => verifyQwenPreset(config.ttsAudio!.voice), 'Selected voice WAV and workflow are installed.');
+  const tts = config.ttsAudio;
+  if (tts?.provider === 'VOICESTUDIO')
+    await inspect('Audio: VoiceStudio', 'WARNING', () => verifyVoiceStudioSelection(ctx, tts), 'Approved saved voice and paired Windows agent are available.');
+  else if (tts)
+    await inspect('Audio: Qwen', 'WARNING', async () => verifyQwenPreset(tts.voice), 'Selected voice WAV and workflow are installed.');
   if (config.h3Audio) await inspect('Audio', 'WARNING', async () => verifyCreatorAudio(ctx, config, config.h3Audio!), 'Selected creator audio is available.');
   if (config.ltx) await inspect('Audio: LTX', 'WARNING', async () => verifyLtxAudio(ctx, config), 'Selected LTX audio is available.');
   if (config.referenceAudio) await inspect('Reference audio', 'WARNING', async () => verifyReferenceAudio(ctx, config.brandId, config.referenceAudio!, config.durationSec), 'Authorized reference audio source is available.');
@@ -1232,34 +1238,47 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
       const [existing] = rows<{ status: string; workerId: string; error: string | null }>(
         await ctx.db.execute(sql`select status,settings->>'workerId' as "workerId",error
           from generation_jobs where id=${r.plan_id} and org_id=${ctx.orgId}
-          and project_id=${r.project_id} and provider='comfyui-qwen-tts'
+          and project_id=${r.project_id} and provider=${c.ttsAudio.provider === 'VOICESTUDIO' ? 'comfyui-voicestudio-tts' : 'comfyui-qwen-tts'}
           and settings->>'narrationRunId'=${r.id}`),
       );
       if (!existing) {
-        verifyQwenPreset(c.ttsAudio.voice);
-        const workerId = c.workerMode === 'AUTO'
-          ? await selectWorkflowWorker(ctx, 'H3_SHORT', Math.min(c.durationSec, c.h3SegmentSeconds ?? 9))
-          : c.workerId;
-        if (!workerId || !(await workflowWorkerReachable(ctx, workerId))) {
-          await waitForDependency(ctx, r, 'Waiting for a compatible narration GPU.');
-          return;
+        const tts = c.ttsAudio;
+        if (tts.provider === 'VOICESTUDIO') {
+          const worker = (await voiceStudioWorkers(ctx)).find((w) => w.id === tts.workerId);
+          if (!worker?.available) {
+            await waitForDependency(ctx, r, 'Waiting for the selected VoiceStudio agent.');
+            return;
+          }
+          await verifyVoiceStudioSelection(ctx, tts);
+          await spendAgentReservation(ctx, r.id, { renders: 1 });
+          await queueVoiceStudio(ctx, {
+            requestId: r.plan_id, projectId: r.project_id, brandId: c.brandId,
+            workerId: tts.workerId, profileId: tts.profileId, profileRevision: tts.profileRevision,
+            text: script.script, speed: tts.speed, rightsConfirmed: true,
+          }, r.id);
+          await updateRun(ctx, r, 'Original narration queued on VoiceStudio.');
+        } else {
+          verifyQwenPreset(tts.voice);
+          const workerId = c.workerMode === 'AUTO'
+            ? await selectWorkflowWorker(ctx, 'H3_SHORT', Math.min(c.durationSec, c.h3SegmentSeconds ?? 9))
+            : c.workerId;
+          if (!workerId || !(await workflowWorkerReachable(ctx, workerId))) {
+            await waitForDependency(ctx, r, 'Waiting for a compatible narration GPU.');
+            return;
+          }
+          await spendAgentReservation(ctx, r.id, { renders: 1 });
+          await queueQwenPreset(ctx, {
+            requestId: r.plan_id, projectId: r.project_id, workerId,
+            voice: tts.voice, text: script.script, rightsConfirmed: true,
+          }, r.id);
+          await updateRun(ctx, r, 'Original narration queued on Qwen.');
         }
-        await spendAgentReservation(ctx, r.id, { renders: 1 });
-        await queueQwenPreset(ctx, {
-          requestId: r.plan_id,
-          projectId: r.project_id,
-          workerId,
-          voice: c.ttsAudio.voice,
-          text: script.script,
-          rightsConfirmed: true,
-        }, r.id);
-        await updateRun(ctx, r, 'Original narration queued on Qwen.');
         return;
       }
       if (['FAILED', 'CANCELLED'].includes(existing.status))
         throw conflict('Narration failed: ' + (existing.error ?? existing.status));
       if (existing.status !== 'SUCCEEDED') {
-        await updateRun(ctx, r, 'Waiting for original Qwen narration: ' + existing.status);
+        await updateRun(ctx, r, 'Waiting for original narration: ' + existing.status);
         return;
       }
       const scanner = await workflowUploadScanner(ctx);
@@ -2032,7 +2051,7 @@ export async function controlAgentRun(ctx: Ctx, id: string, action: 'pause' | 'r
     );
     if (action === 'stop') {
       await tx.execute(sql`update generation_jobs set status='CANCELLED',finished_at=now(),updated_at=now()
-        where org_id=${ctx.orgId} and provider='comfyui-qwen-tts' and settings->>'narrationRunId'=${id} and status='QUEUED'`);
+        where org_id=${ctx.orgId} and provider in ('comfyui-qwen-tts','comfyui-voicestudio-tts') and settings->>'narrationRunId'=${id} and status='QUEUED'`);
       await tx.execute(
         sql`update workflow_native_jobs set cancel_requested=true,state=case when state='QUEUED' then 'CANCELLED' else state end,updated_at=now() where run_id=${id} and state in ('QUEUED','RUNNING')`,
       );

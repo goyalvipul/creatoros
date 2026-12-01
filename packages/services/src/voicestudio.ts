@@ -32,6 +32,7 @@ export const voiceStudioInput = z.object({
   requestId: z.uuid(),
   workerId: z.uuid(),
   projectId: z.uuid().nullable().default(null),
+  brandId: z.uuid().nullable().default(null),
   profileId: voiceStudioProfileSchema.shape.id,
   profileRevision: revision,
   text: z.string().trim().min(1).max(4000),
@@ -64,7 +65,7 @@ export const voiceStudioResultInput = z.object({
 type Poll = z.infer<typeof voiceStudioPollInput>;
 type Result = z.infer<typeof voiceStudioResultInput>;
 type Device = Parameters<typeof matchMachine>[1][number] & { voiceStudio: Record<string, unknown> };
-type Worker = { id: string; baseUrl: string; enabled: boolean };
+type Worker = { id: string; baseUrl: string; enabled: boolean; label?: string };
 
 async function devicesForOrg(db: Db, orgId: string) {
   return rows<Device>(await db.execute(sql`select id,display_name as name,hostname,os,state,
@@ -111,9 +112,35 @@ export async function getVoiceStudioProfiles(ctx: Ctx, workerId: string) {
   return { engine: VOICESTUDIO_ENGINE, profiles: report.profiles, ready: voiceStudioGpuReady(report) };
 }
 
-export async function queueVoiceStudio(ctx: Ctx, raw: VoiceStudioInput) {
+export async function voiceStudioWorkers(ctx: Ctx) {
+  const workers = rows<Worker>(await ctx.db.execute(sql`select id,base_url as "baseUrl",enabled,label
+    from gpu_workers where org_id=${ctx.orgId} and enabled order by label`));
+  const devices = await devicesForOrg(ctx.db, ctx.orgId);
+  return workers.map((worker) => {
+    const device = matchMachine(worker.baseUrl, devices) as Device | null;
+    const matched = device && workers.filter((w) => matchMachine(w.baseUrl, devices)?.id === device.id).length === 1;
+    try {
+      if (!matched || !device) throw badRequest('No uniquely paired Windows agent.');
+      const report = deviceReport(device);
+      return { id: worker.id, label: worker.label, available: true, profiles: report.profiles,
+        ready: voiceStudioGpuReady(report), freeMiB: report.freeMiB };
+    } catch {
+      return { id: worker.id, label: worker.label, available: false, profiles: [], ready: false, freeMiB: null };
+    }
+  });
+}
+
+export async function verifyVoiceStudioSelection(ctx: Ctx, selection: {
+  workerId: string; profileId: string; profileRevision: string;
+}) {
+  const { report } = await resolveVoiceWorker(ctx, selection.workerId);
+  if (!report.profiles.some((p) => p.id === selection.profileId && p.revision === selection.profileRevision))
+    throw badRequest('The approved VoiceStudio profile changed or was removed. Select it again.');
+}
+
+export async function queueVoiceStudio(ctx: Ctx, raw: VoiceStudioInput, narrationRunId?: string) {
   const p = voiceStudioInput.parse(raw);
-  const fingerprint = createHash('sha256').update(JSON.stringify(p)).digest('hex');
+  const fingerprint = createHash('sha256').update(JSON.stringify([p, narrationRunId ?? null])).digest('hex');
   const existing = async () => rows<{ id: string; status: string; fingerprint: string }>(
     await ctx.db.execute(sql`select id,status,settings->>'presetFingerprint' as fingerprint
       from generation_jobs where id=${p.requestId} and org_id=${ctx.orgId} and provider=${VOICESTUDIO_PROVIDER}`),
@@ -123,9 +150,15 @@ export async function queueVoiceStudio(ctx: Ctx, raw: VoiceStudioInput) {
     if (previous.fingerprint !== fingerprint) throw conflict('Request ID is already assigned to different audio.');
     return { job: { id: previous.id, status: previous.status } };
   }
-  if (p.projectId && !rows(await ctx.db.execute(sql`select id from creative_projects
-      where id=${p.projectId} and org_id=${ctx.orgId} and deleted_at is null`)).length)
-    throw notFound('Project');
+  let brandId = p.brandId;
+  if (p.projectId) {
+    const [project] = rows<{ brandId: string | null }>(await ctx.db.execute(sql`select brand_id as "brandId" from creative_projects
+      where id=${p.projectId} and org_id=${ctx.orgId} and deleted_at is null`));
+    if (!project || (brandId && project.brandId !== brandId)) throw notFound('Creator project');
+    brandId = project.brandId;
+  }
+  if (brandId && !rows(await ctx.db.execute(sql`select id from brands where id=${brandId}
+    and org_id=${ctx.orgId} and active and deleted_at is null`)).length) throw notFound('Creator');
   const { device, report } = await resolveVoiceWorker(ctx, p.workerId);
   const profile = report.profiles.find((v) => v.id === p.profileId && v.revision === p.profileRevision);
   if (!profile) throw badRequest('The selected voice changed or was removed. Refresh voice profiles.');
@@ -133,7 +166,8 @@ export async function queueVoiceStudio(ctx: Ctx, raw: VoiceStudioInput) {
     id: p.requestId, orgId: ctx.orgId, projectId: p.projectId, deviceId: device.id,
     provider: VOICESTUDIO_PROVIDER, status: 'QUEUED',
     settings: {
-      workerId: p.workerId, originalText: p.text, targetText: p.text,
+      workerId: p.workerId, brandId, originalText: p.text, targetText: p.text,
+      narrationRunId: narrationRunId ?? null,
       voiceStudio: { profileId: profile.id, profileName: profile.name, profileRevision: profile.revision, speed: p.speed },
       presetFingerprint: fingerprint, rightsConfirmed: true,
       progress: { phase: 'waiting', detail: 'Waiting for Windows agent and free GPU.' },
@@ -170,7 +204,7 @@ export async function pollVoiceStudioAgent(db: Db, agent: AuthedAgent, input: Po
     const [worker] = rows<Worker>(await tx.execute(sql`select id,base_url as "baseUrl",enabled
       from gpu_workers where id=${workerId} and org_id=${agent.orgId} for update`));
     if (!worker?.enabled || matchMachine(worker.baseUrl, candidates)?.id !== agent.deviceId) return { job: null };
-    const [job] = rows<{ id: string; settings: { targetText: string; voiceStudio: {
+    const [job] = rows<{ id: string; settings: { targetText: string; narrationRunId?: string; voiceStudio: {
       profileId: string; profileRevision: string; speed: number;
     } } }>(await tx.execute(sql`select id,settings from generation_jobs
       where org_id=${agent.orgId} and device_id=${agent.deviceId} and provider=${VOICESTUDIO_PROVIDER}
@@ -185,6 +219,18 @@ export async function pollVoiceStudioAgent(db: Db, agent: AuthedAgent, input: Po
     };
     if (rows(await tx.execute(sql`select org_id from workflow_resource_settings
       where org_id=${agent.orgId} and paused`)).length) return wait('Resource Manager is paused.');
+    if (job.settings.narrationRunId) {
+      const [active] = rows<{ id: string }>(await tx.execute(sql`select r.id from agent_runs r
+        join ai_gateway_connections g on g.org_id=r.org_id
+        join mcp_agent_subscriptions s on s.id=r.snapshot->'config'->>'subscriptionId' and s.org_id=r.org_id
+        join organization_memberships m on m.org_id=r.org_id and m.user_id=r.owner_id
+        join users u on u.id=m.user_id
+        where r.id::text=${job.settings.narrationRunId} and r.org_id=${agent.orgId} and r.state='ACTIVE'
+          and g.enabled and g.agent_exclusive and g.mode='hosted' and g.hosted_owner=r.owner_id
+          and s.owner_id=r.owner_id and s.revoked_at is null and s.expires_at>now()
+          and s.credential_hash=g.hosted_hash and m.role='OWNER' and m.status='ACTIVE' and u.status='ACTIVE'`));
+      if (!active) return wait('Agent run paused or authorization no longer active.');
+    }
     // The same worker row lock / RUNNING checks used by H3, LTX, Qwen,
     // and local image dispatch. No provider-specific parallel GPU lane.
     if (rows(await tx.execute(sql`select id from generation_jobs
@@ -328,4 +374,30 @@ export async function finishVoiceStudioAgent(db: Db, env: ServiceEnv, agent: Aut
   if (result.notify) await notifyGenerationReady(db, { id: p.id, orgId: agent.orgId,
     provider: VOICESTUDIO_PROVIDER }).catch(() => undefined);
   return { acknowledged: result.acknowledged, status: result.status };
+}
+
+/** Read-only owner history exposes neither device claim tokens nor local filesystem paths. */
+export async function voiceStudioJobs(ctx: Ctx, brandId: string) {
+  return rows(await ctx.db.execute(sql`select j.id,j.status,j.error,j.created_at as "createdAt",
+    j.started_at as "startedAt",j.finished_at as "finishedAt",j.project_id as "projectId",p.title as "projectTitle",
+    j.settings->>'workerId' as "workerId",j.settings->>'targetText' as text,
+    j.settings->'voiceStudio'->>'profileName' as "profileName",j.settings->'voiceStudio'->>'profileId' as "profileId",
+    j.settings->'voiceStudio'->'speed' as speed,
+    j.settings->'progress' as progress,j.settings->'audioDurationMs' as "durationMs",
+    j.settings->'afterMiB' as "afterMiB",j.settings->'beforeMiB' as "beforeMiB",
+    j.settings->>'narrationRunId' as "narrationRunId"
+    from generation_jobs j left join creative_projects p on p.id=j.project_id and p.org_id=j.org_id
+    where j.org_id=${ctx.orgId} and j.provider=${VOICESTUDIO_PROVIDER}
+      and coalesce(j.settings->>'brandId',p.brand_id::text)=${brandId}
+    order by case when j.status in ('QUEUED','RUNNING') then 0 else 1 end,j.created_at desc limit 100`));
+}
+
+export async function cancelQueuedVoiceStudio(ctx: Ctx, id: string) {
+  const cancelled = rows(await ctx.db.execute(sql`update generation_jobs set status='CANCELLED',
+    finished_at=now(),updated_at=now(),error='Cancelled before GPU dispatch'
+    where id=${id} and org_id=${ctx.orgId} and provider=${VOICESTUDIO_PROVIDER}
+      and status='QUEUED' and settings->>'narrationRunId' is null returning id`));
+  if (!cancelled.length) throw conflict('Only queued manual speech can be cancelled here. Stop an automated run from Agent Studio; a running GPU reservation cannot be forcibly released.');
+  await audit(ctx,'voicestudio.cancel',{type:'generation_job',id});
+  return { id, status: 'CANCELLED' };
 }

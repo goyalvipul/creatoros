@@ -114,10 +114,14 @@ export const agentConfigSchema = z
       .object({ videoFileId: uuid, startSec: z.number().min(0).max(600), rightsConfirmed: z.literal(true) })
       .strict()
       .optional(),
-    ttsAudio: z
-      .object({ voice: z.literal('MehakNatural.wav'), rightsConfirmed: z.literal(true) })
-      .strict()
-      .optional(),
+    ttsAudio: z.union([
+      z.object({ provider: z.literal('QWEN').optional(), voice: z.literal('MehakNatural.wav'),
+        rightsConfirmed: z.literal(true) }).strict(),
+      z.object({ provider: z.literal('VOICESTUDIO'), workerId: uuid,
+        profileId: z.string().regex(/^[A-Za-z0-9_-]{1,80}$/),
+        profileRevision: z.string().regex(/^[a-f0-9]{64}$/), speed: z.number().min(0.75).max(1.25),
+        creatorId: uuid, rightsConfirmed: z.literal(true) }).strict(),
+    ]).optional(),
     h3Audio: z
       .object({
         audioFileId: uuid,
@@ -177,6 +181,8 @@ export const agentConfigSchema = z
         code: 'custom',
         message: 'Original TTS requires a V2 H3 workflow and no other audio source.',
       });
+    if (c.ttsAudio?.provider === 'VOICESTUDIO' && c.ttsAudio.creatorId !== c.brandId)
+      ctx.addIssue({ code: 'custom', message: 'Approve the VoiceStudio voice for the selected creator.' });
     if (c.referenceAudio && c.h3Audio)
       ctx.addIssue({
         code: 'custom',

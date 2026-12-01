@@ -3270,6 +3270,7 @@ function VoiceStudioTab() {
     id: string; status: string; error: string | null; projectTitle: string | null;
     text: string; profileName: string; profileId: string; speed: number; workerId: string;
     createdAt: string; durationMs?: number; afterMiB?: number; beforeMiB?: number; narrationRunId?: string;
+    noiseReduction?: string | null;
     progress?: { phase: string; detail: string };
   };
   const jobs = useApi<VoiceJob[]>(brandId ? '/comfy/voicestudio/creators/' + brandId + '/jobs' : null,
@@ -3294,7 +3295,7 @@ function VoiceStudioTab() {
       setSelectedJob(result.job.id);
       request.current = null;
       await jobs.mutate();
-      setMessage('Audio queued. The GPU reservation and model cleanup are automatic.');
+      setMessage('Audio queued. GPU cleanup and background noise reduction are automatic.');
     } catch (e) {
       setMessage(e instanceof Error ? e.message : 'Could not queue audio.');
     } finally { setBusy(false); }
@@ -3311,6 +3312,7 @@ function VoiceStudioTab() {
         <CardTitle>VoiceStudio</CardTitle>
         <p className="mb-4 text-sm text-muted">Generate original speech with VoxCPM2 on your paired Windows GPU.
           Video jobs have exclusive access while running. Model unloading and memory verification are mandatory.</p>
+        <Notice>Background noise reduction is applied automatically to every new VoiceStudio recording, including agent-generated audio.</Notice>
         <div className="space-y-4">
           <Field label="Creator">
             <Select value={brandId ?? ''} onChange={(e) => workspace.select(e.target.value)} disabled={busy}>
@@ -3373,12 +3375,13 @@ function VoiceStudioTab() {
               <p className="text-sm font-medium">{current.profileName} · {current.projectTitle ?? 'No project'}</p>
               <p className="text-sm" role="status">{jobLabel(current.status, current.progress)} — {current.progress?.detail ?? current.error ?? ''}</p>
               {current.progress?.phase === 'blocked' ? <Notice tone="warn">GPU reservation retained. Do not start a new workload on this machine until recovery.</Notice> :
-                current.status === 'RUNNING' ? <div className="flex items-center gap-2"><Spinner /> Generating / unloading model / saving audio</div> :
+                current.status === 'RUNNING' ? <div className="flex items-center gap-2"><Spinner /> Generating / unloading model / reducing noise / saving audio</div> :
                 current.status === 'QUEUED' ? <p className="text-sm text-muted">Waiting for GPU availability.</p> : null}
               {current.error ? <p className="text-sm text-bad">{current.error}</p> : null}
               {src ? (
                 <>
                   <audio className="w-full" controls src={src} />
+                  {current.noiseReduction === 'gentle-v1' ? <p className="text-xs text-muted">Automatic noise reduction applied (gentle).</p> : null}
                   <a className="text-sm underline" href={src} download={'voicestudio-' + current.id + '.wav'}>Download WAV</a>
                   <p className="text-xs text-muted">Duration: {current.durationMs === undefined ? 'Unknown' : (current.durationMs / 1000).toFixed(1) + 's'} · GPU free after unload: {current.afterMiB ?? 'Unknown'} MiB</p>
                 </>

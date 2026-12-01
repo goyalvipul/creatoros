@@ -3250,9 +3250,13 @@ function VoiceStudioTab() {
   const workspace = useWorkspace();
   const brandId = workspace.id;
   const workers = useApi<{ id: string; label: string; available: boolean; ready: boolean; freeMiB: number | null;
+    reason?: string | null; reportedAt?: string | null;
     profiles: { id: string; name: string; locked: boolean; revision: string }[] }[]>('/comfy/voicestudio/workers', { refreshInterval: 10000 });
   const [chosenWorker, setWorker] = useState('');
-  const worker = workers.data?.find((w) => w.id === chosenWorker) ?? workers.data?.find((w) => w.available);
+  const capableWorkers = (workers.data ?? []).filter((w) => w.available);
+  const worker = chosenWorker
+    ? capableWorkers.find((w) => w.id === chosenWorker)
+    : capableWorkers.length === 1 ? capableWorkers[0] : undefined;
   const [projectId, setProjectId] = useState<string | null>(null);
   const [profileId, setProfileId] = useState('');
   const [script, setScript] = useState('');
@@ -3315,14 +3319,29 @@ function VoiceStudioTab() {
             </Select>
           </Field>
           <ProjectPick key={brandId} value={projectId} onChange={setProjectId} />
-          <Field label="GPU worker">
-            <Select value={worker?.id ?? ''} onChange={(e) => { setWorker(e.target.value); setProfileId(''); setRights(false); }}>
-              <option value="">Select GPU</option>
-              {(workers.data ?? []).map((w) => <option key={w.id} value={w.id}>{w.label}{w.available ? '' : ' (VoiceStudio offline)'}</option>)}
-            </Select>
+          <Field label="VoiceStudio machine">
+            {capableWorkers.length > 1 ? (
+              <Select value={worker?.id ?? ''} onChange={(e) => { setWorker(e.target.value); setProfileId(''); setRights(false); }}>
+                <option value="">Choose a VoiceStudio machine</option>
+                {capableWorkers.map((w) => <option key={w.id} value={w.id}>{w.label}</option>)}
+              </Select>
+            ) : worker ? (
+              <p className="text-sm font-medium">{worker.label} — VoiceStudio connected (automatic)</p>
+            ) : <p className="text-sm text-muted">No VoiceStudio machine confirmed.</p>}
           </Field>
           {workers.error ? <Notice tone="warn">{workers.error.message}</Notice> : null}
-          {worker && !worker.available ? <Notice tone="warn">VoiceStudio unavailable. Open it and update the paired Windows agent.</Notice> : null}
+          {workers.isLoading ? <Spinner /> : null}
+          {!workers.isLoading && capableWorkers.length === 0 ? (
+            <Notice tone="warn">
+              <div className="space-y-2">
+                <p>No compatible VoiceStudio agent has reported in. Check the machine diagnostics:</p>
+                {(workers.data ?? []).map((w) => <p key={w.id}>{w.label}: {w.reason ?? 'No capability report'}{w.reportedAt ? ' (last report: ' + new Date(w.reportedAt).toLocaleString() + ')' : ''}</p>)}
+              </div>
+            </Notice>
+          ) : null}
+          {!worker && chosenWorker && capableWorkers.length === 1 ? (
+            <Button onClick={() => { setWorker(''); setProfileId(''); setRights(false); }}>Use detected VoiceStudio machine</Button>
+          ) : null}
           {worker?.available ? <p className="text-xs text-muted">{worker.ready ? 'GPU preflight ready' : 'GPU busy or awaiting cleanup; new jobs will queue'}{worker.freeMiB !== null ? ' · ' + worker.freeMiB + ' MiB free (last report)' : ''}</p> : null}
           <Field label="Saved voice profile">
             <Select value={profileId} onChange={(e) => { setProfileId(e.target.value); setRights(false); }}>

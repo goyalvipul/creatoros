@@ -86,12 +86,18 @@ export function voiceStudioCleanupVerified(before?: number, after?: number, unlo
 }
 
 function deviceReport(device: Device) {
+  if (device.os?.toLowerCase() !== 'windows')
+    throw badRequest('The paired device is not Windows.');
+  if (device.state !== 'ONLINE')
+    throw badRequest('The paired Windows scanner agent is offline. Check its Windows service.');
   const parsed = voiceStudioPollInput.safeParse(device.voiceStudio.report);
   const timestamp = Date.parse(String(device.voiceStudio.reportedAt ?? ''));
-  if (!parsed.success || !Number.isFinite(timestamp) || Date.now() - timestamp > 90_000 ||
-      timestamp > Date.now() + 5000 || device.os?.toLowerCase() !== 'windows' ||
-      device.state !== 'ONLINE' || !parsed.data.available)
-    throw badRequest('VoiceStudio agent is unavailable. Update the paired Windows agent and open VoiceStudio.');
+  if (!parsed.success || !Number.isFinite(timestamp))
+    throw badRequest('No VoiceStudio report received. Update the paired scanner agent to the build containing VoiceStudio support.');
+  if (Date.now() - timestamp > 90_000 || timestamp > Date.now() + 5000)
+    throw badRequest('VoiceStudio report is stale. The agent may be processing an existing speech job or disconnected.');
+  if (!parsed.data.available)
+    throw badRequest('The Windows agent could not discover VoxCPM2 or saved profiles at localhost:3900. Open VoiceStudio and check its local API.');
   return parsed.data;
 }
 
@@ -122,10 +128,17 @@ export async function voiceStudioWorkers(ctx: Ctx) {
     try {
       if (!matched || !device) throw badRequest('No uniquely paired Windows agent.');
       const report = deviceReport(device);
-      return { id: worker.id, label: worker.label, available: true, profiles: report.profiles,
-        ready: voiceStudioGpuReady(report), freeMiB: report.freeMiB };
-    } catch {
-      return { id: worker.id, label: worker.label, available: false, profiles: [], ready: false, freeMiB: null };
+      return {
+        id: worker.id, label: worker.label, available: true, profiles: report.profiles,
+        ready: voiceStudioGpuReady(report), freeMiB: report.freeMiB, reason: null,
+        reportedAt: String(device.voiceStudio.reportedAt),
+      };
+    } catch (error) {
+      return {
+        id: worker.id, label: worker.label, available: false, profiles: [], ready: false, freeMiB: null,
+        reason: error instanceof Error ? error.message : 'VoiceStudio discovery unavailable.',
+        reportedAt: typeof device?.voiceStudio.reportedAt === 'string' ? device.voiceStudio.reportedAt : null,
+      };
     }
   });
 }

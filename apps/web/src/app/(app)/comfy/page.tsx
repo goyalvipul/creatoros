@@ -3292,8 +3292,9 @@ function VoiceStudioPanel({
     <Card>
       <CardTitle>VoiceStudio — VoxCPM2</CardTitle>
       <p className="mb-3 text-sm text-muted">
-        Uses the selected PC and project above. Saved VoiceStudio voices are discovered locally.
-        Keep VoiceStudio open; avoid manual speech generation while Kemokem owns the GPU.
+        Uses the paired Windows agent, not ComfyUI, for speech generation. Audio queues behind
+        video jobs on this GPU. VoiceStudio unloads automatically after a confirmed generation.
+        Keep VoiceStudio open and avoid manual GPU workloads during Kemokem reservations.
       </p>
       {!workerId ? <Notice tone="warn">Choose a GPU worker first.</Notice> : null}
       {profiles.error ? <Notice tone="warn">{profiles.error.message}</Notice> : null}
@@ -3376,6 +3377,7 @@ function AudioTab({ onHistory = () => {}, active = true }: { onHistory?: () => v
   );
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState('');
+  const [voiceProvider, setVoiceProvider] = useState<'voicestudio' | 'qwen'>('voicestudio');
 
   useEffect(() => {
     if (!studio.data || form) return;
@@ -3392,6 +3394,7 @@ function AudioTab({ onHistory = () => {}, active = true }: { onHistory?: () => v
       workerId:
         (remembered && workers.some((w) => w.id === remembered) ? remembered : null) ??
         d?.workerId ??
+        workers.find((w) => w.role === 'secondary')?.id ??
         workers.find((w) => w.role === 'primary')?.id ??
         null,
       audioFileId: d?.audioFileId ?? null,
@@ -3457,6 +3460,46 @@ function AudioTab({ onHistory = () => {}, active = true }: { onHistory?: () => v
       {(data) => {
         if (!form) return <Spinner />;
         const workers = data.workers ?? [];
+        const providerPicker = (
+          <div className="mb-3 flex flex-wrap items-center gap-2">
+            <Button variant={voiceProvider === 'voicestudio' ? 'primary' : undefined}
+              onClick={() => setVoiceProvider('voicestudio')}>VoiceStudio (preferred)</Button>
+            <Button variant={voiceProvider === 'qwen' ? 'primary' : undefined}
+              onClick={() => setVoiceProvider('qwen')}>Qwen (alternative)</Button>
+          </div>
+        );
+        if (voiceProvider === 'voicestudio') {
+          const recent = data.jobs.filter((job) => inWorkspace(job, scope)).slice(0, 10);
+          return (
+            <div className="space-y-3">
+              {providerPicker}
+              <Card>
+                <ProjectPick value={form.projectId} onChange={(projectId) => set({ projectId })} />
+                <Field label="GPU worker" hint="Audio waits when the selected GPU is running video or other GPU work.">
+                  <Select value={form.workerId ?? ''} onChange={(e) => set({ workerId: e.target.value || null })}>
+                    <option value="">Choose a PC</option>
+                    {workers.map((worker) => <option key={worker.id} value={worker.id}>{worker.label}</option>)}
+                  </Select>
+                </Field>
+              </Card>
+              <VoiceStudioPanel key={form.workerId} workerId={form.workerId} projectId={form.projectId}
+                onQueued={() => void refresh('/comfy/audio')} />
+              <Card>
+                <CardTitle>Recent audio</CardTitle>
+                {recent.map((job) => (
+                  <div className="mb-3" key={job.id}>
+                    <p className="text-sm">{jobLabel(job.status, job.settings?.progress)} — {job.settings?.progress?.detail ?? job.error ?? ''}</p>
+                    {job.error ? <p className="text-sm text-bad">{job.error}</p> : null}
+                    {job.status === 'SUCCEEDED' && voiceSrc(job) ? (
+                      <><audio controls src={voiceSrc(job) ?? undefined} />
+                      <a className="text-sm underline" href={voiceSrc(job) ?? undefined} download>Download audio</a></>
+                    ) : null}
+                  </div>
+                ))}
+              </Card>
+            </div>
+          );
+        }
         const payload = {
           projectId: form.projectId,
           workerId: form.workerId,
@@ -3622,12 +3665,7 @@ function AudioTab({ onHistory = () => {}, active = true }: { onHistory?: () => v
                     </Button>
                   </div>
                   {error ? <p className="text-sm text-bad">{error}</p> : null}
-                  <VoiceStudioPanel
-                    key={form.workerId}
-                    workerId={form.workerId}
-                    projectId={form.projectId}
-                    onQueued={() => void refresh('/comfy/audio')}
-                  />
+                  {providerPicker}
                 </div>
               }
               right={
@@ -3811,12 +3849,7 @@ function AudioTab({ onHistory = () => {}, active = true }: { onHistory?: () => v
               </div>
               {error ? <p className="mt-3 text-sm text-bad">{error}</p> : null}
             </Card>
-            <VoiceStudioPanel
-              key={form.workerId}
-              workerId={form.workerId}
-              projectId={form.projectId}
-              onQueued={() => void refresh('/comfy/audio')}
-            />
+            {providerPicker}
             <div className="mt-3">
               {data.jobs.filter((job) => inWorkspace(job, scope)).slice(0, 5).map((job) => (
                 <div className="mb-2" key={job.id}>

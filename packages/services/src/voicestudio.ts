@@ -1,6 +1,9 @@
+import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rename, rm, unlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
+import { promisify } from 'node:util';
 import { generationJobs, generationOutputs, projectAttachments, sql, type Db } from '@creatoros/db';
 import { z } from 'zod';
 import { audit } from './audit';
@@ -14,6 +17,9 @@ export const VOICESTUDIO_PROVIDER = 'comfyui-voicestudio-tts';
 export const VOICESTUDIO_ENGINE = 'voxcpm2';
 export const VOICESTUDIO_MIN_FREE_MIB = 8192;
 export const VOICESTUDIO_MAX_AUDIO_BYTES = 16 * 1024 * 1024;
+export const VOICESTUDIO_NOISE_REDUCTION = 'gentle-v1';
+const VOICESTUDIO_NOISE_FILTER = 'highpass=f=80,afftdn=nr=8:nf=-45:tn=1';
+const exec = promisify(execFile);
 const maxBase64 = Math.ceil(VOICESTUDIO_MAX_AUDIO_BYTES / 3) * 4;
 export const VOICESTUDIO_RESULT_BODY_LIMIT = maxBase64 + 8192;
 const rows = <T>(r: unknown) => (r as { rows: T[] }).rows;
@@ -299,6 +305,53 @@ export function validateVoiceStudioWav(bytes: Buffer) {
   return { durationMs: Math.round(seconds * 1000) };
 }
 
+/** CPU-only, fixed filter for every VoiceStudio output. Never edit a voice reference. */
+export async function enhanceVoiceStudioWav(original: Buffer): Promise<Buffer> {
+  const { durationMs } = validateVoiceStudioWav(original);
+  const dir = await mkdtemp(resolve(tmpdir(), 'kemokem-voice-'));
+  try {
+    const source = resolve(dir, 'source.wav');
+    const output = resolve(dir, 'enhanced.wav');
+    await writeFile(source, original, { flag: 'wx', mode: 0o600 });
+    await exec('ffmpeg', [
+      '-nostdin', '-hide_banner', '-loglevel', 'error',
+      '-protocol_whitelist', 'file', '-f', 'wav', '-i', source,
+      '-map', '0:a:0', '-map_metadata', '-1', '-vn', '-sn', '-dn',
+      '-filter_threads', '1', '-af', VOICESTUDIO_NOISE_FILTER,
+      '-threads', '1', '-c:a', 'pcm_s16le', '-fflags', '+bitexact', '-flags:a', '+bitexact',
+      '-fs', String(VOICESTUDIO_MAX_AUDIO_BYTES + 1), '-f', 'wav', output,
+    ], { timeout: 30_000, killSignal: 'SIGKILL', maxBuffer: 64 * 1024 });
+    const enhanced = await readFile(output);
+    if (Math.abs(validateVoiceStudioWav(enhanced).durationMs - durationMs) > 2)
+      throw new Error('Noise reduction changed the audio duration.');
+    return enhanced;
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+/** Immutable output storage, safe to repeat after a lost result acknowledgement. */
+async function storeVoiceStudioWav(destination: string, bytes: Buffer) {
+  const sha256 = createHash('sha256').update(bytes).digest('hex');
+  const existing = await readFile(destination).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === 'ENOENT') return null;
+    throw error;
+  });
+  if (existing) {
+    if (createHash('sha256').update(existing).digest('hex') !== sha256)
+      throw conflict('A different WAV already exists for this request.');
+    return sha256;
+  }
+  const temp = destination + '.' + randomUUID() + '.partial';
+  try {
+    await writeFile(temp, bytes, { flag: 'wx', mode: 0o600 });
+    await rename(temp, destination);
+  } finally {
+    await unlink(temp).catch(() => undefined);
+  }
+  return sha256;
+}
+
 export async function finishVoiceStudioAgent(db: Db, env: ServiceEnv, agent: AuthedAgent, input: Result) {
   const p = voiceStudioResultInput.parse(input);
   const result = await db.transaction(async (tx) => {
@@ -324,45 +377,41 @@ export async function finishVoiceStudioAgent(db: Db, env: ServiceEnv, agent: Aut
     }
     let failure = p.outcome === 'completed' ? '' : (p.error || 'VoiceStudio did not produce audio.');
     let bytes: Buffer | undefined;
+    let original: Buffer | undefined;
     let durationMs = 0;
     if (!failure) {
       try {
         if (!p.base64 || !/^[A-Za-z0-9+/]+={0,2}$/.test(p.base64)) throw badRequest('Missing VoiceStudio audio.');
         bytes = Buffer.from(p.base64, 'base64');
         if (bytes.toString('base64') !== p.base64) throw badRequest('Invalid VoiceStudio audio encoding.');
-        durationMs = validateVoiceStudioWav(bytes).durationMs;
+        validateVoiceStudioWav(bytes);
+        original = bytes;
       } catch {
         failure = 'VoiceStudio finished and unloaded, but the WAV failed validation.';
       }
     }
-    if (failure || !bytes) {
+    if (!failure && original) {
+      try {
+        bytes = await enhanceVoiceStudioWav(original);
+        durationMs = validateVoiceStudioWav(bytes).durationMs;
+      } catch {
+        // Do not publish raw audio as enhanced, and do not retain a verified-free GPU.
+        failure = 'VoiceStudio finished and unloaded, but automatic noise reduction failed. Check API FFmpeg and retry.';
+      }
+    }
+    if (failure || !bytes || !original) {
       await tx.execute(sql`update generation_jobs set status='FAILED',finished_at=now(),updated_at=now(),
         error=${failure || 'Missing WAV'},
         settings=settings||${JSON.stringify({ resultFingerprint: fingerprint,
           progress: { phase: 'failed', detail: 'No GPU work remains active.' } })}::jsonb where id=${job.id}`);
       return { acknowledged: true, status: 'FAILED', notify: false };
     }
-    const sha256 = createHash('sha256').update(bytes).digest('hex');
-    const rel = 'voices/' + agent.orgId + '/' + job.id + '.wav';
+    const rel = 'voices/' + agent.orgId + '/' + job.id + '.denoise-v1.wav';
+    const originalRel = 'voices/' + agent.orgId + '/' + job.id + '.original.wav';
     const dir = resolve(env.attachmentsDir, 'voices', agent.orgId);
-    const destination = resolve(dir, job.id + '.wav');
-    const temp = destination + '.' + randomUUID() + '.partial';
     await mkdir(dir, { recursive: true });
-    const existing = await readFile(destination).catch((error: NodeJS.ErrnoException) => {
-      if (error.code === 'ENOENT') return null;
-      throw error;
-    });
-    if (existing) {
-      if (createHash('sha256').update(existing).digest('hex') !== sha256)
-        throw conflict('A different WAV already exists for this request.');
-    } else {
-      try {
-        await writeFile(temp, bytes, { flag: 'wx', mode: 0o600 });
-        await rename(temp, destination);
-      } finally {
-        await unlink(temp).catch(() => undefined);
-      }
-    }
+    const originalSha256 = await storeVoiceStudioWav(resolve(dir, job.id + '.original.wav'), original);
+    const sha256 = await storeVoiceStudioWav(resolve(dir, job.id + '.denoise-v1.wav'), bytes);
     await tx.insert(generationOutputs).values({
       orgId: agent.orgId, jobId: job.id, node: 'voicestudio-agent', outputRole: 'voice', sha256,
     });
@@ -378,9 +427,11 @@ export async function finishVoiceStudioAgent(db: Db, env: ServiceEnv, agent: Aut
     await tx.execute(sql`update generation_jobs set status='SUCCEEDED',finished_at=now(),updated_at=now(),error=null,
       settings=settings||${JSON.stringify({
         resultFingerprint: fingerprint, localAudio: rel, audioSha256: sha256,
+        originalAudio: originalRel, originalAudioSha256: originalSha256,
+        noiseReduction: VOICESTUDIO_NOISE_REDUCTION,
         audioBytes: bytes.length, audioDurationMs: durationMs, attachmentId,
         beforeMiB: p.beforeMiB, afterMiB: p.afterMiB,
-        progress: { phase: 'done', detail: 'WAV saved; VoiceStudio model unloaded and GPU memory recovered.' },
+        progress: { phase: 'done', detail: 'Noise reduction applied; WAV saved, model unloaded and GPU memory recovered.' },
       })}::jsonb where id=${job.id}`);
     return { acknowledged: true, status: 'SUCCEEDED', notify: true };
   });
@@ -397,6 +448,7 @@ export async function voiceStudioJobs(ctx: Ctx, brandId: string) {
     j.settings->'voiceStudio'->>'profileName' as "profileName",j.settings->'voiceStudio'->>'profileId' as "profileId",
     j.settings->'voiceStudio'->'speed' as speed,
     j.settings->'progress' as progress,j.settings->'audioDurationMs' as "durationMs",
+    j.settings->>'noiseReduction' as "noiseReduction",
     j.settings->'afterMiB' as "afterMiB",j.settings->'beforeMiB' as "beforeMiB",
     j.settings->>'narrationRunId' as "narrationRunId"
     from generation_jobs j left join creative_projects p on p.id=j.project_id and p.org_id=j.org_id

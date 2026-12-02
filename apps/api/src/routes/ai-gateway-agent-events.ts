@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { sql } from '@creatoros/db';
 import {
+  creatorIdentityDirectory,
   AGENT_EVENT,
   AGENT_SUBSCRIBE,
   AGENT_EXECUTE,
@@ -330,12 +331,7 @@ export function registerAgentEvents(
           completed_at as "completedAt",terminal_at as "terminalAt",attempts,progress,error_code as "errorCode",result
         from agent_tasks where org_id=${ctx.orgId} and owner_id=${ctx.userId} order by created_at desc limit 50`),
         ),
-        brands: rows(
-          await ctx.db.execute(sql`
-        select b.id,b.name,coalesce(p.reference_file_ids,'[]'::jsonb) as "referenceFileIds"
-        from brands b left join ai_profiles p on p.org_id=b.org_id and p.brand_id=b.id
-        where b.org_id=${ctx.orgId} and b.active and b.deleted_at is null order by b.name limit 100`),
-        ),
+        brands: await creatorIdentityDirectory(ctx),
         projects: rows(
           await ctx.db.execute(sql`
         select id,title,brand_id as "brandId" from creative_projects where org_id=${ctx.orgId}

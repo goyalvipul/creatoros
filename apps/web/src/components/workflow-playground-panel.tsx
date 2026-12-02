@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import { LibraryImage } from './library-image';
 import { Badge, Button } from '@/components/ui';
 import { post, useApi } from '@/lib/api';
 import type { ComposedWorkflow, ReusableRole } from './independent-agent-workflows';
@@ -263,11 +264,7 @@ function Result({ value }: { value: unknown }) {
       <div className="space-y-3">
         {typeof r.fileId === 'string' && /^[a-f0-9-]{36}$/i.test(r.fileId) && (
           <div className="rounded-lg border border-border p-2">
-            <img
-              alt="Generated test asset"
-              className="max-h-96 mx-auto rounded object-contain"
-              src={'/api/v1/files/' + r.fileId + '/stream'}
-            />
+            <LibraryImage fileId={String(r.fileId)} alt="Generated test asset" className="mx-auto aspect-square max-h-96 max-w-96 rounded" contain />
             <a
               className="block text-sm underline break-all"
               href={'/api/v1/files/' + r.fileId + '/stream?download=1'}
@@ -1014,7 +1011,7 @@ export function WorkflowPlayground({
                 <p className="text-xs text-muted">Identity source: {str(preview.creatorContext.identitySourceName) || 'Independent creator'}</p>
                 <div className="flex flex-wrap gap-2">
                   {array(preview.input.referenceFileIds).filter((id): id is string => typeof id === 'string' &&
-                    /^[0-9a-f-]{36}$/i.test(id)).map((id) => <img key={id} alt="Assigned test reference" className="size-16 rounded-lg object-cover" src={'/api/v1/files/' + id + '/stream'} />)}
+                    /^[0-9a-f-]{36}$/i.test(id)).map((id) => <LibraryImage key={id} fileId={id} alt="Assigned test reference" className="size-16 rounded-lg" compact />)}
                 </div>
                 <p className="text-xs text-muted">Voice: {str(obj(obj(preview.workflowContext).voice).profileId) || str(obj(obj(preview.creatorContext.productionDefaults).voiceStudio).profileId) || 'Not configured'}</p>
                 <p className="text-xs text-muted">References shown here are the resolved fixture input. Native GPU/audio execution is not started by Playground preview.</p>

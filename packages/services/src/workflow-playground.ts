@@ -60,6 +60,8 @@ export async function previewPlayground(ctx: Ctx, id: string, raw: z.infer<typeo
   let input = resolved.input;
   let identityPolicy: AgentConfig['identityPolicy'] = creatorContext.character_name || creatorContext.character_notes ? 'PRESERVE' : 'AUTO';
   let styles: CreatorProductionDefaults['assets'] = [];
+  let selectedVoice: unknown = creatorContext.productionDefaults.voiceStudio;
+  let engine: string | null = null;
   let workflowContext: unknown = null;
   let effectiveSourceTask: unknown = null;
   const warnings: string[] = [];
@@ -75,6 +77,8 @@ export async function previewPlayground(ctx: Ctx, id: string, raw: z.infer<typeo
     const config = await resolveAgentContext(ctx, effective.config);
     identityPolicy = config.identityPolicy;
     styles = effective.styleReferences;
+    selectedVoice = config.ttsAudio ?? null;
+    engine = config.workflow;
     const node = config.dag?.find(
       (n) => n.id === p.workflow!.nodeId && n.agentId === id && n.revision === p.revision,
     );
@@ -217,8 +221,8 @@ export async function previewPlayground(ctx: Ctx, id: string, raw: z.infer<typeo
       instructions: [direction, input.instructions].filter(Boolean).join('\n\n').slice(0, 20000),
     });
   }
-  const executionContext = { identityPolicy, refs: canonical, styles, fingerprints, sourceBrandId: creatorContext.identitySourceBrandId };
-  Object.assign(creatorContext, { reference_file_ids: canonical, identityPolicy, selectedStyleReferences: styles });
+  const executionContext = { identityPolicy, refs: canonical, styles, fingerprints, sourceBrandId: creatorContext.identitySourceBrandId, selectedVoice, engine };
+  Object.assign(creatorContext, { reference_file_ids: canonical, identityPolicy, selectedStyleReferences: styles, selectedVoice, selectedEngine: engine });
   if (!creatorContext.profileConfigured)
     warnings.push('No saved AI profile; using existing creator and channel information.');
   return {

@@ -1,0 +1,36 @@
+import { z } from 'zod';
+
+export const creatorAssetRoles = [
+  'AVATAR', 'WARDROBE', 'LOCATION', 'PROP', 'BRANDING',
+  'VOICE_REFERENCE', 'MUSIC', 'INTRO', 'OUTRO', 'SOUND_EFFECT',
+] as const;
+
+export const creatorVoiceSchema = z.object({
+  provider: z.literal('VOICESTUDIO'),
+  workerId: z.string().uuid(),
+  workerMode: z.enum(['AUTO', 'PINNED']),
+  profileId: z.string().regex(/^[A-Za-z0-9_-]{1,80}$/),
+  profileRevision: z.string().regex(/^[a-f0-9]{64}$/),
+  speed: z.number().min(0.75).max(1.25),
+  rightsConfirmed: z.literal(true),
+}).strict();
+
+export const creatorProductionDefaultsSchema = z.object({
+  assets: z.array(z.object({
+    fileId: z.string().uuid(),
+    role: z.enum(creatorAssetRoles),
+    instructions: z.string().max(1000).default(''),
+  }).strict()).max(80).default([]),
+  voiceStudio: creatorVoiceSchema.nullable().default(null),
+  preferredEngine: z.enum(['H3_SHORT', 'LTX_SHORT']).nullable().default(null),
+  assetMode: z.enum(['AUTO', 'GENERATE_NEW', 'LIBRARY_ONLY']).default('AUTO'),
+}).strict().superRefine((v, ctx) => {
+  if (new Set(v.assets.map((a) => a.role + ':' + a.fileId)).size !== v.assets.length)
+    ctx.addIssue({ code: 'custom', message: 'Duplicate reference in the same category.' });
+  if (v.assets.filter((a) => a.role === 'AVATAR').length > 1)
+    ctx.addIssue({ code: 'custom', message: 'Select only one profile avatar.' });
+});
+export type CreatorProductionDefaults = z.infer<typeof creatorProductionDefaultsSchema>;
+export function creatorAssetKind(role: typeof creatorAssetRoles[number]) {
+  return ['VOICE_REFERENCE', 'MUSIC', 'INTRO', 'OUTRO', 'SOUND_EFFECT'].includes(role) ? 'AUDIO' : 'IMAGE';
+}

@@ -3,8 +3,9 @@
 import { useEffect, useState } from 'react';
 import { useMe } from '@/components/shell';
 import { Button, Card, CardTitle, Field, Input, Notice, Select, Textarea } from '@/components/ui';
-import { patch, put, useApi } from '@/lib/api';
+import { patch, put, refresh, useApi } from '@/lib/api';
 import { useCatalog, type Brand } from '@/lib/options';
+import { DuplicateProfile, IdentitySharing, ProfileReadiness, ProfileVoiceTest, type EffectiveProfile } from './creator-profile-p1';
 import { ProfileAssets, ProfileUpload, ProfileVoice, ProfileProduction, readDefaults, type ProductionDefaults } from './creator-production-assets';
 
 const sections = [
@@ -142,6 +143,7 @@ export function CreatorProfiles({ initialBrandId }: { initialBrandId: string | n
         <ProfileEditor
           key={selected}
           brand={brand ?? null}
+          creators={brands}
           owner={owner}
           onDirty={setDirty}
           onSaving={setSaving}
@@ -154,12 +156,14 @@ export function CreatorProfiles({ initialBrandId }: { initialBrandId: string | n
 
 function ProfileEditor({
   brand,
+  creators,
   owner,
   onDirty,
   onSaving,
   onBrandSaved,
 }: {
   brand: Brand | null;
+  creators: Brand[];
   owner: boolean;
   onDirty: (value: boolean) => void;
   onSaving: (value: boolean) => void;
@@ -169,6 +173,9 @@ function ProfileEditor({
   const profile = useApi<Record<string, unknown> | null>('/ai/profile', {
     query: { brandId },
     keepPreviousData: false,
+  });
+  const effective = useApi<EffectiveProfile>(brandId ? '/ai/profile/effective' : null, {
+    query: { brandId }, keepPreviousData: false,
   });
   const [draft, setDraft] = useState<Profile | null>(null);
   const [brandDraft, setBrandDraft] = useState<{ description: string; pillars: string } | null>(null);
@@ -216,6 +223,7 @@ function ProfileEditor({
       if (draft) {
         const saved = await put<Record<string, unknown>>('/ai/profile', draft);
         await profile.mutate(saved, false);
+        await refresh('/ai/profile/effective', '/ai/profile/readiness');
         setDraft(null);
       }
       if (brand && brandDraft) {
@@ -245,8 +253,41 @@ function ProfileEditor({
       {error && <Notice tone="bad">{error}</Notice>}
       {message && <Notice>{message}</Notice>}
       <div className="flex flex-wrap gap-1 rounded-lg border border-border bg-panel p-2">
-        {['Identity', 'Images', 'Sounds', 'VoiceStudio', 'Production', 'Instructions', 'JSON'].map((t) => <Button key={t} size="sm" variant={tab === t ? 'primary' : undefined} onClick={() => setTab(t)}>{t}</Button>)}
+        {['Identity', 'Images', 'Sounds', 'VoiceStudio', 'Production', 'Instructions', 'Readiness', 'JSON'].map((t) => <Button key={t} size="sm" variant={tab === t ? 'primary' : undefined} onClick={() => setTab(t)}>{t}</Button>)}
       </div>
+      {brandId && tab === 'Identity' && (
+        <>
+          <IdentitySharing brandId={brandId} creators={creators} value={value.productionDefaults}
+            effective={effective.data} disabled={!owner || busy} onChange={updateProduction} />
+          {owner && <DuplicateProfile brandId={brandId} creators={creators} disabled={busy}
+            onCopy={(source, resolved, options) => {
+              const sourceDefaults = readDefaults(source.productionDefaults);
+              setDraft((prev) => {
+                const current = prev ?? value;
+                const next = { ...current, productionDefaults: { ...current.productionDefaults } };
+                if (options.identity) {
+                  next.referenceFileIds = [...resolved.referenceFileIds];
+                  next.characterName = resolved.characterName;
+                  next.characterNotes = resolved.characterNotes;
+                  next.productionDefaults.sharedIdentity = null;
+                }
+                if (options.assets) next.productionDefaults.assets = [...sourceDefaults.assets];
+                if (options.voice) {
+                  next.productionDefaults.voiceStudio = resolved.productionDefaults.voiceStudio;
+                  if (next.productionDefaults.sharedIdentity)
+                    next.productionDefaults.sharedIdentity = { ...next.productionDefaults.sharedIdentity, shareVoice: false };
+                }
+                if (options.instructions) {
+                  for (const key of ['languages', 'tone', 'voice', 'themes', 'visualNotes', 'avoid'])
+                    next[key] = typeof source[key] === 'string' ? source[key] : '';
+                  next.productionDefaults.preferredEngine = sourceDefaults.preferredEngine;
+                  next.productionDefaults.assetMode = sourceDefaults.assetMode;
+                }
+                return next;
+              });
+            }} />}
+        </>
+      )}
       {brand && tab === 'Identity' && (
         <Card>
           <CardTitle>Brand details — {brand.name}</CardTitle>
@@ -297,6 +338,16 @@ function ProfileEditor({
           </div>
         </Card>
       ))}
+      {brandId && tab === 'Images' && value.productionDefaults.sharedIdentity && <Card>
+        <CardTitle>Inherited canonical references</CardTitle>
+        {effective.error && <Notice tone="bad">{effective.error.message}</Notice>}
+        <p className="text-xs text-muted">The saved identity source supplies these references. Local references below are retained but inactive while linked.</p>
+        <div className="flex flex-wrap gap-2 py-2">
+          {(effective.data?.sourceBrandId !== brandId ? effective.data?.referenceFileIds ?? [] : []).map((id) =>
+            <img key={id} alt="Inherited identity" className="size-20 rounded-lg object-cover" src={'/api/v1/files/' + id + '/stream'} />)}
+        </div>
+        <a className="text-xs underline" href={'/creator-profiles?brandId=' + encodeURIComponent(value.productionDefaults.sharedIdentity.sourceBrandId)}>Manage source identity</a>
+      </Card>}
       {tab === 'Images' && <Card>
         <CardTitle>Permanent image references ({value.referenceFileIds.length}/8)</CardTitle>
         <p className="mb-3 text-xs text-muted">
@@ -397,7 +448,16 @@ function ProfileEditor({
       </Card>}
       {brandId && tab === 'Images' && <ProfileAssets brandId={brandId} kind="IMAGE" value={value.productionDefaults} disabled={!owner || busy} onChange={updateProduction} />}
       {brandId && tab === 'Sounds' && <ProfileAssets brandId={brandId} kind="AUDIO" value={value.productionDefaults} disabled={!owner || busy} onChange={updateProduction} />}
-      {brandId && tab === 'VoiceStudio' && <ProfileVoice value={value.productionDefaults} disabled={!owner || busy} onChange={updateProduction} />}
+      {brandId && tab === 'VoiceStudio' && <>
+        {value.productionDefaults.sharedIdentity?.shareVoice ? <Card>
+          <CardTitle>Inherited VoiceStudio voice</CardTitle>
+          <p className="text-sm">{effective.data?.productionDefaults.voiceStudio?.profileId ?? 'No resolved voice'} · {effective.data?.sourceName ?? 'Save changes to resolve source'}</p>
+          <p className="text-xs text-muted">Turn off shared voice under Identity to configure an independent default.</p>
+        </Card> : <ProfileVoice value={value.productionDefaults} disabled={!owner || busy} onChange={updateProduction} />}
+        {owner && !dirty && <ProfileVoiceTest brandId={brandId} voice={effective.data?.productionDefaults.voiceStudio ?? null} />}
+        {owner && dirty && <Notice>Save the profile before testing the resolved voice.</Notice>}
+      </>}
+      {brandId && owner && tab === 'Readiness' && <ProfileReadiness brandId={brandId} />}
       {tab === 'Production' && <ProfileProduction value={value.productionDefaults} disabled={!owner || busy} onChange={updateProduction} />}
       {!brandId && ['Sounds', 'VoiceStudio'].includes(tab) && <Notice>Select a specific creator to configure assets or voice.</Notice>}
       {tab === 'JSON' && <Card>

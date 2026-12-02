@@ -22,6 +22,8 @@ jobs:
       - name: Format candidate
         run: |
           git diff --name-only --diff-filter=ACM -z f9b49cae3eb795e45f12cab1a3d419a6ef6f3fb8 HEAD | xargs -0 pnpm exec prettier --write --ignore-unknown
+          git diff --name-only --diff-filter=ACM -z f9b49cae3eb795e45f12cab1a3d419a6ef6f3fb8 HEAD | xargs -0 pnpm exec prettier --write --ignore-unknown
+          git diff --name-only --diff-filter=ACM -z f9b49cae3eb795e45f12cab1a3d419a6ef6f3fb8 HEAD | xargs -0 pnpm exec prettier --write --ignore-unknown
           node --input-type=module <<'NODE'
           import { execFileSync } from 'node:child_process';
           import { readFileSync } from 'node:fs';

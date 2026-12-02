@@ -9,6 +9,8 @@ import { promisify } from 'node:util';
 import { eq, liveSessions, sql, type Db } from '@creatoros/db';
 import { redactStreamSecrets, stopDue } from '@creatoros/domain';
 import { decryptJson } from './crypto';
+import { scannerEndpoints } from './scanner-endpoints';
+import { boundedScannerBody, fetchScannerMedia } from './scanner-transport';
 import { getDeviceSigningKey, signAgentFetch } from './devices';
 import { applyLiveEvent, liveUploadPath } from './live-studio';
 import type { ServiceEnv } from './types';
@@ -180,7 +182,7 @@ async function pullLibraryFile(
 ) {
   const found = (await db.execute(sql`
     select f.root_id as "rootId", f.display_path as "displayPath", f.full_hash as "fullHash",
-           d.id as "deviceId", d.state as "deviceState", d.listen_urls as "listenUrls"
+           d.id as "deviceId", d.state as "deviceState", d.listen_urls as "listenUrls", d.tailscale_hint as "tailscaleHint"
     from file_instances f join devices d on d.id = f.device_id
     where f.id = ${fileId} and f.org_id = ${orgId}`)) as unknown as {
     rows: {
@@ -190,6 +192,7 @@ async function pullLibraryFile(
       deviceId: string;
       deviceState: string;
       listenUrls: string[];
+      tailscaleHint: string | null;
     }[];
   };
   const file = found.rows[0];
@@ -201,29 +204,11 @@ async function pullLibraryFile(
   const exp = Math.floor(Date.now() / 1000) + 600;
   const sig = signAgentFetch(key, file.rootId, file.displayPath, exp);
   const loopback = env.processEnv.AGENT_LOOPBACK_HOST;
-  const urls = (file.listenUrls ?? []).map((url) =>
-    loopback ? url.replace(/\/\/(127\.0\.0\.1|localhost)/, `//${loopback}`) : url,
-  );
-  let upstream: Response | null = null;
-  let last = '';
-  for (const base of urls) {
-    try {
-      const res = await fetch(
-        `${base.replace(/\/$/, '')}/v1/stream?root=${encodeURIComponent(file.rootId)}&path=${encodeURIComponent(file.displayPath)}&exp=${exp}&sig=${sig}`,
-        { redirect: 'error' },
-      );
-      if (res.ok && res.body) {
-        upstream = res;
-        break;
-      }
-      last = `HTTP ${res.status}`;
-    } catch (e) {
-      last = e instanceof Error ? e.message : String(e);
-    }
-  }
-  if (!upstream?.body) throw new Error(`Could not read the library file (${last}).`);
+  const urls = scannerEndpoints(file.listenUrls, file.tailscaleHint, loopback);
+  const upstream = await fetchScannerMedia(urls, { rootId: file.rootId, displayPath: file.displayPath, exp, sig });
+  if (!upstream.ok || !upstream.body) throw new Error('Could not read the library file.');
   await pipeline(
-    Readable.fromWeb(upstream.body as import('node:stream/web').ReadableStream),
+    Readable.fromWeb(boundedScannerBody(upstream.body) as import('node:stream/web').ReadableStream),
     createWriteStream(dest),
   );
   const expected = sha256 || file.fullHash;

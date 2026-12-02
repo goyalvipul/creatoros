@@ -108,3 +108,26 @@ export async function resolveCreatorProduction(ctx: Ctx, config: AgentConfig) {
   });
   return { config: resolved, styleReferences, identity };
 }
+
+/** Owner dashboard directories must show the same effective canonical references as task admission. */
+export async function creatorIdentityDirectory(ctx: Ctx) {
+  const creators = rows<{ id: string; name: string }>(await ctx.db.execute(sql`
+    select id,name from brands where org_id=${ctx.orgId} and active and deleted_at is null order by name
+  `));
+  return Promise.all(creators.map(async (creator) => {
+    try {
+      const identity = await effectiveCreatorProduction(ctx, creator.id);
+      const available = rows<{ id: string }>(await ctx.db.execute(sql`
+        select id from file_instances where org_id=${ctx.orgId} and archived_at is null
+          and file_type='IMAGE' and availability='AVAILABLE'
+          and id::text in (select jsonb_array_elements_text(${JSON.stringify(identity.referenceFileIds)}::jsonb))
+      `));
+      const availableIds = new Set(available.map((file) => file.id));
+      const referenceFileIds = identity.referenceFileIds.filter((id) => availableIds.has(id));
+      return { ...creator, referenceFileIds, referenceFileId: referenceFileIds[0] ?? null };
+    } catch {
+      // One invalid identity link must not break the whole owner dashboard.
+      return { ...creator, referenceFileIds: [], referenceFileId: null };
+    }
+  }));
+}

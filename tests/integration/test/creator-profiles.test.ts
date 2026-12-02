@@ -91,3 +91,44 @@ describe('creator profiles', () => {
     );
   });
 });
+
+describe('shared creator identity admission', () => {
+  it('keeps independent profiles compatible and rejects invalid identity links', async () => {
+    const a = await api.call('POST', '/api/v1/brands', { cookie, body: { name: 'Identity source' } });
+    const b = await api.call('POST', '/api/v1/brands', { cookie, body: { name: 'Linked creator' } });
+    expect(a.status).toBe(201);
+    expect(b.status).toBe(201);
+    const first = a.body.data.id;
+    const second = b.body.data.id;
+    expect((await api.call('PUT', path, {
+      cookie, headers, body: { brandId: first, characterName: 'Source character' },
+    })).status).toBe(200);
+    expect((await api.call('PUT', path, {
+      cookie, headers, body: { brandId: second, characterName: 'Independent character' },
+    })).status).toBe(200);
+
+    const effective = await api.call('GET', path + '/effective?brandId=' + second, { cookie });
+    expect(effective.status).toBe(200);
+    expect(effective.body.data).toMatchObject({
+      sourceBrandId: second, characterName: 'Independent character', referenceFileIds: [],
+    });
+    for (const sourceBrandId of [second, first]) {
+      const result = await api.call('PUT', path, {
+        cookie, headers, body: { brandId: second, productionDefaults: {
+          sharedIdentity: { sourceBrandId, shareVoice: false },
+        } },
+      });
+      expect(result.status).toBe(400);
+    }
+    const missing = await api.call('PUT', path, {
+      cookie, headers, body: { brandId: second, productionDefaults: {
+        sharedIdentity: { sourceBrandId: randomUUID(), shareVoice: false },
+      } },
+    });
+    expect(missing.status).toBe(404);
+    const unchanged = await api.call('GET', path + '?brandId=' + second, { cookie });
+    expect(unchanged.body.data.characterName).toBe('Independent character');
+    expect((await api.call('GET', path + '/effective?brandId=' + second, {})).status).toBe(401);
+    expect((await api.call('GET', path + '/readiness?brandId=' + second, {})).status).toBe(401);
+  });
+});

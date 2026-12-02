@@ -297,3 +297,22 @@ it('uses Content Backlog without a paid research task and reserves strategy and 
   expect(agentConfigSchema.safeParse({ ...raw, workflow: 'SCRIPT' }).success).toBe(false);
   expect(agentConfigSchema.safeParse({ ...raw, research: 'FACEBOOK' }).success).toBe(false);
 });
+
+it('requires both original VoiceStudio narration and a protected image-to-LTX chain', () => {
+  const stages = ['CONTENT_STRATEGY','SCRIPT_GENERATION','AUDIO_PREPARATION','PRODUCTION_PLANNING','IMAGE_GENERATION','RENDER','VIDEO_REVIEW','SEO_GENERATION','THUMBNAIL','FINALIZE'];
+  const raw = {...base, workflow:'LTX_SHORT', workerId:null, workerMode:'AUTO', research:'BACKLOG', dailyTasks:7,
+    durationMode:'NARRATION', ltx:{audioStartSec:0,loraName:'ananya.safetensors',loraStrength:0.75},
+    ttsAudio:{provider:'VOICESTUDIO',workerMode:'AUTO',workerId:id,profileId:'e17a49ab',profileRevision:'a'.repeat(64),creatorId:id,speed:0.8,rightsConfirmed:true},
+    dag:stages.map((stage,i)=>({id:stage,stage,dependsOn:i?[stages[i-1]]:[]}))
+  };
+  const config=agentConfigSchema.parse(raw);
+  expect(workflowStages(config)).toEqual(stages);
+  expect(plannedResources(config)).toEqual({tasks:7,images:2,renders:2,credits:0});
+  expect(agentConfigSchema.safeParse({...raw,ttsAudio:undefined}).success).toBe(false);
+  expect(agentConfigSchema.safeParse({...raw,ltx:{...raw.ltx,audioFileId:id}}).success).toBe(false);
+  expect(agentConfigSchema.safeParse({...raw,ltx:{...raw.ltx,audioStartSec:1}}).success).toBe(false);
+  expect(agentConfigSchema.safeParse({...raw,ttsAudio:{voice:'MehakNatural.wav',rightsConfirmed:true}}).success).toBe(false);
+  expect(agentConfigSchema.safeParse({...raw,dag:raw.dag.map(n=>n.id==='RENDER'?{...n,dependsOn:['AUDIO_PREPARATION']}:n)}).success).toBe(false);
+  expect(agentConfigSchema.safeParse({...raw,dag:raw.dag.map(n=>n.id==='PRODUCTION_PLANNING'?{...n,dependsOn:['SCRIPT_GENERATION']}:n)}).success).toBe(false);
+  expect(agentConfigSchema.safeParse({...raw,ttsAudio:{...raw.ttsAudio,creatorId:'00000000-0000-4000-8000-000000000004'}}).success).toBe(false);
+});

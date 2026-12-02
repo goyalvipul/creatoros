@@ -450,7 +450,7 @@ export function WorkflowConfigurationFields({
                       value={ttsProvider}
                       onChange={(e) => {
                         setTtsProvider(e.target.value as typeof ttsProvider);
-                        update({ ttsAudio: undefined, ...graphReset });
+                        update({ ttsAudio: undefined, durationMode: undefined, ...graphReset });
                       }}
                     >
                       <option value="VOICESTUDIO">VoiceStudio — preferred</option>
@@ -468,7 +468,7 @@ export function WorkflowConfigurationFields({
                             onChange={(e) => {
                               setVoiceWorker(e.target.value);
                               setVoiceId('');
-                              update({ ttsAudio: undefined, ...graphReset });
+                              update({ ttsAudio: undefined, durationMode: undefined, ...graphReset });
                             }}
                           >
                             <option value="">Select a paired Windows PC</option>
@@ -489,7 +489,7 @@ export function WorkflowConfigurationFields({
                           onClick={() => {
                             setVoiceWorker(capableVoiceWorkers[0]!.id);
                             setVoiceId('');
-                            update({ ttsAudio: undefined, ...graphReset });
+                            update({ ttsAudio: undefined, durationMode: undefined, ...graphReset });
                           }}
                         >
                           Use detected machine
@@ -503,7 +503,7 @@ export function WorkflowConfigurationFields({
                           value={voiceId}
                           onChange={(e) => {
                             setVoiceId(e.target.value);
-                            update({ ttsAudio: undefined, ...graphReset });
+                            update({ ttsAudio: undefined, durationMode: undefined, ...graphReset });
                           }}
                         >
                           <option value="">Select saved voice</option>
@@ -526,7 +526,7 @@ export function WorkflowConfigurationFields({
                           value={voiceSpeed}
                           onChange={(e) => {
                             setVoiceSpeed(Number(e.target.value));
-                            update({ ttsAudio: undefined, ...graphReset });
+                            update({ ttsAudio: undefined, durationMode: undefined, ...graphReset });
                           }}
                         />
                       </label>

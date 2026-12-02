@@ -227,6 +227,7 @@ async function verifyCreatorAudio(
   ctx: Ctx,
   c: AgentConfig,
   a: { audioFileId: string; audioStartSec: number },
+  projectId?: string,
 ) {
   const [audio] = rows<{ duration: number | null }>(
     await ctx.db.execute(sql`
@@ -234,7 +235,7 @@ async function verifyCreatorAudio(
   join asset_file_links l on l.file_instance_id=f.id and l.org_id=f.org_id
   join asset_versions v on v.id=l.asset_version_id and v.org_id=l.org_id
   join logical_assets b on b.id=v.asset_id and b.org_id=v.org_id
-  where f.id=${a.audioFileId} and f.org_id=${ctx.orgId} and b.brand_id=${c.brandId} and not b.is_archived
+  where f.id=${a.audioFileId} and f.org_id=${ctx.orgId} and b.brand_id=${c.brandId} and not b.is_archived and (${projectId ?? null}::uuid is null or b.project_id=${projectId ?? null}::uuid)
   and f.archived_at is null and f.availability='AVAILABLE' and f.file_type='AUDIO' and f.size>0 limit 1`),
   );
   if (!audio?.duration || audio.duration / 1000 < a.audioStartSec + c.durationSec)
@@ -1604,7 +1605,7 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
       audio = { audioFileId: fileId, audioStartSec: 0, rightsConfirmed: true };
     }
     if (!audio) throw conflict('Missing owner-approved audio selection.');
-    await verifyCreatorAudio(ctx, c, audio);
+    await verifyCreatorAudio(ctx, c, audio, c.ttsAudio ? r.project_id! : undefined);
     await updateRun(ctx, r, 'Authorized creator audio verified and indexed; ready for video preparation.', {
       stage: r.stage + 1,
     });
@@ -1619,8 +1620,8 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
     const ltxAudio = c.workflow === 'LTX_SHORT' && !r.job_id ? (c.ttsAudio ? h3RunAudio(r) : await verifyLtxAudio(ctx,c)) : undefined;
     if (c.workflow === 'LTX_SHORT' && !r.job_id) {
       if (!ltxAudio || !c.ltx) throw conflict('LTX requires the completed indexed image and narration.');
-      await verifyCreatorAudio(ctx,c,ltxAudio);
-      if (c.durationMode === 'NARRATION' && !preparedDuration?.durationSec) throw conflict('LTX is waiting for measured narration duration.');
+      await verifyCreatorAudio(ctx,c,ltxAudio,c.ttsAudio ? r.project_id! : undefined);
+      if (c.durationMode === 'NARRATION' && (preparedDuration?.videoIndex !== (r.snapshot.videoIndex ?? 1) || !preparedDuration.durationSec)) throw conflict('LTX is waiting for measured narration duration.');
     }
     const requiredSeconds =
       c.workflow === 'H3_SHORT'
@@ -1635,7 +1636,7 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
           )
         : [];
     if (c.workerMode === 'AUTO' && !r.job_id && !existingPlan) {
-      const selected = await selectWorkflowWorker(ctx, c.workflow, requiredSeconds, c.ltx?.loraName);
+      const selected = await selectWorkflowWorker(ctx, c.workflow, requiredSeconds, c.ltx?.loraName, c.ttsAudio?.provider === 'VOICESTUDIO');
       if (!selected) {
         await waitForDependency(
           ctx,
@@ -1763,7 +1764,7 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
       const audio = h3RunAudio(r);
       if ((c.h3Audio || c.referenceAudio || c.referenceFromResearch || c.ttsAudio) && !audio)
         throw conflict('Audio preparation is incomplete.');
-      if (audio) await verifyCreatorAudio(ctx, c, audio);
+      if (audio) await verifyCreatorAudio(ctx, c, audio, c.ttsAudio ? r.project_id! : undefined);
       // Preserve project creation/audit and existing production plan idempotency. No billable fallback.
       await ctx.db.execute(
         sql`update creative_projects set title=${plan.title},brief=${plan.brief},updated_at=now() where id=${r.project_id} and org_id=${r.org_id} and stage='DRAFT'`,

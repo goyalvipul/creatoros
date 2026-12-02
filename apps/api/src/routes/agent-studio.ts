@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { sql } from '@creatoros/db';
 import {
   agentConfigSchema,
+  creatorIdentityDirectory,
   reusableAgentEnvelope,
   composedWorkflowInput,
   listReusableAgents,
@@ -127,11 +128,7 @@ export function registerAgentStudio(app: FastifyInstance, deps: AppDeps) {
             sql`select e.id::text,e.run_id as "runId",e.state,e.stage,e.detail,e.created_at as "createdAt" from agent_run_events e join agent_runs r on r.id=e.run_id where r.org_id=${ctx.orgId} and r.owner_id=${ctx.userId} order by e.id desc limit 300`,
           ),
         ),
-        brands: rows(
-          await ctx.db.execute(
-            sql`select b.id,b.name,(select f.id from ai_profiles p join file_instances f on f.id::text=p.reference_file_ids->>0 and f.org_id=p.org_id where p.org_id=b.org_id and p.brand_id=b.id and f.file_type='IMAGE' and f.archived_at is null and f.availability='AVAILABLE' limit 1) as "referenceFileId",coalesce((select jsonb_agg(f.id::text order by refs.ordinality) from ai_profiles p cross join lateral jsonb_array_elements_text(p.reference_file_ids) with ordinality refs(id,ordinality) join file_instances f on f.id::text=refs.id and f.org_id=p.org_id where p.org_id=b.org_id and p.brand_id=b.id and f.file_type='IMAGE' and f.archived_at is null and f.availability='AVAILABLE'),'[]'::jsonb) as "referenceFileIds" from brands b where b.org_id=${ctx.orgId} and b.active and b.deleted_at is null order by b.name`,
-          ),
-        ),
+        brands: await creatorIdentityDirectory(ctx),
         projects: rows(
           await ctx.db.execute(
             sql`select id,title,brand_id as "brandId" from creative_projects where org_id=${ctx.orgId} and deleted_at is null and stage in ('DRAFT','IN_PROGRESS') order by created_at desc limit 100`,

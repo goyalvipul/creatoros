@@ -801,6 +801,8 @@ export function storageRoutes(app: FastifyInstance, deps: AppDeps) {
       const f = r.rows[0];
       if (!f) throw notFound('File');
       if (f.deviceState === 'REVOKED') throw forbidden('This device was revoked.');
+      if (f.rootState === 'RETIRED' || f.availability === 'PERMISSION_DENIED')
+        throw new AppError(403, 'FILE_ACCESS_DENIED', 'Storage access is disabled for this file.');
       if (f.deviceState !== 'ONLINE' || f.rootState === 'UNREACHABLE')
         throw new AppError(
           503,

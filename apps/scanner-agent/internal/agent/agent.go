@@ -14,7 +14,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
-	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -27,7 +26,6 @@ import (
 	"github.com/creatoros/scanner-agent/internal/probe"
 	"github.com/creatoros/scanner-agent/internal/protocol"
 	"github.com/creatoros/scanner-agent/internal/scan"
-	"github.com/creatoros/scanner-agent/internal/server"
 	"github.com/creatoros/scanner-agent/internal/spool"
 )
 
@@ -86,7 +84,8 @@ type Agent struct {
 	wantH  map[string]struct{}
 	wantP  map[string]protocol.WantPreview
 	failP  map[string]time.Time
-	listen []string
+	listenPort atomic.Int32
+	listenerReady atomic.Bool
 
 	authBad    atomic.Bool
 	warned     sync.Map
@@ -140,21 +139,6 @@ func (a *Agent) Run(ctx context.Context) error {
 
 	a.loadConfigCache()
 
-	lis, lerr := net.Listen("tcp", a.Cfg.Listen)
-	var srv *http.Server
-	if lerr != nil {
-		a.Log.Error("cannot listen for stream requests; scanning continues but browser playback of originals is unavailable", "addr", a.Cfg.Listen, "err", lerr)
-	} else {
-		a.listen = a.listenURLs(lis.Addr().(*net.TCPAddr).Port)
-		s := &server.Server{P: a, Log: a.Log, Version: a.Version, Now: a.Now}
-		srv = &http.Server{Handler: s.Handler(), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute}
-		go func() {
-			if err := srv.Serve(lis); err != nil && !errors.Is(err, http.ErrServerClosed) {
-				a.Log.Error("stream server stopped", "err", err)
-			}
-		}()
-		a.Log.Info("stream server listening", "urls", a.listen)
-	}
 
 	var wg sync.WaitGroup
 	run := func(name string, fn func(context.Context)) {
@@ -169,6 +153,7 @@ func (a *Agent) Run(ctx context.Context) error {
 			fn(ctx)
 		}()
 	}
+	run("stream watchdog", a.streamLoop)
 	run("heartbeat", a.heartbeatLoop)
 	run("scheduler", a.schedulerLoop)
 	run("sender", a.senderLoop)
@@ -177,11 +162,6 @@ func (a *Agent) Run(ctx context.Context) error {
 		run("voicestudio", a.voiceStudioLoop)
 	}
 	<-ctx.Done()
-	if srv != nil {
-		sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		_ = srv.Shutdown(sctx)
-		cancel()
-	}
 	wg.Wait()
 	a.Log.Info("agent stopped")
 	return nil
@@ -209,6 +189,7 @@ func (a *Agent) loadConfigCache() {
 	}
 	var c protocol.Config
 	if json.Unmarshal(b, &c) == nil {
+		c.ScannerRestartID, c.ScannerRestartUntil = "", ""
 		a.applyConfig(c, false)
 		a.Log.Info("loaded cached configuration", "roots", len(c.Roots))
 	}
@@ -224,6 +205,8 @@ func (a *Agent) fetchConfig(ctx context.Context) error {
 	}
 	a.authBad.Store(false)
 	a.applyConfig(c, true)
+	// Recovery commands are never replayed from the offline config cache.
+	c.ScannerRestartID, c.ScannerRestartUntil = "", ""
 	if b, err := json.Marshal(c); err == nil {
 		_ = os.WriteFile(a.cachePath()+".tmp", b, 0o600)
 		_ = os.Rename(a.cachePath()+".tmp", a.cachePath())
@@ -285,7 +268,7 @@ func (a *Agent) listenURLs(port int) []string {
 	}
 	host, _, _ := net.SplitHostPort(a.Cfg.Listen)
 	if host != "" && host != "0.0.0.0" && host != "::" {
-		return []string{fmt.Sprintf("http://%s:%d", host, port)}
+		return []string{"http://" + net.JoinHostPort(host, fmt.Sprint(port))}
 	}
 	var out []string
 	ifs, _ := net.Interfaces()
@@ -306,6 +289,13 @@ func (a *Agent) listenURLs(port int) []string {
 			out = append(out, fmt.Sprintf("http://%s:%d", ip.String(), port))
 		}
 	}
+	// Prefer the stable overlay address before truncating virtual adapters.
+	if ip := tailscaleIP(); ip != "" {
+		preferred := fmt.Sprintf("http://%s:%d", ip, port)
+		ordered := []string{preferred}
+		for _, u := range out { if u != preferred { ordered = append(ordered, u) } }
+		out = ordered
+	}
 	if len(out) > 10 {
 		out = out[:10]
 	}
@@ -316,6 +306,7 @@ func tailscaleIP() string {
 	_, cgnat, _ := net.ParseCIDR("100.64.0.0/10")
 	ifs, _ := net.Interfaces()
 	for _, ifc := range ifs {
+		if ifc.Flags&net.FlagUp == 0 { continue }
 		addrs, _ := ifc.Addrs()
 		for _, ad := range addrs {
 			if ipn, ok := ad.(*net.IPNet); ok {
@@ -368,9 +359,12 @@ func (a *Agent) buildHeartbeat() protocol.Heartbeat {
 		rts = append(rts, rt)
 	}
 	a.mu.RUnlock()
+	ready := a.listenerReady.Load()
+	var urls []string
+	if port := a.listenPort.Load(); ready && port > 0 { urls = a.listenURLs(int(port)) }
 	hb := protocol.Heartbeat{
 		AgentVersion: a.Version, Hostname: host, OS: runtime.GOOS,
-		ListenURLs: a.listen, TailscaleIP: tailscaleIP(), Roots: []protocol.RootHealth{},
+		ListenURLs: urls, TailscaleIP: tailscaleIP(), ScannerListenerReady: &ready, Roots: []protocol.RootHealth{},
 	}
 	if hb.ListenURLs == nil {
 		hb.ListenURLs = []string{}
@@ -400,6 +394,7 @@ func truncate(s string, n int) string {
 func (a *Agent) heartbeatLoop(ctx context.Context) {
 	// Config is polled every 10s (so "Scan now" feels immediate); heartbeats follow the server-provided interval.
 	var lastBeat time.Time
+	var disconnected bool
 	for {
 		if a.authBad.Load() && !lastBeat.IsZero() && a.Now().Sub(lastBeat) < 5*time.Minute {
 			if !sleepCtx(ctx, 10*time.Second) {
@@ -409,6 +404,11 @@ func (a *Agent) heartbeatLoop(ctx context.Context) {
 		}
 		if err := a.fetchConfig(ctx); err != nil {
 			a.Log.Warn("config fetch failed (using last known configuration)", "err", err)
+			a.cl.HTTP.CloseIdleConnections()
+			disconnected = true
+		} else if disconnected {
+			lastBeat = time.Time{}
+			disconnected = false
 		}
 		interval := 30 * time.Second
 		a.mu.RLock()
@@ -426,6 +426,8 @@ func (a *Agent) heartbeatLoop(ctx context.Context) {
 			if err != nil {
 				a.noteErr(err)
 				a.Log.Warn("heartbeat failed", "err", err)
+				a.cl.HTTP.CloseIdleConnections()
+				disconnected = true
 			}
 		}
 		if !sleepCtx(ctx, 10*time.Second) {

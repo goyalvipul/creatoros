@@ -1,4 +1,4 @@
-import { effectiveCreatorProduction } from './creator-identity';
+import { effectiveCreatorProduction, resolveCreatorProduction } from './creator-identity';
 import type { CreatorProductionDefaults } from './creator-production-defaults';
 import { styleReferenceDirection } from './backlog-style-reference';
 import { randomUUID } from 'node:crypto';
@@ -178,25 +178,6 @@ async function isolated(ctx: Ctx, subscriptionId: string) {
   return !!s?.ok;
 }
 const ltxSceneDirection = 'LTX accepts exactly one starting still per render. Compose one coherent scene with the creator identity, selected wardrobe, environment, lighting and props. Never create a collage, contact sheet or multiple panels. Use that one scene for every planned segment of this render.';
-
-export async function resolveCreatorProduction(ctx: Ctx, config: AgentConfig) {
-  const identity = await effectiveCreatorProduction(ctx, config.brandId);
-  const defaults = identity.productionDefaults;
-  const voice = config.inheritCreatorVoice ? defaults.voiceStudio : null;
-  if (config.inheritCreatorVoice && !voice)
-    throw conflict('Configure the approved VoiceStudio default in Creator profiles.');
-  const selected = (config.creatorStyleFileIds ?? []).map((id) => {
-    const asset = defaults.assets.find((a) => a.fileId === id && ['WARDROBE', 'LOCATION', 'PROP'].includes(a.role));
-    if (!asset) throw conflict('A selected style reference is no longer approved in Creator profiles.');
-    return asset;
-  });
-  const assetMode = config.assetMode ?? (config.assetQuality ? defaults.assetMode : 'AUTO');
-  const resolved = agentConfigSchema.parse({
-    ...config, assetMode,
-    ...(voice ? { ttsAudio: { ...voice, creatorId: config.brandId } } : {}),
-  });
-  return { config: resolved, styleReferences: selected, identity };
-}
 
 function sceneReferenceIds(r: Run) {
   return [...new Set([...r.snapshot.referenceFileIds, ...(r.snapshot.styleReferences ?? []).map((a) => a.fileId)])];

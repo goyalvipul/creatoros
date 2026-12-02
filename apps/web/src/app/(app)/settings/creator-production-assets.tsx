@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import { LibraryImage } from '@/components/library-image';
 import { Button, Card, CardTitle, Field, Input, Notice, Select } from '@/components/ui';
-import { post, refresh, useApi } from '@/lib/api';
+import { api, post, refresh, useApi } from '@/lib/api';
 import { useRoots } from '@/lib/options';
 
 export const imageRoles = ['AVATAR', 'WARDROBE', 'LOCATION', 'PROP', 'BRANDING'] as const;
@@ -36,6 +36,30 @@ type LibraryFile = { id: string; fileName: string; fileType: string; rootLabel?:
 export function CreatorThumb({ fileId, label = 'Reference image' }: { fileId: string; label?: string }) {
   return <LibraryImage fileId={fileId} alt={label} className="aspect-square rounded-lg" contain />;
 }
+/** Selected asset labels always resolve from the permanent indexed file ID. */
+export function ProfileFileLabel({ fileId, verify = false }: { fileId: string; verify?: boolean }) {
+  const file = useApi<{ fileName: string; deviceName?: string; effectiveAvailability?: string }>('/files/' + encodeURIComponent(fileId), { keepPreviousData: false });
+  const [checking, setChecking] = useState(false);
+  const [check, setCheck] = useState<{ ok: boolean; detail: string } | null>(null);
+  return <div className="mt-1 min-w-0 space-y-1">
+    <p className="truncate text-xs font-medium" title={file.data?.fileName ?? fileId}>{file.data?.fileName ?? (file.error ? 'Indexed file unavailable' : 'Loading filename…')}</p>
+    {file.data?.deviceName && <p className="truncate text-[11px] text-muted">{file.data.deviceName} · {file.data.effectiveAvailability?.replaceAll('_', ' ').toLowerCase()}</p>}
+    {verify && <div className="flex flex-wrap items-center gap-2">
+      <Button size="sm" disabled={checking} onClick={async () => {
+        setChecking(true); setCheck(null);
+        try {
+          const result = await api<{ mime: string; bytes: number }>('/files/' + encodeURIComponent(fileId) + '/reference-check');
+          setCheck({ ok: true, detail: 'Original verified · ' + Math.ceil(result.bytes / 1024) + ' KiB executor payload' });
+        } catch (error) {
+          setCheck({ ok: false, detail: error instanceof Error ? error.message : 'Original unavailable.' });
+        } finally { setChecking(false); }
+      }}>{checking ? 'Checking source…' : 'Verify source'}</Button>
+      <a className="text-xs underline" href={'/api/v1/files/' + encodeURIComponent(fileId) + '/stream'} target="_blank" rel="noreferrer">Open original</a>
+    </div>}
+    {check && <p role="status" className={'text-xs ' + (check.ok ? 'text-good' : 'text-bad')}>{check.detail}</p>}
+  </div>;
+}
+
 export function ProfileLibraryPicker({ kind, selectedIds, disabled, onAdded }: {
   kind: 'IMAGE' | 'AUDIO'; selectedIds: string[]; disabled: boolean; onAdded: (id: string) => void;
 }) {
@@ -166,6 +190,7 @@ export function ProfileAssets({ brandId, kind, value, onChange, disabled }: {
           {entries.map((a) => <div key={a.fileId} className="mt-2 space-y-1">
             {kind === 'IMAGE' ? <div className="max-w-32"><CreatorThumb fileId={a.fileId} label={roleLabels[r]} /></div> :
               <audio controls preload="none" className="w-full" src={'/api/v1/files/' + a.fileId + '/stream'} />}
+            <ProfileFileLabel fileId={a.fileId} />
             <Input aria-label={roleLabels[r] + ' instructions'} placeholder="Intended use" maxLength={1000} value={a.instructions} disabled={disabled}
               onChange={(e) => onChange({ ...value, assets: value.assets.map((x) => x.fileId === a.fileId && x.role === r ? { ...x, instructions: e.target.value } : x) })} />
             {!disabled && <Button size="sm" onClick={() => onChange({ ...value, assets: value.assets.filter((x) => x.fileId !== a.fileId || x.role !== r) })}>Remove</Button>}

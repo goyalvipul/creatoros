@@ -200,8 +200,14 @@ export async function verifyVoiceStudioSelection(
     workerId: string;
     profileId: string;
     profileRevision: string;
+    workerMode?: 'AUTO' | 'PINNED';
   },
 ) {
+  if (selection.workerMode === 'AUTO') {
+    if (!(await voiceStudioWorkers(ctx)).some((w) => w.available && w.profiles.some((p) => p.id === selection.profileId && p.revision === selection.profileRevision)))
+      throw badRequest('The approved VoiceStudio profile is unavailable or changed on every Windows worker.');
+    return;
+  }
   const { report } = await resolveVoiceWorker(ctx, selection.workerId);
   if (!report.profiles.some((p) => p.id === selection.profileId && p.revision === selection.profileRevision))
     throw badRequest('The approved VoiceStudio profile changed or was removed. Select it again.');

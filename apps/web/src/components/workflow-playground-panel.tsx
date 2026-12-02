@@ -48,6 +48,7 @@ type Preview = {
   creatorContext: Obj;
   assets: CreatorData['assets'];
   workflowContext: unknown;
+  effectiveSourceTask?: unknown;
   warnings: string[];
   resultSchema: unknown;
   previewHash: string;
@@ -1007,7 +1008,14 @@ export function WorkflowPlayground({
                 label="Resolved workflow, skills, memory and upstream data"
                 value={preview.workflowContext}
               />
-              <Disclosure label="Complete resolved input" value={preview.input} />
+              <Disclosure label="Effective task instructions — test fixture" value={preview.input} />
+              <Disclosure label="Effective creator context — test fixture" value={preview.creatorContext} />
+              {preview.effectiveSourceTask != null && (
+                <Disclosure
+                  label="Actual assigned production task — saved source run"
+                  value={preview.effectiveSourceTask}
+                />
+              )}
               <details>
                 <summary className="cursor-pointer text-sm">Expected output schema (JSON)</summary>
                 <Raw value={preview.resultSchema} />

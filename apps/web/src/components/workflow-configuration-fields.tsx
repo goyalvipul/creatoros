@@ -27,12 +27,14 @@ export function WorkflowConfigurationFields({
   update,
   skills,
   projects,
+  workers = [],
   sourceAgents,
 }: {
   config: Config;
   update: (v: Partial<Config>) => void;
   skills: SkillVersion[];
   projects: Project[];
+  workers?: { id: string; name: string }[];
   sourceAgents: { id: string; name: string; config: Config }[];
 }) {
   const [mediaPath, setMediaPath] = useState('');
@@ -47,7 +49,7 @@ export function WorkflowConfigurationFields({
         ? 'RESEARCH'
         : c.referenceAudio
           ? 'REFERENCE'
-          : c.h3Audio
+          : c.h3Audio || c.workflow === 'LTX_SHORT'
             ? 'LIBRARY'
             : 'NONE',
   );
@@ -58,6 +60,8 @@ export function WorkflowConfigurationFields({
   const [voiceWorker, setVoiceWorker] = useState(vs?.workerId ?? '');
   const [voiceId, setVoiceId] = useState(vs?.profileId ?? '');
   const [voiceSpeed, setVoiceSpeed] = useState(vs?.speed ?? 1);
+  const [voiceAuto, setVoiceAuto] = useState(vs ? vs.workerMode === 'AUTO' : true);
+  const [loraWorker, setLoraWorker] = useState('');
   const voiceWorkers = useApi<
     {
       id: string;
@@ -81,8 +85,9 @@ export function WorkflowConfigurationFields({
     c.brandId && c.workflow === 'H3_SHORT' ? base + '/reference-media/' + c.brandId : null,
     { keepPreviousData: false },
   );
+  const inventoryWorker = c.workerMode === 'AUTO' ? loraWorker || workers[0]?.id : c.workerId;
   const { data: loras, error: loraError } = useApi<{ loras: string[] }>(
-    c.workflow === 'LTX_SHORT' && c.workerId ? '/comfy/workers/' + c.workerId + '/loras' : null,
+    c.workflow === 'LTX_SHORT' && inventoryWorker ? '/comfy/workers/' + inventoryWorker + '/loras' : null,
     { keepPreviousData: false },
   );
   const video = c.workflow === 'H3_SHORT' || c.workflow === 'LTX_SHORT';
@@ -102,7 +107,7 @@ export function WorkflowConfigurationFields({
     );
   }
   const graphReset = { graph: undefined, parallelCreative: false, skipOptionalAnalytics: false };
-  const ltx = c.ltx ?? { audioFileId: '', audioStartSec: 0, loraName: '', loraStrength: 0.75 };
+  const ltx = c.ltx ?? { audioStartSec: 0, loraName: '', loraStrength: 0.75 };
   const h3Audio = c.h3Audio ?? { audioFileId: '', audioStartSec: 0, rightsConfirmed: true as const };
   const reference = c.referenceAudio ?? { videoFileId: '', startSec: 0, rightsConfirmed: true as const };
   return (
@@ -141,7 +146,15 @@ export function WorkflowConfigurationFields({
               ))}
             </select>
           </label>
-          {number('durationSec', 'Total video duration (seconds)', 3, 30, 12)}
+          {number(
+            'durationSec',
+            c.durationMode === 'NARRATION'
+              ? 'Script target duration (seconds; final follows narration)'
+              : 'Total video duration (seconds)',
+            3,
+            30,
+            12,
+          )}
           {c.workflow === 'H3_SHORT' && (
             <label className="block text-sm">
               Minimax segment duration
@@ -347,25 +360,50 @@ export function WorkflowConfigurationFields({
       {video && (
         <section className="rounded-lg border border-border p-3 space-y-2">
           <h4 className="font-medium">Audio and reference media</h4>
-          {c.workflow === 'LTX_SHORT' ? (
+          {c.workflow === 'LTX_SHORT' && (
             <>
-              <AgentAudioPicker
-                brandId={c.brandId}
-                value={ltx.audioFileId}
-                onChange={(audioFileId) => update({ ltx: { ...ltx, audioFileId } })}
-              />
-              <label className="block text-sm">
-                Audio start (seconds)
-                <input
-                  className={field}
-                  type="number"
-                  min={0}
-                  max={3600}
-                  step="0.1"
-                  value={ltx.audioStartSec}
-                  onChange={(e) => update({ ltx: { ...ltx, audioStartSec: Number(e.target.value) } })}
-                />
-              </label>
+              {audioMode === 'LIBRARY' && (
+                <>
+                  <AgentAudioPicker
+                    brandId={c.brandId}
+                    value={ltx.audioFileId ?? ''}
+                    onChange={(audioFileId) => update({ ltx: { ...ltx, audioFileId } })}
+                  />
+                  <label className="block text-sm">
+                    Audio start (seconds)
+                    <input
+                      className={field}
+                      type="number"
+                      min={0}
+                      max={3600}
+                      step="0.1"
+                      value={ltx.audioStartSec}
+                      onChange={(e) => update({ ltx: { ...ltx, audioStartSec: Number(e.target.value) } })}
+                    />
+                  </label>
+                </>
+              )}
+              {c.workerMode === 'AUTO' && (
+                <label className="block text-sm">
+                  Browse installed LoRAs on
+                  <select
+                    className={field}
+                    value={inventoryWorker ?? ''}
+                    onChange={(e) => setLoraWorker(e.target.value)}
+                  >
+                    <option value="">Choose inventory machine</option>
+                    {workers.map((w) => (
+                      <option key={w.id} value={w.id}>
+                        {w.name}
+                      </option>
+                    ))}
+                  </select>
+                  <span className="text-xs text-muted">
+                    Inventory only, not a GPU pin. Runtime checks the chosen LoRA exists on the selected
+                    compatible GPU.
+                  </span>
+                </label>
+              )}
               <label className="block text-sm">
                 Worker LoRA
                 <select
@@ -398,357 +436,399 @@ export function WorkflowConfigurationFields({
                 />
               </label>
             </>
-          ) : (
-            <>
-              <label className="block text-sm">
-                Audio source
-                <select
-                  className={field}
-                  value={audioMode}
-                  onChange={(e) => {
-                    const mode = e.target.value as typeof audioMode;
-                    setAudioMode(mode);
-                    update({
-                      ...graphReset,
-                      h3Audio: undefined,
-                      referenceAudio: undefined,
-                      ttsAudio: undefined,
-                      referenceFromResearch:
-                        mode === 'RESEARCH' ? { startSec: 0, rightsConfirmed: true } : undefined,
-                    });
-                  }}
-                >
-                  <option value="NONE">No attached audio</option>
-                  {c.dag && <option value="TTS">Original narration (VoiceStudio / Qwen)</option>}
-                  <option value="LIBRARY">Creator audio library</option>
+          )}
+          <>
+            <label className="block text-sm">
+              Audio source
+              <select
+                className={field}
+                value={audioMode}
+                onChange={(e) => {
+                  const mode = e.target.value as typeof audioMode;
+                  setAudioMode(mode);
+                  if (c.workflow === 'LTX_SHORT' && mode === 'TTS') setTtsProvider('VOICESTUDIO');
+                  update({
+                    ...graphReset,
+                    h3Audio: undefined,
+                    referenceAudio: undefined,
+                    ttsAudio: undefined,
+                    durationMode: undefined,
+                    ...(c.workflow === 'LTX_SHORT'
+                      ? { ltx: { ...ltx, audioFileId: undefined, audioStartSec: 0 } }
+                      : {}),
+                    referenceFromResearch:
+                      mode === 'RESEARCH' ? { startSec: 0, rightsConfirmed: true } : undefined,
+                  });
+                }}
+              >
+                {c.workflow === 'H3_SHORT' && <option value="NONE">No attached audio</option>}
+                {c.dag && (
+                  <option value="TTS">
+                    {c.workflow === 'LTX_SHORT'
+                      ? 'Original narration (VoiceStudio)'
+                      : 'Original narration (VoiceStudio / Qwen)'}
+                  </option>
+                )}
+                <option value="LIBRARY">Creator audio library</option>
+                {c.workflow === 'H3_SHORT' && (
                   <option value="REFERENCE">Extract from authorized reference MP4</option>
-                  {c.dag && c.research === 'VIDIQ' && (
-                    <option value="RESEARCH">Use authorized media matching researched video</option>
-                  )}
-                </select>
-              </label>
-              {audioMode === 'TTS' && (
-                <div className="space-y-2">
-                  <label className="block text-sm">
-                    Speech provider
-                    <select
-                      className={field}
-                      value={ttsProvider}
-                      onChange={(e) => {
-                        setTtsProvider(e.target.value as typeof ttsProvider);
-                        update({ ttsAudio: undefined, ...graphReset });
-                      }}
-                    >
-                      <option value="VOICESTUDIO">VoiceStudio — preferred</option>
-                      <option value="QWEN">Qwen — alternative</option>
-                    </select>
-                  </label>
-                  {ttsProvider === 'VOICESTUDIO' ? (
-                    <>
-                      {capableVoiceWorkers.length > 1 ? (
-                        <label className="block text-sm">
-                          Narration GPU
-                          <select
-                            className={field}
-                            value={voiceWorkerId}
-                            onChange={(e) => {
-                              setVoiceWorker(e.target.value);
-                              setVoiceId('');
-                              update({ ttsAudio: undefined, ...graphReset });
-                            }}
-                          >
-                            <option value="">Select a paired Windows PC</option>
-                            {capableVoiceWorkers.map((w) => (
-                              <option key={w.id} value={w.id}>
-                                {w.label}
-                              </option>
-                            ))}
-                          </select>
-                        </label>
-                      ) : capableVoiceWorkers.length === 1 && voiceWorkerId === capableVoiceWorkers[0]!.id ? (
-                        <p className="text-sm">Narration GPU: {capableVoiceWorkers[0]!.label} (automatic)</p>
-                      ) : (
-                        <p className="text-xs text-muted">No selected VoiceStudio machine confirmed.</p>
-                      )}
-                      {capableVoiceWorkers.length === 1 && voiceWorkerId !== capableVoiceWorkers[0]!.id ? (
-                        <Button
-                          onClick={() => {
-                            setVoiceWorker(capableVoiceWorkers[0]!.id);
-                            setVoiceId('');
-                            update({ ttsAudio: undefined, ...graphReset });
-                          }}
-                        >
-                          Use detected machine
-                        </Button>
-                      ) : null}
+                )}
+                {c.workflow === 'H3_SHORT' && c.dag && c.research === 'VIDIQ' && (
+                  <option value="RESEARCH">Use authorized media matching researched video</option>
+                )}
+              </select>
+            </label>
+            {audioMode === 'TTS' && (
+              <div className="space-y-2">
+                <label className="block text-sm">
+                  Speech provider
+                  <select
+                    className={field}
+                    value={ttsProvider}
+                    onChange={(e) => {
+                      setTtsProvider(e.target.value as typeof ttsProvider);
+                      update({ ttsAudio: undefined, durationMode: undefined, ...graphReset });
+                    }}
+                  >
+                    <option value="VOICESTUDIO">VoiceStudio — preferred</option>
+                    {c.workflow === 'H3_SHORT' && <option value="QWEN">Qwen — alternative</option>}
+                  </select>
+                </label>
+                {ttsProvider === 'VOICESTUDIO' ? (
+                  <>
+                    {capableVoiceWorkers.length > 1 ? (
                       <label className="block text-sm">
-                        Saved creator voice
+                        Voice profile catalogue machine
                         <select
                           className={field}
-                          value={voiceId}
+                          value={voiceWorkerId}
                           onChange={(e) => {
-                            setVoiceId(e.target.value);
-                            update({ ttsAudio: undefined, ...graphReset });
+                            setVoiceWorker(e.target.value);
+                            setVoiceId('');
+                            update({ ttsAudio: undefined, durationMode: undefined, ...graphReset });
                           }}
                         >
-                          <option value="">Select saved voice</option>
-                          {availableVoices.map((p) => (
-                            <option key={p.id} value={p.id}>
-                              {p.name}
-                              {p.locked ? '' : ' (unlocked)'}
+                          <option value="">Select a paired Windows PC</option>
+                          {capableVoiceWorkers.map((w) => (
+                            <option key={w.id} value={w.id}>
+                              {w.label}
                             </option>
                           ))}
                         </select>
                       </label>
-                      <label className="block text-sm">
-                        Speed
-                        <input
-                          className={field}
-                          type="number"
-                          min={0.75}
-                          max={1.25}
-                          step={0.05}
-                          value={voiceSpeed}
-                          onChange={(e) => {
-                            setVoiceSpeed(Number(e.target.value));
-                            update({ ttsAudio: undefined, ...graphReset });
-                          }}
-                        />
-                      </label>
-                      {voiceWorkers.error ? (
-                        <p className="text-xs text-bad">{voiceWorkers.error.message}</p>
-                      ) : null}
-                      {!capableVoiceWorkers.length ? (
-                        <div className="text-xs text-muted">
-                          {(voiceWorkers.data ?? []).map((w) => (
-                            <p key={w.id}>
-                              {w.label}: {w.reason ?? 'No capability report'}
-                            </p>
-                          ))}
-                        </div>
-                      ) : null}
-                      {vs &&
-                      (!approvedVoice ||
-                        approvedVoice.revision !== vs.profileRevision ||
-                        vs.creatorId !== c.brandId) ? (
-                        <p className="text-xs text-bad">
-                          Saved voice unavailable, changed, or belongs to a different creator selection.
-                          Reapprove it before running.
-                        </p>
-                      ) : null}
-                    </>
-                  ) : (
-                    <p className="text-xs text-muted">Qwen preset: MehakNatural.wav</p>
-                  )}
-                  <label className="flex items-start gap-2 text-sm">
-                    <input
-                      type="checkbox"
-                      checked={
-                        ttsProvider === 'VOICESTUDIO'
-                          ? !!vs &&
-                            vs.creatorId === c.brandId &&
-                            vs.profileRevision === approvedVoice?.revision
-                          : !!c.ttsAudio && c.ttsAudio.provider !== 'VOICESTUDIO'
-                      }
-                      disabled={
-                        ttsProvider === 'VOICESTUDIO' &&
-                        (!approvedVoice ||
-                          !voiceWorkerId ||
-                          !c.brandId ||
-                          !Number.isFinite(voiceSpeed) ||
-                          voiceSpeed < 0.75 ||
-                          voiceSpeed > 1.25)
-                      }
-                      onChange={(e) =>
-                        update({
-                          ttsAudio: !e.target.checked
-                            ? undefined
-                            : ttsProvider === 'QWEN'
-                              ? { provider: 'QWEN', voice: 'MehakNatural.wav', rightsConfirmed: true }
-                              : approvedVoice
-                                ? {
-                                    provider: 'VOICESTUDIO',
-                                    workerId: voiceWorkerId,
-                                    profileId: approvedVoice.id,
-                                    profileRevision: approvedVoice.revision,
-                                    creatorId: c.brandId,
-                                    speed: voiceSpeed,
-                                    rightsConfirmed: true,
-                                  }
-                                : undefined,
-                          ...graphReset,
-                        })
-                      }
-                    />
-                    I approve this voice for this creator and have permission to synthesize original speech.
-                  </label>
-                  <p className="text-xs text-muted">
-                    The script node supplies dialogue. VoiceStudio waits for its GPU, generates speech and
-                    verifies model unload before releasing the GPU. The audio preparation node measures and
-                    indexes narration, pads shorter clips and blocks longer clips rather than cutting speech.
-                    Reserves one additional GPU generation per video. No automatic provider fallback.
-                  </p>
-                </div>
-              )}
-              {audioMode === 'RESEARCH' && (
-                <div className="space-y-2">
-                  <p className="text-xs text-muted">
-                    Research must match an explicitly approved video ID in the Queue → Reference sources
-                    catalogue.
-                  </p>
-                  <label className="block text-sm">
-                    Reference audio start (seconds)
-                    <input
-                      className={field}
-                      type="number"
-                      min={0}
-                      max={600}
-                      step="0.1"
-                      value={c.referenceFromResearch?.startSec ?? 0}
-                      onChange={(e) =>
-                        update({
-                          referenceFromResearch: { startSec: Number(e.target.value), rightsConfirmed: true },
-                        })
-                      }
-                    />
-                  </label>
-                </div>
-              )}
-              {audioMode === 'LIBRARY' && (
-                <>
-                  <AgentAudioPicker
-                    brandId={c.brandId}
-                    value={h3Audio.audioFileId}
-                    onChange={(audioFileId) =>
-                      update({ h3Audio: { ...h3Audio, audioFileId }, ...graphReset })
-                    }
-                  />
-                  <label className="block text-sm">
-                    Audio start (seconds)
-                    <input
-                      className={field}
-                      type="number"
-                      min={0}
-                      step="0.1"
-                      value={h3Audio.audioStartSec}
-                      onChange={(e) =>
-                        update({ h3Audio: { ...h3Audio, audioStartSec: Number(e.target.value) } })
-                      }
-                    />
-                  </label>
-                </>
-              )}
-              {audioMode === 'REFERENCE' && (
-                <>
-                  <label className="block text-sm">
-                    Reference MP4
-                    <select
-                      className={field}
-                      value={reference.videoFileId}
-                      onChange={(e) =>
-                        update({
-                          referenceAudio: { ...reference, videoFileId: e.target.value },
-                          ...graphReset,
-                        })
-                      }
-                    >
-                      <option value="">Choose indexed MP4</option>
-                      {(refs ?? []).map((f) => (
-                        <option key={f.fileId} value={f.fileId}>
-                          {f.fileName} · {Math.floor(f.durationMs / 1000)}s
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  {refsError && (
-                    <p role="alert" className="text-sm text-bad">
-                      {refsError.message}
-                    </p>
-                  )}
-                  <label className="block text-sm">
-                    Reference audio start (seconds)
-                    <input
-                      className={field}
-                      type="number"
-                      min={0}
-                      max={600}
-                      step="0.1"
-                      value={reference.startSec}
-                      onChange={(e) =>
-                        update({ referenceAudio: { ...reference, startSec: Number(e.target.value) } })
-                      }
-                    />
-                  </label>
-                  <details className="space-y-2">
-                    <summary className="cursor-pointer text-sm font-medium">
-                      Import authorized MP4 from configured HTTPS origin
-                    </summary>
+                    ) : capableVoiceWorkers.length === 1 && voiceWorkerId === capableVoiceWorkers[0]!.id ? (
+                      <p className="text-sm">Voice profile catalogue: {capableVoiceWorkers[0]!.label}</p>
+                    ) : (
+                      <p className="text-xs text-muted">No selected VoiceStudio machine confirmed.</p>
+                    )}
+                    {capableVoiceWorkers.length === 1 && voiceWorkerId !== capableVoiceWorkers[0]!.id ? (
+                      <Button
+                        onClick={() => {
+                          setVoiceWorker(capableVoiceWorkers[0]!.id);
+                          setVoiceId('');
+                          update({ ttsAudio: undefined, durationMode: undefined, ...graphReset });
+                        }}
+                      >
+                        Use detected machine
+                      </Button>
+                    ) : null}
+                    <label className="flex items-start gap-2 text-sm">
+                      <input
+                        type="checkbox"
+                        checked={voiceAuto}
+                        onChange={(e) => {
+                          setVoiceAuto(e.target.checked);
+                          update({ ttsAudio: undefined, durationMode: undefined, ...graphReset });
+                        }}
+                      />
+                      Auto narration GPU — prefer RTX 3090, only when the exact approved voice is present and
+                      the GPU is free.
+                    </label>
                     <label className="block text-sm">
-                      Origin-relative MP4 path
+                      Saved creator voice
+                      <select
+                        className={field}
+                        value={voiceId}
+                        onChange={(e) => {
+                          setVoiceId(e.target.value);
+                          update({ ttsAudio: undefined, durationMode: undefined, ...graphReset });
+                        }}
+                      >
+                        <option value="">Select saved voice</option>
+                        {availableVoices.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.name}
+                            {p.locked ? '' : ' (unlocked)'}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label className="block text-sm">
+                      Speed
                       <input
                         className={field}
-                        placeholder="/references/workout.mp4"
-                        value={mediaPath}
+                        type="number"
+                        min={0.75}
+                        max={1.25}
+                        step={0.05}
+                        value={voiceSpeed}
                         onChange={(e) => {
-                          setMediaPath(e.target.value);
-                          setRequestId(null);
+                          setVoiceSpeed(Number(e.target.value));
+                          update({ ttsAudio: undefined, durationMode: undefined, ...graphReset });
                         }}
                       />
                     </label>
-                    <label className="flex gap-2 text-sm">
-                      <input type="checkbox" checked={rights} onChange={(e) => setRights(e.target.checked)} />
-                      I own or have permission to download and reuse this video and audio.
-                    </label>
-                    <Button
-                      busy={busy}
-                      disabled={!rights || !mediaPath || !c.brandId}
-                      onClick={async () => {
-                        setBusy(true);
-                        setError('');
-                        const id = requestId ?? crypto.randomUUID();
-                        setRequestId(id);
-                        try {
-                          const result = await post<{ fileId: string }>(base + '/reference-media/import', {
-                            brandId: c.brandId,
-                            projectId: null,
-                            path: mediaPath,
-                            requestId: id,
-                            rightsConfirmed: true,
-                          });
-                          await refreshRefs();
-                          update({
-                            referenceAudio: { ...reference, videoFileId: result.fileId },
-                            ...graphReset,
-                          });
-                        } catch (e) {
-                          setError(
-                            e instanceof Error
-                              ? e.message
-                              : 'Reference import failed. Inspect the original request before retrying.',
-                          );
-                        } finally {
-                          setBusy(false);
-                        }
-                      }}
-                    >
-                      Import MP4
-                    </Button>
-                    {error && (
-                      <p role="alert" className="text-bad text-sm">
-                        {error}
+                    {voiceWorkers.error ? (
+                      <p className="text-xs text-bad">{voiceWorkers.error.message}</p>
+                    ) : null}
+                    {!capableVoiceWorkers.length ? (
+                      <div className="text-xs text-muted">
+                        {(voiceWorkers.data ?? []).map((w) => (
+                          <p key={w.id}>
+                            {w.label}: {w.reason ?? 'No capability report'}
+                          </p>
+                        ))}
+                      </div>
+                    ) : null}
+                    {vs &&
+                    (!approvedVoice ||
+                      approvedVoice.revision !== vs.profileRevision ||
+                      vs.creatorId !== c.brandId) ? (
+                      <p className="text-xs text-bad">
+                        Saved voice unavailable, changed, or belongs to a different creator selection.
+                        Reapprove it before running.
                       </p>
-                    )}
-                  </details>
-                </>
-              )}
-              {audioMode !== 'NONE' && (
+                    ) : null}
+                  </>
+                ) : (
+                  <p className="text-xs text-muted">Qwen preset: MehakNatural.wav</p>
+                )}
+                <label className="flex items-start gap-2 text-sm">
+                  <input
+                    type="checkbox"
+                    checked={
+                      ttsProvider === 'VOICESTUDIO'
+                        ? !!vs && vs.creatorId === c.brandId && vs.profileRevision === approvedVoice?.revision
+                        : !!c.ttsAudio && c.ttsAudio.provider !== 'VOICESTUDIO'
+                    }
+                    disabled={
+                      ttsProvider === 'VOICESTUDIO' &&
+                      (!approvedVoice ||
+                        !voiceWorkerId ||
+                        !c.brandId ||
+                        !Number.isFinite(voiceSpeed) ||
+                        voiceSpeed < 0.75 ||
+                        voiceSpeed > 1.25)
+                    }
+                    onChange={(e) =>
+                      update({
+                        ttsAudio: !e.target.checked
+                          ? undefined
+                          : ttsProvider === 'QWEN'
+                            ? { provider: 'QWEN', voice: 'MehakNatural.wav', rightsConfirmed: true }
+                            : approvedVoice
+                              ? {
+                                  provider: 'VOICESTUDIO',
+                                  workerId: voiceWorkerId,
+                                  workerMode: voiceAuto ? 'AUTO' : 'PINNED',
+                                  profileId: approvedVoice.id,
+                                  profileRevision: approvedVoice.revision,
+                                  creatorId: c.brandId,
+                                  speed: voiceSpeed,
+                                  rightsConfirmed: true,
+                                }
+                              : undefined,
+                        durationMode: e.target.checked ? (c.durationMode ?? 'NARRATION') : undefined,
+                        ...(c.workflow === 'LTX_SHORT'
+                          ? { ltx: { ...ltx, audioFileId: undefined, audioStartSec: 0 } }
+                          : {}),
+                        ...graphReset,
+                      })
+                    }
+                  />
+                  I approve this voice for this creator and have permission to synthesize original speech.
+                </label>
+                {c.ttsAudio && (
+                  <label className="block text-sm">
+                    Video timing
+                    <select
+                      className={field}
+                      value={c.durationMode ?? 'FIXED'}
+                      onChange={(e) =>
+                        update({ durationMode: e.target.value as Config['durationMode'], ...graphReset })
+                      }
+                    >
+                      <option value="NARRATION">Match measured narration (3–30 seconds)</option>
+                      <option value="FIXED">Fixed duration (never cut speech)</option>
+                    </select>
+                  </label>
+                )}
                 <p className="text-xs text-muted">
-                  Saving a selected audio source confirms you have the necessary reuse rights. Source audio is
-                  trimmed for each H3 segment; no platform audio is downloaded without permission.
+                  The script node supplies dialogue. VoiceStudio waits for its GPU, generates speech and
+                  verifies model unload before releasing the GPU. The audio preparation node measures and
+                  indexes narration. Match narration rounds up to whole seconds, with silence padding only;
+                  clips beyond 30 seconds block instead of cutting speech. LTX waits for both the indexed
+                  narration and starting image. Reserves one additional GPU generation per video. No automatic
+                  provider fallback.
                 </p>
-              )}
-            </>
-          )}
+              </div>
+            )}
+            {audioMode === 'RESEARCH' && (
+              <div className="space-y-2">
+                <p className="text-xs text-muted">
+                  Research must match an explicitly approved video ID in the Queue → Reference sources
+                  catalogue.
+                </p>
+                <label className="block text-sm">
+                  Reference audio start (seconds)
+                  <input
+                    className={field}
+                    type="number"
+                    min={0}
+                    max={600}
+                    step="0.1"
+                    value={c.referenceFromResearch?.startSec ?? 0}
+                    onChange={(e) =>
+                      update({
+                        referenceFromResearch: { startSec: Number(e.target.value), rightsConfirmed: true },
+                      })
+                    }
+                  />
+                </label>
+              </div>
+            )}
+            {c.workflow === 'H3_SHORT' && audioMode === 'LIBRARY' && (
+              <>
+                <AgentAudioPicker
+                  brandId={c.brandId}
+                  value={h3Audio.audioFileId}
+                  onChange={(audioFileId) => update({ h3Audio: { ...h3Audio, audioFileId }, ...graphReset })}
+                />
+                <label className="block text-sm">
+                  Audio start (seconds)
+                  <input
+                    className={field}
+                    type="number"
+                    min={0}
+                    step="0.1"
+                    value={h3Audio.audioStartSec}
+                    onChange={(e) =>
+                      update({ h3Audio: { ...h3Audio, audioStartSec: Number(e.target.value) } })
+                    }
+                  />
+                </label>
+              </>
+            )}
+            {audioMode === 'REFERENCE' && (
+              <>
+                <label className="block text-sm">
+                  Reference MP4
+                  <select
+                    className={field}
+                    value={reference.videoFileId}
+                    onChange={(e) =>
+                      update({
+                        referenceAudio: { ...reference, videoFileId: e.target.value },
+                        ...graphReset,
+                      })
+                    }
+                  >
+                    <option value="">Choose indexed MP4</option>
+                    {(refs ?? []).map((f) => (
+                      <option key={f.fileId} value={f.fileId}>
+                        {f.fileName} · {Math.floor(f.durationMs / 1000)}s
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                {refsError && (
+                  <p role="alert" className="text-sm text-bad">
+                    {refsError.message}
+                  </p>
+                )}
+                <label className="block text-sm">
+                  Reference audio start (seconds)
+                  <input
+                    className={field}
+                    type="number"
+                    min={0}
+                    max={600}
+                    step="0.1"
+                    value={reference.startSec}
+                    onChange={(e) =>
+                      update({ referenceAudio: { ...reference, startSec: Number(e.target.value) } })
+                    }
+                  />
+                </label>
+                <details className="space-y-2">
+                  <summary className="cursor-pointer text-sm font-medium">
+                    Import authorized MP4 from configured HTTPS origin
+                  </summary>
+                  <label className="block text-sm">
+                    Origin-relative MP4 path
+                    <input
+                      className={field}
+                      placeholder="/references/workout.mp4"
+                      value={mediaPath}
+                      onChange={(e) => {
+                        setMediaPath(e.target.value);
+                        setRequestId(null);
+                      }}
+                    />
+                  </label>
+                  <label className="flex gap-2 text-sm">
+                    <input type="checkbox" checked={rights} onChange={(e) => setRights(e.target.checked)} />I
+                    own or have permission to download and reuse this video and audio.
+                  </label>
+                  <Button
+                    busy={busy}
+                    disabled={!rights || !mediaPath || !c.brandId}
+                    onClick={async () => {
+                      setBusy(true);
+                      setError('');
+                      const id = requestId ?? crypto.randomUUID();
+                      setRequestId(id);
+                      try {
+                        const result = await post<{ fileId: string }>(base + '/reference-media/import', {
+                          brandId: c.brandId,
+                          projectId: null,
+                          path: mediaPath,
+                          requestId: id,
+                          rightsConfirmed: true,
+                        });
+                        await refreshRefs();
+                        update({
+                          referenceAudio: { ...reference, videoFileId: result.fileId },
+                          ...graphReset,
+                        });
+                      } catch (e) {
+                        setError(
+                          e instanceof Error
+                            ? e.message
+                            : 'Reference import failed. Inspect the original request before retrying.',
+                        );
+                      } finally {
+                        setBusy(false);
+                      }
+                    }}
+                  >
+                    Import MP4
+                  </Button>
+                  {error && (
+                    <p role="alert" className="text-bad text-sm">
+                      {error}
+                    </p>
+                  )}
+                </details>
+              </>
+            )}
+            {audioMode !== 'NONE' && (
+              <p className="text-xs text-muted">
+                Saving a selected audio source confirms you have the necessary reuse rights. Source audio is
+                trimmed for each H3 segment; no platform audio is downloaded without permission.
+              </p>
+            )}
+          </>
         </section>
       )}
       <AgentContextFields

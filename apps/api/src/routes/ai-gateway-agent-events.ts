@@ -22,6 +22,7 @@ import {
   withAgentTask,
   assertAgentClaim,
   imageFingerprint,
+  readBacklogStyle,
   capabilityEvidence,
   type AgentAuth,
   badRequest,
@@ -229,6 +230,16 @@ export function registerAgentEvents(
     const a = await auth(req, 'reference');
     const p = bound.extend({ fileId: z.uuid() }).strict().parse(req.body);
     if (!a.scopes.includes('references.read')) throw forbidden('Reference permission required.');
+    const style = await withAgentTask(a, p.principal, p.requestId, async (db, t) => {
+      assertAgentClaim(t, p.claimToken);
+      if (t.input.taskType !== 'PRODUCTION_PLANNING' || t.input.styleReferenceId !== p.fileId) return null;
+      const row = await readBacklogStyle({ ...a.ctx, db }, p.fileId, t.brand_id);
+      await db.execute(
+        sql`update agent_tasks set retrieved_image_ids=${JSON.stringify([...new Set([...t.retrieved_image_ids, p.fileId])])}::jsonb where id=${t.id}`,
+      );
+      return { mime: row.mime, base64: row.base64 };
+    });
+    if (style) return envelope(req, style);
     const initial = await withAgentTask(a, p.principal, p.requestId, async (db, t) => {
       assertAgentClaim(t, p.claimToken);
       const input = t.input;

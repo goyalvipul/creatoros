@@ -102,6 +102,7 @@ export const agentConfigSchema = z
     workerId: uuid.nullable(),
     aspect: z.enum(['9:16', '16:9', '1:1']),
     durationSec: z.number().int().min(3).max(30),
+    durationMode: z.enum(['FIXED', 'NARRATION']).optional(),
     h3SegmentSeconds: z.number().int().min(4).max(9).optional(),
     videosPerRun: z.number().int().positive().optional().default(1),
     research: z.enum(['NONE', 'VIDIQ', 'BACKLOG']),
@@ -127,6 +128,7 @@ export const agentConfigSchema = z
           .object({
             provider: z.literal('VOICESTUDIO'),
             workerId: uuid,
+            workerMode: z.enum(['PINNED', 'AUTO']).optional(),
             profileId: z.string().regex(/^[A-Za-z0-9_-]{1,80}$/),
             profileRevision: z.string().regex(/^[a-f0-9]{64}$/),
             speed: z.number().min(0.75).max(1.25),
@@ -146,7 +148,7 @@ export const agentConfigSchema = z
       .optional(),
     ltx: z
       .object({
-        audioFileId: uuid,
+        audioFileId: uuid.optional(),
         audioStartSec: z.number().min(0).max(3600),
         loraName: z
           .string()
@@ -189,11 +191,16 @@ export const agentConfigSchema = z
       });
     if (
       c.ttsAudio &&
-      (c.h3Audio || c.referenceAudio || c.referenceFromResearch || c.workflow !== 'H3_SHORT' || !c.dag)
+      (c.h3Audio ||
+        c.referenceAudio ||
+        c.referenceFromResearch ||
+        !['H3_SHORT', 'LTX_SHORT'].includes(c.workflow) ||
+        !c.dag ||
+        (c.workflow === 'LTX_SHORT' && c.ttsAudio.provider !== 'VOICESTUDIO'))
     )
       ctx.addIssue({
         code: 'custom',
-        message: 'Original TTS requires a V2 H3 workflow and no other audio source.',
+        message: 'Original TTS requires a V2 video workflow (VoiceStudio for LTX) and no other audio source.',
       });
     if (c.ttsAudio?.provider === 'VOICESTUDIO' && c.ttsAudio.creatorId !== c.brandId)
       ctx.addIssue({ code: 'custom', message: 'Approve the VoiceStudio voice for the selected creator.' });
@@ -206,10 +213,16 @@ export const agentConfigSchema = z
       ctx.addIssue({ code: 'custom', message: 'H3 audio applies only to H3 workflows.' });
     if (c.imageReviewInstructions && !c.assetQuality)
       ctx.addIssue({ code: 'custom', message: 'Image review instructions require scene asset quality.' });
-    if (c.workflow === 'LTX_SHORT' && !c.ltx)
+    if (c.durationMode === 'NARRATION' && !c.ttsAudio)
+      ctx.addIssue({ code: 'custom', message: 'Narration-driven timing requires generated speech.' });
+    if (
+      c.workflow === 'LTX_SHORT' &&
+      (!c.ltx || (c.ttsAudio ? !!c.ltx.audioFileId || c.ltx.audioStartSec !== 0 : !c.ltx.audioFileId))
+    )
       ctx.addIssue({
         code: 'custom',
-        message: 'LTX requires an approved audio file and LoRA configuration.',
+        message:
+          'LTX requires LoRA configuration and exactly one audio source: an approved library file or generated VoiceStudio narration from zero.',
       });
     if (c.workerMode === 'AUTO' && !['H3_SHORT', 'LTX_SHORT'].includes(c.workflow))
       ctx.addIssue({ code: 'custom', message: 'Automatic GPU selection is for video workflows.' });
@@ -405,7 +418,11 @@ export function defaultWorkflowStages(config: AgentConfig): WorkflowStage[] {
   if (config.ttsAudio || config.research === 'BACKLOG')
     stages.unshift('CONTENT_STRATEGY', 'SCRIPT_GENERATION');
   if (config.h3Audio || config.referenceAudio || config.referenceFromResearch || config.ttsAudio)
-    stages.splice(stages.indexOf('RENDER'), 0, 'AUDIO_PREPARATION');
+    stages.splice(
+      stages.indexOf(config.durationMode === 'NARRATION' ? 'PRODUCTION_PLANNING' : 'RENDER'),
+      0,
+      'AUDIO_PREPARATION',
+    );
   return config.research === 'VIDIQ'
     ? ['RESEARCH', ...(config.referenceFromResearch ? ['REFERENCE_INGESTION' as const] : []), ...stages]
     : stages;

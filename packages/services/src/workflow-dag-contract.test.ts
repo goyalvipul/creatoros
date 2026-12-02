@@ -114,3 +114,42 @@ describe('Workflow Engine V2', () => {
     expect(rankWorkflowWorkers([secondary, primary], 'LTX_SHORT', 5).map((w) => w.id)).toEqual(['3090']);
   });
 });
+
+it('prefers RTX 3090 for LTX, falls back only to an enabled compatible free worker', () => {
+  const primary = {
+    id: 'a',
+    name: 'RTX 3090',
+    priority: 2,
+    h3MaxSeconds: 8,
+    ltxEnabled: true,
+    enabled: true,
+    online: true,
+    busy: false,
+    queued: 0,
+  };
+  const secondary = { ...primary, id: 'b', name: 'RTX 3060', priority: 1, h3MaxSeconds: 5 };
+  expect(rankWorkflowWorkers([secondary, primary], 'LTX_SHORT', 13).map((w) => w.id)).toEqual(['a', 'b']);
+  expect(
+    rankWorkflowWorkers([{ ...primary, busy: true }, secondary], 'LTX_SHORT', 13).map((w) => w.id),
+  ).toEqual(['b']);
+  expect(
+    rankWorkflowWorkers(
+      [
+        { ...primary, online: false },
+        { ...secondary, ltxEnabled: false },
+      ],
+      'LTX_SHORT',
+      13,
+    ),
+  ).toEqual([]);
+  expect(
+    rankWorkflowWorkers(
+      [
+        { ...primary, queued: 1 },
+        { ...secondary, busy: true },
+      ],
+      'LTX_SHORT',
+      13,
+    ),
+  ).toEqual([]);
+});

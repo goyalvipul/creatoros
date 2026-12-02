@@ -1,0 +1,89 @@
+import { sql } from '@creatoros/db';
+import { creatorProductionDefaultsSchema, type CreatorProductionDefaults } from './creator-production-defaults';
+import { badRequest, notFound, type Ctx } from './types';
+
+const rows = <T>(v: unknown) => (v as { rows: T[] }).rows;
+
+type IdentityRow = {
+  brandName: string;
+  referenceFileIds: string[] | null;
+  characterName: string | null;
+  characterNotes: string | null;
+  productionDefaults: unknown;
+  profileConfigured: boolean;
+};
+
+async function identityRow(ctx: Ctx, brandId: string) {
+  const [row] = rows<IdentityRow>(
+    await ctx.db.execute(sql`
+      select b.name as "brandName",p.reference_file_ids as "referenceFileIds",
+        p.character_name as "characterName",p.character_notes as "characterNotes",
+        p.production_defaults as "productionDefaults",p.id is not null as "profileConfigured"
+      from brands b left join ai_profiles p on p.org_id=b.org_id and p.brand_id=b.id
+      where b.org_id=${ctx.orgId} and b.id=${brandId} and b.active and b.deleted_at is null
+    `),
+  );
+  if (!row) throw notFound('Active creator');
+  return row;
+}
+
+// One level only: an owner can share the same character between workspaces
+// without recursively inheriting publishing context or other creative assets.
+export function validateIdentitySource(
+  brandId: string,
+  sourceBrandId: string,
+  sourceDefaults: CreatorProductionDefaults,
+  sourceRefs: string[],
+) {
+  if (brandId === sourceBrandId) throw badRequest('A creator cannot inherit its own identity.');
+  if (sourceDefaults.sharedIdentity) throw badRequest('Choose the original identity creator, not another linked creator.');
+  if (!sourceRefs.length) throw badRequest('The source creator needs approved canonical images.');
+}
+
+export async function validateIdentityLink(ctx: Ctx, brandId: string, defaults: CreatorProductionDefaults) {
+  const link = defaults.sharedIdentity;
+  if (!link) return;
+  const source = await identityRow(ctx, link.sourceBrandId);
+  const sourceDefaults = creatorProductionDefaultsSchema.parse(source.productionDefaults ?? {});
+  validateIdentitySource(brandId, link.sourceBrandId, sourceDefaults, source.referenceFileIds ?? []);
+  if (link.shareVoice && !sourceDefaults.voiceStudio)
+    throw badRequest('The source creator does not have an approved VoiceStudio voice.');
+  const dependents = rows(
+    await ctx.db.execute(sql`select id from ai_profiles where org_id=${ctx.orgId}
+      and production_defaults->'sharedIdentity'->>'sourceBrandId'=${brandId} limit 1`),
+  );
+  if (dependents.length) throw badRequest('Other creators use this identity. Unlink them before linking this creator to another source.');
+}
+
+export async function effectiveCreatorProduction(ctx: Ctx, brandId: string) {
+  const own = await identityRow(ctx, brandId);
+  const defaults = creatorProductionDefaultsSchema.parse(own.productionDefaults ?? {});
+  const link = defaults.sharedIdentity;
+  const local = {
+    sourceBrandId: brandId,
+    sourceName: own.brandName,
+    referenceFileIds: own.referenceFileIds ?? [],
+    characterName: own.characterName ?? '',
+    characterNotes: own.characterNotes ?? '',
+    productionDefaults: defaults,
+    profileConfigured: own.profileConfigured,
+  };
+  if (!link) return local;
+  const source = await identityRow(ctx, link.sourceBrandId);
+  const sourceDefaults = creatorProductionDefaultsSchema.parse(source.productionDefaults ?? {});
+  validateIdentitySource(brandId, link.sourceBrandId, sourceDefaults, source.referenceFileIds ?? []);
+  if (link.shareVoice && !sourceDefaults.voiceStudio)
+    throw badRequest('The shared identity voice is no longer configured.');
+  return {
+    ...local,
+    sourceBrandId: link.sourceBrandId,
+    sourceName: source.brandName,
+    referenceFileIds: source.referenceFileIds ?? [],
+    characterName: source.characterName ?? '',
+    characterNotes: source.characterNotes ?? '',
+    productionDefaults: {
+      ...defaults,
+      voiceStudio: link.shareVoice ? sourceDefaults.voiceStudio : defaults.voiceStudio,
+    },
+  };
+}

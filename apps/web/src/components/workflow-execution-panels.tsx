@@ -321,11 +321,11 @@ function ReferenceSources({ brands }: { brands: Brand[] }) {
         </select>
       </label>
       <label className="block text-sm">
-        YouTube reference video ID
+        Reference video ID (YouTube ID or facebook:numeric-id)
         <input
           className={field}
           value={videoId}
-          maxLength={11}
+          maxLength={41}
           onChange={(e) => setVideoId(e.target.value)}
         />
       </label>
@@ -363,7 +363,7 @@ function ReferenceSources({ brands }: { brands: Brand[] }) {
       </label>
       <Button
         busy={busy}
-        disabled={!brandId || videoId.length !== 11 || !rights || (!fileId && !path)}
+        disabled={!brandId || !/^(?:[A-Za-z0-9_-]{11}|facebook:[0-9]{5,32})$/.test(videoId) || !rights || (!fileId && !path)}
         onClick={async () => {
           setBusy(true);
           setError('');

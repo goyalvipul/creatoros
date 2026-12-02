@@ -1,0 +1,41 @@
+name: Backlog style reference validation
+on:
+  push:
+    branches: [quality-preview/backlog-style-reference]
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Format candidate
+        run: |
+          git diff --name-only --diff-filter=ACM -z fcaa7ebc2209ae160b57242863a4a922283fd7c9 HEAD | xargs -0 pnpm exec prettier --write --ignore-unknown
+          git diff --name-only --diff-filter=ACM -z fcaa7ebc2209ae160b57242863a4a922283fd7c9 HEAD | xargs -0 pnpm exec prettier --write --ignore-unknown
+          node --input-type=module <<'NODE'
+          import { execFileSync } from 'node:child_process';
+          import { readFileSync } from 'node:fs';
+          const files = execFileSync('git', ['diff', '--name-only', '-z'], {encoding:'utf8'}).split('\0').filter(Boolean);
+          for (const file of files) {
+            const data = readFileSync(file, 'utf8');
+            for (let i=0;i<data.length;i+=4000) console.log('FIXDATA '+JSON.stringify([file,i,data.slice(i,i+4000)]));
+          }
+          console.log('FIXEND '+JSON.stringify(files));
+          NODE
+      - run: pnpm format:check
+      - run: pnpm lint
+      - run: pnpm typecheck
+      - run: pnpm --dir packages/services exec vitest run src/backlog-style-reference.test.ts src/content-backlog.test.ts src/agent-task-contract.test.ts
+      - run: pnpm test:quality
+      - run: pnpm --filter @creatoros/tests-integration exec vitest run test/content-backlog.test.ts

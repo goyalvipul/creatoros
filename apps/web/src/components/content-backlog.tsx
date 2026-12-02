@@ -7,6 +7,7 @@ import { Async, Badge, Button, Field, FormDialog, Input, Select } from '@/compon
 import { post, patch, useApi } from '@/lib/api';
 import { useBrands } from '@/lib/options';
 import { useWorkspace } from '@/lib/workspace';
+import { useStyleReferencePreview } from '@/lib/style-reference-preview';
 
 type Fields = { concept: string; details: string; imageDetails: string; dialogueExplanation: string };
 type StyleImage = { fileName: string; mime: string; base64: string };
@@ -62,26 +63,13 @@ export function ContentBacklog() {
   const [draft, setDraft] = useState<Fields>(empty);
   const [styleId, setStyleId] = useState<string | null>(null);
   const [styleFile, setStyleFile] = useState<File | null>(null);
-  const [stylePreview, setStylePreview] = useState('');
   const [styleError, setStyleError] = useState('');
   const storedStyle = useApi<StyleImage>(
     selected && styleId && !styleFile ? '/content/backlog/style/' + styleId : null,
     { keepPreviousData: false },
   );
-  useEffect(() => {
-    if (!styleFile) {
-      setStylePreview('');
-      return;
-    }
-    const url = URL.createObjectURL(styleFile);
-    setStylePreview(url);
-    return () => URL.revokeObjectURL(url);
-  }, [styleFile]);
-  const source = styleFile
-    ? stylePreview
-    : storedStyle.data
-      ? 'data:' + storedStyle.data.mime + ';base64,' + storedStyle.data.base64
-      : '';
+  const preview = useStyleReferencePreview(selected ? (styleFile ?? storedStyle.data) : null);
+  const source = preview.url;
   function chooseStyle(file: File | undefined) {
     if (!file) return;
     if (
@@ -358,7 +346,7 @@ export function ContentBacklog() {
                   {key === 'imageDetails' && styleId && (
                     <div className="mt-2">
                       <StylePreview source={source} />
-                      {storedStyle.error && <p className="text-xs text-bad">Reference unavailable</p>}
+                      {(storedStyle.error || preview.error) && <p className="text-xs text-bad">Reference unavailable</p>}
                     </div>
                   )}
                 </div>
@@ -448,7 +436,7 @@ export function ContentBacklog() {
                         {styleError}
                       </p>
                     )}
-                    {storedStyle.error && styleId && (
+                    {((storedStyle.error && styleId) || preview.error) && (
                       <p className="text-xs text-bad">Saved preview unavailable.</p>
                     )}
                   </div>

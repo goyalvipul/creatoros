@@ -44,7 +44,7 @@ test('Content tabs preserve the wall and capture/edit separate backlog ideas', a
       'base64',
     ),
   });
-  await expect(dialog.getByAltText('Attached style reference')).toBeVisible();
+  await expect(dialog.getByAltText('Attached style reference')).toHaveAttribute('src', /^blob:/);
   await dialog
     .getByLabel('Dialogue explanation', { exact: true })
     .fill('Explain resilience. "I believe in you."');
@@ -62,7 +62,10 @@ test('Content tabs preserve the wall and capture/edit separate backlog ideas', a
   await page.getByRole('button', { name: 'Backlog', exact: true }).click();
   await page.getByLabel('Backlog creator').selectOption(value!);
   await page.getByRole('button', { name: 'Edit ' + concept, exact: true }).click();
-  await expect(page.getByRole('dialog').getByAltText('Attached style reference')).toBeVisible();
+  await expect(page.getByRole('dialog').getByAltText('Attached style reference')).toHaveAttribute(
+    'src',
+    /^blob:/,
+  );
   await page.getByRole('dialog').getByRole('button', { name: 'Remove', exact: true }).click();
   await page
     .getByRole('dialog')

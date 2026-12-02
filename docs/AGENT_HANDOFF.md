@@ -504,3 +504,5 @@ V2 video workflows can select an approved saved VoiceStudio profile and speed fo
 ### Combined P0/P1 deployment and acceptance
 
 Apply additive migration `0076` and rebuild API, web and worker. Existing scanner and voice profiles are unchanged. The two candidate validation workflows passed independently; the combined commit requires its own normal CI/CodeQL and a real one-idea manual acceptance run. Update the installed production skill from the repository source separately. No automatic publishing or scheduled production is enabled by this change. Keep engine rerender with asset reuse and advanced audio/lip-sync QA as follow-up work.
+
+> Backlog reference preview security: both Backlog and Production use the shared `style-reference-preview` raster decoder and browser-owned Blob URLs. Restrict MIME, validate size and signatures, revoke URLs when replaced/unmounted, and never assemble arbitrary `data:` URLs from API fields. The stored reference and MCP transfer contracts are unchanged.

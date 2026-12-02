@@ -14,6 +14,7 @@ import {
   AppError,
   boundedScannerBody,
   fetchScannerMedia,
+  scannerEndpoints,
   getImagePreview,
   verifyReferenceImage,
   acceptSuggestion,
@@ -795,7 +796,7 @@ export function storageRoutes(app: FastifyInstance, deps: AppDeps) {
       const orgFilter = sql`and f.org_id = ${orgId}`;
       const r = (await db.execute(sql`
       select f.id, f.root_id as "rootId", f.display_path as "displayPath", f.file_name as "fileName", f.mime, f.availability, f.org_id as "orgId",
-             d.id as "deviceId", d.state as "deviceState", d.listen_urls as "listenUrls", r.state as "rootState"
+             d.id as "deviceId", d.state as "deviceState", d.listen_urls as "listenUrls", d.tailscale_hint as "tailscaleHint", r.state as "rootState"
       from file_instances f join devices d on d.id = f.device_id join storage_roots r on r.id = f.root_id
       where f.id = ${id} ${orgFilter} and f.archived_at is null`)) as unknown as { rows: any[] };
       const f = r.rows[0];
@@ -820,9 +821,7 @@ export function storageRoutes(app: FastifyInstance, deps: AppDeps) {
       const exp = Math.floor(Date.now() / 1000) + 120;
       const sig = signAgentFetch(key, f.rootId, f.displayPath, exp);
       const loopback = deps.config.env.processEnv.AGENT_LOOPBACK_HOST;
-      const urls: string[] = ((f.listenUrls ?? []) as string[]).map((u) =>
-        loopback ? u.replace(/\/\/(127\.0\.0\.1|localhost)/, `//${loopback}`) : u,
-      );
+      const urls = scannerEndpoints(f.listenUrls, f.tailscaleHint, loopback);
       if (!urls.length)
         throw new AppError(
           503,

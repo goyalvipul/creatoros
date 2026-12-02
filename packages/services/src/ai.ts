@@ -1,3 +1,4 @@
+import { validateIdentityLink } from './creator-identity';
 import { creatorAssetKind, creatorProductionDefaultsSchema } from './creator-production-defaults';
 import { verifyVoiceStudioSelection, voiceStudioWorkers } from './voicestudio';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
@@ -280,7 +281,8 @@ export async function saveAiProfile(ctx: Ctx, input: Record<string, unknown> & {
     input.productionDefaults ?? existing?.productionDefaults ?? {},
   );
   if (input.productionDefaults !== undefined) {
-    if (!brandId && (productionDefaults.assets.length || productionDefaults.voiceStudio))
+    if (brandId) await validateIdentityLink(ctx, brandId, productionDefaults);
+    if (!brandId && (productionDefaults.assets.length || productionDefaults.voiceStudio || productionDefaults.sharedIdentity))
       throw badRequest('Select a specific creator for production assets and voice.');
     for (const asset of productionDefaults.assets) {
       const result = await ctx.db.execute(sql`select id from file_instances

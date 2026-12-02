@@ -47,9 +47,7 @@ export async function rasterPreviewBlob(input: PreviewInput): Promise<Blob> {
 
 /** Browser-created object URLs are scoped to the validated raster Blob and revoked on cleanup. */
 export function useStyleReferencePreview(input: PreviewInput | null | undefined) {
-  const [preview, setPreview] = useState<{ input: PreviewInput; url: string; error: boolean } | null>(
-    null,
-  );
+  const [preview, setPreview] = useState<{ input: PreviewInput; url: string; error: boolean } | null>(null);
   useEffect(() => {
     if (!input) return;
     let cancelled = false;

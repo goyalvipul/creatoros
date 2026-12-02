@@ -68,7 +68,9 @@ export function ContentBacklog() {
     selected && styleId && !styleFile ? '/content/backlog/style/' + styleId : null,
     { keepPreviousData: false },
   );
-  const preview = useStyleReferencePreview(selected ? (styleFile ?? (styleId ? storedStyle.data : null)) : null);
+  const preview = useStyleReferencePreview(
+    selected ? (styleFile ?? (styleId ? storedStyle.data : null)) : null,
+  );
   const source = preview.url;
   function chooseStyle(file: File | undefined) {
     if (!file) return;
@@ -346,7 +348,9 @@ export function ContentBacklog() {
                   {key === 'imageDetails' && styleId && (
                     <div className="mt-2">
                       <StylePreview source={source} />
-                      {(storedStyle.error || preview.error) && <p className="text-xs text-bad">Reference unavailable</p>}
+                      {(storedStyle.error || preview.error) && (
+                        <p className="text-xs text-bad">Reference unavailable</p>
+                      )}
                     </div>
                   )}
                 </div>

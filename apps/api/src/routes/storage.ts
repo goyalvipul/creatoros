@@ -15,6 +15,9 @@ import {
   boundedScannerBody,
   fetchScannerMedia,
   scannerEndpoints,
+  testScannerConnection,
+  requestScannerRestart,
+  completeScannerRestart,
   getImagePreview,
   verifyReferenceImage,
   acceptSuggestion,
@@ -179,6 +182,15 @@ export function storageRoutes(app: FastifyInstance, deps: AppDeps) {
     ({ agent, body }) => finishVoiceStudioAgent(db, env, agent, body),
   );
   agentRoute(
+    {
+      method: 'POST',
+      url: '/agents/scanner-restart/result',
+      summary: 'Acknowledge a recovered scanner listener',
+      body: z.object({ id: z.uuid() }),
+    },
+    ({ agent, body }) => completeScannerRestart(db, agent, body.id),
+  );
+  agentRoute(
     { method: 'GET', url: '/agents/config', summary: 'Scan configuration for this device' },
     async ({ agent }) => agentConfigSchema.parse(await getAgentConfig(db, agent)),
   );
@@ -325,6 +337,31 @@ export function storageRoutes(app: FastifyInstance, deps: AppDeps) {
   route(
     { method: 'GET', url: '/devices', tag: 'Storage', summary: 'Paired devices with health' },
     ({ ctx }) => listDevices(ctx),
+  );
+  route(
+    {
+      method: 'POST',
+      url: '/devices/:id/connectivity',
+      tag: 'Storage',
+      summary: 'Test the paired scanner connection from Kemokem',
+      role: 'OWNER',
+      params: idParam,
+      rateLimit: { max: 12, timeWindow: '1 minute' },
+    },
+    ({ ctx, params }) => testScannerConnection(ctx, params.id),
+  );
+  route(
+    {
+      method: 'POST',
+      url: '/devices/:id/scanner-restart',
+      tag: 'Storage',
+      summary: 'Request an idle scanner listener restart via its signed control channel',
+      role: 'OWNER',
+      params: idParam,
+      status: 202,
+      rateLimit: { max: 6, timeWindow: '1 minute' },
+    },
+    ({ ctx, params }) => requestScannerRestart(ctx, params.id),
   );
   route(
     {

@@ -1,3 +1,5 @@
+import { creatorAssetKind, creatorProductionDefaultsSchema } from './creator-production-defaults';
+import { verifyVoiceStudioSelection, voiceStudioWorkers } from './voicestudio';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import {
@@ -274,6 +276,29 @@ export async function saveAiProfile(ctx: Ctx, input: Record<string, unknown> & {
         throw badRequest('Reference must be an image in this workspace.');
     }
   }
+  const productionDefaults = creatorProductionDefaultsSchema.parse(
+    input.productionDefaults ?? existing?.productionDefaults ?? {},
+  );
+  if (input.productionDefaults !== undefined) {
+    if (!brandId && (productionDefaults.assets.length || productionDefaults.voiceStudio))
+      throw badRequest('Select a specific creator for production assets and voice.');
+    for (const asset of productionDefaults.assets) {
+      const result = await ctx.db.execute(sql`select id from file_instances
+        where org_id=${ctx.orgId} and id=${asset.fileId} and archived_at is null
+        and file_type::text=${creatorAssetKind(asset.role)}`);
+      if (!(result as unknown as { rows: unknown[] }).rows.length)
+        throw badRequest('Choose an indexed library file of the correct type.');
+    }
+    if (productionDefaults.voiceStudio && JSON.stringify(productionDefaults.voiceStudio) !==
+      JSON.stringify(creatorProductionDefaultsSchema.parse(existing?.productionDefaults ?? {}).voiceStudio)) {
+      const voice = productionDefaults.voiceStudio;
+      await verifyVoiceStudioSelection(ctx, voice);
+      if (!(await voiceStudioWorkers(ctx)).some((worker) =>
+        worker.available && (voice.workerMode === 'AUTO' || worker.id === voice.workerId) &&
+        worker.profiles.some((profile) => profile.locked && profile.id === voice.profileId && profile.revision === voice.profileRevision)))
+        throw badRequest('Select an available locked VoiceStudio profile.');
+    }
+  }
   const values = {
     name: text('name', 120),
     niche: text('niche'),
@@ -289,6 +314,7 @@ export async function saveAiProfile(ctx: Ctx, input: Record<string, unknown> & {
     characterName: text('characterName', 120),
     characterNotes: text('characterNotes'),
     referenceFileIds: refs,
+    productionDefaults,
     updatedAt: new Date(),
   };
   if (existing) {

@@ -1,3 +1,4 @@
+import { creatorProductionDefaultsSchema, type CreatorProductionDefaults } from './creator-production-defaults';
 import { styleReferenceDirection, readBacklogStyle } from './backlog-style-reference';
 import { h3SegmentDurations } from './agent-studio-contract';
 import { createHash, randomUUID } from 'node:crypto';
@@ -286,13 +287,16 @@ export async function createAgentTask(
     const [runIdentity] = binding
       ? rows<{
           refs: string[];
+          styles: CreatorProductionDefaults['assets'] | null;
+          fingerprints: Record<string, string> | null;
           policy: string | null;
           research: string | null;
           backlogBriefs: BacklogBrief[] | null;
           videoIndex: number | null;
         }>(
           await tx.execute(sql`
-      select snapshot->'referenceFileIds' as refs,snapshot->'config'->>'identityPolicy' as policy,
+      select snapshot->'referenceFileIds' as refs,snapshot->'styleReferences' as styles,
+        snapshot->'referenceFingerprints' as fingerprints,snapshot->'config'->>'identityPolicy' as policy,
         snapshot->'config'->>'research' as research,snapshot->'backlogBriefs' as "backlogBriefs",(snapshot->>'videoIndex')::int as "videoIndex"
       from agent_runs where id=${binding.runId} and org_id=${ctx.orgId} and owner_id=${ctx.userId}
     `),
@@ -336,6 +340,7 @@ export async function createAgentTask(
       Object.assign(creatorContext, {
         reference_file_ids: runIdentity.refs,
         identityPolicy: runIdentity.policy ?? 'AUTO',
+        selectedStyleReferences: runIdentity.styles ?? [],
       });
     }
     if (
@@ -356,6 +361,26 @@ export async function createAgentTask(
         throw badRequest('Add approved canonical character reference images first.');
       if (canonical.some((id, i) => input.referenceFileIds[i] !== id))
         throw badRequest('Canonical creator references must appear first and in their approved order.');
+      // Explicit workflow-selected style references remain scoped to this creator and
+      // must still be approved and unchanged. They are never canonical identity.
+      const selectedStyles = input.taskType === 'VIDEO_REVIEW' ? [] : (runIdentity?.styles ?? []);
+      const approvedStyleIds = new Set<string>();
+      if (selectedStyles.length) {
+        const [record] = rows<{ production_defaults: unknown }>(
+          await tx.execute(sql`select production_defaults from ai_profiles
+            where org_id=${ctx.orgId} and brand_id=${input.brandId}`),
+        );
+        const current = creatorProductionDefaultsSchema.parse(record?.production_defaults ?? {}).assets;
+        for (const style of selectedStyles) {
+          if (!input.referenceFileIds.includes(style.fileId)) continue;
+          if (!['WARDROBE', 'LOCATION', 'PROP'].includes(style.role) ||
+              !current.some((asset) => asset.fileId === style.fileId && asset.role === style.role && asset.instructions === style.instructions) ||
+              !runIdentity?.fingerprints?.[style.fileId] ||
+              runIdentity.fingerprints[style.fileId] !== await imageFingerprint(tx, ctx.orgId, style.fileId))
+            throw badRequest('A selected style reference changed or is no longer approved; start a new run.');
+          approvedStyleIds.add(style.fileId);
+        }
+      }
       // Explicit owner selection authorizes the extra scene references; all must be available.
       for (const id of input.referenceFileIds) {
         if (
@@ -368,6 +393,7 @@ export async function createAgentTask(
         if (
           (binding || playground) &&
           !canonical.includes(id) &&
+          !approvedStyleIds.has(id) &&
           !(binding && input.projectId && (await isRunImage(scoped, binding.runId, input.projectId, id))) &&
           !(await isApprovedAgentAsset(scoped, input.brandId, id))
         )

@@ -174,7 +174,7 @@ export function AiProviders() {
         <p className="text-sm text-muted">
           Manage identity, voice, visual references and publishing context separately for each creator.
         </p>
-        <a className="mt-2 inline-block text-sm underline" href="/settings?tab=creators">
+        <a className="mt-2 inline-block text-sm underline" href="/creator-profiles">
           Open creator profiles
         </a>
       </Card>

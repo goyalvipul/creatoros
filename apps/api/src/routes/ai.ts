@@ -1,9 +1,13 @@
 import { createReadStream } from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import { stat } from 'node:fs/promises';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import {
   aiStatus,
+  creatorProductionDefaultsSchema,
+  uploadGatewayMedia,
+  MAX_MEDIA_BASE64_CHARS,
   attachAiAsset,
   createMetadataDraft,
   createScenePrompt,
@@ -113,6 +117,7 @@ export function aiRoutes(app: FastifyInstance, deps: AppDeps) {
         characterName: z.string().max(120).optional(),
         characterNotes: z.string().max(1000).optional(),
         referenceFileIds: z.array(z.string().uuid()).max(8).optional(),
+        productionDefaults: creatorProductionDefaultsSchema.optional(),
       })
       .parse(req.body);
     return {
@@ -120,6 +125,22 @@ export function aiRoutes(app: FastifyInstance, deps: AppDeps) {
       meta: { requestId: req.correlationId },
       error: null,
     };
+  });
+
+  // Owner uploads use the existing validated scanner importer, not an arbitrary path.
+  app.post('/ai/profile/media', { bodyLimit: MAX_MEDIA_BASE64_CHARS + 16384 }, async (req) => {
+    owner(req, deps);
+    const body = z.object({
+      brandId: z.string().uuid(),
+      rootId: z.string().uuid(),
+      fileName: z.string().max(120),
+      mime: z.string().max(80),
+      kind: z.enum(['IMAGE', 'AUDIO']),
+      base64: z.string().max(MAX_MEDIA_BASE64_CHARS),
+    }).strict().parse(req.body);
+    const { kind, ...upload } = body;
+    const data = await uploadGatewayMedia(ctxFor(deps, req), upload, randomUUID(), kind);
+    return { data, meta: { requestId: req.correlationId }, error: null };
   });
 
   app.post('/ai/prompts', async (req) => {

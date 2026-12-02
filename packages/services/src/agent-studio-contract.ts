@@ -84,6 +84,9 @@ export const agentConfigSchema = z
     dag: dagSchema.optional(),
     workerMode: z.enum(['PINNED', 'AUTO']).default('PINNED'),
     identityPolicy: z.enum(['AUTO', 'PRESERVE', 'GENERATE', 'FACELESS']).optional().default('AUTO'),
+    inheritCreatorVoice: z.boolean().optional(),
+    creatorStyleFileIds: z.array(uuid).max(5).refine((ids) => new Set(ids).size === ids.length).optional(),
+    assetMode: z.enum(['AUTO', 'GENERATE_NEW', 'LIBRARY_ONLY']).optional(),
     parallelCreative: z.boolean().optional().default(false),
     skipOptionalAnalytics: z.boolean().optional().default(false),
     sharedSkills: z
@@ -202,6 +205,10 @@ export const agentConfigSchema = z
         code: 'custom',
         message: 'Original TTS requires a V2 video workflow (VoiceStudio for LTX) and no other audio source.',
       });
+    if (c.inheritCreatorVoice && c.ttsAudio?.provider !== 'VOICESTUDIO')
+      ctx.addIssue({ code: 'custom', message: 'Select the approved creator VoiceStudio default first.' });
+    if (c.assetMode === 'LIBRARY_ONLY' && !c.assetQuality)
+      ctx.addIssue({ code: 'custom', message: 'Library-only mode requires independent scene asset review.' });
     if (c.ttsAudio?.provider === 'VOICESTUDIO' && c.ttsAudio.creatorId !== c.brandId)
       ctx.addIssue({ code: 'custom', message: 'Approve the VoiceStudio voice for the selected creator.' });
     if (c.referenceAudio && c.h3Audio)

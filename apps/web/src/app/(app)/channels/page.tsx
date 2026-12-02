@@ -114,7 +114,7 @@ function ChannelsV5({
                   {b.name.slice(0, 1)}
                 </div>
                 <h2 className="font-semibold">{b.name}</h2>
-                <a className="text-sm underline" href={`/settings?tab=creators&brandId=${b.id}`}>
+                <a className="text-sm underline" href={`/creator-profiles?brandId=${b.id}`}>
                   Creator profile
                 </a>
                 <p className="mt-0.5 text-sm text-muted">
@@ -373,7 +373,7 @@ export default function ChannelsPage() {
                   <Card key={b.id}>
                     <div className="mb-3 flex flex-wrap items-center gap-2">
                       <h2 className="text-lg font-semibold">{b.name}</h2>
-                      <a className="text-sm underline" href={`/settings?tab=creators&brandId=${b.id}`}>
+                      <a className="text-sm underline" href={`/creator-profiles?brandId=${b.id}`}>
                         Creator profile
                       </a>
                       {b.type && <Badge>{titleCase(b.type)}</Badge>}

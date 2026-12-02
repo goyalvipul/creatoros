@@ -15,6 +15,7 @@ import {
   Workflow,
   Plug,
   Settings,
+  ContactRound,
   Share2,
 } from 'lucide-react';
 
@@ -33,6 +34,7 @@ export const NAV = [
   { href: '/workflows', label: 'Workflows', v5: 'Workflows', group: 'grow', icon: Workflow },
   { href: '/analytics', label: 'Analytics', v5: 'Analytics', group: 'grow', icon: LineChart },
   { href: '/channels', label: 'Channels', v5: 'Channels', group: 'system', icon: Layers },
+  { href: '/creator-profiles', label: 'Creator profiles', v5: 'Creator profiles', group: 'system', icon: ContactRound },
   { href: '/storage', label: 'Storage & Devices', v5: 'Storage & Devices', group: 'system', icon: HardDrive },
   { href: '/integrations', label: 'Integrations', v5: 'Integrations', group: 'system', icon: Plug },
   { href: '/settings', label: 'Settings', v5: 'Settings', group: 'system', icon: Settings },
@@ -55,6 +57,7 @@ export const OWNER_ONLY = [
   '/comfy',
   '/analytics',
   '/channels',
+  '/creator-profiles',
   '/storage',
   '/integrations',
   '/settings',

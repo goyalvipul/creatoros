@@ -56,6 +56,7 @@ export async function previewPlayground(ctx: Ctx, id: string, raw: z.infer<typeo
   const assets = await approvedAgentAssets(ctx, p.input.brandId);
   let input = resolved.input;
   let workflowContext: unknown = null;
+  let effectiveSourceTask: unknown = null;
   const warnings: string[] = [];
   if (p.workflow) {
     const w = await composedExecutor(ctx, p.workflow.id);
@@ -81,6 +82,10 @@ export async function previewPlayground(ctx: Ctx, id: string, raw: z.infer<typeo
         and org_id=${ctx.orgId} and owner_id=${ctx.userId} and brand_id=${p.input.brandId} and agent_id=${w.executor_id}`),
       );
       if (!run) throw notFound('Workflow source run');
+      const stage = node.id===node.stage ? node.stage : 'DAG:'+node.id;
+      const key = p.workflow.videoIndex===1 ? stage : 'video:'+p.workflow.videoIndex+':'+stage;
+      const [savedTask]=rows<{input:AgentTaskInput;creatorContext:unknown;id:string}>(await ctx.db.execute(sql`select id,input,creator_context as "creatorContext" from agent_tasks where org_id=${ctx.orgId} and owner_id=${ctx.userId} and agent_run_id=${run.id} and (stage_key=${key} or starts_with(stage_key,${key+':retry:'})) order by created_at desc limit 1`));
+      if(savedTask) effectiveSourceTask={...savedTask,resultSchema:agentResultSchema(savedTask.input.taskType,savedTask.input.taskType==='PRODUCTION_PLANNING' && !!savedTask.input.styleReferenceId)};
       for (const row of rows<{ node_id: string; state: DagOutcome['state']; output: unknown }>(
         await ctx.db.execute(sql`
         select node_id,state,output from workflow_node_runs where run_id=${run.id} and video_index=${p.workflow.videoIndex}
@@ -181,6 +186,7 @@ export async function previewPlayground(ctx: Ctx, id: string, raw: z.infer<typeo
     creatorContext,
     assets,
     workflowContext,
+    effectiveSourceTask,
     warnings,
     resultSchema: agentResultSchema(input.taskType),
     reservation: {

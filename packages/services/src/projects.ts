@@ -423,8 +423,10 @@ export async function getProject(ctx: Ctx, id: string) {
       order by v.created_at desc
       limit 50`),
   );
+  const [backlogSource] = rowsOf<{id:string;concept:string;styleReferenceId:string|null}>(await ctx.db.execute(sql`select id,concept,style_reference_id as "styleReferenceId" from content_backlog where org_id=${ctx.orgId} and project_id=${id} limit 1`));
   return {
     ...p,
+    backlogSource: backlogSource ?? null,
     scenes,
     checklist,
     decisions,

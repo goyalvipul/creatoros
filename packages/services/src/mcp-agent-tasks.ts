@@ -458,7 +458,7 @@ export async function getAgentTask(auth: AgentAuth, principal: string, requestId
       deadlineAt: task.deadline_at,
       leaseUntil: task.lease_until,
       schemaVersion: agentTaskSchemaVersion(task.task_type),
-      resultSchema: agentResultSchema(task.task_type),
+      resultSchema: agentResultSchema(task.task_type,task.input.taskType==='PRODUCTION_PLANNING' && !!task.input.styleReferenceId),
     };
   });
 }

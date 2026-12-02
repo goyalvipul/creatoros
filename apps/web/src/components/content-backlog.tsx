@@ -9,7 +9,9 @@ import { useBrands } from '@/lib/options';
 import { useWorkspace } from '@/lib/workspace';
 
 type Fields = { concept: string; details: string; imageDetails: string; dialogueExplanation: string };
+type StyleImage = {fileName:string;mime:string;base64:string};
 type Item = Fields & {
+  styleReferenceId?: string | null;
   id: string;
   brandId: string;
   runId: string | null;
@@ -58,6 +60,24 @@ export function ContentBacklog() {
   const [status, setStatus] = useState('OPEN');
   const [selected, setSelected] = useState<{ id: string | null; brandId: string } | null>(null);
   const [draft, setDraft] = useState<Fields>(empty);
+  const [styleId,setStyleId] = useState<string|null>(null);
+  const [styleFile,setStyleFile] = useState<File|null>(null);
+  const [stylePreview,setStylePreview] = useState('');
+  const [styleError,setStyleError] = useState('');
+  const storedStyle = useApi<StyleImage>(selected && styleId && !styleFile ? '/content/backlog/style/'+styleId : null,{keepPreviousData:false});
+  useEffect(()=>{if(!styleFile){setStylePreview('');return;}const url=URL.createObjectURL(styleFile);setStylePreview(url);return()=>URL.revokeObjectURL(url);},[styleFile]);
+  const source = styleFile ? stylePreview : storedStyle.data ? 'data:'+storedStyle.data.mime+';base64,'+storedStyle.data.base64 : '';
+  function chooseStyle(file:File|undefined) {
+    if(!file) return;
+    if(!['image/png','image/jpeg','image/webp'].includes(file.type) || file.size===0 || file.size>2*1024*1024){setStyleError('Choose a PNG, JPG or WebP image up to 2 MiB.');return;}
+    setStyleError('');setStyleFile(file);setStyleId(null);
+  }
+  async function stylePayload() {
+    if(!styleFile) return {styleReferenceId:styleId};
+    const data = await new Promise<string>((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result).split(',')[1]??'');reader.onerror=()=>reject(new Error('Unable to read reference image.'));reader.readAsDataURL(styleFile);});
+    const ext=styleFile.type==='image/png'?'png':styleFile.type==='image/webp'?'webp':'jpg';
+    return {styleImage:{fileName:'reference.'+ext,mime:styleFile.type,base64:data}};
+  }
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState('');
   useEffect(() => {
@@ -72,6 +92,7 @@ export function ContentBacklog() {
     refreshInterval: 10000,
   });
   const open = (item?: Item, duplicate = false) => {
+    setStyleId(item?.styleReferenceId??null);setStyleFile(null);setStyleError('');
     setDraft(
       item
         ? {
@@ -226,6 +247,7 @@ export function ContentBacklog() {
                             <p className="whitespace-pre-wrap break-words text-sm">
                               {compact(row[key]) || '—'}
                             </p>
+                            {key==='imageDetails' && row.styleReferenceId && <span className="mt-1 inline-block text-xs text-accent">Style image attached</span>}
                           </div>
                         ))}
                         <div className="space-y-2">
@@ -298,6 +320,7 @@ export function ContentBacklog() {
                 <div key={key}>
                   <p className="text-xs font-semibold text-muted">{label}</p>
                   <p className="whitespace-pre-wrap text-sm break-words">{draft[key] || '—'}</p>
+                  {key==='imageDetails' && styleId && <div className="mt-2"><StylePreview source={source}/>{storedStyle.error && <p className="text-xs text-bad">Reference unavailable</p>}</div>}
                 </div>
               ))}
             </div>
@@ -310,8 +333,9 @@ export function ContentBacklog() {
             onClose={() => setSelected(null)}
             onSubmit={async () => {
               if (!draft.concept.trim()) throw new Error('Concept is required.');
-              if (selected.id) await patch('/content/backlog/' + selected.id, draft);
-              else await post('/content/backlog', { ...draft, brandId: selected.brandId });
+              const attachment=await stylePayload();
+              if (selected.id) await patch('/content/backlog/' + selected.id, {...draft,...attachment});
+              else await post('/content/backlog', { ...draft,...attachment, brandId: selected.brandId });
               await items.mutate();
               setSelected(null);
             }}
@@ -338,6 +362,12 @@ export function ContentBacklog() {
                   onChange={(e) => setDraft((d) => ({ ...d, [key]: e.target.value }))}
                 />
                 <p className="text-xs text-muted">{hint}</p>
+                {key==='imageDetails' && <div className="space-y-2 rounded-lg border border-border p-3">
+                  <div className="flex flex-wrap items-center gap-3">
+                    {(styleId||styleFile) && <StylePreview source={source}/>}
+                    <div className="min-w-0 flex-1"><p className="text-sm font-medium">Style reference (optional)</p><p className="text-xs text-muted">Clothing, background, props, lighting and composition only. Never the person's face or identity.</p><div className="mt-2 flex flex-wrap items-center gap-3"><label className="cursor-pointer rounded-md border border-border px-3 py-1.5 text-xs font-medium text-accent">{styleId||styleFile?'Replace image':'Attach image'}<input aria-label="Attach style reference" type="file" accept="image/png,image/jpeg,image/webp" className="sr-only" onChange={e=>{chooseStyle(e.target.files?.[0]);e.target.value='';}}/></label>{(styleId||styleFile) && <button type="button" className="text-xs underline" onClick={()=>{setStyleId(null);setStyleFile(null);setStyleError('');}}>Remove</button>}<span className="text-xs text-muted">PNG, JPG, WebP · up to 2 MiB</span></div></div>
+                  </div>{styleError && <p role="alert" className="text-xs text-bad">{styleError}</p>}{storedStyle.error && styleId && <p className="text-xs text-bad">Saved preview unavailable.</p>}
+                </div>}
               </Field>
             ))}
             <p className="text-xs text-muted">
@@ -349,3 +379,5 @@ export function ContentBacklog() {
     </section>
   );
 }
+
+function StylePreview({source}:{source:string}) {return source ? <img src={source} alt="Attached style reference" className="h-20 w-24 rounded-md border border-border object-contain"/> : <span className="text-xs text-muted">Loading reference…</span>;}

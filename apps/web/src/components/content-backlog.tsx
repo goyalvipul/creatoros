@@ -97,7 +97,7 @@ export function ContentBacklog() {
         await items.mutate();setSelected(null);
       }} wide>
         <Field label="Concept"><Input required maxLength={240} placeholder="Stop explaining yourself to everyone" value={draft.concept} onChange={e=>setDraft(d=>({...d,concept:e.target.value}))}/></Field>
-        {fields.map(([key,label,hint])=><Field key={key} label={label}><textarea className="w-full rounded-lg border border-border bg-panel p-2 text-sm" rows={4} maxLength={2000} placeholder={hint} value={draft[key]} onChange={e=>setDraft(d=>({...d,[key]:e.target.value}))}/><p className="text-xs text-muted">{hint}</p></Field>)}
+        {fields.map(([key,label,hint])=><Field key={key} label={label}><textarea aria-label={label} className="w-full rounded-lg border border-border bg-panel p-2 text-sm" rows={4} maxLength={2000} placeholder={hint} value={draft[key]} onChange={e=>setDraft(d=>({...d,[key]:e.target.value}))}/><p className="text-xs text-muted">{hint}</p></Field>)}
         <p className="text-xs text-muted">Only the concept is required. Dialogue guidance is not read verbatim; double-quoted phrases may be included naturally as exact spoken lines.</p>
       </FormDialog>)}
   </section>;

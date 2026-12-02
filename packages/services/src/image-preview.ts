@@ -32,20 +32,12 @@ async function imageRecord(ctx: Ctx, id: string) {
 type Preview = { bytes: Buffer; contentType: string };
 const pending = new Map<string, Promise<Preview>>();
 const MAX_ACTIVE = 4;
-const MAX_WAITING = 20;
 let active = 0;
-const queue: Array<() => void> = [];
 async function slot<T>(fn: () => Promise<T>): Promise<T> {
-  if (active >= MAX_ACTIVE) {
-    if (queue.length >= MAX_WAITING) throw new AppError(503, 'PREVIEW_BUSY', 'Image preview queue is busy. Retry in a moment.');
-    await new Promise<void>((resolve) => queue.push(resolve));
-  } else active++;
+  if (active >= MAX_ACTIVE) throw new AppError(503, 'PREVIEW_BUSY', 'Image preview queue is busy. Retry in a moment.');
+  active++;
   try { return await fn(); }
-  finally {
-    const next = queue.shift();
-    if (next) next();
-    else active--;
-  }
+  finally { active--; }
 }
 
 /** A derived gallery preview is never used as production identity evidence. */
@@ -53,10 +45,16 @@ export async function getImagePreview(ctx: Ctx, id: string): Promise<Preview> {
   const row = await imageRecord(ctx, id);
   const variant = 'browser-thumb-' + row.fingerprint;
   const cached = await readPreview(ctx, id, variant);
-  if (cached && referenceMime(cached.bytes)) return cached;
+  if (cached && cached.bytes.length <= 2_000_000) {
+    const mime = referenceMime(cached.bytes);
+    if (mime) return { bytes: cached.bytes, contentType: mime };
+  }
   if (row.scannerPreviewFresh) {
     const scanner = await readPreview(ctx, id);
-    if (scanner && referenceMime(scanner.bytes)) return scanner;
+    if (scanner && scanner.bytes.length <= 2_000_000) {
+      const mime = referenceMime(scanner.bytes);
+      if (mime) return { bytes: scanner.bytes, contentType: mime };
+    }
   }
   const key = ctx.orgId + ':' + id + ':' + variant;
   const existing = pending.get(key);

@@ -95,7 +95,6 @@ export async function api<T = any>(path: string, opts: CallOpts = {}): Promise<T
       signal,
       body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
     });
-    text = await res.text();
   } catch {
     if (signal?.aborted) throw new ApiError(504, 'TIMEOUT', 'The server took too long to respond. Retry the read when storage and workers are reachable.');
     if (method !== 'GET' && method !== 'DELETE') rememberOffline(method, queuePath, opts.body);
@@ -104,6 +103,12 @@ export async function api<T = any>(path: string, opts: CallOpts = {}): Promise<T
       'NETWORK',
       'Cannot reach the server. Check that Creator OS is running and you are online.',
     );
+  }
+  try {
+    text = await res.text();
+  } catch {
+    if (signal?.aborted) throw new ApiError(504, 'TIMEOUT', 'The server took too long to respond. Retry the read.');
+    throw new ApiError(0, 'NETWORK', 'The response was interrupted. For changes, verify the saved state before retrying.');
   }
   let json: any = null;
   try {

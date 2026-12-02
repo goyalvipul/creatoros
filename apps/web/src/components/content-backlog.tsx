@@ -68,7 +68,7 @@ export function ContentBacklog() {
     selected && styleId && !styleFile ? '/content/backlog/style/' + styleId : null,
     { keepPreviousData: false },
   );
-  const preview = useStyleReferencePreview(selected ? (styleFile ?? storedStyle.data) : null);
+  const preview = useStyleReferencePreview(selected ? (styleFile ?? (styleId ? storedStyle.data : null)) : null);
   const source = preview.url;
   function chooseStyle(file: File | undefined) {
     if (!file) return;

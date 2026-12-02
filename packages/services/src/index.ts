@@ -100,3 +100,5 @@ export * from './workflow-playground';
 export * from './voicestudio';
 
 export * from './content-backlog';
+
+export * from './backlog-style-reference';

@@ -147,6 +147,13 @@ export const creativeProjects = pgTable(
 );
 
 // Run ownership is enforced by the SQL migration (agent_runs uses the native SQL schema).
+export const backlogStyleReferences = pgTable('backlog_style_references', {
+  id: pk(), orgId: orgRef(),
+  brandId: uuid('brand_id').notNull().references(() => brands.id,{onDelete:'cascade'}),
+  fileName: text('file_name').notNull(), mime: text('mime').notNull(),
+  base64: text('base64').notNull(), sha256: text('sha256').notNull(), createdAt: createdAt(),
+});
+
 export const contentBacklog = pgTable(
   'content_backlog',
   {
@@ -159,6 +166,7 @@ export const contentBacklog = pgTable(
     details: text('details').notNull().default(''),
     imageDetails: text('image_details').notNull().default(''),
     dialogueExplanation: text('dialogue_explanation').notNull().default(''),
+    styleReferenceId: uuid('style_reference_id').references(()=>backlogStyleReferences.id),
     runId: uuid('run_id'),
     projectId: uuid('project_id').references(() => creativeProjects.id),
     completedAt: ts('completed_at'),

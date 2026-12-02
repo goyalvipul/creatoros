@@ -1,3 +1,4 @@
+import { styleReferenceDirection, readBacklogStyle } from './backlog-style-reference';
 import { h3SegmentDurations } from './agent-studio-contract';
 import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
@@ -300,11 +301,18 @@ export async function createAgentTask(
     if (runIdentity?.research === 'BACKLOG') {
       if (input.taskType === 'RESEARCH') throw conflict('Backlog does not authorize external research.');
       const brief = backlogBriefForIndex(runIdentity.backlogBriefs ?? undefined, runIdentity.videoIndex ?? 1);
+      const {styleReferenceId,...textBrief}=brief;
       Object.assign(creatorContext, {
-        contentBacklog: { ...brief, optionalExactDialogue: backlogQuotedDialogue(brief.dialogueExplanation) },
+        contentBacklog: { ...textBrief, optionalExactDialogue: backlogQuotedDialogue(brief.dialogueExplanation), ...(styleReferenceId && input.taskType==='PRODUCTION_PLANNING' ? {styleReference:{fileId:styleReferenceId,role:'STYLE_REFERENCE'}} : {}) },
         contentBacklogDirection: backlogDirection,
+        ...(styleReferenceId ? {styleReferenceDirection} : {}),
       });
+      if(input.taskType==='PRODUCTION_PLANNING') {
+        if((input.styleReferenceId??null)!==(styleReferenceId??null)) throw conflict('Style reference must match the reserved backlog.');
+        if(styleReferenceId) await readBacklogStyle(scoped,styleReferenceId,input.brandId);
+      }
     }
+    if(input.taskType==='PRODUCTION_PLANNING' && input.styleReferenceId && runIdentity?.research !== 'BACKLOG') throw forbidden('Style reference requires an assigned backlog run.');
     if (runIdentity) {
       Object.assign(creatorContext, {
         reference_file_ids: runIdentity.refs,
@@ -513,6 +521,7 @@ export async function finishAgentTask(
     }
     assertAgentClaim(task, token);
     if (result.taskType === 'PRODUCTION_PLANNING') {
+      if(task.input.taskType==='PRODUCTION_PLANNING' && task.input.styleReferenceId && !task.retrieved_image_ids.includes(task.input.styleReferenceId)) throw conflict('Inspect the assigned style reference before completing planning.');
       const [timing] = rows<{ workflow: string; duration: number; segment: number | null }>(
         await db.execute(sql`select a.snapshot->'config'->>'workflow' as workflow,
           (a.snapshot->'config'->>'durationSec')::int as duration,

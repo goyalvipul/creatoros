@@ -1,3 +1,4 @@
+import { styleReferenceDirection } from './backlog-style-reference';
 import { randomUUID } from 'node:crypto';
 import { sql, publishDrafts, type Db } from '@creatoros/db';
 import {
@@ -1045,6 +1046,7 @@ async function sceneAssets(ctx: Ctx, r: Run, prepare: boolean): Promise<Prepared
           taskInstructions(c, null, 'IMAGE_GENERATION'),
           'Asset role: ' + asset.role,
           'Required for scene(s): ' + asset.segmentIndexes.map((i) => i + 1).join(', '),
+          plan.styleBrief && 'Observed style only: ' + plan.styleBrief,
           'Exact visual requirement: ' + asset.requirement,
           correction && 'Repair only the observed defect: ' + correction,
         ]
@@ -1348,10 +1350,11 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
         ...common,
         projectId: r.project_id!,
         taskType: key,
+        ...(backlog?.styleReferenceId ? {styleReferenceId:backlog.styleReferenceId} : {}),
         durationSec: c.durationSec,
         aspect: c.aspect,
         instructions: (
-          timing +
+          (backlog?.styleReferenceId ? styleReferenceDirection+'\n\nRetrieve input.styleReferenceId using kemokem_agent_task_reference before returning the plan.\n\n' : '') + timing +
           instructions({
             research,
             strategy: available('CONTENT_STRATEGY')
@@ -1391,7 +1394,7 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
         instructions: (
           (c.identityPolicy === 'FACELESS'
             ? 'No character required: for SCENE require setting and artifacts; for WARDROBE require wardrobe and artifacts. Do not require identity or anatomy unless actually relevant.\n\n'
-            : '') + instructions({ brief: plan.brief, imagePrompt: plan.imagePrompt })
+            : '') + instructions({ brief: plan.brief, styleBrief: plan.styleBrief, imagePrompt: plan.imagePrompt })
         ).slice(0, 20000),
       })
     )
@@ -1407,7 +1410,7 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
     if (isVideo(c) && (!r.dagNode || r.dagNode.id === 'IMAGE_GENERATION')) {
       const plan = await resultFor(ctx, r, 'PRODUCTION_PLANNING');
       if (plan.taskType !== 'PRODUCTION_PLANNING') throw conflict('Invalid plan.');
-      imageInstructions = instructions({ imagePrompt: plan.imagePrompt, brief: plan.brief });
+      imageInstructions = instructions({ styleBrief: plan.styleBrief, imagePrompt: plan.imagePrompt, brief: plan.brief });
     }
     if (
       await queueStage(ctx, r, key, {

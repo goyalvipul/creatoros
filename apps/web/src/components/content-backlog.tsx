@@ -114,15 +114,20 @@ export function ContentBacklog() {
           <Plus className="size-4" /> Add idea
         </Button>
       </div>
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="grid grid-cols-1 items-center gap-2 sm:grid-cols-2 lg:grid-cols-[minmax(0,20rem)_minmax(0,11rem)_minmax(0,14rem)]">
         <Input
-          className="min-w-0 flex-1"
+          className="min-w-0 sm:col-span-2 lg:col-span-1"
           aria-label="Search backlog"
           placeholder="Search concepts and guidance"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
         />
-        <Select aria-label="Backlog status" value={status} onChange={(e) => setStatus(e.target.value)}>
+        <Select
+          className="min-w-0"
+          aria-label="Backlog status"
+          value={status}
+          onChange={(e) => setStatus(e.target.value)}
+        >
           <option value="OPEN">All except archived</option>
           <option value="PENDING">Pending</option>
           <option value="READY">Ready</option>
@@ -130,7 +135,12 @@ export function ContentBacklog() {
           <option value="ARCHIVED">Archived</option>
           <option value="ALL">All statuses</option>
         </Select>
-        <Select aria-label="Backlog creator" value={brandId} onChange={(e) => setBrandId(e.target.value)}>
+        <Select
+          className="min-w-0"
+          aria-label="Backlog creator"
+          value={brandId}
+          onChange={(e) => setBrandId(e.target.value)}
+        >
           <option value="">Choose creator</option>
           {brands.map((b) => (
             <option key={b.id} value={b.id}>

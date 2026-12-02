@@ -490,3 +490,5 @@ All new VoiceStudio speech completions, manual and agent/API, use the server-sid
 ### Content Backlog P0
 
 See [Content Backlog](CONTENT_BACKLOG.md). New owner-only API and migration 0075; old stickies unchanged. BACKLOG is a native source at run admission, not an MCP RESEARCH task. Reserve all required ideas inside the existing org-lock transaction. Full immutable source context in task.get creatorContext; no paid research or Facebook fallback. One project per selected idea, READY only after existing finalizer. Blocked/stopped assignments retained, owner may duplicate intentionally. Test real manual execution before scheduling. No deployment or live acceptance claimed.
+
+> Content Backlog filter UX: use one compact desktop row (search up to 320px, status 176px, creator 224px), two filter columns on tablet and stacked controls on narrow screens. Preserve native keyboard-accessible selects, all existing filters and 360px usability. Web-only change; no workflow or data changes.

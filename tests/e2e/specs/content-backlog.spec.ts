@@ -11,6 +11,25 @@ test('Content tabs preserve the wall and capture/edit separate backlog ideas', a
   await expect(creator.locator('option').nth(1)).toBeAttached();
   const value = await creator.locator('option').nth(1).getAttribute('value');
   await creator.selectOption(value!);
+  const search = page.getByLabel('Search backlog');
+  const status = page.getByLabel('Backlog status');
+  await expectNoHorizontalOverflow(page);
+  if ((page.viewportSize()?.width ?? 0) >= 1024) {
+    const [searchBox, statusBox, creatorBox] = await Promise.all([
+      search.boundingBox(),
+      status.boundingBox(),
+      creator.boundingBox(),
+    ]);
+    expect(searchBox).not.toBeNull();
+    expect(statusBox).not.toBeNull();
+    expect(creatorBox).not.toBeNull();
+    expect(Math.abs(searchBox!.y - statusBox!.y)).toBeLessThan(2);
+    expect(Math.abs(statusBox!.y - creatorBox!.y)).toBeLessThan(2);
+    expect(statusBox!.width).toBeLessThanOrEqual(176);
+    expect(creatorBox!.width).toBeLessThanOrEqual(224);
+    expect(statusBox!.x).toBeGreaterThanOrEqual(searchBox!.x + searchBox!.width);
+    expect(creatorBox!.x).toBeGreaterThanOrEqual(statusBox!.x + statusBox!.width);
+  }
   const concept = 'Backlog test ' + Date.now();
   await page.getByRole('button', { name: 'Add idea', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Add backlog idea' });
@@ -21,6 +40,13 @@ test('Content tabs preserve the wall and capture/edit separate backlog ideas', a
     .getByLabel('Dialogue explanation', { exact: true })
     .fill('Explain resilience. "I believe in you."');
   await dialog.getByRole('button', { name: 'Save idea', exact: true }).click();
+  await expect(page.getByRole('button', { name: concept, exact: true })).toBeVisible();
+  await search.fill('no-matching-backlog-concept-' + Date.now());
+  await expect(page.getByRole('button', { name: concept, exact: true })).toBeHidden();
+  await search.clear();
+  await status.selectOption('ARCHIVED');
+  await expect(page.getByRole('button', { name: concept, exact: true })).toBeHidden();
+  await status.selectOption('OPEN');
   await expect(page.getByRole('button', { name: concept, exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'My Wall', exact: true }).click();
   await expect(page.getByRole('button', { name: concept, exact: true })).toBeHidden();

@@ -110,3 +110,5 @@ export * from './creator-identity';
 export * from './creator-readiness';
 
 export * from './scanner-transport';
+
+export * from './reference-image';

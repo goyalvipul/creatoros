@@ -6,6 +6,8 @@ import { z } from 'zod';
 import {
   aiStatus,
   creatorProductionDefaultsSchema,
+  effectiveCreatorProduction,
+  creatorReadiness,
   uploadGatewayMedia,
   MAX_MEDIA_BASE64_CHARS,
   attachAiAsset,
@@ -93,6 +95,27 @@ export function aiRoutes(app: FastifyInstance, deps: AppDeps) {
         .parse((req.query as { brandId?: string }).brandId) ?? null;
     return {
       data: await getAiProfile(ctxFor(deps, req), brandId),
+      meta: { requestId: req.correlationId },
+      error: null,
+    };
+  });
+
+  app.get('/ai/profile/effective', async (req) => {
+    signed(req);
+    const { brandId } = z.object({ brandId: z.string().uuid() }).parse(req.query);
+    return {
+      data: await effectiveCreatorProduction(ctxFor(deps, req), brandId),
+      meta: { requestId: req.correlationId },
+      error: null,
+    };
+  });
+
+  app.get('/ai/profile/readiness', async (req) => {
+    signed(req);
+    if (req.session!.role !== 'OWNER') throw forbidden();
+    const { brandId } = z.object({ brandId: z.string().uuid() }).parse(req.query);
+    return {
+      data: await creatorReadiness(ctxFor(deps, req), brandId),
       meta: { requestId: req.correlationId },
       error: null,
     };

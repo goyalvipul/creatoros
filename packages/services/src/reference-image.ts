@@ -18,8 +18,9 @@ export async function gatewayMediaBytes(ctx: Ctx, id: string, kind: 'IMAGE' | 'V
   );
   if (!f || f.file_type !== kind) throw notFound('Media');
   if (f.size > max) throw badRequest('File exceeds gateway media size limit.');
+  const totalSignal = AbortSignal.timeout(30000);
   const file = await openAgentFile(ctx.db, ctx.env, ctx.orgId, id, (url, init) =>
-    fetch(url, { ...init, signal: AbortSignal.timeout(30000) }),
+    fetch(url, { ...init, signal: init?.signal ? AbortSignal.any([init.signal, totalSignal]) : totalSignal }),
   );
   if (file.size > max) {
     void file.body.cancel().catch(() => {});
@@ -39,7 +40,7 @@ export async function gatewayMediaBytes(ctx: Ctx, id: string, kind: 'IMAGE' | 'V
   } finally {
     await reader.cancel().catch(() => {});
   }
-  if (!size || (Number.isFinite(file.size) && file.size > 0 && file.size !== size))
+  if (!size || (Number.isFinite(file.size) && file.size > 0 && file.size !== size) || (kind === 'IMAGE' && f.size > 0 && f.size !== size))
     throw badRequest('The original media download was incomplete. Rescan the source folder and retry.');
   return Buffer.concat(chunks);
 }
@@ -96,6 +97,8 @@ export async function referenceImage(ctx: Ctx, id: string) {
     if (!preview.length || preview.length > max || referenceMime(preview) !== 'image/jpeg')
       throw badRequest('Reference preview exceeds media limit.');
     return { mime: 'image/jpeg', base64: preview.toString('base64') };
+  } catch {
+    throw badRequest('Unable to prepare the original reference image. Check the image and server FFmpeg.');
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

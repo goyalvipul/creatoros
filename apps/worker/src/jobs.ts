@@ -11,6 +11,7 @@ import {
   linkPendingGenerationOutputs,
   listConnectionsForSync,
   markStaleDevicesOffline,
+  probeDueScanners,
   notify,
   scanReminders,
   deliverQueuedPushes,
@@ -139,7 +140,13 @@ export async function jobEvents(d: WorkerDeps) {
   const now = nowOf(d);
   const outbox = await processOutbox(d.db, { now });
   const offline = await markStaleDevicesOffline(d.db, d.env, now);
-  return { outbox, devicesMarkedOffline: offline.length };
+  let scannerChecks = 0;
+  try {
+    scannerChecks = await probeDueScanners(d.db, d.env, now);
+  } catch (e) {
+    log(d, 'warn', 'scanner connectivity diagnostics skipped', { err: String(e) });
+  }
+  return { outbox, devicesMarkedOffline: offline.length, scannerChecks };
 }
 
 /** Follow-up rules, invoice status, generation output linking. Runs every minute. */

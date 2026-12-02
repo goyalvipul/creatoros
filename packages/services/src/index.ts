@@ -114,3 +114,5 @@ export * from './scanner-transport';
 export * from './reference-image';
 
 export * from './image-preview';
+
+export * from './creator-profile-bundle';

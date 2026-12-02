@@ -1557,7 +1557,7 @@ export function IndependentWorkflows({
                     projectId: null,
                     ltx: workflow === 'LTX_SHORT' ? { audioStartSec: 0, loraName: '', loraStrength: 0.75 } : undefined,
                   });
-                }
+                }}
               >
                 {['STRATEGY', 'SCRIPT', 'IMAGE', 'H3_SHORT', 'LTX_SHORT', 'ANALYTICS'].map((w) => (
                   <option key={w} value={w}>

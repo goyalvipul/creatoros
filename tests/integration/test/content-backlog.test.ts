@@ -234,7 +234,7 @@ it('queues LTX only after the exact VoiceStudio narration and image exist, and u
   ctx.env.processEnv.AI_GATEWAY_CHATGPT_UPLOAD_ROOT_ID=root.id;
   for(const [device,host,free] of [[a,'fixture-3090',22000],[b,'fixture-3060',11000]] as const) {
     const report={reportedAt:new Date().toISOString(),report:{operation:'voicestudio.poll',available:true,blocked:false,resident:false,freeMiB:free,profiles:[profile]}};
-    await db.execute(sql`update devices set state='ONLINE',hostname=${host},last_seen_at=now(),listen_urls=${JSON.stringify(['http://'+host+':3900'])}::jsonb,voice_studio=${JSON.stringify(report)}::jsonb where id=${device.deviceId}`);
+    await db.execute(sql`update devices set state='ONLINE',hostname=${host},last_seen_at=now(),listen_urls=ARRAY[${'http://'+host+':3900'}]::text[],voice_studio=${JSON.stringify(report)}::jsonb where id=${device.deviceId}`);
   }
   const [primary,secondary]=await db.insert(gpuWorkers).values([
     {orgId:ctx.orgId,label:'RTX 3090',baseUrl:'http://fixture-3090:8188',role:'primary',expectedVramGb:24},

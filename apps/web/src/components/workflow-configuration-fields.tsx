@@ -92,7 +92,7 @@ export function WorkflowConfigurationFields({
     { keepPreviousData: false },
   );
   const video = c.workflow === 'H3_SHORT' || c.workflow === 'LTX_SHORT';
-  const profile = useApi<{ productionDefaults?: unknown } | null>(c.brandId && (video || c.workflow === 'IMAGE') ? '/ai/profile' : null, {
+  const profile = useApi<{ productionDefaults?: unknown } | null>(c.brandId && (video || c.workflow === 'IMAGE') ? '/ai/profile/effective' : null, {
     query: { brandId: c.brandId }, keepPreviousData: false,
   });
   const defaults = readDefaults(profile.data?.productionDefaults);

@@ -132,3 +132,34 @@ describe('shared creator identity admission', () => {
     expect((await api.call('GET', path + '/readiness?brandId=' + second, {})).status).toBe(401);
   });
 });
+
+describe('complete profile import', () => {
+  it('validates without writing, then saves profile and brand details together', async () => {
+    const created = await api.call('POST', '/api/v1/brands', { cookie, body: { name: 'Import test' } });
+    expect(created.status).toBe(201);
+    const brandId = created.body.data.id;
+    const bundle = {
+      schemaVersion: 1,
+      brandId,
+      name: 'Ananya',
+      niche: 'Fitness',
+      brandDetails: { description: 'At home workouts', contentPillars: ['Strength', 'Mobility'] },
+    };
+    const preview = await api.call('POST', path + '/preview', { cookie, headers, body: bundle });
+    expect(preview.status).toBe(200);
+    expect(preview.body.data).toMatchObject(bundle);
+    const before = await api.call('GET', path + '?brandId=' + brandId, { cookie });
+    expect(before.body.data).toBeNull();
+    expect((await api.call('PUT', path, { cookie, headers, body: bundle })).status).toBe(200);
+    const after = await api.call('GET', path + '?brandId=' + brandId, { cookie });
+    expect(after.body.data).toMatchObject({ name: 'Ananya', niche: 'Fitness' });
+    expect((await api.call('POST', path + '/preview', {
+      cookie, headers, body: { ...bundle, referenceFileIds: [randomUUID()] },
+    })).status).toBe(400);
+    expect((await api.call('PUT', path, {
+      cookie, headers, body: { ...bundle, niche: 'Invalid update', referenceFileIds: [randomUUID()] },
+    })).status).toBe(400);
+    expect((await api.call('GET', path + '?brandId=' + brandId, { cookie })).body.data.niche).toBe('Fitness');
+    expect((await api.call('POST', path + '/preview', { body: bundle })).status).toBe(401);
+  });
+});

@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import { LibraryImage } from './library-image';
 import { Button } from '@/components/ui';
 import { post, useApi } from '@/lib/api';
 import { AgentAudioPicker } from '@/components/agent-audio-picker';
@@ -153,7 +154,7 @@ export function WorkflowConfigurationFields({
               <input type="checkbox" checked={selectedStyles.includes(a.fileId)}
                 disabled={!selectedStyles.includes(a.fileId) && selectedStyles.length >= 5}
                 onChange={(e) => update({ creatorStyleFileIds: e.target.checked ? [...selectedStyles, a.fileId] : selectedStyles.filter((id) => id !== a.fileId) })} />
-              <img alt="" src={'/api/v1/files/' + a.fileId + '/stream'} className="size-10 rounded object-cover" />
+              <LibraryImage fileId={a.fileId} className="size-10 shrink-0 rounded" compact />
               <span className="min-w-0 flex-1">{a.role} · {a.instructions || 'Approved style reference'}</span>
             </label>)}
             {selectedStyles.filter((id) => !styles.some((a) => a.fileId === id)).map((id) =>

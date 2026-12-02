@@ -120,7 +120,7 @@ export function registerAgentStudio(app: FastifyInstance, deps: AppDeps) {
         ),
         runGpuJobs: rows(
           await ctx.db.execute(
-            sql`select j.id,r.id as "runId",j.provider,j.status,j.error from generation_jobs j join agent_runs r on r.project_id=j.project_id and r.org_id=j.org_id where r.org_id=${ctx.orgId} and r.owner_id=${ctx.userId} and j.provider in ('comfyui-qwen-tts','comfyui-h3','comfyui-ltx') order by j.created_at desc limit 150`,
+            sql`select j.id,r.id as "runId",j.provider,j.status,j.error,case when j.provider='comfyui-ltx' then j.settings->>'imageFileId' end as "startingImageFileId",j.settings->'voiceStudio'->>'profileId' as "voiceProfileId" from generation_jobs j join agent_runs r on r.project_id=j.project_id and r.org_id=j.org_id where r.org_id=${ctx.orgId} and r.owner_id=${ctx.userId} and j.provider in ('comfyui-qwen-tts','comfyui-voicestudio-tts','comfyui-h3','comfyui-ltx') order by j.created_at desc limit 150`,
           ),
         ),
         events: rows(

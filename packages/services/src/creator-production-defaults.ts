@@ -16,6 +16,10 @@ export const creatorVoiceSchema = z.object({
 }).strict();
 
 export const creatorProductionDefaultsSchema = z.object({
+  sharedIdentity: z.object({
+    sourceBrandId: z.string().uuid(),
+    shareVoice: z.boolean().default(false),
+  }).strict().nullable().optional(),
   assets: z.array(z.object({
     fileId: z.string().uuid(),
     role: z.enum(creatorAssetRoles),

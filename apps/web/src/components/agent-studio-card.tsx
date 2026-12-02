@@ -57,6 +57,9 @@ export type Config = {
   dag?: DagNode[];
   workerMode?: 'PINNED' | 'AUTO';
   identityPolicy?: 'AUTO' | 'PRESERVE' | 'GENERATE' | 'FACELESS';
+  inheritCreatorVoice?: boolean;
+  creatorStyleFileIds?: string[];
+  assetMode?: 'AUTO' | 'GENERATE_NEW' | 'LIBRARY_ONLY';
   referenceFromResearch?: { startSec: number; rightsConfirmed: true };
   parallelCreative?: boolean;
   skipOptionalAnalytics?: boolean;

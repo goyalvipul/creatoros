@@ -15,6 +15,7 @@ import {
   planTrimOutput,
   type PathOs,
 } from '@creatoros/domain';
+import { retryScannerRead } from './scanner-transport';
 import { reachableScannerEndpoint, scannerEndpoints } from './scanner-endpoints';
 import { openAgentFile } from './agent-file';
 import { syncFolderAssets } from './assets';
@@ -627,11 +628,13 @@ export async function runServerVideoTrims(db: Db, env: ServiceEnv): Promise<numb
   const sourcePath = join(dir, 'source');
   const outputPath = join(dir, 'clip.mp4');
   try {
-    const opened = await openAgentFile(db, env, edit.orgId, edit.sourceId);
-    await pipeline(
-      Readable.fromWeb(opened.body as import('node:stream/web').ReadableStream),
-      createWriteStream(sourcePath),
-    );
+    await retryScannerRead(async () => {
+      const opened = await openAgentFile(db, env, edit.orgId, edit.sourceId);
+      await pipeline(
+        Readable.fromWeb(opened.body as import('node:stream/web').ReadableStream),
+        createWriteStream(sourcePath),
+      );
+    });
     const args = (
       edit.mode === 'FAST'
         ? fastTrimArgs({ startMs: edit.startMs, endMs: edit.endMs })

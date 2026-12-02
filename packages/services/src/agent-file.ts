@@ -40,6 +40,8 @@ export async function openAgentFile(
       where f.id = ${fileInstanceId} and f.org_id = ${orgId} and f.archived_at is null`),
   );
   if (!f) throw new AppError(404, 'NOT_FOUND', 'File not found');
+  if (f.rootState === 'RETIRED' || f.availability === 'PERMISSION_DENIED')
+    throw new AppError(403, 'FILE_ACCESS_DENIED', 'Storage access is disabled for this file.');
   if (f.deviceState !== 'ONLINE' || f.rootState === 'UNREACHABLE')
     throw new AppError(
       503,

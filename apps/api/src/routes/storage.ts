@@ -869,7 +869,7 @@ export function storageRoutes(app: FastifyInstance, deps: AppDeps) {
       const ac = new AbortController();
       reply.raw.on('close', () => ac.abort());
       const upstream = await fetchScannerMedia(urls, {
-        rootId: f.rootId, displayPath: f.displayPath, exp, sig, range, signal: ac.signal,
+        rootId: f.rootId, displayPath: f.displayPath, exp, sig, range, signal: ac.signal, deviceId: f.deviceId,
       });
       for (const h of ['content-type', 'content-length', 'content-range', 'accept-ranges', 'last-modified']) {
         const v = upstream.headers.get(h);

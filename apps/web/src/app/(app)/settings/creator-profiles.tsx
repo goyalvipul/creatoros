@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { useMe } from '@/components/shell';
-import { Button, Card, CardTitle, Field, Input, Notice, Select, Textarea } from '@/components/ui';
+import { Button, Card, CardTitle, Field, Input, Notice, Textarea } from '@/components/ui';
 import { patch, put, refresh, useApi } from '@/lib/api';
 import { useCatalog, type Brand } from '@/lib/options';
 import { DuplicateProfile, IdentitySharing, ProfileReadiness, ProfileVoiceTest, type EffectiveProfile } from './creator-profile-p1';
@@ -239,7 +239,7 @@ function ProfileEditor({
             <div className="grid aspect-square place-items-center rounded-lg bg-panel2 text-xl font-semibold">{(brand?.name ?? 'Workspace').slice(0, 1)}</div>}</div>
           <div className="min-w-0 flex-1"><h2 className="text-lg font-semibold">{brand?.name ?? 'Workspace default'}</h2>
             <p className="truncate text-xs text-muted">{String(value.niche || 'Creator configuration')}</p>
-            <p className="mt-1 text-xs text-muted">{dirty ? 'Unsaved changes' : 'Saved configuration'}</p></div>
+            <p className="mt-1 text-xs text-muted">{dirty ? 'Unsaved changes' : profile.data ? 'Saved configuration' : 'Not configured yet'}</p></div>
           {owner && <div className="flex gap-2"><Button size="sm" disabled={!dirty || busy} onClick={() => { setDraft(null); setBrandDraft(null); setPreview(null); setError(''); setMessage(''); }}>Discard</Button>
             <Button size="sm" variant="primary" busy={busy} disabled={!dirty || busy} onClick={() => void save()}>Save changes</Button></div>}
         </div>
@@ -268,39 +268,6 @@ function ProfileEditor({
         </div>
       </Card>}
       {brandId && owner && tab === 'Overview' && <ProfileReadiness brandId={brandId} />}
-      {brandId && tab === 'Identity' && (
-        <>
-          <IdentitySharing brandId={brandId} creators={creators} value={value.productionDefaults}
-            effective={effective.data} disabled={!owner || busy} onChange={updateProduction} />
-          {owner && <DuplicateProfile brandId={brandId} creators={creators} disabled={busy}
-            onCopy={(source, resolved, options) => {
-              const sourceDefaults = readDefaults(source.productionDefaults);
-              setDraft((prev) => {
-                const current = prev ?? value;
-                const next: Profile = { ...current, productionDefaults: { ...current.productionDefaults } };
-                if (options.identity) {
-                  next.referenceFileIds = [...resolved.referenceFileIds];
-                  next.characterName = resolved.characterName;
-                  next.characterNotes = resolved.characterNotes;
-                  next.productionDefaults.sharedIdentity = null;
-                }
-                if (options.assets) next.productionDefaults.assets = [...sourceDefaults.assets];
-                if (options.voice) {
-                  next.productionDefaults.voiceStudio = resolved.productionDefaults.voiceStudio;
-                  if (next.productionDefaults.sharedIdentity)
-                    next.productionDefaults.sharedIdentity = { ...next.productionDefaults.sharedIdentity, shareVoice: false };
-                }
-                if (options.instructions) {
-                  for (const key of ['languages', 'tone', 'voice', 'themes', 'visualNotes', 'avoid'])
-                    next[key] = typeof source[key] === 'string' ? source[key] : '';
-                  next.productionDefaults.preferredEngine = sourceDefaults.preferredEngine;
-                  next.productionDefaults.assetMode = sourceDefaults.assetMode;
-                }
-                return next;
-              });
-            }} />}
-        </>
-      )}
       {brand && tab === 'Identity' && (
         <Card>
           <CardTitle>Brand details</CardTitle>
@@ -348,6 +315,42 @@ function ProfileEditor({
           </div>
         </Card>
       ))}
+      {brandId && tab === 'Identity' && (
+        <details className="rounded-xl border border-border bg-panel p-3">
+          <summary className="cursor-pointer text-sm font-medium">Shared identity and profile duplication</summary>
+          <div className="mt-3 space-y-2">
+          <IdentitySharing brandId={brandId} creators={creators} value={value.productionDefaults}
+            effective={effective.data} disabled={!owner || busy} onChange={updateProduction} />
+          {owner && <DuplicateProfile brandId={brandId} creators={creators} disabled={busy}
+            onCopy={(source, resolved, options) => {
+              const sourceDefaults = readDefaults(source.productionDefaults);
+              setDraft((prev) => {
+                const current = prev ?? value;
+                const next: Profile = { ...current, productionDefaults: { ...current.productionDefaults } };
+                if (options.identity) {
+                  next.referenceFileIds = [...resolved.referenceFileIds];
+                  next.characterName = resolved.characterName;
+                  next.characterNotes = resolved.characterNotes;
+                  next.productionDefaults.sharedIdentity = null;
+                }
+                if (options.assets) next.productionDefaults.assets = [...sourceDefaults.assets];
+                if (options.voice) {
+                  next.productionDefaults.voiceStudio = resolved.productionDefaults.voiceStudio;
+                  if (next.productionDefaults.sharedIdentity)
+                    next.productionDefaults.sharedIdentity = { ...next.productionDefaults.sharedIdentity, shareVoice: false };
+                }
+                if (options.instructions) {
+                  for (const key of ['languages', 'tone', 'voice', 'themes', 'visualNotes', 'avoid'])
+                    next[key] = typeof source[key] === 'string' ? source[key] : '';
+                  next.productionDefaults.preferredEngine = sourceDefaults.preferredEngine;
+                  next.productionDefaults.assetMode = sourceDefaults.assetMode;
+                }
+                return next;
+              });
+            }} />}
+          </div>
+        </details>
+      )}
       {brandId && tab === 'Images' && value.productionDefaults.sharedIdentity && <Card>
         <CardTitle>Inherited canonical references</CardTitle>
         {effective.error && <Notice tone="bad">{effective.error.message}</Notice>}

@@ -305,7 +305,7 @@ export async function createAgentTask(
       Object.assign(creatorContext, {
         contentBacklog: { ...textBrief, optionalExactDialogue: backlogQuotedDialogue(brief.dialogueExplanation), ...(styleReferenceId && input.taskType==='PRODUCTION_PLANNING' ? {styleReference:{fileId:styleReferenceId,role:'STYLE_REFERENCE'}} : {}) },
         contentBacklogDirection: backlogDirection,
-        ...(styleReferenceId ? {styleReferenceDirection} : {}),
+        ...(styleReferenceId ? {styleReferenceDirection: input.taskType==='PRODUCTION_PLANNING' ? styleReferenceDirection : 'The backlog attachment is style-only. Use the planning task’s textual observations if provided; do not retrieve the raw attachment or adopt its person’s identity.'} : {}),
       });
       if(input.taskType==='PRODUCTION_PLANNING') {
         if((input.styleReferenceId??null)!==(styleReferenceId??null)) throw conflict('Style reference must match the reserved backlog.');

@@ -6,6 +6,7 @@ import {
   dispatchMcpAgentTasks,
   runDueAgentStudio,
   listContentBacklog,
+  readBacklogStyle,
 } from '@creatoros/services';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import { freshDb, makeApi, makeOrg } from '../src/helpers';
@@ -89,9 +90,14 @@ it('captures isolated owner ideas and atomically reserves the correct one for a 
     dialogueExplanation: 'Elaborate the topic. "I believe in you."',
   };
   expect((await api.call('POST', backlog, { cookie, body: { brandId, concept: '   ' } })).status).toBe(400);
-  const captured = await api.call('POST', backlog, { cookie, body: { brandId, ...fields } });
+  const image={fileName:'reference.png',mime:'image/png',base64:'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a2ZkAAAAASUVORK5CYII='};
+  const captured = await api.call('POST', backlog, { cookie, body: { brandId, ...fields,styleImage:image } });
   expect(captured.status).toBe(201);
   const id = captured.body.data.id;
+  const ref=(await get()).body.data.find((row:{id:string})=>row.id===id).styleReferenceId;
+  expect(ref).toBeTruthy();
+  expect((await api.call('GET',backlog+'/style/'+ref,{cookie})).body.data).toMatchObject(image);
+  expect((await api.call('POST',backlog,{cookie,body:{brandId:otherBrandId,concept:'Wrong creator attachment',styleReferenceId:ref}})).status).toBe(404);
   expect(
     (
       await api.call('POST', backlog, {
@@ -107,6 +113,7 @@ it('captures isolated owner ideas and atomically reserves the correct one for a 
   );
   const outsider = await makeOrg(fresh.handle);
   await expect(listContentBacklog(outsider.ctx, brandId)).rejects.toThrow();
+  await expect(readBacklogStyle(outsider.ctx,ref)).rejects.toThrow();
   expect((await get()).body.data.map((row: { status: string }) => row.status).sort()).toEqual([
     'ARCHIVED',
     'PENDING',
@@ -117,7 +124,7 @@ it('captures isolated owner ideas and atomically reserves the correct one for a 
     (
       await api.call('POST', admin + '/settings', {
         cookie,
-        body: { enabled: true, mode: 'hosted', hostedScopes: [AGENT_SUBSCRIBE, AGENT_EXECUTE] },
+        body: { enabled: true, mode: 'hosted', hostedScopes: [AGENT_SUBSCRIBE, AGENT_EXECUTE, 'references.read'] },
       })
     ).status,
   ).toBe(200);
@@ -206,6 +213,24 @@ it('captures isolated owner ideas and atomically reserves the correct one for a 
   ).rows as { task_type: string; creator_context: Record<string, unknown> }[];
   expect(scripts).toHaveLength(1);
   expect(scripts[0]!.creator_context.contentBacklog).toEqual(tasks[0]!.creator_context.contentBacklog);
+  const [script]=(await fresh.handle.db.execute(sql`select id from agent_tasks where agent_run_id=${run} and task_type='SCRIPT_GENERATION'`)).rows as {id:string}[];
+  await dispatchMcpAgentTasks(fresh.handle.db,api.config.env.encryptionKey);
+  const scriptBound={...bound,requestId:script!.id};
+  expect((await site('claim',scriptBound)).body.data.claimed).toBe(true);
+  expect((await site('reference',{...scriptBound,fileId:ref})).status).toBe(403);
+  expect((await site('complete',{...scriptBound,result:{taskType:'SCRIPT_GENERATION',title:'Quiet confidence',script:'I believe in you.',limitations:[]}})).status).toBe(200);
+  for(let i=0;i<4;i++) await runDueAgentStudio(fresh.handle.db,api.config.env);
+  const [plan]=(await fresh.handle.db.execute(sql`select id,input,creator_context from agent_tasks where agent_run_id=${run} and task_type='PRODUCTION_PLANNING'`)).rows as {id:string;input:Record<string,unknown>;creator_context:Record<string,unknown>}[];
+  expect(plan!.input.styleReferenceId).toBe(ref);
+  expect(plan!.creator_context.contentBacklog).toMatchObject({styleReference:{fileId:ref,role:'STYLE_REFERENCE'}});
+  await dispatchMcpAgentTasks(fresh.handle.db,api.config.env.encryptionKey);
+  const planBound={...bound,requestId:plan!.id};
+  expect((await site('claim',planBound)).body.data.claimed).toBe(true);
+  const result={taskType:'PRODUCTION_PLANNING',title:'Quiet confidence',brief:'Quiet confidence',imagePrompt:'Canonical creator wearing red blazer',styleBrief:'Red blazer and microphone',masterPrompt:'Speak naturally',segments:[{prompt:'Natural speech',durationSec:8,continuity:'shot'},{prompt:'Continue',durationSec:8,continuity:'context'}]};
+  expect((await site('complete',{...planBound,result})).status).toBe(409);
+  expect((await site('reference',{...planBound,fileId:ref})).body.data).toMatchObject({mime:image.mime,base64:image.base64});
+  expect((await site('complete',{...planBound,result})).status).toBe(200);
+  expect((await api.call('GET','/api/v1/projects/'+selected.projectId,{cookie})).body.data.backlogSource).toMatchObject({id,styleReferenceId:ref});
   expect((await post('/runs/' + run + '/control', { action: 'stop' })).status).toBe(200);
   expect((await get()).body.data.find((r: { id: string }) => r.id === id).status).toBe('STOPPED');
   expect((await post('/agents/' + agent + '/run')).status).toBe(409);

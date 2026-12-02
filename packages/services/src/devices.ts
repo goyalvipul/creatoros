@@ -23,6 +23,7 @@ import {
 } from '@creatoros/domain';
 import type { z } from 'zod';
 import { audit, emit } from './audit';
+import { scannerEndpoints, isTailnetIp } from './scanner-endpoints';
 import { decrypt, encrypt, hmacHex, pairingCode, randomToken, safeEqualHex, sha256Hex } from './crypto';
 import { AppError, notFound, unauthorized, type Ctx, type ServiceEnv } from './types';
 
@@ -242,8 +243,8 @@ export async function agentHeartbeat(db: Db, agent: AuthedAgent, input: unknown)
       agentVersion: body.agentVersion,
       hostname: body.hostname ?? agent.device.hostname,
       os: body.os ?? agent.device.os,
-      listenUrls: body.listenUrls,
-      tailscaleHint: body.tailscaleIp ?? agent.device.tailscaleHint,
+      listenUrls: scannerEndpoints(body.listenUrls, body.tailscaleIp),
+      tailscaleHint: isTailnetIp(body.tailscaleIp) ? body.tailscaleIp : null,
       load: body.load ?? {},
       lastError: null,
     })

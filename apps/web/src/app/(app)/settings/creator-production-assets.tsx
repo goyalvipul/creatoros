@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import { LibraryImage } from '@/components/library-image';
 import { Button, Card, CardTitle, Field, Input, Notice, Select } from '@/components/ui';
 import { post, refresh, useApi } from '@/lib/api';
 import { useRoots } from '@/lib/options';
@@ -33,11 +34,7 @@ const roleLabels: Record<Role, string> = {
 };
 type LibraryFile = { id: string; fileName: string; fileType: string; rootLabel?: string };
 export function CreatorThumb({ fileId, label = 'Reference image' }: { fileId: string; label?: string }) {
-  const [failed, setFailed] = useState(false);
-  return <div className="aspect-square overflow-hidden rounded-lg bg-panel2">
-    {failed ? <div className="flex h-full flex-col items-center justify-center gap-1 p-2 text-center text-xs text-muted">Preview unavailable<button type="button" className="underline" onClick={() => setFailed(false)}>Retry</button></div> :
-      <img alt={label} loading="lazy" className="h-full w-full object-cover" src={'/api/v1/files/' + fileId + '/stream'} onError={() => setFailed(true)} />}
-  </div>;
+  return <LibraryImage fileId={fileId} alt={label} className="aspect-square rounded-lg" contain />;
 }
 export function ProfileLibraryPicker({ kind, selectedIds, disabled, onAdded }: {
   kind: 'IMAGE' | 'AUDIO'; selectedIds: string[]; disabled: boolean; onAdded: (id: string) => void;

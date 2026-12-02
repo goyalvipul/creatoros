@@ -1,6 +1,7 @@
 'use client';
 
 import { useRef, useState } from 'react';
+import { LibraryImage } from '@/components/library-image';
 import { Button, Card, CardTitle, Field, Input, Notice, Select, Textarea } from '@/components/ui';
 import { post, useApi } from '@/lib/api';
 import type { ProductionDefaults, VoiceDefault } from './creator-production-assets';
@@ -64,7 +65,7 @@ export function IdentitySharing({
             <Notice tone="bad">Choose the original identity creator, not a linked creator.</Notice>}
           <div className="flex flex-wrap gap-2 py-2">
             {(source.data?.referenceFileIds ?? []).map((id) =>
-              <img key={id} alt="Shared canonical reference" className="size-16 rounded-lg object-cover" src={'/api/v1/files/' + id + '/stream'} />)}
+              <LibraryImage key={id} fileId={id} alt="Shared canonical reference" className="size-16 rounded-lg" compact />)}
           </div>
           <label className="flex items-center gap-2 text-sm">
             <input type="checkbox" disabled={disabled || !source.data?.productionDefaults.voiceStudio}

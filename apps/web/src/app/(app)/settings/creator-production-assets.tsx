@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { Button, Card, CardTitle, Field, Input, Notice, Select, Textarea } from '@/components/ui';
+import { Button, Card, CardTitle, Field, Input, Notice, Select } from '@/components/ui';
 import { post, refresh, useApi } from '@/lib/api';
 import { useRoots } from '@/lib/options';
 
@@ -32,8 +32,8 @@ const roleLabels: Record<Role, string> = {
 };
 type LibraryFile = { id: string; fileName: string; fileType: string };
 
-export function ProfileUpload({ brandId, kind, disabled, onAdded }: {
-  brandId: string; kind: 'IMAGE' | 'AUDIO'; disabled: boolean; onAdded: (id: string) => void;
+export function ProfileUpload({ brandId, kind, disabled, onAdded, maxFiles = 80 }: {
+  brandId: string; kind: 'IMAGE' | 'AUDIO'; disabled: boolean; maxFiles?: number; onAdded: (id: string) => void;
 }) {
   const roots = useRoots();
   const online = (roots.data ?? []).filter((r) => r.state === 'ACTIVE' && r.deviceState === 'ONLINE' && !r.retiredAt);
@@ -44,6 +44,7 @@ export function ProfileUpload({ brandId, kind, disabled, onAdded }: {
   const selected = online.find((r) => r.id === rootId) ?? (online.length === 1 ? online[0] : undefined);
   async function upload(files: FileList | null) {
     if (!selected || !files?.length || busy || disabled) return;
+    if (files.length > maxFiles) { setError('Choose at most ' + maxFiles + ' file(s) for this category.'); return; }
     setBusy(true); setError(''); setMessage('');
     let count = 0;
     try {
@@ -87,7 +88,7 @@ export function ProfileUpload({ brandId, kind, disabled, onAdded }: {
       {!online.length && <p className="text-xs text-muted">Connect an active scanner in Storage &amp; Devices before uploading.</p>}
       <label className="block rounded-lg border border-dashed border-border p-4 text-center text-sm">
         {busy ? 'Uploading and indexing…' : 'Browse or drop files here'}
-        <input className="mt-2 block w-full text-xs" type="file" multiple
+        <input className="mt-2 block w-full text-xs" type="file" multiple={maxFiles > 1}
           accept={kind === 'IMAGE' ? '.png,.jpg,.jpeg,.webp' : '.wav,.mp3,.flac'}
           disabled={!selected || busy || disabled} onChange={(e) => { void upload(e.target.files); e.target.value = ''; }} />
       </label>
@@ -100,7 +101,7 @@ export function ProfileUpload({ brandId, kind, disabled, onAdded }: {
 
 export function ProfileAssets({ brandId, kind, value, onChange, disabled }: {
   brandId: string; kind: 'IMAGE' | 'AUDIO'; value: ProductionDefaults;
-  onChange: (v: ProductionDefaults) => void; disabled: boolean;
+  onChange: (v: ProductionDefaults | ((prev: ProductionDefaults) => ProductionDefaults)) => void; disabled: boolean;
 }) {
   const roles = kind === 'IMAGE' ? imageRoles : soundRoles;
   const [role, setRole] = useState<Role>(roles[0]);
@@ -111,10 +112,10 @@ export function ProfileAssets({ brandId, kind, value, onChange, disabled }: {
     !disabled && source === 'LIBRARY' ? '/library' : null,
     { query: { kind, availability: 'AVAILABLE', q: search, limit: 50 }, keepPreviousData: false },
   );
-  const add = (fileId: string) => onChange({
-    ...value, assets: [...value.assets.filter((a) => !(a.role === role && (a.fileId === fileId || role === 'AVATAR'))),
+  const add = (fileId: string) => onChange((previous) => ({
+    ...previous, assets: [...previous.assets.filter((a) => !(a.role === role && (a.fileId === fileId || role === 'AVATAR'))),
       { role, fileId, instructions: '' }].slice(0, 80),
-  });
+  }));
   return (
     <Card>
       <CardTitle>{kind === 'IMAGE' ? 'Additional image references' : 'Reusable sounds'}</CardTitle>
@@ -145,7 +146,7 @@ export function ProfileAssets({ brandId, kind, value, onChange, disabled }: {
           <Button size="sm" variant={source === 'LIBRARY' ? 'primary' : undefined} onClick={() => setSource('LIBRARY')}>From Library</Button>
           <Button size="sm" variant={source === 'UPLOAD' ? 'primary' : undefined} onClick={() => setSource('UPLOAD')}>Upload</Button>
         </div>
-        {source === 'UPLOAD' ? <ProfileUpload brandId={brandId} kind={kind} disabled={value.assets.length >= 80} onAdded={add} /> : <>
+        {source === 'UPLOAD' ? <ProfileUpload brandId={brandId} kind={kind} disabled={value.assets.length >= 80 && role !== 'AVATAR'} maxFiles={role === 'AVATAR' ? 1 : 80 - value.assets.length} onAdded={add} /> : <>
           <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); setSearch(query.trim()); }}>
             <Input placeholder="Search Library" value={query} maxLength={200} onChange={(e) => setQuery(e.target.value)} /><Button type="submit">Search</Button>
           </form>
@@ -208,6 +209,13 @@ export function ProfileProduction({ value, onChange, disabled }: { value: Produc
     <Field label="Preferred engine"><Select value={value.preferredEngine ?? ''} disabled={disabled} onChange={(e) => onChange({ ...value, preferredEngine: (e.target.value || null) as ProductionDefaults['preferredEngine'] })}>
       <option value="">Workflow decides</option><option value="LTX_SHORT">LTX</option><option value="H3_SHORT">MiniMax H3</option>
     </Select></Field>
+    <Field label="Default scene acquisition (reviewed video workflows)">
+      <Select value={value.assetMode} disabled={disabled} onChange={(e) => onChange({ ...value, assetMode: e.target.value as ProductionDefaults['assetMode'] })}>
+        <option value="AUTO">Automatic — reuse or generate</option>
+        <option value="GENERATE_NEW">Generate new scene</option>
+        <option value="LIBRARY_ONLY">Approved Library scenes only</option>
+      </Select>
+    </Field>
     <div className="mt-3 rounded-lg border border-border p-3 text-sm">
       <strong>{value.preferredEngine === 'LTX_SHORT' ? 'One coherent starting image per LTX render' : 'Engine-specific image preparation'}</strong>
       <p className="text-xs text-muted">LTX requires one reviewed scene image combining identity and all relevant visual requirements. H3 uses supported reference mapping. The selected workflow controls execution.</p>

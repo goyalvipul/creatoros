@@ -430,7 +430,10 @@ export async function getAgentTask(auth: AgentAuth, principal: string, requestId
       deadlineAt: task.deadline_at,
       leaseUntil: task.lease_until,
       schemaVersion: agentTaskSchemaVersion(task.task_type),
-      resultSchema: agentResultSchema(task.task_type, input.taskType === 'RESEARCH' ? input.provider : undefined),
+      resultSchema: agentResultSchema(
+        task.task_type,
+        input.taskType === 'RESEARCH' ? input.provider : undefined,
+      ),
     };
   });
 }
@@ -507,7 +510,8 @@ export async function finishAgentTask(
       }
     }
     if (
-      result.taskType === 'RESEARCH' && result.provider === 'VIDIQ' &&
+      result.taskType === 'RESEARCH' &&
+      result.provider === 'VIDIQ' &&
       (!task.claimed_at ||
         result.creditEvidence.charges.some(
           (c) =>
@@ -579,7 +583,12 @@ export async function failAgentTask(
       terminal_at=now(),lease_until=null where id=${requestId}`);
     if (code === 'CAPABILITY_UNAVAILABLE') {
       const input = agentTaskInput.parse(task.input);
-      await capabilityEvidence(db, requestId, input.taskType === 'RESEARCH' && input.provider === 'FACEBOOK' ? 'FACEBOOK_RESEARCH' : task.task_type, 'UNAVAILABLE');
+      await capabilityEvidence(
+        db,
+        requestId,
+        input.taskType === 'RESEARCH' && input.provider === 'FACEBOOK' ? 'FACEBOOK_RESEARCH' : task.task_type,
+        'UNAVAILABLE',
+      );
     }
     return { requestId, state: 'FAILED' };
   });

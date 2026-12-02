@@ -239,13 +239,29 @@ export const agentConfigSchema = z
     if (c.research !== 'VIDIQ' && c.vidiqCredits !== 0)
       ctx.addIssue({ code: 'custom', message: 'Set vidIQ credits to zero for non-vidIQ research.' });
     if (c.research === 'FACEBOOK' && (!c.facebookResearch || !c.dag))
-      ctx.addIssue({ code: 'custom', message: 'Facebook research requires a V2 workflow and explicit sources.' });
+      ctx.addIssue({
+        code: 'custom',
+        message: 'Facebook research requires a V2 workflow and explicit sources.',
+      });
     if (c.research !== 'FACEBOOK' && c.facebookResearch)
-      ctx.addIssue({ code: 'custom', message: 'Facebook source configuration requires the Facebook provider.' });
+      ctx.addIssue({
+        code: 'custom',
+        message: 'Facebook source configuration requires the Facebook provider.',
+      });
     if (c.facebookResearch?.retainAuthorizedVideo && !['H3_SHORT', 'LTX_SHORT'].includes(c.workflow))
       ctx.addIssue({ code: 'custom', message: 'Retaining reference media requires a video workflow.' });
-    if (c.research === 'FACEBOOK' && c.dag?.some((n) => n.stage === 'RESEARCH' && (n.id !== 'RESEARCH' || n.mappings?.some((m) => m.target === 'query'))))
-      ctx.addIssue({ code: 'custom', message: 'Facebook research uses exactly the configured sources; no repeated or mapped research query.' });
+    if (
+      c.research === 'FACEBOOK' &&
+      c.dag?.some(
+        (n) =>
+          n.stage === 'RESEARCH' && (n.id !== 'RESEARCH' || n.mappings?.some((m) => m.target === 'query')),
+      )
+    )
+      ctx.addIssue({
+        code: 'custom',
+        message:
+          'Facebook research uses exactly the configured sources; no repeated or mapped research query.',
+      });
     if (
       (c.workflow === 'IMAGE' || c.workflow === 'H3_SHORT' || c.workflow === 'LTX_SHORT') &&
       c.dailyImages < 1
@@ -349,7 +365,13 @@ export function plannedResources(c: AgentConfig): AgentResources {
   const extraImages =
     c.dag?.filter((n) => n.stage === 'IMAGE_GENERATION' && n.id !== 'IMAGE_GENERATION').length ?? 0;
   return {
-    tasks: n * (creative + extra + (c.ttsAudio || (video && c.research === 'FACEBOOK') ? 2 : 0) + (c.research !== 'NONE' ? 1 : 0)) + c.retrySlots,
+    tasks:
+      n *
+        (creative +
+          extra +
+          (c.ttsAudio || (video && c.research === 'FACEBOOK') ? 2 : 0) +
+          (c.research !== 'NONE' ? 1 : 0)) +
+      c.retrySlots,
     images: n * (images + extraImages) + (images || extraImages ? c.retrySlots : 0),
     renders: video ? n * (1 + c.maxRegenerations + (c.ttsAudio ? 1 : 0)) : 0,
     credits: c.research === 'VIDIQ' ? n * (1 + extraResearch) * (c.vidiqWatch ? 15 : 5) : 0,
@@ -394,11 +416,21 @@ export function defaultWorkflowStages(config: AgentConfig): WorkflowStage[] {
                 'FINALIZE',
               ];
   if (config.assetQuality) stages.splice(stages.indexOf('IMAGE_GENERATION'), 0, 'ASSET_PLANNING');
-  if (config.ttsAudio || (config.research === 'FACEBOOK' && ['H3_SHORT', 'LTX_SHORT'].includes(config.workflow))) stages.unshift('CONTENT_STRATEGY', 'SCRIPT_GENERATION');
+  if (
+    config.ttsAudio ||
+    (config.research === 'FACEBOOK' && ['H3_SHORT', 'LTX_SHORT'].includes(config.workflow))
+  )
+    stages.unshift('CONTENT_STRATEGY', 'SCRIPT_GENERATION');
   if (config.h3Audio || config.referenceAudio || config.referenceFromResearch || config.ttsAudio)
     stages.splice(stages.indexOf('RENDER'), 0, 'AUDIO_PREPARATION');
   return config.research !== 'NONE'
-    ? ['RESEARCH', ...(config.referenceFromResearch || config.facebookResearch?.retainAuthorizedVideo ? ['REFERENCE_INGESTION' as const] : []), ...stages]
+    ? [
+        'RESEARCH',
+        ...(config.referenceFromResearch || config.facebookResearch?.retainAuthorizedVideo
+          ? ['REFERENCE_INGESTION' as const]
+          : []),
+        ...stages,
+      ]
     : stages;
 }
 /** Compile an owner-defined DAG into a deterministic serial order. Dependencies and protected stages cannot be removed. */

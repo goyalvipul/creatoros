@@ -363,7 +363,12 @@ function ReferenceSources({ brands }: { brands: Brand[] }) {
       </label>
       <Button
         busy={busy}
-        disabled={!brandId || !/^(?:[A-Za-z0-9_-]{11}|facebook:[0-9]{5,32})$/.test(videoId) || !rights || (!fileId && !path)}
+        disabled={
+          !brandId ||
+          !/^(?:[A-Za-z0-9_-]{11}|facebook:[0-9]{5,32})$/.test(videoId) ||
+          !rights ||
+          (!fileId && !path)
+        }
         onClick={async () => {
           setBusy(true);
           setError('');

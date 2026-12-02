@@ -81,7 +81,6 @@ Update the same private Site to support these schemas, deploy matching skill, re
 
 For assigned workflow tasks, creator context includes `identityPolicy` and the run's approved reference IDs. An empty list in AUTO or GENERATE permits original visuals from the creator description and brief; never claim a canonical face match without evidence. FACELESS omits canonical character inputs. ASSET_PLANNING and IMAGE_REVIEW can carry `faceless: true`; setting/artifacts are mandatory for a faceless scene, wardrobe/artifacts for wardrobe, and other checks when relevant. No fabricated identity or anatomy evidence. Video review compares against verified generated scene images even when no creator reference existed at admission.
 
-
 ### Facebook reference research (P0 candidate)
 
 V2 workflows support exact Facebook video URLs, channel reels URLs or a bounded list. Facebook RESEARCH uses a provider-specific strict result schema, zero vidIQ credits, actual host-observed video and transcript evidence, selected video identity and metric validation. No scraping, paid calls, transcript invention or fallback. Optional retained MP4 uses the existing owner-approved indexed source/origin path with `facebook:<numeric-id>` mapping, never the public platform URL. Strategy/script/planning receive source evidence as untrusted data; use original dialogue and canonical creator identity. Live host capability and installed executor skill update must be verified before enabling schedules. See [Facebook research P0](FACEBOOK_RESEARCH_P0.md).

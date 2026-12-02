@@ -87,7 +87,13 @@ export type Config = {
   h3SegmentSeconds?: number;
   videosPerRun?: number;
   research: 'NONE' | 'VIDIQ' | 'FACEBOOK';
-  facebookResearch?: { sourceMode: 'REEL' | 'CHANNEL' | 'LIST'; sourceUrls: string[]; selection: 'VIEWS' | 'ENGAGEMENT' | 'RECENT'; lookbackDays: number; retainAuthorizedVideo: boolean };
+  facebookResearch?: {
+    sourceMode: 'REEL' | 'CHANNEL' | 'LIST';
+    sourceUrls: string[];
+    selection: 'VIEWS' | 'ENGAGEMENT' | 'RECENT';
+    lookbackDays: number;
+    retainAuthorizedVideo: boolean;
+  };
   researchQuery?: string;
   vidiqWatch?: boolean;
   acceptHostCreditRisk?: boolean;
@@ -340,7 +346,12 @@ export function AgentStudioCard() {
   );
   const extra = config.graph?.filter((n) => !required.includes(n.stage)).length ?? 0;
   const neededTasks =
-    count * (baseTasks + extra + (config.research !== 'NONE' ? 1 : 0) + (video && config.research === 'FACEBOOK' ? 2 : 0)) + (config.retrySlots ?? 0);
+    count *
+      (baseTasks +
+        extra +
+        (config.research !== 'NONE' ? 1 : 0) +
+        (video && config.research === 'FACEBOOK' ? 2 : 0)) +
+    (config.retrySlots ?? 0);
   const baseImages = video ? imageAttempts + 1 : config.workflow === 'IMAGE' ? 1 : 0;
   const neededImages = count * baseImages + (baseImages ? (config.retrySlots ?? 0) : 0);
   const neededCredits = config.research === 'VIDIQ' ? count * (config.vidiqWatch ? 15 : 5) : 0;

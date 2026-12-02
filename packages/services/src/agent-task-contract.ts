@@ -1,6 +1,10 @@
 import { z } from 'zod';
 import { qualityReportSchema } from './production-quality';
-import { facebookResearchConfig, facebookResearchResult, validateFacebookSelection } from './facebook-research';
+import {
+  facebookResearchConfig,
+  facebookResearchResult,
+  validateFacebookSelection,
+} from './facebook-research';
 
 export const AGENT_EVENT = 'kemokem.task.requested';
 export const AGENT_SUBSCRIBE = 'agents.subscribe';
@@ -54,7 +58,14 @@ const research = base
   })
   .strict()
   .refine((r) => r.reservedCredits === (r.watch ? 15 : 5), 'Reservation must match approved calls.');
-const facebookResearchInput = base.extend({ taskType: z.literal('RESEARCH'), provider: z.literal('FACEBOOK'), source: facebookResearchConfig, reservedCredits: z.literal(0) }).strict();
+const facebookResearchInput = base
+  .extend({
+    taskType: z.literal('RESEARCH'),
+    provider: z.literal('FACEBOOK'),
+    source: facebookResearchConfig,
+    reservedCredits: z.literal(0),
+  })
+  .strict();
 const researchInput = z.discriminatedUnion('provider', [research, facebookResearchInput]);
 const planning = base
   .extend({

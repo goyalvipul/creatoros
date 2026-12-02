@@ -101,7 +101,13 @@ export function WorkflowConfigurationFields({
       </label>
     );
   }
-  const facebook: NonNullable<Config['facebookResearch']> = c.facebookResearch ?? { sourceMode: 'REEL', sourceUrls: [''], selection: 'VIEWS', lookbackDays: 30, retainAuthorizedVideo: false };
+  const facebook: NonNullable<Config['facebookResearch']> = c.facebookResearch ?? {
+    sourceMode: 'REEL',
+    sourceUrls: [''],
+    selection: 'VIEWS',
+    lookbackDays: 30,
+    retainAuthorizedVideo: false,
+  };
   const graphReset = { graph: undefined, parallelCreative: false, skipOptionalAnalytics: false };
   const ltx = c.ltx ?? { audioFileId: '', audioStartSec: 0, loraName: '', loraStrength: 0.75 };
   const h3Audio = c.h3Audio ?? { audioFileId: '', audioStartSec: 0, rightsConfirmed: true as const };
@@ -248,28 +254,93 @@ export function WorkflowConfigurationFields({
         </label>
         {c.research === 'FACEBOOK' && (
           <div className="space-y-2 rounded-lg border border-border p-3">
-            <label className="block text-sm">Facebook source mode
-              <select className={field} value={facebook.sourceMode} onChange={(e) => update({ facebookResearch: { ...facebook, sourceMode: e.target.value as typeof facebook.sourceMode, sourceUrls: [''] } })}>
+            <label className="block text-sm">
+              Facebook source mode
+              <select
+                className={field}
+                value={facebook.sourceMode}
+                onChange={(e) =>
+                  update({
+                    facebookResearch: {
+                      ...facebook,
+                      sourceMode: e.target.value as typeof facebook.sourceMode,
+                      sourceUrls: [''],
+                    },
+                  })
+                }
+              >
                 <option value="REEL">Exact reel or video</option>
                 <option value="CHANNEL">Channel / page reels</option>
                 <option value="LIST">Choose from configured videos</option>
               </select>
             </label>
-            <label className="block text-sm">{facebook.sourceMode === 'CHANNEL' ? 'Facebook profile or page /reels URL' : 'Canonical Facebook video URL(s) — one per line'}
-              <textarea className={field} rows={facebook.sourceMode === 'LIST' ? 4 : 2} value={facebook.sourceUrls.join('\n')} onChange={(e) => update({ facebookResearch: { ...facebook, sourceUrls: e.target.value.split('\n') } })} />
+            <label className="block text-sm">
+              {facebook.sourceMode === 'CHANNEL'
+                ? 'Facebook profile or page /reels URL'
+                : 'Canonical Facebook video URL(s) — one per line'}
+              <textarea
+                className={field}
+                rows={facebook.sourceMode === 'LIST' ? 4 : 2}
+                value={facebook.sourceUrls.join('\n')}
+                onChange={(e) =>
+                  update({ facebookResearch: { ...facebook, sourceUrls: e.target.value.split('\n') } })
+                }
+              />
             </label>
-            {facebook.sourceMode !== 'REEL' && <label className="block text-sm">Select one video by
-              <select className={field} value={facebook.selection} onChange={(e) => update({ facebookResearch: { ...facebook, selection: e.target.value as typeof facebook.selection } })}>
-                <option value="VIEWS">Most views</option>
-                <option value="ENGAGEMENT">Most observed likes + comments + shares</option>
-                <option value="RECENT">Most recent</option>
-              </select>
-            </label>}
-            {facebook.sourceMode === 'CHANNEL' && <label className="block text-sm">Lookback days (1–90)
-              <input className={field} type="number" min={1} max={90} value={facebook.lookbackDays} onChange={(e) => update({ facebookResearch: { ...facebook, lookbackDays: Number(e.target.value) } })} />
-            </label>}
-            {video && <label className="flex gap-2 text-sm"><input type="checkbox" checked={facebook.retainAuthorizedVideo} onChange={(e) => update({ facebookResearch: { ...facebook, retainAuthorizedVideo: e.target.checked } })} />Retain authorized reference MP4 using Queue → Reference sources (facebook:video-id)</label>}
-            <p className="text-xs text-muted">The assigned host must observe the actual video and captions or audio. Transcript, wardrobe, setting, props, framing, lighting, camera and delivery are required. Inaccessible sources block; no vidIQ fallback or paid research. Download only from separately approved indexed media or the configured authorized origin.</p>
+            {facebook.sourceMode !== 'REEL' && (
+              <label className="block text-sm">
+                Select one video by
+                <select
+                  className={field}
+                  value={facebook.selection}
+                  onChange={(e) =>
+                    update({
+                      facebookResearch: {
+                        ...facebook,
+                        selection: e.target.value as typeof facebook.selection,
+                      },
+                    })
+                  }
+                >
+                  <option value="VIEWS">Most views</option>
+                  <option value="ENGAGEMENT">Most observed likes + comments + shares</option>
+                  <option value="RECENT">Most recent</option>
+                </select>
+              </label>
+            )}
+            {facebook.sourceMode === 'CHANNEL' && (
+              <label className="block text-sm">
+                Lookback days (1–90)
+                <input
+                  className={field}
+                  type="number"
+                  min={1}
+                  max={90}
+                  value={facebook.lookbackDays}
+                  onChange={(e) =>
+                    update({ facebookResearch: { ...facebook, lookbackDays: Number(e.target.value) } })
+                  }
+                />
+              </label>
+            )}
+            {video && (
+              <label className="flex gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  checked={facebook.retainAuthorizedVideo}
+                  onChange={(e) =>
+                    update({ facebookResearch: { ...facebook, retainAuthorizedVideo: e.target.checked } })
+                  }
+                />
+                Retain authorized reference MP4 using Queue → Reference sources (facebook:video-id)
+              </label>
+            )}
+            <p className="text-xs text-muted">
+              The assigned host must observe the actual video and captions or audio. Transcript, wardrobe,
+              setting, props, framing, lighting, camera and delivery are required. Inaccessible sources block;
+              no vidIQ fallback or paid research. Download only from separately approved indexed media or the
+              configured authorized origin.
+            </p>
           </div>
         )}
         {c.research === 'VIDIQ' && (

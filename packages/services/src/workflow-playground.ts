@@ -123,7 +123,8 @@ export async function previewPlayground(ctx: Ctx, id: string, raw: z.infer<typeo
       instructions: instructions + '\n\nTest-specific brief:\n' + p.input.instructions,
     });
     if (mapped?.query !== undefined) {
-      if (input.taskType !== 'RESEARCH' || input.provider !== 'VIDIQ') throw badRequest('Mapped query requires vidIQ research.');
+      if (input.taskType !== 'RESEARCH' || input.provider !== 'VIDIQ')
+        throw badRequest('Mapped query requires vidIQ research.');
       input = agentTaskInput.parse({ ...input, query: mapped.query });
     }
     if (mapped?.instructions.length)
@@ -182,7 +183,10 @@ export async function previewPlayground(ctx: Ctx, id: string, raw: z.infer<typeo
     assets,
     workflowContext,
     warnings,
-    resultSchema: agentResultSchema(input.taskType, input.taskType === 'RESEARCH' ? input.provider : undefined),
+    resultSchema: agentResultSchema(
+      input.taskType,
+      input.taskType === 'RESEARCH' ? input.provider : undefined,
+    ),
     reservation: {
       tasks: 1,
       images: input.taskType === 'IMAGE_GENERATION' ? 1 : 0,

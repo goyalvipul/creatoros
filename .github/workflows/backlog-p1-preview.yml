@@ -1,0 +1,42 @@
+name: Backlog VoiceStudio LTX P1 validation
+on:
+  push:
+    branches: [quality-preview/backlog-voice-ltx-p1]
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Format candidate
+        run: |
+          git diff --name-only --diff-filter=ACM -z f9b49cae3eb795e45f12cab1a3d419a6ef6f3fb8 HEAD | xargs -0 pnpm exec prettier --write --ignore-unknown
+          node --input-type=module <<'NODE'
+          import { execFileSync } from 'node:child_process';
+          import { readFileSync } from 'node:fs';
+          const files = execFileSync('git', ['diff', '--name-only', '-z'], {encoding:'utf8'}).split('\0').filter(Boolean);
+          for (const file of files) {
+            const data = readFileSync(file, 'utf8');
+            for (let i=0;i<data.length;i+=4000) console.log('FIXDATA '+JSON.stringify([file,i,data.slice(i,i+4000)]));
+          }
+          console.log('FIXEND '+JSON.stringify(files));
+          NODE
+      - run: pnpm format:check
+      - run: pnpm lint
+      - run: pnpm typecheck
+      - name: Focused unit regressions
+        run: pnpm --dir packages/services exec vitest run src/workflow-native-jobs.test.ts src/agent-task-contract.test.ts src/agent-studio-contract.test.ts src/workflow-dag-contract.test.ts src/composed-agent-workflows.test.ts
+      - run: pnpm test:quality
+      - name: Backlog integration (real database, simulated external operations)
+        run: pnpm --filter @creatoros/tests-integration exec vitest run test/content-backlog.test.ts

@@ -68,6 +68,7 @@ export type Config = {
     | {
         provider: 'VOICESTUDIO';
         workerId: string;
+        workerMode?: 'AUTO' | 'PINNED';
         profileId: string;
         profileRevision: string;
         creatorId: string;
@@ -84,6 +85,7 @@ export type Config = {
   workerId: string | null;
   aspect: '9:16' | '16:9' | '1:1';
   durationSec: number;
+  durationMode?: 'FIXED' | 'NARRATION';
   h3SegmentSeconds?: number;
   videosPerRun?: number;
   research: 'NONE' | 'VIDIQ' | 'BACKLOG';
@@ -98,7 +100,7 @@ export type Config = {
   maxSceneAssets?: number;
   imageCorrections?: number;
   retrySlots?: number;
-  ltx?: { audioFileId: string; audioStartSec: number; loraName: string; loraStrength: number };
+  ltx?: { audioFileId?: string; audioStartSec: number; loraName: string; loraStrength: number };
 };
 type Agent = {
   id: string;
@@ -908,7 +910,7 @@ export function AgentStudioCard() {
                   <>
                     <AgentAudioPicker
                       brandId={config.brandId}
-                      value={config.ltx.audioFileId}
+                      value={config.ltx.audioFileId ?? ''}
                       onChange={(id) => patch('ltx', { ...config.ltx!, audioFileId: id })}
                     />
                     <label className="text-sm">

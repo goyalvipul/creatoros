@@ -957,6 +957,7 @@ export function IndependentWorkflows({
         !!(draft.config.h3Audio || draft.config.referenceAudio || draft.config.referenceFromResearch),
         !!draft.config.referenceFromResearch,
         !!draft.config.ttsAudio,
+        draft.config.durationMode === 'NARRATION',
       )
     : [];
   const graph =
@@ -973,6 +974,7 @@ export function IndependentWorkflows({
       !!(c.h3Audio || c.referenceAudio || c.referenceFromResearch),
       !!c.referenceFromResearch,
       !!c.ttsAudio,
+      c.durationMode === 'NARRATION',
     );
   }
   function reconcileDag(c: Config, old: Config): DagNode[] {
@@ -991,7 +993,7 @@ export function IndependentWorkflows({
         join: n?.join ?? 'ALL_SETTLED',
         dependsOn: [
           ...new Set([
-            ...(n?.dependsOn ?? []).filter((d) => !removed.has(d as WorkflowStage)),
+            ...(n?.dependsOn ?? []).filter((d) => !removed.has(d as WorkflowStage) && !(required.includes(d as WorkflowStage) && required.indexOf(d as WorkflowStage) >= i)),
             ...(i ? [required[i - 1]!] : []),
           ]),
         ],
@@ -1513,6 +1515,7 @@ export function IndependentWorkflows({
                     referenceAudio: undefined,
                     referenceFromResearch: undefined,
                     ttsAudio: undefined,
+                    durationMode: undefined,
                   })
                 }
               >
@@ -1529,23 +1532,31 @@ export function IndependentWorkflows({
               <select
                 className={field}
                 value={draft.config.workflow}
-                onChange={(e) =>
+                onChange={(e) => {
+                  const workflow = e.target.value as Config['workflow'];
+                  const video = ['H3_SHORT','LTX_SHORT'].includes(workflow);
+                  const wasVideo = ['H3_SHORT','LTX_SHORT'].includes(draft.config.workflow);
+                  const voice = video && wasVideo && draft.config.ttsAudio?.provider === 'VOICESTUDIO' ? draft.config.ttsAudio : undefined;
                   updateConfig({
-                    workflow: e.target.value as Config['workflow'],
-                    workerMode: 'PINNED',
+                    workflow,
+                    workerMode: video ? 'AUTO' : 'PINNED',
+                    workerId: null,
                     graph: undefined,
                     parallelCreative: false,
                     skipOptionalAnalytics: false,
-                    assetQuality: false,
-                    imageReviewInstructions: undefined,
+                    assetQuality: video && wasVideo ? draft.config.assetQuality : false,
+                    maxSceneAssets: workflow === 'LTX_SHORT' ? 1 : draft.config.maxSceneAssets,
+                    imageReviewInstructions: video && wasVideo ? draft.config.imageReviewInstructions : undefined,
                     h3Audio: undefined,
                     referenceAudio: undefined,
                     referenceFromResearch: undefined,
-                    ttsAudio: undefined,
+                    ttsAudio: voice,
+                    durationMode: voice ? draft.config.durationMode : undefined,
+                    research: !video && draft.config.research === 'BACKLOG' ? 'NONE' : draft.config.research,
                     maxRegenerations: 0,
                     projectId: null,
-                    ltx: undefined,
-                  })
+                    ltx: workflow === 'LTX_SHORT' ? { audioStartSec: 0, loraName: '', loraStrength: 0.75 } : undefined,
+                  });
                 }
               >
                 {['STRATEGY', 'SCRIPT', 'IMAGE', 'H3_SHORT', 'LTX_SHORT', 'ANALYTICS'].map((w) => (
@@ -1566,7 +1577,7 @@ export function IndependentWorkflows({
                   }
                 >
                   <option value="PINNED">Pinned worker</option>
-                  <option value="AUTO">Auto — compatible priority queue</option>
+                  <option value="AUTO">Auto — prefer RTX 3090, then compatible available GPU</option>
                 </select>
               </label>
             )}
@@ -1644,11 +1655,12 @@ export function IndependentWorkflows({
             />
           </label>
           <WorkflowConfigurationFields
-            key={id ?? adoptId ?? draft.config.brandId}
+            key={(id ?? adoptId ?? draft.config.brandId) + ':' + draft.config.workflow}
             config={draft.config}
             update={updateConfig}
             skills={skills}
             projects={projects}
+            workers={workers}
             sourceAgents={[
               ...legacy,
               ...workflows.map((w) => ({ id: w.executorId, name: w.name, config: w.definition.config })),

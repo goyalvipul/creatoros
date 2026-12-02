@@ -27,12 +27,14 @@ export function WorkflowConfigurationFields({
   update,
   skills,
   projects,
+  workers = [],
   sourceAgents,
 }: {
   config: Config;
   update: (v: Partial<Config>) => void;
   skills: SkillVersion[];
   projects: Project[];
+  workers?: {id:string;name:string}[];
   sourceAgents: { id: string; name: string; config: Config }[];
 }) {
   const [mediaPath, setMediaPath] = useState('');
@@ -47,7 +49,7 @@ export function WorkflowConfigurationFields({
         ? 'RESEARCH'
         : c.referenceAudio
           ? 'REFERENCE'
-          : c.h3Audio
+          : c.h3Audio || c.workflow === 'LTX_SHORT'
             ? 'LIBRARY'
             : 'NONE',
   );
@@ -58,6 +60,8 @@ export function WorkflowConfigurationFields({
   const [voiceWorker, setVoiceWorker] = useState(vs?.workerId ?? '');
   const [voiceId, setVoiceId] = useState(vs?.profileId ?? '');
   const [voiceSpeed, setVoiceSpeed] = useState(vs?.speed ?? 1);
+  const [voiceAuto, setVoiceAuto] = useState(vs ? vs.workerMode === 'AUTO' : true);
+  const [loraWorker,setLoraWorker] = useState('');
   const voiceWorkers = useApi<
     {
       id: string;
@@ -81,8 +85,9 @@ export function WorkflowConfigurationFields({
     c.brandId && c.workflow === 'H3_SHORT' ? base + '/reference-media/' + c.brandId : null,
     { keepPreviousData: false },
   );
+  const inventoryWorker = c.workerMode === 'AUTO' ? (loraWorker || workers[0]?.id) : c.workerId;
   const { data: loras, error: loraError } = useApi<{ loras: string[] }>(
-    c.workflow === 'LTX_SHORT' && c.workerId ? '/comfy/workers/' + c.workerId + '/loras' : null,
+    c.workflow === 'LTX_SHORT' && inventoryWorker ? '/comfy/workers/' + inventoryWorker + '/loras' : null,
     { keepPreviousData: false },
   );
   const video = c.workflow === 'H3_SHORT' || c.workflow === 'LTX_SHORT';
@@ -102,7 +107,7 @@ export function WorkflowConfigurationFields({
     );
   }
   const graphReset = { graph: undefined, parallelCreative: false, skipOptionalAnalytics: false };
-  const ltx = c.ltx ?? { audioFileId: '', audioStartSec: 0, loraName: '', loraStrength: 0.75 };
+  const ltx = c.ltx ?? { audioStartSec: 0, loraName: '', loraStrength: 0.75 };
   const h3Audio = c.h3Audio ?? { audioFileId: '', audioStartSec: 0, rightsConfirmed: true as const };
   const reference = c.referenceAudio ?? { videoFileId: '', startSec: 0, rightsConfirmed: true as const };
   return (
@@ -141,7 +146,7 @@ export function WorkflowConfigurationFields({
               ))}
             </select>
           </label>
-          {number('durationSec', 'Total video duration (seconds)', 3, 30, 12)}
+          {number('durationSec', c.durationMode === 'NARRATION' ? 'Script target duration (seconds; final follows narration)' : 'Total video duration (seconds)', 3, 30, 12)}
           {c.workflow === 'H3_SHORT' && (
             <label className="block text-sm">
               Minimax segment duration
@@ -347,11 +352,11 @@ export function WorkflowConfigurationFields({
       {video && (
         <section className="rounded-lg border border-border p-3 space-y-2">
           <h4 className="font-medium">Audio and reference media</h4>
-          {c.workflow === 'LTX_SHORT' ? (
+          {c.workflow === 'LTX_SHORT' && (
             <>
-              <AgentAudioPicker
+              {audioMode === 'LIBRARY' && <><AgentAudioPicker
                 brandId={c.brandId}
-                value={ltx.audioFileId}
+                value={ltx.audioFileId ?? ''}
                 onChange={(audioFileId) => update({ ltx: { ...ltx, audioFileId } })}
               />
               <label className="block text-sm">
@@ -365,7 +370,13 @@ export function WorkflowConfigurationFields({
                   value={ltx.audioStartSec}
                   onChange={(e) => update({ ltx: { ...ltx, audioStartSec: Number(e.target.value) } })}
                 />
-              </label>
+              </label></>}
+              {c.workerMode === 'AUTO' && <label className="block text-sm">Browse installed LoRAs on
+                <select className={field} value={inventoryWorker ?? ''} onChange={e=>setLoraWorker(e.target.value)}>
+                  <option value="">Choose inventory machine</option>
+                  {workers.map(w=><option key={w.id} value={w.id}>{w.name}</option>)}
+                </select><span className="text-xs text-muted">Inventory only, not a GPU pin. Runtime checks the chosen LoRA exists on the selected compatible GPU.</span>
+              </label>}
               <label className="block text-sm">
                 Worker LoRA
                 <select
@@ -398,7 +409,7 @@ export function WorkflowConfigurationFields({
                 />
               </label>
             </>
-          ) : (
+          )}
             <>
               <label className="block text-sm">
                 Audio source
@@ -408,21 +419,24 @@ export function WorkflowConfigurationFields({
                   onChange={(e) => {
                     const mode = e.target.value as typeof audioMode;
                     setAudioMode(mode);
+                    if (c.workflow === 'LTX_SHORT' && mode === 'TTS') setTtsProvider('VOICESTUDIO');
                     update({
                       ...graphReset,
                       h3Audio: undefined,
                       referenceAudio: undefined,
                       ttsAudio: undefined,
+                      durationMode: undefined,
+                      ...(c.workflow === 'LTX_SHORT' ? { ltx: { ...ltx, audioFileId: undefined, audioStartSec: 0 } } : {}),
                       referenceFromResearch:
                         mode === 'RESEARCH' ? { startSec: 0, rightsConfirmed: true } : undefined,
                     });
                   }}
                 >
-                  <option value="NONE">No attached audio</option>
-                  {c.dag && <option value="TTS">Original narration (VoiceStudio / Qwen)</option>}
+                  {c.workflow === 'H3_SHORT' && <option value="NONE">No attached audio</option>}
+                  {c.dag && <option value="TTS">{c.workflow === 'LTX_SHORT' ? 'Original narration (VoiceStudio)' : 'Original narration (VoiceStudio / Qwen)'}</option>}
                   <option value="LIBRARY">Creator audio library</option>
-                  <option value="REFERENCE">Extract from authorized reference MP4</option>
-                  {c.dag && c.research === 'VIDIQ' && (
+                  {c.workflow === 'H3_SHORT' && <option value="REFERENCE">Extract from authorized reference MP4</option>}
+                  {c.workflow === 'H3_SHORT' && c.dag && c.research === 'VIDIQ' && (
                     <option value="RESEARCH">Use authorized media matching researched video</option>
                   )}
                 </select>
@@ -440,14 +454,14 @@ export function WorkflowConfigurationFields({
                       }}
                     >
                       <option value="VOICESTUDIO">VoiceStudio — preferred</option>
-                      <option value="QWEN">Qwen — alternative</option>
+                      {c.workflow === 'H3_SHORT' && <option value="QWEN">Qwen — alternative</option>}
                     </select>
                   </label>
                   {ttsProvider === 'VOICESTUDIO' ? (
                     <>
                       {capableVoiceWorkers.length > 1 ? (
                         <label className="block text-sm">
-                          Narration GPU
+                          Voice profile catalogue machine
                           <select
                             className={field}
                             value={voiceWorkerId}
@@ -466,7 +480,7 @@ export function WorkflowConfigurationFields({
                           </select>
                         </label>
                       ) : capableVoiceWorkers.length === 1 && voiceWorkerId === capableVoiceWorkers[0]!.id ? (
-                        <p className="text-sm">Narration GPU: {capableVoiceWorkers[0]!.label} (automatic)</p>
+                        <p className="text-sm">Voice profile catalogue: {capableVoiceWorkers[0]!.label}</p>
                       ) : (
                         <p className="text-xs text-muted">No selected VoiceStudio machine confirmed.</p>
                       )}
@@ -481,6 +495,7 @@ export function WorkflowConfigurationFields({
                           Use detected machine
                         </Button>
                       ) : null}
+                      <label className="flex items-start gap-2 text-sm"><input type="checkbox" checked={voiceAuto} onChange={e=>{setVoiceAuto(e.target.checked);update({ttsAudio:undefined,durationMode:undefined,...graphReset});}}/>Auto narration GPU — prefer RTX 3090, only when the exact approved voice is present and the GPU is free.</label>
                       <label className="block text-sm">
                         Saved creator voice
                         <select
@@ -569,6 +584,7 @@ export function WorkflowConfigurationFields({
                                 ? {
                                     provider: 'VOICESTUDIO',
                                     workerId: voiceWorkerId,
+                                    workerMode: voiceAuto ? 'AUTO' : 'PINNED',
                                     profileId: approvedVoice.id,
                                     profileRevision: approvedVoice.revision,
                                     creatorId: c.brandId,
@@ -576,16 +592,19 @@ export function WorkflowConfigurationFields({
                                     rightsConfirmed: true,
                                   }
                                 : undefined,
+                          durationMode: e.target.checked ? (c.durationMode ?? 'NARRATION') : undefined,
+                          ...(c.workflow === 'LTX_SHORT' ? {ltx: {...ltx,audioFileId:undefined,audioStartSec:0}} : {}),
                           ...graphReset,
                         })
                       }
                     />
                     I approve this voice for this creator and have permission to synthesize original speech.
                   </label>
+                  {c.ttsAudio && <label className="block text-sm">Video timing<select className={field} value={c.durationMode ?? 'FIXED'} onChange={e=>update({durationMode:e.target.value as Config['durationMode'],...graphReset})}><option value="NARRATION">Match measured narration (3–30 seconds)</option><option value="FIXED">Fixed duration (never cut speech)</option></select></label>}
                   <p className="text-xs text-muted">
                     The script node supplies dialogue. VoiceStudio waits for its GPU, generates speech and
                     verifies model unload before releasing the GPU. The audio preparation node measures and
-                    indexes narration, pads shorter clips and blocks longer clips rather than cutting speech.
+                    indexes narration. Match narration rounds up to whole seconds, with silence padding only; clips beyond 30 seconds block instead of cutting speech. LTX waits for both the indexed narration and starting image.
                     Reserves one additional GPU generation per video. No automatic provider fallback.
                   </p>
                 </div>
@@ -614,7 +633,7 @@ export function WorkflowConfigurationFields({
                   </label>
                 </div>
               )}
-              {audioMode === 'LIBRARY' && (
+              {c.workflow === 'H3_SHORT' && audioMode === 'LIBRARY' && (
                 <>
                   <AgentAudioPicker
                     brandId={c.brandId}
@@ -748,7 +767,6 @@ export function WorkflowConfigurationFields({
                 </p>
               )}
             </>
-          )}
         </section>
       )}
       <AgentContextFields

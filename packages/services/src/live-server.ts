@@ -10,7 +10,7 @@ import { eq, liveSessions, sql, type Db } from '@creatoros/db';
 import { redactStreamSecrets, stopDue } from '@creatoros/domain';
 import { decryptJson } from './crypto';
 import { scannerEndpoints } from './scanner-endpoints';
-import { boundedScannerBody, fetchScannerMedia } from './scanner-transport';
+import { boundedScannerBody, fetchScannerMedia, retryScannerRead } from './scanner-transport';
 import { getDeviceSigningKey, signAgentFetch } from './devices';
 import { applyLiveEvent, liveUploadPath } from './live-studio';
 import type { ServiceEnv } from './types';
@@ -205,12 +205,14 @@ async function pullLibraryFile(
   const sig = signAgentFetch(key, file.rootId, file.displayPath, exp);
   const loopback = env.processEnv.AGENT_LOOPBACK_HOST;
   const urls = scannerEndpoints(file.listenUrls, file.tailscaleHint, loopback);
-  const upstream = await fetchScannerMedia(urls, { rootId: file.rootId, displayPath: file.displayPath, exp, sig });
+  await retryScannerRead(async () => {
+  const upstream = await fetchScannerMedia(urls, { rootId: file.rootId, displayPath: file.displayPath, exp, sig, deviceId: file.deviceId });
   if (!upstream.ok || !upstream.body) throw new Error('Could not read the library file.');
   await pipeline(
-    Readable.fromWeb(boundedScannerBody(upstream.body) as import('node:stream/web').ReadableStream),
+    Readable.fromWeb(boundedScannerBody(upstream.body, undefined, upstream.headers.has('content-length') ? Number(upstream.headers.get('content-length')) : undefined) as import('node:stream/web').ReadableStream),
     createWriteStream(dest),
   );
+  });
   const expected = sha256 || file.fullHash;
   if (expected) {
     const hash = createHash('sha256');

@@ -1,6 +1,7 @@
 import { sql, type Db } from '@creatoros/db';
 import { AppError, type ServiceEnv } from './types';
 import { getDeviceSigningKey, signAgentFetch } from './devices';
+import { boundedScannerBody, fetchScannerMedia } from './scanner-transport';
 
 const rowsOf = <T>(r: unknown): T[] => (r as { rows: T[] }).rows;
 
@@ -36,7 +37,7 @@ export async function openAgentFile(
       select f.id, f.root_id as "rootId", f.display_path as "displayPath", f.file_name as "fileName", f.mime, f.size::float8 as size,
              f.availability, d.id as "deviceId", d.state as "deviceState", d.listen_urls as "listenUrls", r.state as "rootState"
       from file_instances f join devices d on d.id = f.device_id join storage_roots r on r.id = f.root_id
-      where f.id = ${fileInstanceId} and f.org_id = ${orgId}`),
+      where f.id = ${fileInstanceId} and f.org_id = ${orgId} and f.archived_at is null`),
   );
   if (!f) throw new AppError(404, 'NOT_FOUND', 'File not found');
   if (f.deviceState !== 'ONLINE' || f.rootState === 'UNREACHABLE')
@@ -49,36 +50,22 @@ export async function openAgentFile(
     throw new AppError(410, 'FILE_MISSING', 'This file was not found on its machine during the last scan.');
   const key = await getDeviceSigningKey(env, f.deviceId, db);
   if (!key) throw new AppError(503, 'NO_KEY', 'Device cannot serve files.');
-  const exp = Math.floor(Date.now() / 1000) + 60 * 60;
+  const exp = Math.floor(Date.now() / 1000) + 120;
   const sig = signAgentFetch(key, f.rootId, f.displayPath, exp);
   const loopback = env.processEnv.AGENT_LOOPBACK_HOST;
   const urls = (f.listenUrls ?? []).map((u) =>
     loopback ? u.replace(/\/\/(127\.0\.0\.1|localhost)/, `//${loopback}`) : u,
   );
-  if (!urls.length)
-    throw new AppError(503, 'NO_LISTEN_URL', 'The agent has not reported an address the server can reach.');
-  let lastErr = '';
-  for (const base of urls) {
-    try {
-      const u = `${base.replace(/\/$/, '')}/v1/stream?root=${encodeURIComponent(f.rootId)}&path=${encodeURIComponent(f.displayPath)}&exp=${exp}&sig=${sig}`;
-      const upstream = await fetchImpl(u, { redirect: 'error' });
-      if (upstream.status === 404)
-        throw new AppError(410, 'FILE_MISSING', 'The agent could not find this file on disk.');
-      if (!upstream.ok || !upstream.body) {
-        lastErr = `HTTP ${upstream.status}`;
-        continue;
-      }
-      const size = Number(upstream.headers.get('content-length') ?? f.size);
-      return {
-        body: upstream.body,
-        size: Number.isFinite(size) && size > 0 ? size : f.size,
-        mime: f.mime || upstream.headers.get('content-type') || 'video/mp4',
-        name: f.fileName,
-      };
-    } catch (e) {
-      if (e instanceof AppError) throw e;
-      lastErr = (e as Error).message;
-    }
+  const upstream = await fetchScannerMedia(urls, { rootId: f.rootId, displayPath: f.displayPath, exp, sig }, fetchImpl);
+  if (!upstream.ok || !upstream.body) {
+    void upstream.body?.cancel().catch(() => {});
+    throw new AppError(502, 'AGENT_ERROR', 'Scanner returned an invalid media response.');
   }
-  throw new AppError(503, 'AGENT_UNREACHABLE', `Could not reach the agent (${lastErr}).`);
+  const size = Number(upstream.headers.get('content-length') ?? f.size);
+  return {
+    body: boundedScannerBody(upstream.body),
+    size: Number.isFinite(size) && size > 0 ? size : f.size,
+    mime: f.mime || upstream.headers.get('content-type') || 'application/octet-stream',
+    name: f.fileName,
+  };
 }

@@ -1,0 +1,9 @@
+# Content Backlog — P0
+
+The unmerged Facebook research proposal is superseded. Existing vidIQ workflows remain unchanged. Content Playground now offers My Wall (existing sticky-note experience) and Backlog (owner-only creator-scoped list). Capture concept (required), details, image details and dialogue explanation (optional). Edit or archive pending ideas; inspect full assigned ideas and duplicate intentionally. Saving never triggers production.
+
+Select Content Backlog in a H3 or LTX video workflow. Native admission under the organization transaction lock selects the oldest pending ideas (one per configured video) and reserves all before dispatch. If there are insufficient ideas, it fails without creating projects. Assignments and immutable source snapshots are retained across retries/stops; no silent automatic reuse. Each project is linked to its exact backlog entry; successful existing finalization marks READY for review, never publishes. The source stays separate from wall stickies and external provider tasks.
+
+Strategy, script and planning are mandatory for BACKLOG. Full source data appears in the signed assigned task creatorContext.contentBacklog, including optional exact quoted phrases, with a clear source directive. No RESEARCH task or vidIQ budget is authorized. Existing visual planning and canonical references generate the image. Original dialogue uses hints rather than reading them verbatim. VoiceStudio settings and H3 narration currently work under the existing V2 constraints; LTX still requires existing audio until P1. No automatic engine switching in this change.
+
+API/web/worker redeploy and additive 0075 migration are required; no scanner changes. Update hosted skill from repository when needed and verify an actual assigned manual run. Tests are not proof of live render or spoken-word quality.

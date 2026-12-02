@@ -146,6 +146,35 @@ export const creativeProjects = pgTable(
   ],
 );
 
+// Run ownership is enforced by the SQL migration (agent_runs uses the native SQL schema).
+export const contentBacklog = pgTable(
+  'content_backlog',
+  {
+    id: pk(),
+    orgId: orgRef(),
+    brandId: uuid('brand_id')
+      .notNull()
+      .references(() => brands.id, { onDelete: 'cascade' }),
+    concept: text('concept').notNull(),
+    details: text('details').notNull().default(''),
+    imageDetails: text('image_details').notNull().default(''),
+    dialogueExplanation: text('dialogue_explanation').notNull().default(''),
+    runId: uuid('run_id'),
+    projectId: uuid('project_id').references(() => creativeProjects.id),
+    completedAt: ts('completed_at'),
+    archivedAt: ts('archived_at'),
+    createdBy: uuid('created_by').references(() => users.id, { onDelete: 'set null' }),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    index('content_backlog_pending_idx')
+      .on(t.orgId, t.brandId, t.createdAt, t.id)
+      .where(sql`${t.runId} is null and ${t.archivedAt} is null`),
+    index('content_backlog_run_idx').on(t.runId),
+  ],
+);
+
 export const projectMemberships = pgTable(
   'project_memberships',
   {

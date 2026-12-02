@@ -33,6 +33,12 @@ import {
   createBrand,
   createChannel,
   createIdea,
+  createBacklogInput,
+  updateBacklogInput,
+  listContentBacklog,
+  createContentBacklog,
+  updateContentBacklog,
+  archiveContentBacklog,
   deleteIdea,
   deleteProject,
   getIdea,
@@ -136,6 +142,53 @@ export function contentRoutes(app: FastifyInstance, deps: AppDeps) {
       summary: 'Configured custom thumbnail size limit',
     },
     () => ({ maxBytes: MAX_SOCIAL_COVER_BYTES }),
+  );
+
+  route(
+    {
+      method: 'GET',
+      url: '/content/backlog',
+      tag: 'Content',
+      summary: 'List creator backlog',
+      role: 'OWNER',
+      query: z.object({ brandId: uuid }).strict(),
+    },
+    ({ ctx, query }) => listContentBacklog(ctx, query.brandId),
+  );
+  route(
+    {
+      method: 'POST',
+      url: '/content/backlog',
+      tag: 'Content',
+      summary: 'Capture a production idea',
+      role: 'OWNER',
+      body: createBacklogInput,
+      status: 201,
+    },
+    ({ ctx, body }) => createContentBacklog(ctx, body),
+  );
+  route(
+    {
+      method: 'PATCH',
+      url: '/content/backlog/:id',
+      tag: 'Content',
+      summary: 'Edit a pending backlog idea',
+      role: 'OWNER',
+      params: idParam,
+      body: updateBacklogInput,
+    },
+    ({ ctx, params, body }) => updateContentBacklog(ctx, params.id, body),
+  );
+  route(
+    {
+      method: 'POST',
+      url: '/content/backlog/:id/archive',
+      tag: 'Content',
+      summary: 'Archive a backlog idea',
+      role: 'OWNER',
+      params: idParam,
+    },
+    ({ ctx, params }) => archiveContentBacklog(ctx, params.id),
   );
 
   // ================================================================ catalog (brands / channels / accounts)

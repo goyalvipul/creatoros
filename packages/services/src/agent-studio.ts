@@ -61,6 +61,16 @@ import {
 import { notify } from './notifications';
 import { resolveAgentContext, verifiedAnalytics, persistAnalyticsLearning } from './agent-p1';
 import { createDraftProject } from './projects';
+import {
+  selectBacklogBriefs,
+  reserveBacklogBriefs,
+  attachBacklogProject,
+  completeBacklogBrief,
+  backlogBriefForIndex,
+  backlogPrompt,
+  backlogDirection,
+  type BacklogBrief,
+} from './content-backlog';
 import { productionPlanInputSchema, submitProductionPlan } from './production-plan';
 import { generateLtx, ltxApiWorkflow } from './comfy';
 import { runEvent, runPrefs, controlProductionRun, setAutomatedProjectStage } from './production-run';
@@ -92,6 +102,7 @@ type Definition = {
 };
 type Snapshot = {
   config: AgentConfig;
+  backlogBriefs?: BacklogBrief[];
   referenceFileIds: string[];
   referenceFingerprints?: Record<string, string>;
   videoIndex?: number;
@@ -662,6 +673,8 @@ export async function startAgentRun(ctx: Ctx, id: string, scheduled = false) {
         }
       }
     }
+    const backlogBriefs =
+      c.research === 'BACKLOG' ? await selectBacklogBriefs(scoped, c.brandId, c.videosPerRun) : undefined;
     let projectId = c.projectId,
       productionRunId: string | null = null,
       planId: string | null = null;
@@ -675,17 +688,28 @@ export async function startAgentRun(ctx: Ctx, id: string, scheduled = false) {
       productionRunId = pr.id;
       planId = c.workflow === 'H3_SHORT' ? randomUUID() : null;
       const project = await createDraftProject(tx, scoped, {
-        title: c.name + ' · ' + clock.day + (scheduled ? '' : ' · ' + slot.slice(11, 19)),
+        title:
+          backlogBriefs?.[0]?.concept ??
+          c.name + ' · ' + clock.day + (scheduled ? '' : ' · ' + slot.slice(11, 19)),
         brandId: c.brandId,
         type: 'OTHER',
         contentFormat: 'OTHER',
-        brief: c.instructions,
+        brief: backlogBriefs?.[0] ? backlogPrompt(backlogBriefs[0]) : c.instructions,
       });
       projectId = project.id;
-      await runEvent(tx, ctx.orgId, pr.id, 'RESEARCHING', 'Native agent owns this production run.');
+      await runEvent(
+        tx,
+        ctx.orgId,
+        pr.id,
+        'RESEARCHING',
+        backlogBriefs
+          ? 'Reserved owner Content Backlog ideas; no external research.'
+          : 'Native agent owns this production run.',
+      );
     }
     const snapshot: Snapshot = {
       config: c,
+      backlogBriefs,
       referenceFileIds: refs,
       referenceFingerprints,
       videoIndex: 1,
@@ -698,6 +722,7 @@ export async function startAgentRun(ctx: Ctx, id: string, scheduled = false) {
     await tx.execute(
       sql`insert into agent_run_events(run_id,state,stage,detail) values(${run!.id},'QUEUED',0,${'Run accepted. ' + warnings.join(' ')})`,
     );
+    if (backlogBriefs) await reserveBacklogBriefs(scoped, c.brandId, run!.id, backlogBriefs, projectId);
     const admitted = await promoteQueuedRun(scoped, run!);
     await audit(scoped, 'agent.run.start', { type: 'agent_run', id: run!.id }, undefined, {
       agentId: id,
@@ -1016,6 +1041,7 @@ async function sceneAssets(ctx: Ctx, r: Run, prepare: boolean): Promise<Prepared
         // A previously reviewed reused file that changed must never be silently replaced.
         if (existingReview && !imageTask) throw conflict('Approved reused asset changed or is unavailable.');
         const prompt = [
+          c.research === 'BACKLOG' && backlogDirection,
           taskInstructions(c, null, 'IMAGE_GENERATION'),
           'Asset role: ' + asset.role,
           'Required for scene(s): ' + asset.segmentIndexes.map((i) => i + 1).join(', '),
@@ -1061,6 +1087,7 @@ async function sceneAssets(ctx: Ctx, r: Run, prepare: boolean): Promise<Prepared
           requirements: asset.requirement,
           requiredChecks: asset.requiredChecks,
           instructions: [
+            c.research === 'BACKLOG' && backlogDirection,
             taskInstructions(c, { role: asset.role, requirement: asset.requirement }),
             c.imageReviewInstructions,
           ]
@@ -1162,6 +1189,11 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
     }
   }
   const research = c.research === 'VIDIQ' && key !== 'RESEARCH' ? await resultFor(ctx, r, 'RESEARCH') : null;
+  const backlog =
+    c.research === 'BACKLOG'
+      ? backlogBriefForIndex(r.snapshot.backlogBriefs, r.snapshot.videoIndex ?? 1)
+      : undefined;
+  const sourceInstructions = backlog ? backlogDirection + '\n\n' : '';
   const node = c.graph?.find((n) => n.stage === key);
   const dependencies: Partial<Record<WorkflowStage, unknown>> = {};
   for (const dep of node?.dependsOn ?? []) dependencies[dep] = await dependencyOutput(ctx, r, dep);
@@ -1179,20 +1211,24 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
     (r.dagNode?.dependsOn ?? []).map((id) => [id, r.dagOutcomes?.[id]?.output ?? null]),
   );
   const instructions = (prior: unknown) =>
-    taskInstructions(
-      r.dagNode && r.dagNode.id !== key
-        ? { ...c, instructions: [c.instructions, r.dagNode.instructions].filter(Boolean).join('\n\n') }
-        : c,
-      c.graph || r.dagNode || r.snapshot.trigger
-        ? {
-            mapped,
-            dependencies: r.dagNode ? dagDependencies : dependencies,
-            trigger: r.snapshot.trigger,
-            prior,
-          }
-        : prior,
-      key,
-    );
+    (
+      sourceInstructions +
+      taskInstructions(
+        r.dagNode && r.dagNode.id !== key
+          ? { ...c, instructions: [c.instructions, r.dagNode.instructions].filter(Boolean).join('\n\n') }
+          : c,
+        c.graph || r.dagNode || r.snapshot.trigger
+          ? {
+              ...(backlog ? { prior } : {}),
+              mapped,
+              dependencies: r.dagNode ? dagDependencies : dependencies,
+              trigger: r.snapshot.trigger,
+              ...(!backlog ? { prior } : {}),
+            }
+          : prior,
+        key,
+      )
+    ).slice(0, 19000);
   // Parallel admissions never move the durable cursor. It joins all tasks in topological order.
   const available = (stage: WorkflowStage) =>
     r.dagNode
@@ -1655,7 +1691,7 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
         );
         const jobId = generated.job.id;
         await ctx.db.execute(
-          sql`update generation_jobs set settings=settings||${JSON.stringify({ nativeAgentRunId: r.id, productionRunId: r.production_run_id, sourceEvidence: research ? JSON.stringify({ hostReported: true, source: research }).slice(0, 20000) : 'Original owner-directed content', creativeOwner: 'chatgpt', postProduction: { phase: 'WAIT_INDEX' } })}::jsonb where id=${jobId} and org_id=${r.org_id}`,
+          sql`update generation_jobs set settings=settings||${JSON.stringify({ nativeAgentRunId: r.id, productionRunId: r.production_run_id, sourceEvidence: backlog ? JSON.stringify({ source: 'CONTENT_BACKLOG', backlogId: backlog.id, concept: backlog.concept }) : research ? JSON.stringify({ hostReported: true, source: research }).slice(0, 20000) : 'Original owner-directed content', creativeOwner: 'chatgpt', postProduction: { phase: 'WAIT_INDEX' } })}::jsonb where id=${jobId} and org_id=${r.org_id}`,
         );
         await ctx.db.execute(
           sql`update production_runs set planning_state='PLANNED',planning_detail='Native LTX render queued.',updated_at=now() where id=${r.production_run_id}`,
@@ -1741,9 +1777,11 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
         productionPlanInputSchema.parse({
           runId: r.production_run_id,
           form,
-          sourceEvidence: research
-            ? JSON.stringify({ hostReported: true, source: research }).slice(0, 20000)
-            : 'Original owner-directed content; no external research claimed.',
+          sourceEvidence: backlog
+            ? JSON.stringify({ source: 'CONTENT_BACKLOG', backlogId: backlog.id, concept: backlog.concept })
+            : research
+              ? JSON.stringify({ hostReported: true, source: research }).slice(0, 20000)
+              : 'Original owner-directed content; no external research claimed.',
           brief: plan.brief,
           assets: [],
           qualityReferenceFileIds: [...new Set([...refs, images.primary])].slice(0, 4),
@@ -1982,14 +2020,17 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
     const result = await finalizeChatGPTProduction(ctx, target);
     if (!result.ready) throw conflict('Authoritative readiness gate: ' + result.missing.join(', '));
     const index = r.snapshot.videoIndex ?? 1;
+    if (backlog) await completeBacklogBrief(ctx, r.brand_id, r.id, backlog.id, r.project_id!);
     if (index < c.videosPerRun) {
+      const nextBacklog = backlog ? backlogBriefForIndex(r.snapshot.backlogBriefs, index + 1) : undefined;
       const project = await createDraftProject(ctx.db, ctx, {
-        title: c.name + ' · ' + r.slot + ' · ' + (index + 1),
+        title: nextBacklog?.concept ?? c.name + ' · ' + r.slot + ' · ' + (index + 1),
         brandId: r.brand_id,
         type: 'OTHER',
         contentFormat: 'OTHER',
-        brief: c.instructions,
+        brief: nextBacklog ? backlogPrompt(nextBacklog) : c.instructions,
       });
+      if (nextBacklog) await attachBacklogProject(ctx, r.brand_id, r.id, nextBacklog.id, project.id);
       if (r.dagNode)
         await setDagNode(ctx, r, 'COMPLETED', 'Project READY', {
           projectId: r.project_id,

@@ -486,3 +486,7 @@ OAuth state lookups now use a domain-separated HMAC derived from the existing cr
 ### Automatic VoiceStudio speech noise reduction
 
 All new VoiceStudio speech completions, manual and agent/API, use the server-side CPU FFmpeg gentle-v1 filter (`highpass=f=80,afftdn=nr=8:nf=-45:tn=1`) automatically after confirmed GPU cleanup. Do not instruct agents to run a separate denoising step. The original successful recording is retained separately; the normal audio endpoint and narration attachment use the enhanced WAV. Failure is explicit and terminal, with no raw-audio fallback. No scanner update, voice-reference modification or Qwen/music change is required. Rebuild API and web; see [VoiceStudio integration](VOICESTUDIO_INTEGRATION.md).
+
+### Content Backlog P0
+
+See [Content Backlog](CONTENT_BACKLOG.md). New owner-only API and migration 0075; old stickies unchanged. BACKLOG is a native source at run admission, not an MCP RESEARCH task. Reserve all required ideas inside the existing org-lock transaction. Full immutable source context in task.get creatorContext; no paid research or Facebook fallback. One project per selected idea, READY only after existing finalizer. Blocked/stopped assignments retained, owner may duplicate intentionally. Test real manual execution before scheduling. No deployment or live acceptance claimed.

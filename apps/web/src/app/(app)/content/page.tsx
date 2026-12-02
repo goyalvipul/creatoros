@@ -1,7 +1,7 @@
 'use client';
 
 import { richHtmlToText } from '@creatoros/domain';
-import { ContentPlayground } from '@/components/content-playground';
+import { ContentPlayground, ContentTabs } from '@/components/content-playground';
 import { uxV5 } from '@/components/ux-v5-flag';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -35,7 +35,13 @@ function preview(idea: { conceptDetail?: string | null; pitch?: string | null })
 }
 
 export default function ContentPage() {
-  return uxV5() ? <ContentPlayground /> : <ContentList />;
+  return uxV5() ? (
+    <ContentPlayground />
+  ) : (
+    <ContentTabs>
+      <ContentList />
+    </ContentTabs>
+  );
 }
 
 function ContentList() {

@@ -58,14 +58,14 @@ export async function openAgentFile(
   const sig = signAgentFetch(key, f.rootId, f.displayPath, exp);
   const loopback = env.processEnv.AGENT_LOOPBACK_HOST;
   const urls = scannerEndpoints(f.listenUrls, f.tailscaleHint, loopback);
-  const upstream = await fetchScannerMedia(urls, { rootId: f.rootId, displayPath: f.displayPath, exp, sig }, fetchImpl);
+  const upstream = await fetchScannerMedia(urls, { rootId: f.rootId, displayPath: f.displayPath, exp, sig, deviceId: f.deviceId }, fetchImpl);
   if (!upstream.ok || !upstream.body) {
     void upstream.body?.cancel().catch(() => {});
     throw new AppError(502, 'AGENT_ERROR', 'Scanner returned an invalid media response.');
   }
   const size = Number(upstream.headers.get('content-length') ?? f.size);
   return {
-    body: boundedScannerBody(upstream.body),
+    body: boundedScannerBody(upstream.body, undefined, Number.isFinite(size) && size >= 0 ? size : undefined),
     size: Number.isFinite(size) && size > 0 ? size : f.size,
     mime: f.mime || upstream.headers.get('content-type') || 'application/octet-stream',
     name: f.fileName,

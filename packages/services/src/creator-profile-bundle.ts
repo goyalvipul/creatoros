@@ -57,7 +57,7 @@ export async function previewCreatorProfileBundle(ctx: Ctx, raw: unknown) {
 
 /** Existing profile and brand text are saved together, or neither is changed. */
 export async function saveCreatorProfileBundle(ctx: Ctx, raw: unknown) {
-  const bundle = creatorProfileBundleSchema.parse(raw);
+  const bundle = creatorProfileBundleSchema.strip().parse(raw);
   const { schemaVersion: _version, brandDetails, ...profile } = bundle;
   void _version;
   if (brandDetails && !profile.brandId) throw badRequest('Brand details require a specific creator.');

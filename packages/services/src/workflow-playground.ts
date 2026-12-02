@@ -9,8 +9,11 @@ import {
   testReusableAgent,
 } from './composed-agent-workflows';
 import { resolveAgentContext, verifiedAnalytics } from './agent-p1';
-import { approvedAgentAssets } from './agent-p0';
-import { taskInstructions, h3SegmentDurations } from './agent-studio-contract';
+import { approvedAgentAssets, imageFingerprint } from './agent-p0';
+import { resolveCreatorProduction } from './creator-identity';
+import type { CreatorProductionDefaults } from './creator-production-defaults';
+import type { AgentConfig } from './agent-studio-contract';
+import { taskInstructions, h3SegmentDurations, workflowIdentityReferences } from './agent-studio-contract';
 import { resolveDagMappings, type DagOutcome } from './workflow-dag-contract';
 import { workflowResourceSettings } from './workflow-resource-manager';
 import { agentCreatorContext, createAgentTask } from './mcp-agent-tasks';
@@ -55,6 +58,8 @@ export async function previewPlayground(ctx: Ctx, id: string, raw: z.infer<typeo
   const { creatorContext } = await agentCreatorContext(ctx, p.input.brandId, true);
   const assets = await approvedAgentAssets(ctx, p.input.brandId);
   let input = resolved.input;
+  let identityPolicy: AgentConfig['identityPolicy'] = 'AUTO';
+  let styles: CreatorProductionDefaults['assets'] = [];
   let workflowContext: unknown = null;
   let effectiveSourceTask: unknown = null;
   const warnings: string[] = [];
@@ -63,10 +68,13 @@ export async function previewPlayground(ctx: Ctx, id: string, raw: z.infer<typeo
     if (w.revision !== p.workflow.revision)
       throw conflict('Workflow revision changed. Refresh before testing.');
     if (w.definition.config.brandId !== p.input.brandId) throw badRequest('Choose the workflow creator.');
-    const config = await resolveAgentContext(
+    const effective = await resolveCreatorProduction(
       ctx,
       compileComposedWorkflow(w.definition, await listReusableAgents(ctx)),
     );
+    const config = await resolveAgentContext(ctx, effective.config);
+    identityPolicy = config.identityPolicy;
+    styles = effective.styleReferences;
     const node = config.dag?.find(
       (n) => n.id === p.workflow!.nodeId && n.agentId === id && n.revision === p.revision,
     );
@@ -174,6 +182,10 @@ export async function previewPlayground(ctx: Ctx, id: string, raw: z.infer<typeo
       memory: config.memory,
       durationSec: config.durationSec,
       aspect: config.aspect,
+      identityPolicy,
+      voice: config.ttsAudio ?? null,
+      assetMode: config.assetMode ?? 'AUTO',
+      selectedStyleReferences: styles,
       upstream,
       missing,
     };
@@ -188,11 +200,31 @@ export async function previewPlayground(ctx: Ctx, id: string, raw: z.infer<typeo
     ).length
   )
     throw badRequest('Choose an available test project belonging to the creator.');
+  const canonical = workflowIdentityReferences(identityPolicy, creatorContext.reference_file_ids ?? []);
+  const fingerprints: Record<string, string> = {};
+  if (input.taskType === 'IMAGE_GENERATION' || input.taskType === 'IMAGE_REVIEW' || input.taskType === 'VIDEO_REVIEW') {
+    if (identityPolicy === 'PRESERVE' && !canonical.length)
+      throw badRequest('Add approved canonical identity references in Creator profiles.');
+    if (input.taskType === 'VIDEO_REVIEW') styles = [];
+    const extras = input.referenceFileIds.filter((id) => !(creatorContext.reference_file_ids ?? []).includes(id));
+    const referenceFileIds = [...new Set([...canonical, ...styles.map((a) => a.fileId), ...extras])];
+    if (referenceFileIds.length > 8) throw badRequest('Choose at most eight combined references.');
+    for (const ref of referenceFileIds) fingerprints[ref] = await imageFingerprint(ctx.db, ctx.orgId, ref);
+    const direction = styles.length ? 'Selected style references are not identity authorities. Use only assigned roles: ' + JSON.stringify(styles) : '';
+    input = agentTaskInput.parse({
+      ...input,
+      referenceFileIds,
+      instructions: [direction, input.instructions].filter(Boolean).join('\n\n').slice(0, 20000),
+    });
+  }
+  const executionContext = { identityPolicy, refs: canonical, styles, fingerprints, sourceBrandId: creatorContext.identitySourceBrandId };
+  Object.assign(creatorContext, { reference_file_ids: canonical, identityPolicy, selectedStyleReferences: styles });
   if (!creatorContext.profileConfigured)
     warnings.push('No saved AI profile; using existing creator and channel information.');
   return {
     input,
-    previewHash: createHash('sha256').update(JSON.stringify(input)).digest('hex'),
+    previewHash: createHash('sha256').update(JSON.stringify([input, creatorContext, workflowContext, executionContext])).digest('hex'),
+    executionContext,
     agent: role,
     creatorContext,
     assets,
@@ -284,7 +316,7 @@ export async function queuePlayground(ctx: Ctx, id: string, raw: Input) {
       throw badRequest('Choose an available test project belonging to the creator.');
     const [saved] = rows<{ id: string }>(
       await tx.execute(sql`insert into workflow_playground_runs(id,org_id,owner_id,agent_id,revision,subscription_id,input,accept_research,test_config)
-      values(${p.requestId},${ctx.orgId},${ctx.userId},${id},${p.revision},${p.subscriptionId},${JSON.stringify(resolved.input)}::jsonb,${p.acceptResearch},${JSON.stringify({ revision: p.revision, input: p.input, workflow: p.workflow, subscriptionId: p.subscriptionId })}::jsonb)
+      values(${p.requestId},${ctx.orgId},${ctx.userId},${id},${p.revision},${p.subscriptionId},${JSON.stringify(resolved.input)}::jsonb,${p.acceptResearch},${JSON.stringify({ revision: p.revision, input: p.input, workflow: p.workflow, subscriptionId: p.subscriptionId, previewHash: resolved.previewHash })}::jsonb)
       on conflict do nothing returning id`),
     );
     if (!saved) throw conflict('Playground request ID is already used.');
@@ -340,15 +372,25 @@ export async function runDuePlayground(db: Db, env: ServiceEnv) {
     };
     await db.transaction(async (tx) => {
       await tx.execute(sql`select id from organizations where id=${ctx.orgId} for update`);
-      const [q] = rows<{ subscription_id: string; input: AgentTaskInput; accept_research: boolean }>(
+      const [q] = rows<{ subscription_id: string; input: AgentTaskInput; accept_research: boolean; agent_id: string; test_config: Record<string, unknown> | null }>(
         await tx.execute(
-          sql`select subscription_id,input,accept_research from workflow_playground_runs where id=${p.id} and org_id=${p.org_id} and owner_id=${p.owner_id} and state='QUEUED' for update`,
+          sql`select subscription_id,input,accept_research,agent_id,test_config from workflow_playground_runs where id=${p.id} and org_id=${p.org_id} and owner_id=${p.owner_id} and state='QUEUED' for update`,
         ),
       );
       if (!q) return;
       try {
+        let verified: Awaited<ReturnType<typeof previewPlayground>> | undefined;
+        if (q.test_config?.previewHash) {
+          const fixture = playgroundPreviewInput.parse({
+            revision: q.test_config.revision, input: q.test_config.input, workflow: q.test_config.workflow,
+          });
+          verified = await previewPlayground({ ...ctx, db: tx }, q.agent_id, fixture);
+          if (verified.previewHash !== q.test_config.previewHash)
+            throw conflict('Creator references or workflow context changed after preview. Preview again.');
+        }
         const task = await createAgentTask({ ...ctx, db: tx }, q.subscription_id, p.id, q.input, undefined, {
           acceptResearch: q.accept_research,
+          context: verified?.executionContext,
         });
         await tx.execute(
           sql`update workflow_playground_runs set state='ADMITTED',task_id=${task.requestId},detail=null,updated_at=now() where id=${p.id}`,

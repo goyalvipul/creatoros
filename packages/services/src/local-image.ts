@@ -3,7 +3,7 @@ import { readFile, stat } from 'node:fs/promises';
 import { z } from 'zod';
 import { sql, type Db } from '@creatoros/db';
 import { readWorkerQueue } from './comfy';
-import { getAiProfile } from './ai';
+import { effectiveCreatorProduction } from './creator-identity';
 import { openAgentFile } from './agent-file';
 import { importGeneratedImage, MAX_GENERATED_IMAGE_BYTES } from './gateway-media';
 import { audit } from './audit';
@@ -178,7 +178,7 @@ export async function validateLocalImageInput(ctx: Ctx, input: LocalImageInput) 
     ),
   );
   if (!p) throw notFound('Active creator project');
-  const profile = await getAiProfile(ctx, p.brandId);
+  const profile = await effectiveCreatorProduction(ctx, p.brandId);
   const references = [...new Set([...(profile?.referenceFileIds ?? []), ...input.referenceFileIds])];
   const configured = (await loadTemplates(ctx.env)).find((t) => t.template.id === input.workflowId);
   if (!configured || !configured.template.width || !configured.template.height)

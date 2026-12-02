@@ -14,6 +14,7 @@ export type VoiceDefault = {
   profileId: string; profileRevision: string; speed: number; rightsConfirmed: true;
 };
 export type ProductionDefaults = {
+  sharedIdentity?: { sourceBrandId: string; shareVoice: boolean } | null;
   assets: CreatorAsset[];
   voiceStudio: VoiceDefault | null;
   preferredEngine: 'H3_SHORT' | 'LTX_SHORT' | null;
@@ -30,7 +31,51 @@ const roleLabels: Record<Role, string> = {
   BRANDING: 'Branding', VOICE_REFERENCE: 'Voice references', MUSIC: 'Background music', INTRO: 'Intro',
   OUTRO: 'Outro', SOUND_EFFECT: 'Sound effects',
 };
-type LibraryFile = { id: string; fileName: string; fileType: string };
+type LibraryFile = { id: string; fileName: string; fileType: string; rootLabel?: string };
+export function CreatorThumb({ fileId, label = 'Reference image' }: { fileId: string; label?: string }) {
+  const [failed, setFailed] = useState(false);
+  return <div className="aspect-square overflow-hidden rounded-lg bg-panel2">
+    {failed ? <div className="flex h-full flex-col items-center justify-center gap-1 p-2 text-center text-xs text-muted">Preview unavailable<button type="button" className="underline" onClick={() => setFailed(false)}>Retry</button></div> :
+      <img alt={label} loading="lazy" className="h-full w-full object-cover" src={'/api/v1/files/' + fileId + '/stream'} onError={() => setFailed(true)} />}
+  </div>;
+}
+export function ProfileLibraryPicker({ kind, selectedIds, disabled, onAdded }: {
+  kind: 'IMAGE' | 'AUDIO'; selectedIds: string[]; disabled: boolean; onAdded: (id: string) => void;
+}) {
+  const roots = useRoots();
+  const [rootId, setRootId] = useState('');
+  const [query, setQuery] = useState('');
+  const [search, setSearch] = useState('');
+  const [cursors, setCursors] = useState<string[]>([]);
+  const library = useApi<{ items: LibraryFile[]; nextCursor: string | null }>('/library', {
+    query: { kind, availability: 'AVAILABLE', q: search, rootId: rootId || undefined, cursor: cursors[cursors.length - 1], limit: 24 }, keepPreviousData: false,
+  });
+  return <div className="space-y-3 rounded-xl border border-border p-3">
+    <form className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,180px)_auto]" onSubmit={(e) => { e.preventDefault(); setSearch(query.trim()); setCursors([]); }}>
+      <Input aria-label="Search Library" placeholder="Search name or path" value={query} maxLength={200} onChange={(e) => setQuery(e.target.value)} />
+      <Select aria-label="Filter by folder" value={rootId} onChange={(e) => { setRootId(e.target.value); setCursors([]); }}>
+        <option value="">All indexed folders</option>{(roots.data ?? []).filter((r) => !r.retiredAt).map((r) => <option key={r.id} value={r.id}>{r.label}</option>)}
+      </Select>
+      <Button size="sm" type="submit">Search</Button>
+    </form>
+    {library.error && <Notice tone="bad">{library.error.message}</Notice>}
+    {!library.data && !library.error && <p className="py-6 text-center text-sm text-muted">Loading assets…</p>}
+    {library.data && !library.data.items.length && <p className="py-6 text-center text-sm text-muted">No available files match this search.</p>}
+    <div className={kind === 'IMAGE' ? 'grid max-h-[420px] grid-cols-2 gap-2 overflow-y-auto sm:grid-cols-3 xl:grid-cols-4' : 'grid max-h-[420px] gap-2 overflow-y-auto sm:grid-cols-2'}>
+      {(library.data?.items ?? []).map((file) => <div key={file.id} className="min-w-0 rounded-lg border border-border p-2">
+        {kind === 'IMAGE' && <CreatorThumb fileId={file.id} label={file.fileName} />}
+        <p title={file.fileName} className="mt-2 truncate text-xs font-medium">{file.fileName}</p>
+        <p className="truncate text-xs text-muted">{file.rootLabel ?? 'Library'}</p>
+        {kind === 'AUDIO' && <audio controls preload="none" className="mt-2 w-full" src={'/api/v1/files/' + file.id + '/stream'} />}
+        <Button size="sm" className="mt-2 w-full" disabled={disabled || selectedIds.includes(file.id)} onClick={() => onAdded(file.id)}>{selectedIds.includes(file.id) ? 'Selected' : 'Add reference'}</Button>
+      </div>)}
+    </div>
+    <div className="flex items-center justify-between">
+      <Button size="sm" disabled={!cursors.length} onClick={() => setCursors((v) => v.slice(0, -1))}>Previous</Button><span className="text-xs text-muted">Page {cursors.length + 1}</span>
+      <Button size="sm" disabled={!library.data?.nextCursor} onClick={() => { const next = library.data?.nextCursor; if (next) setCursors((v) => [...v, next]); }}>Next</Button>
+    </div>
+  </div>;
+}
 
 export function ProfileUpload({ brandId, kind, disabled, onAdded, maxFiles = 80 }: {
   brandId: string; kind: 'IMAGE' | 'AUDIO'; disabled: boolean; maxFiles?: number; onAdded: (id: string) => void;
@@ -86,7 +131,7 @@ export function ProfileUpload({ brandId, kind, disabled, onAdded, maxFiles = 80 
         </Select>
       </Field>
       {!online.length && <p className="text-xs text-muted">Connect an active scanner in Storage &amp; Devices before uploading.</p>}
-      <label className="block rounded-lg border border-dashed border-border p-4 text-center text-sm">
+      <label className="block rounded-lg border border-dashed border-border p-4 text-center text-sm" onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); void upload(e.dataTransfer.files); }}>
         {busy ? 'Uploading and indexing…' : 'Browse or drop files here'}
         <input className="mt-2 block w-full text-xs" type="file" multiple={maxFiles > 1}
           accept={kind === 'IMAGE' ? '.png,.jpg,.jpeg,.webp' : '.wav,.mp3,.flac'}
@@ -104,65 +149,45 @@ export function ProfileAssets({ brandId, kind, value, onChange, disabled }: {
   onChange: (v: ProductionDefaults | ((prev: ProductionDefaults) => ProductionDefaults)) => void; disabled: boolean;
 }) {
   const roles = kind === 'IMAGE' ? imageRoles : soundRoles;
-  const [role, setRole] = useState<Role>(roles[0]);
+  const [role, setRole] = useState<Role | null>(null);
   const [source, setSource] = useState<'LIBRARY' | 'UPLOAD'>('LIBRARY');
-  const [query, setQuery] = useState('');
-  const [search, setSearch] = useState('');
-  const library = useApi<{ items: LibraryFile[]; nextCursor: string | null }>(
-    !disabled && source === 'LIBRARY' ? '/library' : null,
-    { query: { kind, availability: 'AVAILABLE', q: search, limit: 50 }, keepPreviousData: false },
-  );
-  const add = (fileId: string) => onChange((previous) => ({
-    ...previous, assets: [...previous.assets.filter((a) => !(a.role === role && (a.fileId === fileId || role === 'AVATAR'))),
-      { role, fileId, instructions: '' }].slice(0, 80),
-  }));
-  return (
-    <Card>
-      <CardTitle>{kind === 'IMAGE' ? 'Additional image references' : 'Reusable sounds'}</CardTitle>
-      <p className="text-xs text-muted">These are separate from permanent canonical identity. Use them only for their specified role.</p>
-      {roles.map((r) => (
-        <section key={r} className="mt-3 rounded-lg border border-border p-3">
-          <h3 className="text-sm font-medium">{roleLabels[r]}</h3>
-          {value.assets.filter((a) => a.role === r).map((a) => (
-            <div key={a.fileId} className="mt-2 flex flex-wrap items-center gap-2">
-              {kind === 'IMAGE' ? <img alt={roleLabels[r]} className="size-16 rounded object-cover" src={'/api/v1/files/' + a.fileId + '/stream'} /> :
-                <audio controls preload="none" className="max-w-full" src={'/api/v1/files/' + a.fileId + '/stream'} />}
-              <div className="min-w-0 flex-1">
-                <Input aria-label={roleLabels[r] + ' instructions'} placeholder="Describe intended use" maxLength={1000}
-                  value={a.instructions} disabled={disabled} onChange={(e) => onChange({ ...value, assets: value.assets.map((x) =>
-                    x.fileId === a.fileId && x.role === r ? { ...x, instructions: e.target.value } : x) })} />
-              </div>
-              {!disabled && <Button size="sm" onClick={() => onChange({ ...value, assets: value.assets.filter((x) => x.fileId !== a.fileId || x.role !== r) })}>Remove</Button>}
-            </div>
-          ))}
-          {!value.assets.some((a) => a.role === r) && <p className="text-xs text-muted">No assets selected.</p>}
-        </section>
-      ))}
-      {!disabled && <div className="mt-3 space-y-2">
-        <Field label="Add asset to category"><Select value={role} onChange={(e) => setRole(e.target.value as Role)}>
-          {roles.map((r) => <option key={r} value={r}>{roleLabels[r]}</option>)}
-        </Select></Field>
-        <div className="flex gap-2">
-          <Button size="sm" variant={source === 'LIBRARY' ? 'primary' : undefined} onClick={() => setSource('LIBRARY')}>From Library</Button>
-          <Button size="sm" variant={source === 'UPLOAD' ? 'primary' : undefined} onClick={() => setSource('UPLOAD')}>Upload</Button>
-        </div>
-        {source === 'UPLOAD' ? <ProfileUpload brandId={brandId} kind={kind} disabled={value.assets.length >= 80 && role !== 'AVATAR'} maxFiles={role === 'AVATAR' ? 1 : 80 - value.assets.length} onAdded={add} /> : <>
-          <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); setSearch(query.trim()); }}>
-            <Input placeholder="Search Library" value={query} maxLength={200} onChange={(e) => setQuery(e.target.value)} /><Button type="submit">Search</Button>
-          </form>
-          {library.error && <Notice tone="bad">{library.error.message}</Notice>}
-          <div className="grid max-h-80 gap-2 overflow-y-auto sm:grid-cols-2">
-            {(library.data?.items ?? []).map((f) => <div key={f.id} className="flex min-w-0 items-center gap-2 rounded-lg border border-border p-2">
-              {kind === 'IMAGE' && <img alt="" className="size-14 rounded object-cover" src={'/api/v1/files/' + f.id + '/stream'} loading="lazy" />}
-              <span className="min-w-0 flex-1 break-all text-xs">{f.fileName}</span>
-              <Button size="sm" disabled={value.assets.length >= 80 || value.assets.some((a) => a.role === role && a.fileId === f.id)} onClick={() => add(f.id)}>Add</Button>
-            </div>)}
-          </div>
-          {library.data?.nextCursor && <p className="text-xs text-muted">More matches exist. Narrow the search.</p>}
-        </>}
-      </div>}
-    </Card>
-  );
+  const add = (fileId: string) => {
+    if (!role) return;
+    onChange((previous) => ({
+      ...previous, assets: [...previous.assets.filter((a) => !(a.role === role && (a.fileId === fileId || role === 'AVATAR'))),
+        { role, fileId, instructions: '' }].slice(0, 80),
+    }));
+  };
+  return <Card>
+    <CardTitle>{kind === 'IMAGE' ? 'Creative assets' : 'Sound library'}</CardTitle>
+    <p className="mb-3 text-xs text-muted">Optional references. New scenes can still be generated.</p>
+    <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
+      {roles.map((r) => {
+        const entries = value.assets.filter((a) => a.role === r);
+        return <section key={r} className="min-w-0 rounded-lg border border-border p-3">
+          <div className="flex items-center justify-between gap-2"><h3 className="text-sm font-medium">{roleLabels[r]}</h3><span className="text-xs text-muted">{entries.length}</span></div>
+          {entries.map((a) => <div key={a.fileId} className="mt-2 space-y-1">
+            {kind === 'IMAGE' ? <div className="max-w-32"><CreatorThumb fileId={a.fileId} label={roleLabels[r]} /></div> :
+              <audio controls preload="none" className="w-full" src={'/api/v1/files/' + a.fileId + '/stream'} />}
+            <Input aria-label={roleLabels[r] + ' instructions'} placeholder="Intended use" maxLength={1000} value={a.instructions} disabled={disabled}
+              onChange={(e) => onChange({ ...value, assets: value.assets.map((x) => x.fileId === a.fileId && x.role === r ? { ...x, instructions: e.target.value } : x) })} />
+            {!disabled && <Button size="sm" onClick={() => onChange({ ...value, assets: value.assets.filter((x) => x.fileId !== a.fileId || x.role !== r) })}>Remove</Button>}
+          </div>)}
+          {!entries.length && <p className="my-2 text-xs text-muted">No references yet</p>}
+          {!disabled && <Button size="sm" className="mt-2" onClick={() => { setRole(r); setSource('LIBRARY'); }}>{r === 'AVATAR' && entries.length ? 'Replace' : '+ Add'}</Button>}
+        </section>;
+      })}
+    </div>
+    {role && !disabled && <div className="mt-3 space-y-2 rounded-xl border border-border p-3">
+      <div className="flex items-center justify-between"><strong className="text-sm">Add to {roleLabels[role]}</strong><Button size="sm" onClick={() => setRole(null)}>Close</Button></div>
+      <div className="flex gap-2">
+        <Button size="sm" variant={source === 'LIBRARY' ? 'primary' : undefined} onClick={() => setSource('LIBRARY')}>From Library</Button>
+        <Button size="sm" variant={source === 'UPLOAD' ? 'primary' : undefined} onClick={() => setSource('UPLOAD')}>Upload</Button>
+      </div>
+      {source === 'UPLOAD' ? <ProfileUpload key={role} brandId={brandId} kind={kind} disabled={value.assets.length >= 80 && role !== 'AVATAR'} maxFiles={role === 'AVATAR' ? 1 : 80 - value.assets.length} onAdded={add} /> :
+        <ProfileLibraryPicker key={role} kind={kind} disabled={value.assets.length >= 80 && role !== 'AVATAR'} selectedIds={value.assets.filter((a) => a.role === role).map((a) => a.fileId)} onAdded={add} />}
+    </div>}
+  </Card>;
 }
 
 type Worker = { id: string; label: string; available: boolean; profiles: { id: string; name: string; revision: string; locked: boolean }[] };
@@ -206,9 +231,16 @@ export function ProfileVoice({ value, onChange, disabled }: { value: ProductionD
 export function ProfileProduction({ value, onChange, disabled }: { value: ProductionDefaults; onChange: (v: ProductionDefaults) => void; disabled: boolean }) {
   return <Card>
     <CardTitle>Production preferences</CardTitle>
-    <Field label="Preferred engine"><Select value={value.preferredEngine ?? ''} disabled={disabled} onChange={(e) => onChange({ ...value, preferredEngine: (e.target.value || null) as ProductionDefaults['preferredEngine'] })}>
-      <option value="">Workflow decides</option><option value="LTX_SHORT">LTX</option><option value="H3_SHORT">MiniMax H3</option>
-    </Select></Field>
+    <div className="my-3 grid gap-2 sm:grid-cols-3">
+      {([{ id: null, name: 'Workflow decides', detail: 'Use each workflow’s engine.' },
+        { id: 'LTX_SHORT', name: 'LTX', detail: 'One coherent starting image + audio.' },
+        { id: 'H3_SHORT', name: 'MiniMax H3', detail: 'Engine-specific reference mapping.' }] as const).map((engine) =>
+        <button key={engine.name} type="button" aria-pressed={value.preferredEngine === engine.id} disabled={disabled}
+          className={'rounded-lg border p-3 text-left ' + (value.preferredEngine === engine.id ? 'border-accent bg-panel2' : 'border-border hover:bg-panel2')}
+          onClick={() => onChange({ ...value, preferredEngine: engine.id })}>
+          <span className="block text-sm font-semibold">{engine.name}</span><span className="mt-1 block text-xs text-muted">{engine.detail}</span>
+        </button>)}
+    </div>
     <Field label="Default scene acquisition (reviewed video workflows)">
       <Select value={value.assetMode} disabled={disabled} onChange={(e) => onChange({ ...value, assetMode: e.target.value as ProductionDefaults['assetMode'] })}>
         <option value="AUTO">Automatic — reuse or generate</option>

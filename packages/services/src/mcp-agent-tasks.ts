@@ -1,3 +1,4 @@
+import { effectiveCreatorProduction } from './creator-identity';
 import { creatorProductionDefaultsSchema, type CreatorProductionDefaults } from './creator-production-defaults';
 import { styleReferenceDirection, readBacklogStyle } from './backlog-style-reference';
 import { h3SegmentDurations } from './agent-studio-contract';
@@ -102,7 +103,7 @@ export async function agentCreatorContext(ctx: Ctx, brandId: string, includeAppr
       from brands where org_id=${ctx.orgId} and id=${brandId} and active and deleted_at is null`),
   );
   if (!brand) throw notFound('Active creator');
-  const [profile] = rows<{
+  const [localProfile] = rows<{
     reference_file_ids: string[];
     character_name: string;
     character_notes: string;
@@ -113,6 +114,13 @@ export async function agentCreatorContext(ctx: Ctx, brandId: string, includeAppr
     from ai_profiles where org_id=${ctx.orgId} and brand_id=${brandId}
   `),
   );
+  const identity = await effectiveCreatorProduction(ctx, brandId);
+  const profile = localProfile ? {
+    ...localProfile,
+    reference_file_ids: identity.referenceFileIds,
+    character_name: identity.characterName,
+    character_notes: identity.characterNotes,
+  } : undefined;
   const channels = rows<{ name: string; purpose: string | null; language: string; goals: string | null }>(
     await ctx.db
       .execute(sql`select left(name,300) as name,left(purpose,1000) as purpose,language,left(goals,1000) as goals
@@ -136,6 +144,9 @@ export async function agentCreatorContext(ctx: Ctx, brandId: string, includeAppr
     contentPillars: brand.contentPillars,
     channels,
     profileConfigured: !!profile,
+    identitySourceBrandId: identity.sourceBrandId,
+    identitySourceName: identity.sourceName,
+    productionDefaults: identity.productionDefaults,
     approvedMemory,
   };
   return { profile, creatorContext };
@@ -153,7 +164,18 @@ export async function createAgentTask(
     dailyImages: number;
     vidiqCredits: number;
   },
-  playground?: { acceptResearch: boolean },
+  playground?: {
+    acceptResearch: boolean;
+    context?: {
+      identityPolicy: 'AUTO' | 'PRESERVE' | 'GENERATE' | 'FACELESS';
+      refs: string[];
+      styles: CreatorProductionDefaults['assets'];
+      fingerprints: Record<string, string>;
+      sourceBrandId: string;
+      selectedVoice?: unknown;
+      engine?: string | null;
+    };
+  },
 ) {
   const input = agentTaskInput.parse(raw);
   return ctx.db.transaction(async (tx) => {
@@ -287,16 +309,20 @@ export async function createAgentTask(
     const [runIdentity] = binding
       ? rows<{
           refs: string[];
+          identitySource: { sourceBrandId: string; characterName: string; characterNotes: string } | null;
           styles: CreatorProductionDefaults['assets'] | null;
           fingerprints: Record<string, string> | null;
           policy: string | null;
+          selectedVoice: unknown;
+          engine: string | null;
           research: string | null;
           backlogBriefs: BacklogBrief[] | null;
           videoIndex: number | null;
         }>(
           await tx.execute(sql`
-      select snapshot->'referenceFileIds' as refs,snapshot->'styleReferences' as styles,
+      select snapshot->'referenceFileIds' as refs,snapshot->'identitySource' as "identitySource",snapshot->'styleReferences' as styles,
         snapshot->'referenceFingerprints' as fingerprints,snapshot->'config'->>'identityPolicy' as policy,
+        snapshot->'config'->'ttsAudio' as "selectedVoice",snapshot->'config'->>'workflow' as engine,
         snapshot->'config'->>'research' as research,snapshot->'backlogBriefs' as "backlogBriefs",(snapshot->>'videoIndex')::int as "videoIndex"
       from agent_runs where id=${binding.runId} and org_id=${ctx.orgId} and owner_id=${ctx.userId}
     `),
@@ -337,10 +363,27 @@ export async function createAgentTask(
     )
       throw forbidden('Style reference requires an assigned backlog run.');
     if (runIdentity) {
+      if (runIdentity.identitySource && runIdentity.identitySource.sourceBrandId !== creatorContext.identitySourceBrandId)
+        throw conflict('Creator identity source changed. Start a new run.');
       Object.assign(creatorContext, {
+        ...(runIdentity.identitySource ? { character_name: runIdentity.identitySource.characterName, character_notes: runIdentity.identitySource.characterNotes } : {}),
         reference_file_ids: runIdentity.refs,
         identityPolicy: runIdentity.policy ?? 'AUTO',
         selectedStyleReferences: runIdentity.styles ?? [],
+        selectedVoice: runIdentity.selectedVoice,
+        selectedEngine: runIdentity.engine,
+      });
+    }
+    const testContext = playground?.context;
+    if (testContext) {
+      if (testContext.sourceBrandId !== creatorContext.identitySourceBrandId)
+        throw conflict('Creator identity source changed after preview.');
+      Object.assign(creatorContext, {
+        reference_file_ids: testContext.refs,
+        identityPolicy: testContext.identityPolicy,
+        selectedStyleReferences: testContext.styles,
+        selectedVoice: testContext.selectedVoice ?? null,
+        selectedEngine: testContext.engine ?? null,
       });
     }
     if (
@@ -349,21 +392,22 @@ export async function createAgentTask(
       input.taskType === 'IMAGE_REVIEW'
     ) {
       const currentCanonical = profile?.reference_file_ids ?? [];
-      const canonical = runIdentity?.refs ?? currentCanonical;
+      const canonical = runIdentity?.refs ?? testContext?.refs ?? currentCanonical;
       if (canonical.some((id) => !currentCanonical.includes(id)))
         throw badRequest('A snapshotted canonical reference is no longer approved.');
       if (
         !canonical.length &&
         (runIdentity
           ? runIdentity.policy === 'PRESERVE'
-          : !!(profile?.character_name || profile?.character_notes))
+          : testContext ? testContext.identityPolicy === 'PRESERVE' : !!(profile?.character_name || profile?.character_notes))
       )
         throw badRequest('Add approved canonical character reference images first.');
       if (canonical.some((id, i) => input.referenceFileIds[i] !== id))
         throw badRequest('Canonical creator references must appear first and in their approved order.');
       // Explicit workflow-selected style references remain scoped to this creator and
       // must still be approved and unchanged. They are never canonical identity.
-      const selectedStyles = input.taskType === 'VIDEO_REVIEW' ? [] : (runIdentity?.styles ?? []);
+      const selectedStyles = input.taskType === 'VIDEO_REVIEW' ? [] : (runIdentity?.styles ?? testContext?.styles ?? []);
+      const approvedFingerprints = runIdentity?.fingerprints ?? testContext?.fingerprints;
       const approvedStyleIds = new Set<string>();
       if (selectedStyles.length) {
         const [record] = rows<{ production_defaults: unknown }>(
@@ -375,14 +419,16 @@ export async function createAgentTask(
           if (!input.referenceFileIds.includes(style.fileId)) continue;
           if (!['WARDROBE', 'LOCATION', 'PROP'].includes(style.role) ||
               !current.some((asset) => asset.fileId === style.fileId && asset.role === style.role && asset.instructions === style.instructions) ||
-              !runIdentity?.fingerprints?.[style.fileId] ||
-              runIdentity.fingerprints[style.fileId] !== await imageFingerprint(tx, ctx.orgId, style.fileId))
+              !approvedFingerprints?.[style.fileId] ||
+              approvedFingerprints[style.fileId] !== await imageFingerprint(tx, ctx.orgId, style.fileId))
             throw badRequest('A selected style reference changed or is no longer approved; start a new run.');
           approvedStyleIds.add(style.fileId);
         }
       }
       // Explicit owner selection authorizes the extra scene references; all must be available.
       for (const id of input.referenceFileIds) {
+        if (testContext && testContext.fingerprints[id] !== await imageFingerprint(tx, ctx.orgId, id))
+          throw conflict('A preview reference changed. Preview the test again.');
         if (
           !rows(
             await tx.execute(sql`select id from file_instances where org_id=${ctx.orgId} and id=${id}

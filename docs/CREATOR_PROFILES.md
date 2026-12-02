@@ -33,3 +33,35 @@ Apply migration 0077 using the normal deployment migration process. Deploy the u
 ## Remaining limitations
 
 The profile avatar is saved as a categorized asset; global workspace avatar rendering is not changed. Canonical references remain ordered rather than individually tagged face/body/tattoo. Preferred engine does not rewrite workflow definitions. Optional style references are explicitly selected in the workflow, not discovered automatically. Reusable audio assets are not automatically mixed. Shared identity inheritance, profile duplication, voice-test UI and additional diagnostics remain follow-ups. Existing profile/brand writes are separate requests. Formatting, CI and live execution must be verified before merging.
+
+## P1 — shared identities, profile tools and production visibility
+
+The Identity tab now supports a single-level link to an existing creator with approved canonical images. Linked profiles inherit the source character name, canonical notes and ordered image IDs. Voice inheritance is a separate owner-confirmed option. Local identity references and voice settings remain stored for unlinking; content strategy, accounts, publishing links and optional assets remain independent. Self links, chained sources and missing canonical identity are rejected. No new database migration is required because the link lives in the existing production_defaults JSONB field.
+
+Copy from another creator lets the owner select identity, reusable images/sounds, approved voice and creative instructions/preferences independently. The copy is an unsaved local draft until explicitly saved. It does not copy publishing accounts or duplicate physical files. Copying canonical identity creates an independent profile rather than a live link.
+
+The VoiceStudio tab includes a standalone sample generator using the saved effective locked voice, test-only speed, explicit authorization, the existing VoiceStudio job queue, progress, cancellation for queued jobs and audio playback. It uses the existing Windows worker/VRAM/model-unloading safeguards; no production workflow or publishing is triggered.
+
+The Readiness tab checks saved profile, canonical references, reusable asset availability, subscription, upload scanner, approved voice revision and configured GPU policies. This is a read-only configuration overview. The existing workflow-specific preflight remains authoritative for engine compatibility, worker reachability and budgets. A completed historical run is not proof of current readiness.
+
+The shared effective identity resolver is used by workflow admission, image tasks, manual production reference preparation and the Agent Studio directory. New runs snapshot canonical IDs and identity source/name/notes. A source change, revoked reference or changed asset fails closed rather than silently substituting identity. Inherited voice and explicit workflow overrides are resolved at admission. Existing runs are not rewritten.
+
+Playground previews use the same workflow resolver, display assigned image thumbnails and resolved voice, and bind a new test's preview hash to the resolved context and reference fingerprints. A queued test rechecks the approved preview before dispatch. Previous stored tests without the new hash retain legacy behavior. Playground does not execute downstream native audio/video jobs; the standalone voice preview handles speech testing.
+
+Run history exposes actual LTX starting-image file IDs and VoiceStudio job/profile information. Completed image generation results can be previewed and explicitly approved in the existing asset catalogue for future reuse. This is owner approval, not automatic canonical promotion. Existing bounded task recovery and safe upload reconciliation remain the mechanism for retrying failed stages without replaying uncertain writes.
+
+### P1 acceptance checklist
+
+- Link Hard Truths to Workout, optionally inherit voice, save and verify both original and linked profiles; unlink and verify local configuration is retained.
+- Verify invalid links and missing/deleted source assets fail closed.
+- Copy selected sections into a different profile and verify source and target remain independent; no physical file duplicates.
+- Generate one authorized sample from the saved effective VoiceStudio voice; verify queue, playback, speed and exact revision.
+- Verify Playground preview and task reference IDs, inherited voice, and stale preview rejection.
+- Verify LTX still renders exactly one coherent starting image and run history shows the actual renderer input. Verify H3 reference mapping and targeted recovery.
+- Check desktop and mobile layout; run formatting, lint, types, unit/integration/E2E and CodeQL before merge. Live GPU/audio/image acceptance is a separate owner-authorized test.
+
+### Creator profile UX acceptance (P1 follow-up)
+
+The profile screen uses one creator navigator, a compact summary and Overview, with existing tabs retained. Canonical references and creative assets are displayed as cards. Library search and uploads open on demand; the picker supports root filters and cursor pagination. Image preview errors show an explicit retry state rather than a broken image. A failed stream is not proof that the file is missing. Investigate the actual scanner/stream response if preview retries fail. Sharing and duplication are expandable identity controls. Save and discard are in the creator header, not an overlay.
+
+Before merge, visually inspect the actual rendered page at 1440px, 1024px and 390px widths, including light/dark mode, keyboard navigation, a creator without references, valid and unavailable thumbnails, Library pagination, file selection/upload, image/audio categories, dirty-state switching, JSON, shared identities, voice generation and readiness. Confirm all P0/P1 actions remain reachable and that controls do not cover content. The UX is not accepted solely because source changes were committed.

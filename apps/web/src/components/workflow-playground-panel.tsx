@@ -1009,6 +1009,16 @@ export function WorkflowPlayground({
                 value={preview.workflowContext}
               />
               <Disclosure label="Effective task instructions — test fixture" value={preview.input} />
+              <div className="space-y-2 rounded-lg border border-border p-3">
+                <strong className="text-sm">Resolved creator profile</strong>
+                <p className="text-xs text-muted">Identity source: {str(preview.creatorContext.identitySourceName) || 'Independent creator'}</p>
+                <div className="flex flex-wrap gap-2">
+                  {array(preview.input.referenceFileIds).filter((id): id is string => typeof id === 'string' &&
+                    /^[0-9a-f-]{36}$/i.test(id)).map((id) => <img key={id} alt="Assigned test reference" className="size-16 rounded-lg object-cover" src={'/api/v1/files/' + id + '/stream'} />)}
+                </div>
+                <p className="text-xs text-muted">Voice: {str(obj(obj(preview.workflowContext).voice).profileId) || str(obj(obj(preview.creatorContext.productionDefaults).voiceStudio).profileId) || 'Not configured'}</p>
+                <p className="text-xs text-muted">References shown here are the resolved fixture input. Native GPU/audio execution is not started by Playground preview.</p>
+              </div>
               <Disclosure label="Effective creator context — test fixture" value={preview.creatorContext} />
               {preview.effectiveSourceTask != null && (
                 <Disclosure

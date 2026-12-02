@@ -1,4 +1,5 @@
-import { creatorProductionDefaultsSchema, type CreatorProductionDefaults } from './creator-production-defaults';
+import { effectiveCreatorProduction, resolveCreatorProduction } from './creator-identity';
+import type { CreatorProductionDefaults } from './creator-production-defaults';
 import { styleReferenceDirection } from './backlog-style-reference';
 import { randomUUID } from 'node:crypto';
 import { sql, publishDrafts, type Db } from '@creatoros/db';
@@ -109,6 +110,7 @@ type Snapshot = {
   referenceFileIds: string[];
   referenceFingerprints?: Record<string, string>;
   styleReferences?: CreatorProductionDefaults['assets'];
+  identitySource?: { sourceBrandId: string; characterName: string; characterNotes: string };
   videoIndex?: number;
   skippedStages?: string[];
   preparedAudio?: { videoIndex: number; audioFileId: string; durationSec?: number };
@@ -176,27 +178,6 @@ async function isolated(ctx: Ctx, subscriptionId: string) {
   return !!s?.ok;
 }
 const ltxSceneDirection = 'LTX accepts exactly one starting still per render. Compose one coherent scene with the creator identity, selected wardrobe, environment, lighting and props. Never create a collage, contact sheet or multiple panels. Use that one scene for every planned segment of this render.';
-
-async function resolveCreatorProduction(ctx: Ctx, config: AgentConfig) {
-  const [profile] = rows<{ production_defaults: unknown }>(
-    await ctx.db.execute(sql`select production_defaults from ai_profiles where org_id=${ctx.orgId} and brand_id=${config.brandId}`),
-  );
-  const defaults = creatorProductionDefaultsSchema.parse(profile?.production_defaults ?? {});
-  const voice = config.inheritCreatorVoice ? defaults.voiceStudio : null;
-  if (config.inheritCreatorVoice && !voice)
-    throw conflict('Configure the approved VoiceStudio default in Creator profiles.');
-  const selected = (config.creatorStyleFileIds ?? []).map((id) => {
-    const asset = defaults.assets.find((a) => a.fileId === id && ['WARDROBE', 'LOCATION', 'PROP'].includes(a.role));
-    if (!asset) throw conflict('A selected style reference is no longer approved in Creator profiles.');
-    return asset;
-  });
-  const assetMode = config.assetMode ?? (config.assetQuality ? defaults.assetMode : 'AUTO');
-  const resolved = agentConfigSchema.parse({
-    ...config, assetMode,
-    ...(voice ? { ttsAudio: { ...voice, creatorId: config.brandId } } : {}),
-  });
-  return { config: resolved, styleReferences: selected };
-}
 
 function sceneReferenceIds(r: Run) {
   return [...new Set([...r.snapshot.referenceFileIds, ...(r.snapshot.styleReferences ?? []).map((a) => a.fileId)])];
@@ -515,11 +496,10 @@ export async function preflightAgentRun(ctx: Ctx, id: string) {
   )
     add('Queue', 'WARNING', 'Another execution is active or paused; this request will wait.');
   if (stages.includes('IMAGE_GENERATION') || isVideo(config)) {
-    const [profile] = rows<{ reference_file_ids: string[] }>(
-      await ctx.db.execute(sql`
-      select reference_file_ids from ai_profiles where org_id=${ctx.orgId} and brand_id=${config.brandId}`),
-    );
-    const refs = workflowIdentityReferences(config.identityPolicy, profile?.reference_file_ids ?? []);
+    const identity = await effectiveCreatorProduction(ctx, config.brandId);
+    const refs = workflowIdentityReferences(config.identityPolicy, identity.referenceFileIds);
+    if (new Set([...refs, ...styleReferences.map((a) => a.fileId)]).size > 8)
+      add('References', 'BLOCKED', 'Choose at most eight combined canonical and style references.');
     if (!refs.length)
       add(
         'Identity',
@@ -699,13 +679,11 @@ export async function startAgentRun(ctx: Ctx, id: string, scheduled = false) {
       if (missing.length) throw conflict('Unverified or stale provider capabilities: ' + missing.join(', '));
     }
     if ((await runPrefs(scoped))[c.brandId]?.paused) throw conflict('Creator production is paused.');
-    const [profile] = rows<{ reference_file_ids: string[] }>(
-      await tx.execute(
-        sql`select reference_file_ids from ai_profiles where org_id=${ctx.orgId} and brand_id=${c.brandId}`,
-      ),
-    );
     // Canonical refs are identity inputs, not a prerequisite for generating new scenes.
-    const refs = workflowIdentityReferences(c.identityPolicy, profile?.reference_file_ids ?? []);
+    const identity = profileConfig.identity;
+    const refs = workflowIdentityReferences(c.identityPolicy, identity.referenceFileIds);
+    if (new Set([...refs, ...profileConfig.styleReferences.map((a) => a.fileId)]).size > 8)
+      throw badRequest('Choose at most eight combined canonical and style references.');
     const referenceFingerprints: Record<string, string> = {};
     const warnings: string[] = [];
     const needsImages = isVideo(c) || c.workflow === 'IMAGE';
@@ -763,6 +741,7 @@ export async function startAgentRun(ctx: Ctx, id: string, scheduled = false) {
       referenceFileIds: refs,
       referenceFingerprints,
       styleReferences: profileConfig.styleReferences,
+      identitySource: { sourceBrandId: identity.sourceBrandId, characterName: identity.characterName, characterNotes: identity.characterNotes },
       videoIndex: 1,
       trigger,
     };
@@ -921,7 +900,7 @@ async function updateRun(
   }
 }
 /** Check the configured target before dispatching costly media work. */
-async function workflowUploadScanner(ctx: Ctx): Promise<'READY' | 'OFFLINE' | 'MISSING'> {
+export async function workflowUploadScanner(ctx: Ctx): Promise<'READY' | 'OFFLINE' | 'MISSING'> {
   const root = ctx.env.processEnv.AI_GATEWAY_CHATGPT_UPLOAD_ROOT_ID;
   if (!root || !/^[0-9a-f-]{36}$/i.test(root)) return 'MISSING';
   const [row] = rows<{

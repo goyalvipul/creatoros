@@ -200,7 +200,3 @@ Threads is a separate login on the same Meta app. Facebook Page permissions do n
 ## Migrations already added for Comfy
 
 `0024` H3 editor, `0025` H3 project, `0026` Windows tasks, `0027` Qwen clips, `0028` Qwen project. Journal idx matches the number. Next migration is `0038`. `0030` is video trims. `0031` is YouTube playlists and AI use. `0032` is trim replace. `0033` is analytics snapshots and the media kit. `0034` is the audience breakdown column.
-
-### Facebook reference research (P0 candidate)
-
-V2 workflows support exact Facebook video URLs, channel reels URLs or a bounded list. Facebook RESEARCH uses a provider-specific strict result schema, zero vidIQ credits, actual host-observed video and transcript evidence, selected video identity and metric validation. No scraping, paid calls, transcript invention or fallback. Optional retained MP4 uses the existing owner-approved indexed source/origin path with `facebook:<numeric-id>` mapping, never the public platform URL. Strategy/script/planning receive source evidence as untrusted data; use original dialogue and canonical creator identity. Live host capability and installed executor skill update must be verified before enabling schedules. See [Facebook research P0](FACEBOOK_RESEARCH_P0.md).

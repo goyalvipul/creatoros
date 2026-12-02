@@ -486,7 +486,3 @@ OAuth state lookups now use a domain-separated HMAC derived from the existing cr
 ### Automatic VoiceStudio speech noise reduction
 
 All new VoiceStudio speech completions, manual and agent/API, use the server-side CPU FFmpeg gentle-v1 filter (`highpass=f=80,afftdn=nr=8:nf=-45:tn=1`) automatically after confirmed GPU cleanup. Do not instruct agents to run a separate denoising step. The original successful recording is retained separately; the normal audio endpoint and narration attachment use the enhanced WAV. Failure is explicit and terminal, with no raw-audio fallback. No scanner update, voice-reference modification or Qwen/music change is required. Rebuild API and web; see [VoiceStudio integration](VOICESTUDIO_INTEGRATION.md).
-
-### Facebook reference research (P0 candidate)
-
-V2 workflows support exact Facebook video URLs, channel reels URLs or a bounded list. Facebook RESEARCH uses a provider-specific strict result schema, zero vidIQ credits, actual host-observed video and transcript evidence, selected video identity and metric validation. No scraping, paid calls, transcript invention or fallback. Optional retained MP4 uses the existing owner-approved indexed source/origin path with `facebook:<numeric-id>` mapping, never the public platform URL. Strategy/script/planning receive source evidence as untrusted data; use original dialogue and canonical creator identity. Live host capability and installed executor skill update must be verified before enabling schedules. See [Facebook research P0](FACEBOOK_RESEARCH_P0.md).

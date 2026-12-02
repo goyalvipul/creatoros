@@ -61,14 +61,10 @@ export function defaultStages(
               ];
   if (assetQuality && ['H3_SHORT', 'LTX_SHORT'].includes(workflow))
     stages.splice(stages.indexOf('IMAGE_GENERATION'), 0, 'ASSET_PLANNING');
-  if (
-    (ttsAudio && workflow === 'H3_SHORT') ||
-    (research === 'FACEBOOK' && ['H3_SHORT', 'LTX_SHORT'].includes(workflow))
-  )
-    stages.unshift('CONTENT_STRATEGY', 'SCRIPT_GENERATION');
+  if (ttsAudio && workflow === 'H3_SHORT') stages.unshift('CONTENT_STRATEGY', 'SCRIPT_GENERATION');
   if ((h3Audio || ttsAudio) && workflow === 'H3_SHORT')
     stages.splice(stages.indexOf('RENDER'), 0, 'AUDIO_PREPARATION');
-  return research !== 'NONE'
+  return research === 'VIDIQ'
     ? ['RESEARCH', ...(researchMedia ? ['REFERENCE_INGESTION' as const] : []), ...stages]
     : stages;
 }

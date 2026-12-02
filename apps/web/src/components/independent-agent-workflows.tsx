@@ -955,7 +955,7 @@ export function IndependentWorkflows({
         draft.config.research,
         draft.config.assetQuality ?? false,
         !!(draft.config.h3Audio || draft.config.referenceAudio || draft.config.referenceFromResearch),
-        !!(draft.config.referenceFromResearch || draft.config.facebookResearch?.retainAuthorizedVideo),
+        !!draft.config.referenceFromResearch,
         !!draft.config.ttsAudio,
       )
     : [];
@@ -971,7 +971,7 @@ export function IndependentWorkflows({
       c.research,
       c.assetQuality ?? false,
       !!(c.h3Audio || c.referenceAudio || c.referenceFromResearch),
-      !!(c.referenceFromResearch || c.facebookResearch?.retainAuthorizedVideo),
+      !!c.referenceFromResearch,
       !!c.ttsAudio,
     );
   }

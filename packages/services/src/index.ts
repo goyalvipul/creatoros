@@ -98,3 +98,5 @@ export * from './workflow-resource-manager';
 export * from './workflow-playground';
 
 export * from './voicestudio';
+
+export * from './content-backlog';

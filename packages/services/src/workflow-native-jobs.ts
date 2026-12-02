@@ -1,6 +1,5 @@
 import { sql, type Db } from '@creatoros/db';
 import { z } from 'zod';
-import { researchSourceId } from './facebook-research';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { mkdtemp, writeFile, readFile, rm } from 'node:fs/promises';
@@ -21,7 +20,7 @@ const payloadSchema = z.union([
   z
     .object({
       kind: z.literal('REFERENCE_INGESTION'),
-      videoId: researchSourceId,
+      videoId: z.string().regex(/^[A-Za-z0-9_-]{11}$/),
       requestId: z.uuid(),
     })
     .strict(),

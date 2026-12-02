@@ -1,10 +1,5 @@
 import { z } from 'zod';
 import { qualityReportSchema } from './production-quality';
-import {
-  facebookResearchConfig,
-  facebookResearchResult,
-  validateFacebookSelection,
-} from './facebook-research';
 
 export const AGENT_EVENT = 'kemokem.task.requested';
 export const AGENT_SUBSCRIBE = 'agents.subscribe';
@@ -58,15 +53,6 @@ const research = base
   })
   .strict()
   .refine((r) => r.reservedCredits === (r.watch ? 15 : 5), 'Reservation must match approved calls.');
-const facebookResearchInput = base
-  .extend({
-    taskType: z.literal('RESEARCH'),
-    provider: z.literal('FACEBOOK'),
-    source: facebookResearchConfig,
-    reservedCredits: z.literal(0),
-  })
-  .strict();
-const researchInput = z.discriminatedUnion('provider', [research, facebookResearchInput]);
 const planning = base
   .extend({
     taskType: z.literal('PRODUCTION_PLANNING'),
@@ -154,7 +140,7 @@ export const agentTaskInput = z.discriminatedUnion('taskType', [
   strategy,
   script,
   image,
-  researchInput,
+  research,
   planning,
   video,
   seo,
@@ -361,7 +347,7 @@ export const agentTaskResult = z.discriminatedUnion('taskType', [
   strategyResult,
   scriptResult,
   imageResult,
-  z.discriminatedUnion('provider', [researchResult, facebookResearchResult]),
+  researchResult,
   planResult,
   videoResult,
   seoResult,
@@ -373,12 +359,12 @@ export type AgentTaskResult = z.infer<typeof agentTaskResult>;
 
 // The same validators that accept results also generate the machine-readable contract.
 // Native event hosts need not depend on visibility of nested MCP tool schemas.
-export function agentResultSchema(type: AgentTaskInput['taskType'], provider?: 'VIDIQ' | 'FACEBOOK') {
+export function agentResultSchema(type: AgentTaskInput['taskType']) {
   const schemas = {
     CONTENT_STRATEGY: strategyResult,
     SCRIPT_GENERATION: scriptResult,
     IMAGE_GENERATION: imageResult,
-    RESEARCH: provider === 'FACEBOOK' ? facebookResearchResult : researchResult,
+    RESEARCH: researchResult,
     PRODUCTION_PLANNING: planResult,
     VIDEO_REVIEW: videoResult,
     SEO_GENERATION: seoResult,
@@ -510,12 +496,6 @@ export function validateAgentResult(input: AgentTaskInput, result: unknown): Age
     if (!expected.length && !parsed.standalone) throw new Error('agent_standalone_seo_required');
   }
   if (input.taskType === 'RESEARCH' && parsed.taskType === 'RESEARCH') {
-    if (input.provider === 'FACEBOOK') {
-      if (parsed.provider !== 'FACEBOOK') throw new Error('agent_research_provider_mismatch');
-      validateFacebookSelection(input.source, parsed);
-      return parsed;
-    }
-    if (parsed.provider !== 'VIDIQ') throw new Error('agent_research_provider_mismatch');
     const charges = parsed.creditEvidence.charges;
     if (
       charges.length !== (input.watch ? 2 : 1) ||

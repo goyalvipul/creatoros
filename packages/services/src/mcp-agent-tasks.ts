@@ -193,9 +193,9 @@ export async function createAgentTask(
       )
         throw conflict('Workflow run task or image reservation exhausted.');
     }
-    if (input.taskType === 'RESEARCH' && !binding && !playground?.acceptResearch)
-      throw badRequest('Research requires an owner-authorized run or explicit live test.');
-    if (input.taskType === 'RESEARCH' && input.provider === 'VIDIQ') {
+    if (input.taskType === 'RESEARCH') {
+      if (!binding && !playground?.acceptResearch)
+        throw badRequest('vidIQ research requires an owner-authorized run or explicit live test.');
       const limit = (await effectiveAgentResourceLimits({ ...ctx, db: tx })).credits;
       const [credits] = rows<{ global: number; agent: number }>(
         await tx.execute(sql`
@@ -420,7 +420,6 @@ export async function claimAgentTask(auth: AgentAuth, principal: string, request
 export async function getAgentTask(auth: AgentAuth, principal: string, requestId: string, token: string) {
   return withAgentTask(auth, principal, requestId, async (_db, task) => {
     assertAgentClaim(task, token);
-    const input = agentTaskInput.parse(task.input);
     return {
       requestId,
       input: task.input,
@@ -430,10 +429,7 @@ export async function getAgentTask(auth: AgentAuth, principal: string, requestId
       deadlineAt: task.deadline_at,
       leaseUntil: task.lease_until,
       schemaVersion: agentTaskSchemaVersion(task.task_type),
-      resultSchema: agentResultSchema(
-        task.task_type,
-        input.taskType === 'RESEARCH' ? input.provider : undefined,
-      ),
+      resultSchema: agentResultSchema(task.task_type),
     };
   });
 }
@@ -511,7 +507,6 @@ export async function finishAgentTask(
     }
     if (
       result.taskType === 'RESEARCH' &&
-      result.provider === 'VIDIQ' &&
       (!task.claimed_at ||
         result.creditEvidence.charges.some(
           (c) =>
@@ -563,9 +558,7 @@ export async function finishAgentTask(
       update agent_tasks set state='COMPLETED',result=${JSON.stringify(result)}::jsonb,
         completed_at=now(),terminal_at=now(),lease_until=null where id=${requestId}
     `);
-    if (result.taskType === 'RESEARCH' && result.provider === 'FACEBOOK')
-      await capabilityEvidence(db, requestId, 'FACEBOOK_RESEARCH', 'VERIFIED');
-    else await capabilityEvidence(db, requestId, task.task_type, 'VERIFIED');
+    await capabilityEvidence(db, requestId, task.task_type, 'VERIFIED');
     return { requestId, state: 'COMPLETED' };
   });
 }
@@ -581,15 +574,8 @@ export async function failAgentTask(
     assertAgentClaim(task, token);
     await db.execute(sql`update agent_tasks set state='FAILED',error_code=${code},progress=${detail},
       terminal_at=now(),lease_until=null where id=${requestId}`);
-    if (code === 'CAPABILITY_UNAVAILABLE') {
-      const input = agentTaskInput.parse(task.input);
-      await capabilityEvidence(
-        db,
-        requestId,
-        input.taskType === 'RESEARCH' && input.provider === 'FACEBOOK' ? 'FACEBOOK_RESEARCH' : task.task_type,
-        'UNAVAILABLE',
-      );
-    }
+    if (code === 'CAPABILITY_UNAVAILABLE')
+      await capabilityEvidence(db, requestId, task.task_type, 'UNAVAILABLE');
     return { requestId, state: 'FAILED' };
   });
 }

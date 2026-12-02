@@ -24,6 +24,7 @@ import {
 import type { z } from 'zod';
 import { audit, emit } from './audit';
 import { scannerEndpoints, isTailnetIp } from './scanner-endpoints';
+import { pendingScannerRestart } from './scanner-control';
 import { decrypt, encrypt, hmacHex, pairingCode, randomToken, safeEqualHex, sha256Hex } from './crypto';
 import { AppError, notFound, unauthorized, type Ctx, type ServiceEnv } from './types';
 
@@ -88,6 +89,9 @@ export async function pairDevice(
           displayName: input.label || code.label || existing.displayName,
           state: 'ONLINE',
           revokedAt: null,
+          listenUrls: [],
+          tailscaleHint: null,
+          load: {},
           lastSeenAt: now,
           signingKeyEnc: encrypt(signingKey, env.encryptionKey),
           lastError: null,
@@ -235,6 +239,9 @@ export async function agentHeartbeat(db: Db, agent: AuthedAgent, input: unknown)
   const body = heartbeatSchema.parse(input);
   const now = new Date();
   const wasOffline = agent.device.state === 'OFFLINE';
+  const advertised = scannerEndpoints(body.listenUrls);
+  const hint = isTailnetIp(body.tailscaleIp) ? body.tailscaleIp : null;
+  const load = { ...body.load, ...(body.scannerListenerReady !== undefined ? { scannerListenerReady: body.scannerListenerReady } : {}) };
   await db
     .update(devices)
     .set({
@@ -243,9 +250,16 @@ export async function agentHeartbeat(db: Db, agent: AuthedAgent, input: unknown)
       agentVersion: body.agentVersion,
       hostname: body.hostname ?? agent.device.hostname,
       os: body.os ?? agent.device.os,
-      listenUrls: scannerEndpoints(body.listenUrls, body.tailscaleIp),
-      tailscaleHint: isTailnetIp(body.tailscaleIp) ? body.tailscaleIp : null,
-      load: body.load ?? {},
+      listenUrls: advertised,
+      tailscaleHint: hint,
+      // Preserve server-owned recovery state atomically across concurrent heartbeats.
+      load: sql`${JSON.stringify(load)}::jsonb || jsonb_build_object(
+        '_scannerRestart', ${devices.load}->'_scannerRestart',
+        '_scannerConnectivity', case
+          when to_jsonb(${devices.listenUrls}) <> ${JSON.stringify(advertised)}::jsonb
+            or ${devices.tailscaleHint} is distinct from ${hint}::text
+          then jsonb_build_object('status','UNKNOWN','lastSuccessAt',${devices.load}->'_scannerConnectivity'->>'lastSuccessAt')
+          else ${devices.load}->'_scannerConnectivity' end)`,
       lastError: null,
     })
     .where(eq(devices.id, agent.deviceId));
@@ -291,6 +305,7 @@ export async function getAgentConfig(db: Db, agent: AuthedAgent): Promise<AgentC
     heartbeatSeconds: 30,
     maxConcurrentHash: 1,
     revoked: false,
+    ...pendingScannerRestart(agent.device.load),
     roots: roots.map((r) => ({
       rootId: r.id,
       displayPath: r.displayPath,

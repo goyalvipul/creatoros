@@ -61,7 +61,7 @@ import {
 import { notify } from './notifications';
 import { resolveAgentContext, verifiedAnalytics, persistAnalyticsLearning } from './agent-p1';
 import { createDraftProject } from './projects';
-import { selectBacklogBriefs, reserveBacklogBriefs, attachBacklogProject, completeBacklogBrief, backlogBriefForIndex, backlogPrompt, type BacklogBrief } from './content-backlog';
+import { selectBacklogBriefs, reserveBacklogBriefs, attachBacklogProject, completeBacklogBrief, backlogBriefForIndex, backlogPrompt, backlogDirection, type BacklogBrief } from './content-backlog';
 import { productionPlanInputSchema, submitProductionPlan } from './production-plan';
 import { generateLtx, ltxApiWorkflow } from './comfy';
 import { runEvent, runPrefs, controlProductionRun, setAutomatedProjectStage } from './production-run';
@@ -1021,6 +1021,7 @@ async function sceneAssets(ctx: Ctx, r: Run, prepare: boolean): Promise<Prepared
         // A previously reviewed reused file that changed must never be silently replaced.
         if (existingReview && !imageTask) throw conflict('Approved reused asset changed or is unavailable.');
         const prompt = [
+          c.research === 'BACKLOG' && backlogDirection,
           taskInstructions(c, null, 'IMAGE_GENERATION'),
           'Asset role: ' + asset.role,
           'Required for scene(s): ' + asset.segmentIndexes.map((i) => i + 1).join(', '),
@@ -1066,6 +1067,7 @@ async function sceneAssets(ctx: Ctx, r: Run, prepare: boolean): Promise<Prepared
           requirements: asset.requirement,
           requiredChecks: asset.requiredChecks,
           instructions: [
+            c.research === 'BACKLOG' && backlogDirection,
             taskInstructions(c, { role: asset.role, requirement: asset.requirement }),
             c.imageReviewInstructions,
           ]
@@ -1168,7 +1170,7 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
   }
   const research = c.research === 'VIDIQ' && key !== 'RESEARCH' ? await resultFor(ctx, r, 'RESEARCH') : null;
   const backlog = c.research === 'BACKLOG' ? backlogBriefForIndex(r.snapshot.backlogBriefs, r.snapshot.videoIndex ?? 1) : undefined;
-  const sourceInstructions = backlog ? backlogPrompt(backlog) + '\n\n' : '';
+  const sourceInstructions = backlog ? backlogDirection + '\n\n' : '';
   const node = c.graph?.find((n) => n.stage === key);
   const dependencies: Partial<Record<WorkflowStage, unknown>> = {};
   for (const dep of node?.dependsOn ?? []) dependencies[dep] = await dependencyOutput(ctx, r, dep);
@@ -1192,10 +1194,10 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
         : c,
       c.graph || r.dagNode || r.snapshot.trigger
         ? {
+            prior,
             mapped,
             dependencies: r.dagNode ? dagDependencies : dependencies,
             trigger: r.snapshot.trigger,
-            prior,
           }
         : prior,
       key,

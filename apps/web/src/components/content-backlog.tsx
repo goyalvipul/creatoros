@@ -31,7 +31,7 @@ export function ContentBacklog() {
   const [error,setError] = useState('');
   useEffect(() => { if (workspaceId) setBrandId(workspaceId); }, [workspaceId]);
   useEffect(() => { if (!brandId && brands.length === 1) setBrandId(brands[0]!.id); }, [brands,brandId]);
-  const items = useApi<Item[]>(brandId ? '/content/backlog' : null, { query: { brandId }, keepPreviousData: false });
+  const items = useApi<Item[]>(brandId ? '/content/backlog' : null, { query: { brandId }, keepPreviousData: false, refreshInterval: 10000 });
   const open = (item?:Item, duplicate=false) => {
     setDraft(item ? { concept:item.concept,details:item.details,imageDetails:item.imageDetails,dialogueExplanation:item.dialogueExplanation } : empty());
     setSelected({id:item && !duplicate ? item.id : null, brandId:item?.brandId ?? brandId});
@@ -91,6 +91,7 @@ export function ContentBacklog() {
         <div className="space-y-3"><strong>{draft.concept}</strong>{fields.map(([key,label])=><div key={key}><p className="text-xs font-semibold text-muted">{label}</p><p className="whitespace-pre-wrap text-sm break-words">{draft[key]||'—'}</p></div>)}</div>
       </FormDialog> :
       <FormDialog open title={selected.id?'Edit backlog idea':'Add backlog idea'} submitLabel="Save idea" onClose={()=>setSelected(null)} onSubmit={async()=>{
+        if (!draft.concept.trim()) throw new Error('Concept is required.');
         if(selected.id) await patch('/content/backlog/'+selected.id,draft);
         else await post('/content/backlog',{...draft,brandId:selected.brandId});
         await items.mutate();setSelected(null);

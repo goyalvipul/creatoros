@@ -280,3 +280,17 @@ it('defaults imported existing workflows to automatic identity selection', () =>
   expect(agentConfigSchema.parse(base).identityPolicy).toBe('AUTO');
   expect(agentConfigSchema.parse({ ...base, identityPolicy: 'FACELESS' }).identityPolicy).toBe('FACELESS');
 });
+
+
+it('uses Content Backlog without a paid research task and reserves strategy and script capacity', () => {
+  const raw = { ...base, workflow: 'H3_SHORT', workerId: id, research: 'BACKLOG', dailyTasks: 7 };
+  const config = agentConfigSchema.parse(raw);
+  expect(workflowStages(config).slice(0,3)).toEqual(['CONTENT_STRATEGY','SCRIPT_GENERATION','PRODUCTION_PLANNING']);
+  expect(workflowStages(config)).not.toContain('RESEARCH');
+  expect(plannedResources(config).credits).toBe(0);
+  expect(plannedResources(config).tasks).toBe(7);
+  expect(agentConfigSchema.safeParse({ ...raw, dailyTasks: 6 }).success).toBe(false);
+  expect(agentConfigSchema.safeParse({ ...raw, vidiqCredits: 5 }).success).toBe(false);
+  expect(agentConfigSchema.safeParse({ ...raw, workflow:'SCRIPT' }).success).toBe(false);
+  expect(agentConfigSchema.safeParse({ ...raw, research: 'FACEBOOK' }).success).toBe(false);
+});

@@ -363,3 +363,10 @@ it('requires both original VoiceStudio narration and a protected image-to-LTX ch
     }).success,
   ).toBe(false);
 });
+
+it('requires explicit VoiceStudio inheritance and unique optional creator style references', () => {
+  expect(agentConfigSchema.safeParse({ ...base, inheritCreatorVoice: true }).success).toBe(false);
+  expect(agentConfigSchema.safeParse({ ...base, creatorStyleFileIds: [id, id] }).success).toBe(false);
+  expect(agentConfigSchema.safeParse({ ...base, creatorStyleFileIds: [id] }).success).toBe(true);
+  expect(agentConfigSchema.safeParse({ ...base, assetMode: 'LIBRARY_ONLY' }).success).toBe(false);
+});

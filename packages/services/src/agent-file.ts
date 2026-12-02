@@ -2,7 +2,7 @@ import { sql, type Db } from '@creatoros/db';
 import { AppError, type ServiceEnv } from './types';
 import { getDeviceSigningKey, signAgentFetch } from './devices';
 import { scannerEndpoints } from './scanner-endpoints';
-import { boundedScannerBody, fetchScannerMedia } from './scanner-transport';
+import { boundedScannerBody, fetchScannerMedia, retryScannerRead } from './scanner-transport';
 
 const rowsOf = <T>(r: unknown): T[] => (r as { rows: T[] }).rows;
 
@@ -70,4 +70,38 @@ export async function openAgentFile(
     mime: f.mime || upstream.headers.get('content-type') || 'application/octet-stream',
     name: f.fileName,
   };
+}
+
+/** Read and validate the entire media file before passing it to another system.
+ * A transient failure discards partial bytes and restarts the authorized read once. */
+export async function readAgentFileBytes(
+  db: Db,
+  env: ServiceEnv,
+  orgId: string,
+  fileId: string,
+  maxBytes: number,
+  fetchImpl: typeof fetch = fetch,
+) {
+  return retryScannerRead(async () => {
+    const file = await openAgentFile(db, env, orgId, fileId, fetchImpl);
+    if (file.size > maxBytes) {
+      await file.body.cancel().catch(() => {});
+      throw new AppError(413, 'MEDIA_TOO_LARGE', 'The original file exceeds the media size limit.');
+    }
+    const reader = file.body.getReader();
+    const chunks: Buffer[] = [];
+    let size = 0;
+    try {
+      for (;;) {
+        const part = await reader.read();
+        if (part.done) break;
+        size += part.value.byteLength;
+        if (size > maxBytes) throw new AppError(413, 'MEDIA_TOO_LARGE', 'The original file exceeds the media size limit.');
+        chunks.push(Buffer.from(part.value));
+      }
+      return { bytes: Buffer.concat(chunks), name: file.name, mime: file.mime };
+    } finally {
+      await reader.cancel().catch(() => {});
+    }
+  });
 }

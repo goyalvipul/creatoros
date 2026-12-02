@@ -14,6 +14,7 @@ export type VoiceDefault = {
   profileId: string; profileRevision: string; speed: number; rightsConfirmed: true;
 };
 export type ProductionDefaults = {
+  sharedIdentity?: { sourceBrandId: string; shareVoice: boolean } | null;
   assets: CreatorAsset[];
   voiceStudio: VoiceDefault | null;
   preferredEngine: 'H3_SHORT' | 'LTX_SHORT' | null;

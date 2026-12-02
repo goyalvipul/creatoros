@@ -1,4 +1,5 @@
 import fs from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { and, derivedPreviews, eq, fileInstances, sql, type Db, type SQL } from '@creatoros/db';
 import { mapToSmbPath, trimTrailingChars, type PathOs } from '@creatoros/domain';
@@ -363,14 +364,30 @@ export async function storePreview(
     .where(and(eq(fileInstances.id, instanceId), eq(fileInstances.orgId, agent.orgId)));
   if (!inst) throw notFound('File');
   if (inst.deviceId !== agent.deviceId) throw forbidden('This device does not own that file');
-  const rel = previewRelPath(agent.orgId, instanceId, variant);
+  return writeDerivedPreview(db, env, inst, bytes, contentType, variant);
+}
+
+/** Internal server-side derived-cache writer; input ownership must be resolved by caller. */
+export async function writeDerivedPreview(
+  db: Db, env: ServiceEnv,
+  inst: { id: string; orgId: string; mediaObjectId: string | null },
+  bytes: Buffer, contentType: string, variant: string,
+) {
+  if (bytes.length === 0 || bytes.length > 2_000_000 || !/^[a-z0-9-]{1,80}$/.test(variant))
+    throw badRequest('Invalid derived preview.');
+  const instanceId = inst.id;
+  const rel = previewRelPath(inst.orgId, instanceId, variant);
   const abs = path.join(env.mediaPreviewDir, rel);
   await fs.mkdir(path.dirname(abs), { recursive: true });
-  await fs.writeFile(abs, bytes);
+  const temp = abs + '.' + randomUUID() + '.part';
+  try {
+    await fs.writeFile(temp, bytes, { mode: 0o600 });
+    await fs.rename(temp, abs);
+  } finally { await fs.rm(temp, { force: true }); }
   await db
     .insert(derivedPreviews)
     .values({
-      orgId: agent.orgId,
+      orgId: inst.orgId,
       fileInstanceId: instanceId,
       mediaObjectId: inst.mediaObjectId,
       variantKey: variant,
@@ -382,6 +399,7 @@ export async function storePreview(
     .onConflictDoUpdate({
       target: [derivedPreviews.fileInstanceId, derivedPreviews.variantKey],
       set: {
+        mediaObjectId: inst.mediaObjectId,
         relativeCachePath: rel,
         contentType,
         sizeBytes: bytes.length,

@@ -264,7 +264,7 @@ function ProfileEditor({
               const sourceDefaults = readDefaults(source.productionDefaults);
               setDraft((prev) => {
                 const current = prev ?? value;
-                const next = { ...current, productionDefaults: { ...current.productionDefaults } };
+                const next: Profile = { ...current, productionDefaults: { ...current.productionDefaults } };
                 if (options.identity) {
                   next.referenceFileIds = [...resolved.referenceFileIds];
                   next.characterName = resolved.characterName;

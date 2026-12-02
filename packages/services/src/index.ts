@@ -116,3 +116,5 @@ export * from './reference-image';
 export * from './image-preview';
 
 export * from './creator-profile-bundle';
+
+export * from './scanner-endpoints';

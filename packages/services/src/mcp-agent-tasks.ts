@@ -1,7 +1,12 @@
 import { h3SegmentDurations } from './agent-studio-contract';
 import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import { backlogBriefForIndex, backlogDirection, backlogQuotedDialogue, type BacklogBrief } from './content-backlog';
+import {
+  backlogBriefForIndex,
+  backlogDirection,
+  backlogQuotedDialogue,
+  type BacklogBrief,
+} from './content-backlog';
 import { sql, type Executor } from '@creatoros/db';
 import { badRequest, conflict, forbidden, notFound, type Ctx } from './types';
 import { decrypt } from './crypto';
@@ -278,7 +283,13 @@ export async function createAgentTask(
     const { profile, creatorContext } = await agentCreatorContext(scoped, input.brandId, !!playground);
     let uploadRootId: string | null = null;
     const [runIdentity] = binding
-      ? rows<{ refs: string[]; policy: string | null; research: string | null; backlogBriefs: BacklogBrief[] | null; videoIndex: number | null }>(
+      ? rows<{
+          refs: string[];
+          policy: string | null;
+          research: string | null;
+          backlogBriefs: BacklogBrief[] | null;
+          videoIndex: number | null;
+        }>(
           await tx.execute(sql`
       select snapshot->'referenceFileIds' as refs,snapshot->'config'->>'identityPolicy' as policy,
         snapshot->'config'->>'research' as research,snapshot->'backlogBriefs' as "backlogBriefs",(snapshot->>'videoIndex')::int as "videoIndex"
@@ -289,7 +300,10 @@ export async function createAgentTask(
     if (runIdentity?.research === 'BACKLOG') {
       if (input.taskType === 'RESEARCH') throw conflict('Backlog does not authorize external research.');
       const brief = backlogBriefForIndex(runIdentity.backlogBriefs ?? undefined, runIdentity.videoIndex ?? 1);
-      Object.assign(creatorContext, { contentBacklog: { ...brief, optionalExactDialogue: backlogQuotedDialogue(brief.dialogueExplanation) }, contentBacklogDirection: backlogDirection });
+      Object.assign(creatorContext, {
+        contentBacklog: { ...brief, optionalExactDialogue: backlogQuotedDialogue(brief.dialogueExplanation) },
+        contentBacklogDirection: backlogDirection,
+      });
     }
     if (runIdentity) {
       Object.assign(creatorContext, {

@@ -35,7 +35,13 @@ function preview(idea: { conceptDetail?: string | null; pitch?: string | null })
 }
 
 export default function ContentPage() {
-  return uxV5() ? <ContentPlayground /> : <ContentTabs><ContentList /></ContentTabs>;
+  return uxV5() ? (
+    <ContentPlayground />
+  ) : (
+    <ContentTabs>
+      <ContentList />
+    </ContentTabs>
+  );
 }
 
 function ContentList() {

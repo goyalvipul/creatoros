@@ -339,7 +339,12 @@ export function AgentStudioCard() {
   );
   const extra = config.graph?.filter((n) => !required.includes(n.stage)).length ?? 0;
   const neededTasks =
-    count * (baseTasks + extra + (config.research === 'VIDIQ' ? 1 : 0) + (config.ttsAudio || config.research === 'BACKLOG' ? 2 : 0)) + (config.retrySlots ?? 0);
+    count *
+      (baseTasks +
+        extra +
+        (config.research === 'VIDIQ' ? 1 : 0) +
+        (config.ttsAudio || config.research === 'BACKLOG' ? 2 : 0)) +
+    (config.retrySlots ?? 0);
   const baseImages = video ? imageAttempts + 1 : config.workflow === 'IMAGE' ? 1 : 0;
   const neededImages = count * baseImages + (baseImages ? (config.retrySlots ?? 0) : 0);
   const neededCredits = config.research === 'VIDIQ' ? count * (config.vidiqWatch ? 15 : 5) : 0;
@@ -1035,7 +1040,12 @@ export function AgentStudioCard() {
                   {video && <option value="BACKLOG">Content Backlog (owner ideas)</option>}
                 </select>
               </label>
-              {config.research === 'BACKLOG' && <p className="text-xs text-muted">Uses the oldest pending idea for this creator from Content → Backlog. One idea per video. No external research or vidIQ credits.</p>}
+              {config.research === 'BACKLOG' && (
+                <p className="text-xs text-muted">
+                  Uses the oldest pending idea for this creator from Content → Backlog. One idea per video. No
+                  external research or vidIQ credits.
+                </p>
+              )}
               {config.research === 'VIDIQ' && (
                 <div className="space-y-2 rounded border border-border p-3">
                   <label className="block text-sm">

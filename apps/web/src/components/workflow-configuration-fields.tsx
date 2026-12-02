@@ -244,7 +244,19 @@ export function WorkflowConfigurationFields({
             {video && <option value="BACKLOG">Content Backlog (owner ideas)</option>}
           </select>
         </label>
-        {c.research === 'BACKLOG' && <div className="rounded-lg border border-border p-3 text-sm"><strong>Creator Content Backlog</strong><p className="mt-1 text-xs text-muted">One oldest pending idea per video. The run snapshots concept, video details, image hints and dialogue guidance; no external research. An empty backlog blocks admission before creating projects.</p><a className="mt-2 inline-block underline" href="/content?tab=backlog">Open Content Backlog</a></div>}
+        {c.research === 'BACKLOG' && (
+          <div className="rounded-lg border border-border p-3 text-sm">
+            <strong>Creator Content Backlog</strong>
+            <p className="mt-1 text-xs text-muted">
+              One oldest pending idea per video. The run snapshots concept, video details, image hints and
+              dialogue guidance; no external research. An empty backlog blocks admission before creating
+              projects.
+            </p>
+            <a className="mt-2 inline-block underline" href="/content?tab=backlog">
+              Open Content Backlog
+            </a>
+          </div>
+        )}
         {c.research === 'VIDIQ' && (
           <>
             <label className="block text-sm">

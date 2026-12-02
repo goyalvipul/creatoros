@@ -238,8 +238,16 @@ export const agentConfigSchema = z
       ctx.addIssue({ code: 'custom', message: 'Set vidIQ credits to zero for non-vidIQ research.' });
     if (c.research === 'BACKLOG' && !['H3_SHORT', 'LTX_SHORT'].includes(c.workflow))
       ctx.addIssue({ code: 'custom', message: 'Content Backlog is a video production source.' });
-    if (c.research === 'BACKLOG' && (c.referenceFromResearch || c.dag?.some((n) => n.stage === 'RESEARCH') || c.graph?.some((n) => n.stage === 'RESEARCH')))
-      ctx.addIssue({ code: 'custom', message: 'Backlog is selected natively; remove external research and research-media nodes.' });
+    if (
+      c.research === 'BACKLOG' &&
+      (c.referenceFromResearch ||
+        c.dag?.some((n) => n.stage === 'RESEARCH') ||
+        c.graph?.some((n) => n.stage === 'RESEARCH'))
+    )
+      ctx.addIssue({
+        code: 'custom',
+        message: 'Backlog is selected natively; remove external research and research-media nodes.',
+      });
     if (
       (c.workflow === 'IMAGE' || c.workflow === 'H3_SHORT' || c.workflow === 'LTX_SHORT') &&
       c.dailyImages < 1
@@ -343,7 +351,13 @@ export function plannedResources(c: AgentConfig): AgentResources {
   const extraImages =
     c.dag?.filter((n) => n.stage === 'IMAGE_GENERATION' && n.id !== 'IMAGE_GENERATION').length ?? 0;
   return {
-    tasks: n * (creative + extra + (c.ttsAudio || c.research === 'BACKLOG' ? 2 : 0) + (c.research === 'VIDIQ' ? 1 : 0)) + c.retrySlots,
+    tasks:
+      n *
+        (creative +
+          extra +
+          (c.ttsAudio || c.research === 'BACKLOG' ? 2 : 0) +
+          (c.research === 'VIDIQ' ? 1 : 0)) +
+      c.retrySlots,
     images: n * (images + extraImages) + (images || extraImages ? c.retrySlots : 0),
     renders: video ? n * (1 + c.maxRegenerations + (c.ttsAudio ? 1 : 0)) : 0,
     credits: c.research === 'VIDIQ' ? n * (1 + extraResearch) * (c.vidiqWatch ? 15 : 5) : 0,
@@ -388,7 +402,8 @@ export function defaultWorkflowStages(config: AgentConfig): WorkflowStage[] {
                 'FINALIZE',
               ];
   if (config.assetQuality) stages.splice(stages.indexOf('IMAGE_GENERATION'), 0, 'ASSET_PLANNING');
-  if (config.ttsAudio || config.research === 'BACKLOG') stages.unshift('CONTENT_STRATEGY', 'SCRIPT_GENERATION');
+  if (config.ttsAudio || config.research === 'BACKLOG')
+    stages.unshift('CONTENT_STRATEGY', 'SCRIPT_GENERATION');
   if (config.h3Audio || config.referenceAudio || config.referenceFromResearch || config.ttsAudio)
     stages.splice(stages.indexOf('RENDER'), 0, 'AUDIO_PREPARATION');
   return config.research === 'VIDIQ'

@@ -119,19 +119,40 @@ function nextStickyColor(rows: IdeaRow[], wallColors: Record<string, string>) {
 }
 
 export function ContentPlayground() {
-  return <ContentTabs><IdeaWall/></ContentTabs>;
+  return (
+    <ContentTabs>
+      <IdeaWall />
+    </ContentTabs>
+  );
 }
 
-export function ContentTabs({children}:{children:ReactNode}) {
-  const [tab,setTab] = useState<'wall'|'backlog'>('wall');
-  useEffect(() => { if (new URLSearchParams(window.location.search).get('tab') === 'backlog') setTab('backlog'); }, []);
-  return <div className="space-y-5">
-    <nav aria-label="Content views" className="flex gap-2 border-b border-border">
-      {(['wall','backlog'] as const).map(value=><button key={value} type="button" aria-pressed={tab===value} className={clsx('border-b-2 px-4 py-3 text-sm font-semibold',tab===value?'border-accent text-accent':'border-transparent text-muted hover:text-ink')} onClick={()=>setTab(value)}>{value==='wall'?'My Wall':'Backlog'}</button>)}
-    </nav>
-    <div hidden={tab!=='wall'}>{children}</div>
-    {tab==='backlog' && <ContentBacklog/>}
-  </div>;
+export function ContentTabs({ children }: { children: ReactNode }) {
+  const [tab, setTab] = useState<'wall' | 'backlog'>('wall');
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get('tab') === 'backlog') setTab('backlog');
+  }, []);
+  return (
+    <div className="space-y-5">
+      <nav aria-label="Content views" className="flex gap-2 border-b border-border">
+        {(['wall', 'backlog'] as const).map((value) => (
+          <button
+            key={value}
+            type="button"
+            aria-pressed={tab === value}
+            className={clsx(
+              'border-b-2 px-4 py-3 text-sm font-semibold',
+              tab === value ? 'border-accent text-accent' : 'border-transparent text-muted hover:text-ink',
+            )}
+            onClick={() => setTab(value)}
+          >
+            {value === 'wall' ? 'My Wall' : 'Backlog'}
+          </button>
+        ))}
+      </nav>
+      <div hidden={tab !== 'wall'}>{children}</div>
+      {tab === 'backlog' && <ContentBacklog />}
+    </div>
+  );
 }
 
 function IdeaWall() {

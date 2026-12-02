@@ -61,7 +61,16 @@ import {
 import { notify } from './notifications';
 import { resolveAgentContext, verifiedAnalytics, persistAnalyticsLearning } from './agent-p1';
 import { createDraftProject } from './projects';
-import { selectBacklogBriefs, reserveBacklogBriefs, attachBacklogProject, completeBacklogBrief, backlogBriefForIndex, backlogPrompt, backlogDirection, type BacklogBrief } from './content-backlog';
+import {
+  selectBacklogBriefs,
+  reserveBacklogBriefs,
+  attachBacklogProject,
+  completeBacklogBrief,
+  backlogBriefForIndex,
+  backlogPrompt,
+  backlogDirection,
+  type BacklogBrief,
+} from './content-backlog';
 import { productionPlanInputSchema, submitProductionPlan } from './production-plan';
 import { generateLtx, ltxApiWorkflow } from './comfy';
 import { runEvent, runPrefs, controlProductionRun, setAutomatedProjectStage } from './production-run';
@@ -664,7 +673,8 @@ export async function startAgentRun(ctx: Ctx, id: string, scheduled = false) {
         }
       }
     }
-    const backlogBriefs = c.research === 'BACKLOG' ? await selectBacklogBriefs(scoped, c.brandId, c.videosPerRun) : undefined;
+    const backlogBriefs =
+      c.research === 'BACKLOG' ? await selectBacklogBriefs(scoped, c.brandId, c.videosPerRun) : undefined;
     let projectId = c.projectId,
       productionRunId: string | null = null,
       planId: string | null = null;
@@ -678,14 +688,24 @@ export async function startAgentRun(ctx: Ctx, id: string, scheduled = false) {
       productionRunId = pr.id;
       planId = c.workflow === 'H3_SHORT' ? randomUUID() : null;
       const project = await createDraftProject(tx, scoped, {
-        title: backlogBriefs?.[0]?.concept ?? (c.name + ' · ' + clock.day + (scheduled ? '' : ' · ' + slot.slice(11, 19))),
+        title:
+          backlogBriefs?.[0]?.concept ??
+          c.name + ' · ' + clock.day + (scheduled ? '' : ' · ' + slot.slice(11, 19)),
         brandId: c.brandId,
         type: 'OTHER',
         contentFormat: 'OTHER',
         brief: backlogBriefs?.[0] ? backlogPrompt(backlogBriefs[0]) : c.instructions,
       });
       projectId = project.id;
-      await runEvent(tx, ctx.orgId, pr.id, 'RESEARCHING', backlogBriefs ? 'Reserved owner Content Backlog ideas; no external research.' : 'Native agent owns this production run.');
+      await runEvent(
+        tx,
+        ctx.orgId,
+        pr.id,
+        'RESEARCHING',
+        backlogBriefs
+          ? 'Reserved owner Content Backlog ideas; no external research.'
+          : 'Native agent owns this production run.',
+      );
     }
     const snapshot: Snapshot = {
       config: c,
@@ -1169,7 +1189,10 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
     }
   }
   const research = c.research === 'VIDIQ' && key !== 'RESEARCH' ? await resultFor(ctx, r, 'RESEARCH') : null;
-  const backlog = c.research === 'BACKLOG' ? backlogBriefForIndex(r.snapshot.backlogBriefs, r.snapshot.videoIndex ?? 1) : undefined;
+  const backlog =
+    c.research === 'BACKLOG'
+      ? backlogBriefForIndex(r.snapshot.backlogBriefs, r.snapshot.videoIndex ?? 1)
+      : undefined;
   const sourceInstructions = backlog ? backlogDirection + '\n\n' : '';
   const node = c.graph?.find((n) => n.stage === key);
   const dependencies: Partial<Record<WorkflowStage, unknown>> = {};
@@ -1188,21 +1211,24 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
     (r.dagNode?.dependsOn ?? []).map((id) => [id, r.dagOutcomes?.[id]?.output ?? null]),
   );
   const instructions = (prior: unknown) =>
-    (sourceInstructions + taskInstructions(
-      r.dagNode && r.dagNode.id !== key
-        ? { ...c, instructions: [c.instructions, r.dagNode.instructions].filter(Boolean).join('\n\n') }
-        : c,
-      c.graph || r.dagNode || r.snapshot.trigger
-        ? {
-            ...(backlog ? {prior} : {}),
-            mapped,
-            dependencies: r.dagNode ? dagDependencies : dependencies,
-            trigger: r.snapshot.trigger,
-            ...(!backlog ? {prior} : {}),
-          }
-        : prior,
-      key,
-    )).slice(0, 19000);
+    (
+      sourceInstructions +
+      taskInstructions(
+        r.dagNode && r.dagNode.id !== key
+          ? { ...c, instructions: [c.instructions, r.dagNode.instructions].filter(Boolean).join('\n\n') }
+          : c,
+        c.graph || r.dagNode || r.snapshot.trigger
+          ? {
+              ...(backlog ? { prior } : {}),
+              mapped,
+              dependencies: r.dagNode ? dagDependencies : dependencies,
+              trigger: r.snapshot.trigger,
+              ...(!backlog ? { prior } : {}),
+            }
+          : prior,
+        key,
+      )
+    ).slice(0, 19000);
   // Parallel admissions never move the durable cursor. It joins all tasks in topological order.
   const available = (stage: WorkflowStage) =>
     r.dagNode
@@ -1751,9 +1777,11 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
         productionPlanInputSchema.parse({
           runId: r.production_run_id,
           form,
-          sourceEvidence: backlog ? JSON.stringify({ source: 'CONTENT_BACKLOG', backlogId: backlog.id, concept: backlog.concept }) : research
-            ? JSON.stringify({ hostReported: true, source: research }).slice(0, 20000)
-            : 'Original owner-directed content; no external research claimed.',
+          sourceEvidence: backlog
+            ? JSON.stringify({ source: 'CONTENT_BACKLOG', backlogId: backlog.id, concept: backlog.concept })
+            : research
+              ? JSON.stringify({ hostReported: true, source: research }).slice(0, 20000)
+              : 'Original owner-directed content; no external research claimed.',
           brief: plan.brief,
           assets: [],
           qualityReferenceFileIds: [...new Set([...refs, images.primary])].slice(0, 4),
@@ -1996,7 +2024,7 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
     if (index < c.videosPerRun) {
       const nextBacklog = backlog ? backlogBriefForIndex(r.snapshot.backlogBriefs, index + 1) : undefined;
       const project = await createDraftProject(ctx.db, ctx, {
-        title: nextBacklog?.concept ?? (c.name + ' · ' + r.slot + ' · ' + (index + 1)),
+        title: nextBacklog?.concept ?? c.name + ' · ' + r.slot + ' · ' + (index + 1),
         brandId: r.brand_id,
         type: 'OTHER',
         contentFormat: 'OTHER',

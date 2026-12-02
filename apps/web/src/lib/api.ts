@@ -83,15 +83,21 @@ export async function api<T = any>(path: string, opts: CallOpts = {}): Promise<T
   const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
   if (offline && method !== 'GET' && method !== 'DELETE') rememberOffline(method, queuePath, opts.body);
   let res: Response;
+  let text: string;
+  // Reads are safe to bound; never replay a mutation with an uncertain server outcome.
+  const signal = method === 'GET' ? AbortSignal.timeout(path.includes('/preflight') ? 210000 : 75000) : undefined;
   try {
     res = await fetch(`/api/v1${queuePath}`, {
       method,
       headers,
       credentials: 'same-origin',
       keepalive: opts.keepalive,
+      signal,
       body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
     });
+    text = await res.text();
   } catch {
+    if (signal?.aborted) throw new ApiError(504, 'TIMEOUT', 'The server took too long to respond. Retry the read when storage and workers are reachable.');
     if (method !== 'GET' && method !== 'DELETE') rememberOffline(method, queuePath, opts.body);
     throw new ApiError(
       0,
@@ -99,7 +105,6 @@ export async function api<T = any>(path: string, opts: CallOpts = {}): Promise<T
       'Cannot reach the server. Check that Creator OS is running and you are online.',
     );
   }
-  const text = await res.text();
   let json: any = null;
   try {
     json = text ? JSON.parse(text) : null;

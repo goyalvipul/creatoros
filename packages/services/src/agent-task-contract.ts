@@ -56,6 +56,7 @@ const research = base
 const planning = base
   .extend({
     taskType: z.literal('PRODUCTION_PLANNING'),
+    styleReferenceId: uuid.optional(),
     projectId: uuid,
     durationSec: z.number().int().min(3).max(30),
     aspect: z.enum(['9:16', '16:9', '1:1']),
@@ -230,6 +231,7 @@ const planResult = z
     title: z.string().trim().min(1).max(200),
     brief: z.string().trim().min(1).max(12000),
     imagePrompt: z.string().trim().min(1).max(6000),
+    styleBrief: z.string().trim().min(1).max(2000).optional(),
     masterPrompt: z.string().trim().min(1).max(12000),
     segments: z
       .array(
@@ -359,13 +361,13 @@ export type AgentTaskResult = z.infer<typeof agentTaskResult>;
 
 // The same validators that accept results also generate the machine-readable contract.
 // Native event hosts need not depend on visibility of nested MCP tool schemas.
-export function agentResultSchema(type: AgentTaskInput['taskType']) {
+export function agentResultSchema(type: AgentTaskInput['taskType'], requiresStyleBrief = false) {
   const schemas = {
     CONTENT_STRATEGY: strategyResult,
     SCRIPT_GENERATION: scriptResult,
     IMAGE_GENERATION: imageResult,
     RESEARCH: researchResult,
-    PRODUCTION_PLANNING: planResult,
+    PRODUCTION_PLANNING: requiresStyleBrief ? planResult.required({ styleBrief: true }) : planResult,
     VIDEO_REVIEW: videoResult,
     SEO_GENERATION: seoResult,
     ASSET_PLANNING: assetPlanResult,
@@ -427,6 +429,13 @@ export const agentTaskFail = agentTaskClaim
   .strict();
 export function validateAgentResult(input: AgentTaskInput, result: unknown): AgentTaskResult {
   const parsed = agentTaskResult.parse(result);
+  if (
+    input.taskType === 'PRODUCTION_PLANNING' &&
+    input.styleReferenceId &&
+    parsed.taskType === 'PRODUCTION_PLANNING' &&
+    !parsed.styleBrief
+  )
+    throw new Error('agent_style_brief_required');
   if (parsed.taskType !== input.taskType) throw new Error('agent_result_type_mismatch');
   if (
     input.taskType === 'ANALYTICS_REVIEW' &&

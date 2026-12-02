@@ -34,6 +34,8 @@ import {
   createChannel,
   createIdea,
   createBacklogInput,
+  MAX_BACKLOG_IMAGE_BODY,
+  readBacklogStyle,
   updateBacklogInput,
   listContentBacklog,
   createContentBacklog,
@@ -163,6 +165,7 @@ export function contentRoutes(app: FastifyInstance, deps: AppDeps) {
       summary: 'Capture a production idea',
       role: 'OWNER',
       body: createBacklogInput,
+      bodyLimit: MAX_BACKLOG_IMAGE_BODY,
       status: 201,
     },
     ({ ctx, body }) => createContentBacklog(ctx, body),
@@ -176,6 +179,7 @@ export function contentRoutes(app: FastifyInstance, deps: AppDeps) {
       role: 'OWNER',
       params: idParam,
       body: updateBacklogInput,
+      bodyLimit: MAX_BACKLOG_IMAGE_BODY,
     },
     ({ ctx, params, body }) => updateContentBacklog(ctx, params.id, body),
   );
@@ -191,6 +195,17 @@ export function contentRoutes(app: FastifyInstance, deps: AppDeps) {
     ({ ctx, params }) => archiveContentBacklog(ctx, params.id),
   );
 
+  route(
+    {
+      method: 'GET',
+      url: '/content/backlog/style/:id',
+      tag: 'Content',
+      summary: 'Read owner style reference',
+      role: 'OWNER',
+      params: idParam,
+    },
+    ({ ctx, params }) => readBacklogStyle(ctx, params.id),
+  );
   // ================================================================ catalog (brands / channels / accounts)
   route(
     { method: 'GET', url: '/catalog', tag: 'Channels', summary: 'Brands → channels → social accounts' },

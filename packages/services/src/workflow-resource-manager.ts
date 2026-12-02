@@ -1,7 +1,7 @@
 import { sql } from '@creatoros/db';
 import { z } from 'zod';
-import { readWorkerQueue } from './comfy';
-import { machineMonitor } from './machine-monitor';
+import { readWorkerQueue, listWorkerLoras } from './comfy';
+import { machineMonitor, matchMachine } from './machine-monitor';
 import {
   effectiveAgentResourceLimits,
   resourceHeadroom,
@@ -27,6 +27,17 @@ export type WorkerCapacity = Policy & {
   busy: boolean;
   queued: number;
 };
+export function workflowWorkerPriority(
+  a: Pick<WorkerCapacity, 'name' | 'priority' | 'id'>,
+  b: Pick<WorkerCapacity, 'name' | 'priority' | 'id'>,
+) {
+  // Prefer an explicitly labelled RTX 3090; use owner policy for all other workers.
+  return (
+    Number(/\b3090\b/.test(b.name)) - Number(/\b3090\b/.test(a.name)) ||
+    a.priority - b.priority ||
+    a.id.localeCompare(b.id)
+  );
+}
 export function rankWorkflowWorkers<T extends WorkerCapacity>(
   workers: T[],
   workflow: string,
@@ -43,7 +54,7 @@ export function rankWorkflowWorkers<T extends WorkerCapacity>(
           ? w.h3MaxSeconds !== null && duration <= w.h3MaxSeconds
           : workflow === 'LTX_SHORT' && w.ltxEnabled),
     )
-    .sort((a, b) => a.priority - b.priority || a.id.localeCompare(b.id));
+    .sort(workflowWorkerPriority);
 }
 export async function listWorkflowWorkers(ctx: Ctx) {
   return rows<Omit<WorkerCapacity, 'online'> & { configured: boolean; baseUrl: string; role: string }>(
@@ -118,10 +129,24 @@ export async function workflowWorkerCompatible(
       : workflow === 'LTX_SHORT' && w.ltxEnabled)
   );
 }
-export async function selectWorkflowWorker(ctx: Ctx, workflow: string, duration: number) {
+export async function selectWorkflowWorker(
+  ctx: Ctx,
+  workflow: string,
+  duration: number,
+  loraName?: string,
+  windowsOnly = false,
+) {
   const workers = await listWorkflowWorkers(ctx);
+  const devices = windowsOnly
+    ? rows<Parameters<typeof matchMachine>[1][number]>(
+        await ctx.db.execute(
+          sql`select id,display_name as name,hostname,os,state,last_seen_at as "seenAt",tailscale_hint as tailscale,listen_urls as urls,load as cpu,null as scanning from devices where org_id=${ctx.orgId} and state<>'REVOKED' and revoked_at is null`,
+        ),
+      )
+    : [];
   const compatible = workers.filter(
     (w) =>
+      (!windowsOnly || matchMachine(w.baseUrl, devices)?.os?.toLowerCase() === 'windows') &&
       w.configured &&
       w.enabled &&
       (workflow === 'H3_SHORT'
@@ -138,7 +163,12 @@ export async function selectWorkflowWorker(ctx: Ctx, workflow: string, duration:
     duration,
   );
   for (const worker of candidates) {
-    if ((await readWorkerQueue(worker.baseUrl)) === 'free') return worker.id;
+    if ((await readWorkerQueue(worker.baseUrl)) !== 'free') continue;
+    if (workflow === 'LTX_SHORT' && loraName) {
+      const inventory = await listWorkerLoras(ctx, worker.id).catch(() => null);
+      if (!inventory?.loras.includes(loraName)) continue;
+    }
+    return worker.id;
   }
   return null;
 }

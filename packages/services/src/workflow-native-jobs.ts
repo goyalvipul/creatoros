@@ -37,6 +37,7 @@ const payloadSchema = z.union([
       kind: z.literal('AUDIO_PREPARATION'),
       ttsJobId: z.uuid(),
       duration: z.number().int().min(3).max(30),
+      durationMode: z.enum(['FIXED', 'NARRATION']).optional(),
       requestId: z.uuid(),
     })
     .strict(),
@@ -56,12 +57,26 @@ type Job = {
 };
 const exec = promisify(execFile);
 
+export function narrationVideoDuration(seconds: number, target: number, mode?: 'FIXED' | 'NARRATION') {
+  if (!Number.isFinite(seconds) || seconds <= 0) throw conflict('Cannot measure generated narration.');
+  const duration = mode === 'NARRATION' ? Math.max(3, Math.ceil(seconds)) : target;
+  if (duration > 30 || seconds > duration)
+    throw conflict(
+      'Narration is ' +
+        seconds.toFixed(2) +
+        ' seconds, longer than the supported ' +
+        Math.min(duration, 30) +
+        ' second video. Shorten the script; no speech was cut.',
+    );
+  return duration;
+}
+
 /** Do not cut speech to fit a fixed video duration. Pad a shorter clip with
  * silence; a longer recording requires an explicit owner correction. */
 export async function indexWorkflowNarration(
   ctx: Ctx,
   j: Pick<Job, 'runId' | 'brandId' | 'projectId'>,
-  p: { ttsJobId: string; duration: number; requestId: string },
+  p: { ttsJobId: string; duration: number; requestId: string; durationMode?: 'FIXED' | 'NARRATION' },
 ) {
   const [job] = rows<{ id: string }>(
     await ctx.db.execute(sql`select id from generation_jobs where id=${p.ttsJobId}
@@ -107,14 +122,7 @@ export async function indexWorkflowNarration(
       seconds <= 0
     )
       throw conflict('Cannot measure generated narration.');
-    if (seconds > p.duration)
-      throw conflict(
-        'Narration is ' +
-          seconds.toFixed(2) +
-          ' seconds, longer than the ' +
-          p.duration +
-          ' second video. Shorten the script or increase the duration; no speech was cut.',
-      );
+    const duration = narrationVideoDuration(seconds, p.duration, p.durationMode);
     await exec(
       'ffmpeg',
       [
@@ -135,7 +143,7 @@ export async function indexWorkflowNarration(
         '-af',
         'apad',
         '-t',
-        String(p.duration),
+        String(duration),
         '-c:a',
         'flac',
         output,
@@ -155,7 +163,7 @@ export async function indexWorkflowNarration(
       'AUDIO',
       await readFile(output),
     );
-    return { fileId: imported.fileId };
+    return { fileId: imported.fileId, durationSec: duration };
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -180,7 +188,13 @@ export async function nativeWorkflowResult(
   if (job.state === 'BLOCKED' || job.state === 'CANCELLED')
     throw conflict(job.detail ?? 'Native job requires owner review.');
   return job.state === 'COMPLETED'
-    ? z.object({ fileId: z.uuid(), videoId: z.string().optional() }).parse(job.output)
+    ? z
+        .object({
+          fileId: z.uuid(),
+          videoId: z.string().optional(),
+          durationSec: z.number().int().min(3).max(30).optional(),
+        })
+        .parse(job.output)
     : null;
 }
 export async function runDueWorkflowNativeJobs(db: Db, env: ServiceEnv) {

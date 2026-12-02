@@ -1,3 +1,4 @@
+import { styleReferenceDirection } from './backlog-style-reference';
 import { randomUUID } from 'node:crypto';
 import { sql, publishDrafts, type Db } from '@creatoros/db';
 import {
@@ -44,6 +45,7 @@ import {
   workflowWorkerCompatible,
   workflowResourceSettings,
   listWorkflowWorkers,
+  workflowWorkerPriority,
 } from './workflow-resource-manager';
 import {
   approvedAgentAssets,
@@ -72,7 +74,7 @@ import {
   type BacklogBrief,
 } from './content-backlog';
 import { productionPlanInputSchema, submitProductionPlan } from './production-plan';
-import { generateLtx, ltxApiWorkflow } from './comfy';
+import { generateLtx, ltxApiWorkflow, readWorkerQueue, listWorkerLoras } from './comfy';
 import { runEvent, runPrefs, controlProductionRun, setAutomatedProjectStage } from './production-run';
 import {
   productionReadiness,
@@ -107,7 +109,7 @@ type Snapshot = {
   referenceFingerprints?: Record<string, string>;
   videoIndex?: number;
   skippedStages?: string[];
-  preparedAudio?: { videoIndex: number; audioFileId: string };
+  preparedAudio?: { videoIndex: number; audioFileId: string; durationSec?: number };
   preparedReference?: { videoIndex: number; videoId: string; fileId: string };
   trigger?: { runId: string; state: string; detail: string | null };
   dependencyWait?: { stage: string; reason: string; since: number };
@@ -207,7 +209,7 @@ async function verifyConfig(ctx: Ctx, c: AgentConfig, allowUnconnected = false, 
     throw notFound('GPU worker');
   if (isVideo(c) && c.projectId) throw badRequest('Video workflows create a fresh draft project per run.');
   if (deferRuntime) return;
-  if (c.workflow === 'LTX_SHORT') await verifyLtxAudio(ctx, c);
+  if (c.workflow === 'LTX_SHORT' && !c.ttsAudio) await verifyLtxAudio(ctx, c);
   if (c.h3Audio) await verifyCreatorAudio(ctx, c, c.h3Audio);
   if (c.ttsAudio?.provider === 'VOICESTUDIO') await verifyVoiceStudioSelection(ctx, c.ttsAudio);
   else if (c.ttsAudio) verifyQwenPreset(c.ttsAudio.voice);
@@ -217,14 +219,16 @@ async function verifyConfig(ctx: Ctx, c: AgentConfig, allowUnconnected = false, 
 }
 async function verifyLtxAudio(ctx: Ctx, c: AgentConfig) {
   const a = c.ltx;
-  if (!a) throw badRequest('Select LTX audio and LoRA.');
-  await verifyCreatorAudio(ctx, c, a);
-  return a;
+  if (!a?.audioFileId) throw badRequest('Select LTX audio and LoRA.');
+  const audio = { ...a, audioFileId: a.audioFileId };
+  await verifyCreatorAudio(ctx, c, audio);
+  return audio;
 }
 async function verifyCreatorAudio(
   ctx: Ctx,
   c: AgentConfig,
   a: { audioFileId: string; audioStartSec: number },
+  projectId?: string,
 ) {
   const [audio] = rows<{ duration: number | null }>(
     await ctx.db.execute(sql`
@@ -232,7 +236,7 @@ async function verifyCreatorAudio(
   join asset_file_links l on l.file_instance_id=f.id and l.org_id=f.org_id
   join asset_versions v on v.id=l.asset_version_id and v.org_id=l.org_id
   join logical_assets b on b.id=v.asset_id and b.org_id=v.org_id
-  where f.id=${a.audioFileId} and f.org_id=${ctx.orgId} and b.brand_id=${c.brandId} and not b.is_archived
+  where f.id=${a.audioFileId} and f.org_id=${ctx.orgId} and b.brand_id=${c.brandId} and not b.is_archived and (${projectId ?? null}::uuid is null or b.project_id=${projectId ?? null}::uuid)
   and f.archived_at is null and f.availability='AVAILABLE' and f.file_type='AUDIO' and f.size>0 limit 1`),
   );
   if (!audio?.duration || audio.duration / 1000 < a.audioStartSec + c.durationSec)
@@ -534,7 +538,7 @@ export async function preflightAgentRun(ctx: Ctx, id: string) {
       async () => verifyCreatorAudio(ctx, config, config.h3Audio!),
       'Selected creator audio is available.',
     );
-  if (config.ltx)
+  if (config.ltx && !config.ttsAudio)
     await inspect(
       'Audio: LTX',
       'WARNING',
@@ -686,7 +690,7 @@ export async function startAgentRun(ctx: Ctx, id: string, scheduled = false) {
       if (!pr)
         throw conflict('A scheduled production run already exists for this creator and Vancouver day.');
       productionRunId = pr.id;
-      planId = c.workflow === 'H3_SHORT' ? randomUUID() : null;
+      planId = c.workflow === 'H3_SHORT' || c.ttsAudio ? randomUUID() : null;
       const project = await createDraftProject(tx, scoped, {
         title:
           backlogBriefs?.[0]?.concept ??
@@ -1045,6 +1049,7 @@ async function sceneAssets(ctx: Ctx, r: Run, prepare: boolean): Promise<Prepared
           taskInstructions(c, null, 'IMAGE_GENERATION'),
           'Asset role: ' + asset.role,
           'Required for scene(s): ' + asset.segmentIndexes.map((i) => i + 1).join(', '),
+          plan.styleBrief && 'Observed style only: ' + plan.styleBrief,
           'Exact visual requirement: ' + asset.requirement,
           correction && 'Repair only the observed defect: ' + correction,
         ]
@@ -1177,6 +1182,13 @@ async function skipWorkflowStage(ctx: Ctx, r: Run, key: WorkflowStage, detail: s
 async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
   const c = agentConfigSchema.parse(r.snapshot.config),
     refs = r.snapshot.referenceFileIds;
+  const preparedDuration = r.snapshot.preparedAudio;
+  if (
+    c.durationMode === 'NARRATION' &&
+    preparedDuration?.videoIndex === (r.snapshot.videoIndex ?? 1) &&
+    preparedDuration.durationSec
+  )
+    c.durationSec = preparedDuration.durationSec;
   const stages = workflowStages(c),
     key = r.dagNode?.stage ?? prequeue ?? stages[r.stage];
   if (!key) {
@@ -1348,18 +1360,24 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
         ...common,
         projectId: r.project_id!,
         taskType: key,
+        ...(backlog?.styleReferenceId ? { styleReferenceId: backlog.styleReferenceId } : {}),
         durationSec: c.durationSec,
         aspect: c.aspect,
         instructions: (
+          (backlog?.styleReferenceId
+            ? styleReferenceDirection +
+              '\n\nRetrieve input.styleReferenceId using kemokem_agent_task_reference before returning the plan.\n\n'
+            : '') +
           timing +
           instructions({
             research,
             strategy: available('CONTENT_STRATEGY')
               ? await optionalStageResult(ctx, r, 'CONTENT_STRATEGY')
               : null,
-            script: available('SCRIPT_GENERATION')
-              ? await optionalStageResult(ctx, r, 'SCRIPT_GENERATION')
-              : null,
+            script:
+              c.ttsAudio || c.research === 'BACKLOG' || available('SCRIPT_GENERATION')
+                ? await optionalStageResult(ctx, r, 'SCRIPT_GENERATION')
+                : null,
             insights: available('ANALYTICS_REVIEW')
               ? await optionalStageResult(ctx, r, 'ANALYTICS_REVIEW')
               : null,
@@ -1391,7 +1409,8 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
         instructions: (
           (c.identityPolicy === 'FACELESS'
             ? 'No character required: for SCENE require setting and artifacts; for WARDROBE require wardrobe and artifacts. Do not require identity or anatomy unless actually relevant.\n\n'
-            : '') + instructions({ brief: plan.brief, imagePrompt: plan.imagePrompt })
+            : '') +
+          instructions({ brief: plan.brief, styleBrief: plan.styleBrief, imagePrompt: plan.imagePrompt })
         ).slice(0, 20000),
       })
     )
@@ -1407,7 +1426,11 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
     if (isVideo(c) && (!r.dagNode || r.dagNode.id === 'IMAGE_GENERATION')) {
       const plan = await resultFor(ctx, r, 'PRODUCTION_PLANNING');
       if (plan.taskType !== 'PRODUCTION_PLANNING') throw conflict('Invalid plan.');
-      imageInstructions = instructions({ imagePrompt: plan.imagePrompt, brief: plan.brief });
+      imageInstructions = instructions({
+        styleBrief: plan.styleBrief,
+        imagePrompt: plan.imagePrompt,
+        brief: plan.brief,
+      });
     }
     if (
       await queueStage(ctx, r, key, {
@@ -1469,12 +1492,36 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
       if (!existing) {
         const tts = c.ttsAudio;
         if (tts.provider === 'VOICESTUDIO') {
-          const worker = (await voiceStudioWorkers(ctx)).find((w) => w.id === tts.workerId);
+          const reports = await voiceStudioWorkers(ctx);
+          let worker = reports.find((w) => w.id === tts.workerId);
+          if (tts.workerMode === 'AUTO') {
+            worker = undefined;
+            const candidates = (await listWorkflowWorkers(ctx))
+              .filter((w) => w.enabled && !w.busy && w.queued === 0)
+              .sort(workflowWorkerPriority);
+            for (const candidate of candidates) {
+              const report = reports.find(
+                (w) =>
+                  w.id === candidate.id &&
+                  w.available &&
+                  w.ready &&
+                  w.profiles.some((p) => p.id === tts.profileId && p.revision === tts.profileRevision),
+              );
+              if (report && (await readWorkerQueue(candidate.baseUrl)) === 'free') {
+                worker = report;
+                break;
+              }
+            }
+          }
           if (!worker?.available) {
-            await waitForDependency(ctx, r, 'Waiting for the selected VoiceStudio agent.');
+            await waitForDependency(
+              ctx,
+              r,
+              'Waiting for a compatible VoiceStudio agent with the exact approved profile and free GPU.',
+            );
             return;
           }
-          await verifyVoiceStudioSelection(ctx, tts);
+          await verifyVoiceStudioSelection(ctx, { ...tts, workerId: worker.id, workerMode: 'PINNED' });
           await spendAgentReservation(ctx, r.id, { renders: 1 });
           await queueVoiceStudio(
             ctx,
@@ -1482,7 +1529,7 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
               requestId: r.plan_id,
               projectId: r.project_id,
               brandId: c.brandId,
-              workerId: tts.workerId,
+              workerId: worker.id,
               profileId: tts.profileId,
               profileRevision: tts.profileRevision,
               text: script.script,
@@ -1534,16 +1581,25 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
       const result = await nativeWorkflowResult(ctx, r.id, r.snapshot.videoIndex ?? 1, r.dagNode.id, {
         kind: 'AUDIO_PREPARATION',
         ttsJobId: r.plan_id,
-        duration: c.durationSec,
+        duration: r.snapshot.config.durationSec,
+        ...(c.durationMode === 'NARRATION' ? { durationMode: c.durationMode } : {}),
         requestId: r.plan_id,
       });
       if (!result) {
         await updateRun(ctx, r, 'Waiting for measured and indexed original narration.');
         return;
       }
+      if (c.durationMode === 'NARRATION') {
+        if (!result.durationSec) throw conflict('Measured narration duration is missing.');
+        c.durationSec = result.durationSec;
+      }
       const snapshot = {
         ...r.snapshot,
-        preparedAudio: { videoIndex: r.snapshot.videoIndex ?? 1, audioFileId: result.fileId },
+        preparedAudio: {
+          videoIndex: r.snapshot.videoIndex ?? 1,
+          audioFileId: result.fileId,
+          ...(result.durationSec ? { durationSec: result.durationSec } : {}),
+        },
       };
       await ctx.db.execute(sql`update agent_runs set snapshot=${JSON.stringify(snapshot)}::jsonb
         where id=${r.id} and state='ACTIVE'`);
@@ -1586,8 +1642,8 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
       audio = { audioFileId: fileId, audioStartSec: 0, rightsConfirmed: true };
     }
     if (!audio) throw conflict('Missing owner-approved audio selection.');
-    await verifyCreatorAudio(ctx, c, audio);
-    await updateRun(ctx, r, 'Authorized creator audio verified; segment trim is applied by H3.', {
+    await verifyCreatorAudio(ctx, c, audio, c.ttsAudio ? r.project_id! : undefined);
+    await updateRun(ctx, r, 'Authorized creator audio verified and indexed; ready for video preparation.', {
       stage: r.stage + 1,
     });
     return;
@@ -1597,6 +1653,22 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
     if (plan.taskType !== 'PRODUCTION_PLANNING') throw conflict('Missing verified render inputs.');
     const images = await renderAssets(ctx, r);
     assertH3SegmentDurations(c, plan.segments);
+    // Validate both exact project inputs before reserving a video GPU or queuing a job.
+    const ltxAudio =
+      c.workflow === 'LTX_SHORT' && !r.job_id
+        ? c.ttsAudio
+          ? h3RunAudio(r)
+          : await verifyLtxAudio(ctx, c)
+        : undefined;
+    if (c.workflow === 'LTX_SHORT' && !r.job_id) {
+      if (!ltxAudio || !c.ltx) throw conflict('LTX requires the completed indexed image and narration.');
+      await verifyCreatorAudio(ctx, c, ltxAudio, c.ttsAudio ? r.project_id! : undefined);
+      if (
+        c.durationMode === 'NARRATION' &&
+        (preparedDuration?.videoIndex !== (r.snapshot.videoIndex ?? 1) || !preparedDuration.durationSec)
+      )
+        throw conflict('LTX is waiting for measured narration duration.');
+    }
     const requiredSeconds =
       c.workflow === 'H3_SHORT'
         ? Math.max(...plan.segments.map((segment) => segment.durationSec))
@@ -1610,7 +1682,13 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
           )
         : [];
     if (c.workerMode === 'AUTO' && !r.job_id && !existingPlan) {
-      const selected = await selectWorkflowWorker(ctx, c.workflow, requiredSeconds);
+      const selected = await selectWorkflowWorker(
+        ctx,
+        c.workflow,
+        requiredSeconds,
+        c.ltx?.loraName,
+        c.ttsAudio?.provider === 'VOICESTUDIO',
+      );
       if (!selected) {
         await waitForDependency(
           ctx,
@@ -1654,7 +1732,13 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
     }
     if (c.workflow === 'LTX_SHORT') {
       if (!r.job_id) {
-        const audio = await verifyLtxAudio(ctx, c);
+        if (!ltxAudio || !c.ltx || !c.workerId) throw conflict('LTX render inputs are incomplete.');
+        const audio = ltxAudio;
+        const inventory = await listWorkerLoras(ctx, c.workerId).catch(() => null);
+        if (!inventory?.loras.includes(c.ltx.loraName)) {
+          await waitForDependency(ctx, r, 'Waiting for a compatible LTX worker with the selected LoRA.');
+          return;
+        }
         const workflow = ltxApiWorkflow();
         if (!workflow) throw badRequest('LTX workflow is not installed.');
         await spendAgentReservation(ctx, r.id, { renders: 1 });
@@ -1677,8 +1761,8 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
             width: width!,
             height: height!,
             fps: 30,
-            loraName: audio.loraName,
-            loraStrength: audio.loraStrength,
+            loraName: c.ltx.loraName,
+            loraStrength: c.ltx.loraStrength,
             upscaleWidth: width!,
             upscaleHeight: height!,
             wantUpscale: false,
@@ -1732,7 +1816,7 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
       const audio = h3RunAudio(r);
       if ((c.h3Audio || c.referenceAudio || c.referenceFromResearch || c.ttsAudio) && !audio)
         throw conflict('Audio preparation is incomplete.');
-      if (audio) await verifyCreatorAudio(ctx, c, audio);
+      if (audio) await verifyCreatorAudio(ctx, c, audio, c.ttsAudio ? r.project_id! : undefined);
       // Preserve project creation/audit and existing production plan idempotency. No billable fallback.
       await ctx.db.execute(
         sql`update creative_projects set title=${plan.title},brief=${plan.brief},updated_at=now() where id=${r.project_id} and org_id=${r.org_id} and stage='DRAFT'`,
@@ -2039,7 +2123,7 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
         });
       const snapshot = { ...r.snapshot, videoIndex: index + 1 };
       await ctx.db.execute(
-        sql`update agent_runs set snapshot=${JSON.stringify(snapshot)}::jsonb,project_id=${project.id},plan_id=${c.workflow === 'H3_SHORT' ? randomUUID() : null},job_id=null,file_id=null,stage=0,detail=${'Video ' + index + ' READY; starting video ' + (index + 1) + ' of ' + c.videosPerRun},updated_at=now() where id=${r.id} and state='ACTIVE'`,
+        sql`update agent_runs set snapshot=${JSON.stringify(snapshot)}::jsonb,project_id=${project.id},plan_id=${c.workflow === 'H3_SHORT' || c.ttsAudio ? randomUUID() : null},job_id=null,file_id=null,stage=0,detail=${'Video ' + index + ' READY; starting video ' + (index + 1) + ' of ' + c.videosPerRun},updated_at=now() where id=${r.id} and state='ACTIVE'`,
       );
       await ctx.db.execute(
         sql`insert into agent_run_events(run_id,state,stage,detail) values(${r.id},'ACTIVE',0,${'Video ' + index + ' READY; project ' + r.project_id})`,

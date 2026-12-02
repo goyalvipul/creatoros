@@ -5,7 +5,9 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import {
   aiStatus,
-  creatorProductionDefaultsSchema,
+  creatorProfileBundleSchema,
+  previewCreatorProfileBundle,
+  saveCreatorProfileBundle,
   effectiveCreatorProduction,
   creatorReadiness,
   uploadGatewayMedia,
@@ -23,7 +25,6 @@ import {
   queueMissingSceneImages,
   queueSceneImage,
   queueVideoAnalysis,
-  saveAiProfile,
   testAiProvider,
   unauthorized,
   updateAiSettings,
@@ -121,30 +122,19 @@ export function aiRoutes(app: FastifyInstance, deps: AppDeps) {
     };
   });
 
+  app.post('/ai/profile/preview', async (req) => {
+    owner(req, deps);
+    return {
+      data: await previewCreatorProfileBundle(ctxFor(deps, req), creatorProfileBundleSchema.parse(req.body)),
+      meta: { requestId: req.correlationId },
+      error: null,
+    };
+  });
+
   app.put('/ai/profile', async (req) => {
     owner(req, deps);
-    const body = z
-      .object({
-        brandId: z.string().uuid().nullable().optional(),
-        name: z.string().max(120).optional(),
-        niche: z.string().max(1000).optional(),
-        languages: z.string().max(200).optional(),
-        tone: z.string().max(1000).optional(),
-        voice: z.string().max(1000).optional(),
-        themes: z.string().max(1000).optional(),
-        visualNotes: z.string().max(1000).optional(),
-        avoid: z.string().max(1000).optional(),
-        hashtags: z.string().max(1000).optional(),
-        links: z.string().max(1000).optional(),
-        disclosure: z.string().max(1000).optional(),
-        characterName: z.string().max(120).optional(),
-        characterNotes: z.string().max(1000).optional(),
-        referenceFileIds: z.array(z.string().uuid()).max(8).optional(),
-        productionDefaults: creatorProductionDefaultsSchema.optional(),
-      })
-      .parse(req.body);
     return {
-      data: await saveAiProfile(ctxFor(deps, req), body),
+      data: await saveCreatorProfileBundle(ctxFor(deps, req), req.body),
       meta: { requestId: req.correlationId },
       error: null,
     };

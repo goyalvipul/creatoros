@@ -36,6 +36,7 @@ import {
 import { FileDownload } from '@/components/file-download';
 import { VideoTrim } from '@/components/video-trim';
 import { SizedFrame, VideoThumb } from '@/components/video-thumb';
+import { LibraryImage } from '@/components/library-image';
 import { uxV5 } from '@/components/ux-v5-flag';
 import { SwipeDeleteRow } from '@/components/swipe-delete';
 import { del, post, put, refresh, useApi } from '@/lib/api';
@@ -392,11 +393,7 @@ function FilePage({
                               ) : (
                                 <span className="relative inline-block size-16 shrink-0 overflow-hidden rounded bg-panel2">
                                   {f.fileType === 'IMAGE' && f.effectiveAvailability === 'AVAILABLE' ? (
-                                    <img
-                                      alt=""
-                                      src={`/api/v1/files/${f.id}/stream`}
-                                      className="size-16 object-cover"
-                                    />
+                                    <LibraryImage fileId={f.id} className="size-16" compact />
                                   ) : f.fileType === 'VIDEO' ? (
                                     <VideoThumb
                                       fileId={f.id}

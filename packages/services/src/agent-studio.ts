@@ -1,3 +1,4 @@
+import { verifyReferenceImage } from './reference-image';
 import { effectiveCreatorProduction, resolveCreatorProduction } from './creator-identity';
 import type { CreatorProductionDefaults } from './creator-production-defaults';
 import { styleReferenceDirection } from './backlog-style-reference';
@@ -508,15 +509,18 @@ export async function preflightAgentRun(ctx: Ctx, id: string) {
           ? 'Add approved canonical references in Creator profiles before starting.'
           : 'Scene images will be generated; no canonical image is required.',
       );
-    for (const ref of refs)
-      await inspect(
-        'Identity',
-        'BLOCKED',
-        async () => imageFingerprint(ctx.db, ctx.orgId, ref),
-        'Selected reference is available: ' + ref,
-      );
-    for (const asset of styleReferences)
-      await inspect('Style reference', 'BLOCKED', () => imageFingerprint(ctx.db, ctx.orgId, asset.fileId), 'Selected ' + asset.role + ' image is available.');
+    // A database row or cached thumbnail alone does not prove the executor can read the original.
+    const references = [...new Set([...refs, ...styleReferences.map((asset) => asset.fileId)])].slice(0, 8);
+    for (let i = 0; i < references.length; i += 2) {
+      await Promise.all(references.slice(i, i + 2).map(async (ref) =>
+        inspect(refs.includes(ref) ? 'Identity' : 'Style reference', 'BLOCKED', async () => {
+          const before = await imageFingerprint(ctx.db, ctx.orgId, ref);
+          await verifyReferenceImage(ctx, ref);
+          if (before !== await imageFingerprint(ctx.db, ctx.orgId, ref))
+            throw conflict('Reference changed during verification. Rescan and retry.');
+        }, 'Original reference bytes verified: ' + ref),
+      ));
+    }
     const scanner = await workflowUploadScanner(ctx);
     add(
       'Image upload',

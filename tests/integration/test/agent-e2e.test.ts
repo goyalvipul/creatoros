@@ -264,6 +264,21 @@ suite('Go agent end to end', () => {
     });
     expect(part.status).toBe(206);
     expect(Buffer.compare(part.raw, content.subarray(1000, 2000))).toBe(0);
+
+    const imageId = (await rows(sql`select id from file_instances where root_id=${rootId} and file_name='pic.png'`))[0].id;
+    const original = await api.call('GET', `${V1}/files/${imageId}/stream`, { cookie: owner });
+    expect(original.status).toBe(200);
+    expect(original.raw.equals(PNG_1X1)).toBe(true);
+    const verified = await api.call('GET', `${V1}/files/${imageId}/reference-check`, { cookie: owner });
+    expect(verified.status).toBe(200);
+    expect(j(verified).mime).toBe('image/png');
+    expect((await api.call('GET', `${V1}/files/${imageId}/image-preview`)).status).toBe(401);
+    const preview = await api.call('GET', `${V1}/files/${imageId}/image-preview`, { cookie: owner });
+    expect(preview.status).toBe(200);
+    expect(preview.raw.length).toBeGreaterThan(0);
+    const cached = await api.call('GET', `${V1}/files/${imageId}/image-preview`, { cookie: owner });
+    expect(cached.status).toBe(200);
+    expect(cached.raw.equals(preview.raw)).toBe(true);
   }, 240_000);
 
   it('agent refuses stream requests that are unsigned, expired or outside the root', async () => {

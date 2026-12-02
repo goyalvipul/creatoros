@@ -12,7 +12,10 @@ const config: NextConfig = {
   // In production Caddy sends /api straight to the API. In `pnpm dev` (and if someone browses the web container directly)
   // this rewrite keeps one origin so the session cookie and CSRF origin check behave identically.
   async rewrites() {
-    return [{ source: '/api/:path*', destination: `${apiInternal}/api/:path*` }];
+    return [
+      { source: '/favicon.ico', destination: '/brand/kemokem-favicon.ico' },
+      { source: '/api/:path*', destination: `${apiInternal}/api/:path*` },
+    ];
   },
   async headers() {
     return [

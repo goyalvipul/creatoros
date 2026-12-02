@@ -40,7 +40,8 @@ import {
   listSocialThreads,
   getSocialThread,
   replyToThread,
-  openAgentFile,
+  gatewayMediaBytes,
+  referenceImage,
   workerQueue,
   startProductionRun,
   recordProductionPlanning,
@@ -205,94 +206,10 @@ async function saveDraft(ctx: Ctx, p: z.infer<typeof draftSchema>) {
   if (!result) throw conflict('Only unsent drafts may be changed.');
   return result;
 }
-async function mediaBytes(ctx: Ctx, id: string, kind: 'IMAGE' | 'VIDEO', max: number) {
-  const [f] = rows<{ size: number; file_type: string; mime: string | null }>(
-    await ctx.db.execute(
-      sql`select size::float8 as size,file_type,mime from file_instances where org_id=${ctx.orgId} and id=${id} and archived_at is null and availability='AVAILABLE'`,
-    ),
-  );
-  if (!f || f.file_type !== kind) throw notFound('Media');
-  if (f.size > max) throw badRequest('File exceeds gateway media size limit.');
-  const file = await openAgentFile(ctx.db, ctx.env, ctx.orgId, id, (url, init) =>
-    fetch(url, { ...init, signal: AbortSignal.timeout(30000) }),
-  );
-  const reader = file.body.getReader();
-  const chunks: Buffer[] = [];
-  let size = 0;
-  try {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      size += value.byteLength;
-      if (size > max) throw badRequest('File exceeds gateway media size limit.');
-      chunks.push(Buffer.from(value));
-    }
-  } finally {
-    await reader.cancel().catch(() => {});
-  }
-  return Buffer.concat(chunks);
-}
-function referenceMime(bytes: Buffer) {
-  return bytes[0] === 255 && bytes[1] === 216
-    ? 'image/jpeg'
-    : bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))
-      ? 'image/png'
-      : bytes.toString('ascii', 0, 4) === 'RIFF' && bytes.toString('ascii', 8, 12) === 'WEBP'
-        ? 'image/webp'
-        : null;
-}
-async function referenceImage(ctx: Ctx, id: string) {
-  const max = 2 * 1024 * 1024;
-  const bytes = await mediaBytes(ctx, id, 'IMAGE', 16 * 1024 * 1024);
-  const mime = referenceMime(bytes);
-  if (!mime) throw badRequest('Unsupported image type.');
-  if (bytes.length <= max) return { mime, base64: bytes.toString('base64') };
-  // Return a bounded preview, never modify the original library asset.
-  const dir = await mkdtemp(join(tmpdir(), 'kk-reference-'));
-  try {
-    const input = join(dir, 'input');
-    const out = join(dir, 'preview.jpg');
-    await writeFile(input, bytes, { mode: 0o600 });
-    const format = mime === 'image/png' ? 'png_pipe' : mime === 'image/webp' ? 'webp_pipe' : 'jpeg_pipe';
-    await exec(
-      'ffmpeg',
-      [
-        '-nostdin',
-        '-v',
-        'error',
-        '-y',
-        '-threads',
-        '1',
-        '-max_alloc',
-        '67108864',
-        '-protocol_whitelist',
-        'file,pipe',
-        '-f',
-        format,
-        '-i',
-        input,
-        '-frames:v',
-        '1',
-        '-vf',
-        'scale=1536:1536:force_original_aspect_ratio=decrease',
-        '-q:v',
-        '4',
-        out,
-      ],
-      { timeout: 15000, maxBuffer: 65536 },
-    );
-    const preview = await readFile(out);
-    if (!preview.length || preview.length > max || referenceMime(preview) !== 'image/jpeg')
-      throw badRequest('Reference preview exceeds media limit.');
-    return { mime: 'image/jpeg', base64: preview.toString('base64') };
-  } finally {
-    await rm(dir, { recursive: true, force: true });
-  }
-}
 async function keyframes(ctx: Ctx, p: { id: string; seconds: number[] }) {
   const dir = await mkdtemp(join(tmpdir(), 'kk-gateway-'));
   try {
-    await writeFile(join(dir, 'input'), await mediaBytes(ctx, p.id, 'VIDEO', 64 * 1024 * 1024));
+    await writeFile(join(dir, 'input'), await gatewayMediaBytes(ctx, p.id, 'VIDEO', 64 * 1024 * 1024));
     const frames = [];
     for (const second of p.seconds) {
       const out = join(dir, 'frame.jpg');
@@ -1021,7 +938,7 @@ export const operations: Record<string, Operation> = {
       )
         throw badRequest('Use an available thumbnail registered to this creator and project.');
       const bytes = p.fileId
-        ? await mediaBytes(ctx, p.fileId, 'IMAGE', cap)
+        ? await gatewayMediaBytes(ctx, p.fileId, 'IMAGE', cap)
         : decodeSocialCoverBase64(p.base64!, cap);
       const saved = await saveSocialCoverBytes(ctx, t.project_id, p.itemId, p.socialAccountId, bytes);
       const verified = await readSocialCover(ctx, ctx.orgId, p.itemId, p.socialAccountId);

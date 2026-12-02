@@ -12,6 +12,10 @@ import {
 } from '@creatoros/domain';
 import {
   AppError,
+  boundedScannerBody,
+  fetchScannerMedia,
+  getImagePreview,
+  verifyReferenceImage,
   acceptSuggestion,
   agentHeartbeat,
   pollVoiceStudioAgent,
@@ -731,6 +735,25 @@ export function storageRoutes(app: FastifyInstance, deps: AppDeps) {
     },
   );
 
+  app.get('/files/:id/image-preview', async (req, reply) => {
+    if (!req.session) throw unauthorized();
+    const { id } = idParam.parse(req.params);
+    const ctx = { db, env, orgId: req.session.orgId, userId: req.session.userId,
+      actor: { type: 'user' as const, id: req.session.userId }, now: () => new Date() };
+    const preview = await getImagePreview(ctx, id);
+    return reply.header('content-type', preview.contentType)
+      .header('cache-control', 'private, no-store').send(preview.bytes);
+  });
+
+  route({
+    method: 'GET',
+    url: '/files/:id/reference-check',
+    tag: 'Library',
+    summary: 'Verify original reference bytes using executor media constraints',
+    role: 'OWNER',
+    params: idParam,
+  }, ({ ctx, params }) => verifyReferenceImage(ctx, params.id));
+
   // ---- streaming: API proxies HTTP range requests to the owning agent (agent never exposes itself to the internet)
   route(
     {
@@ -774,11 +797,13 @@ export function storageRoutes(app: FastifyInstance, deps: AppDeps) {
       select f.id, f.root_id as "rootId", f.display_path as "displayPath", f.file_name as "fileName", f.mime, f.availability, f.org_id as "orgId",
              d.id as "deviceId", d.state as "deviceState", d.listen_urls as "listenUrls", r.state as "rootState"
       from file_instances f join devices d on d.id = f.device_id join storage_roots r on r.id = f.root_id
-      where f.id = ${id} ${orgFilter}`)) as unknown as { rows: any[] };
+      where f.id = ${id} ${orgFilter} and f.archived_at is null`)) as unknown as { rows: any[] };
       const f = r.rows[0];
       if (!f) throw notFound('File');
       if (f.deviceState === 'REVOKED') throw forbidden('This device was revoked.');
-      if (f.deviceState !== 'ONLINE')
+      if (f.rootState === 'RETIRED' || f.availability === 'PERMISSION_DENIED')
+        throw new AppError(403, 'FILE_ACCESS_DENIED', 'Storage access is disabled for this file.');
+      if (f.deviceState !== 'ONLINE' || f.rootState === 'UNREACHABLE')
         throw new AppError(
           503,
           'DEVICE_OFFLINE',
@@ -795,7 +820,7 @@ export function storageRoutes(app: FastifyInstance, deps: AppDeps) {
       const exp = Math.floor(Date.now() / 1000) + 120;
       const sig = signAgentFetch(key, f.rootId, f.displayPath, exp);
       const loopback = deps.config.env.processEnv.AGENT_LOOPBACK_HOST;
-      const urls: string[] = (f.listenUrls as string[]).map((u) =>
+      const urls: string[] = ((f.listenUrls ?? []) as string[]).map((u) =>
         loopback ? u.replace(/\/\/(127\.0\.0\.1|localhost)/, `//${loopback}`) : u,
       );
       if (!urls.length)
@@ -807,39 +832,9 @@ export function storageRoutes(app: FastifyInstance, deps: AppDeps) {
       const range = req.headers.range;
       const ac = new AbortController();
       reply.raw.on('close', () => ac.abort());
-      let upstream: Response | null = null;
-      let lastErr = '';
-      for (const base of urls) {
-        try {
-          const u = `${base.replace(/\/$/, '')}/v1/stream?root=${encodeURIComponent(f.rootId)}&path=${encodeURIComponent(f.displayPath)}&exp=${exp}&sig=${sig}`;
-          const connect = new AbortController();
-          const connectTimer = setTimeout(() => connect.abort(), 15_000);
-          try {
-            upstream = await fetch(u, {
-              redirect: 'error',
-              headers: range ? { range } : {},
-              signal: AbortSignal.any([ac.signal, connect.signal]),
-            });
-          } finally {
-            clearTimeout(connectTimer);
-          }
-          if (upstream.status < 500) break;
-          lastErr = `HTTP ${upstream.status}`;
-          upstream = null;
-        } catch (e) {
-          lastErr = String(e);
-        }
-      }
-      if (!upstream)
-        throw new AppError(
-          503,
-          'AGENT_UNREACHABLE',
-          `Could not reach the agent (${lastErr}). Check that the PC is on and the agent is running.`,
-        );
-      if (upstream.status === 404)
-        throw new AppError(410, 'FILE_MISSING', 'The agent could not find this file on disk.');
-      if (upstream.status >= 400 && upstream.status !== 416)
-        throw new AppError(502, 'AGENT_ERROR', `Agent refused the request (${upstream.status}).`);
+      const upstream = await fetchScannerMedia(urls, {
+        rootId: f.rootId, displayPath: f.displayPath, exp, sig, range, signal: ac.signal,
+      });
       for (const h of ['content-type', 'content-length', 'content-range', 'accept-ranges', 'last-modified']) {
         const v = upstream.headers.get(h);
         if (v) reply.header(h, v);
@@ -854,7 +849,7 @@ export function storageRoutes(app: FastifyInstance, deps: AppDeps) {
       }
       reply.status(upstream.status);
       if (!upstream.body) return reply.send();
-      return reply.send(Readable.fromWeb(upstream.body as any));
+      return reply.send(Readable.fromWeb(boundedScannerBody(upstream.body) as any));
     },
   );
 }

@@ -1,6 +1,7 @@
 'use client';
 
 import clsx from 'clsx';
+import { LibraryImage } from './library-image';
 import { useEffect, useRef, useState } from 'react';
 
 export function cardWidth(ratio: number | null) {
@@ -145,35 +146,10 @@ export function ImageThumb({
   className?: string;
 }) {
   const [ratio, setRatio] = useState<number | null>(null);
-  const [failed, setFailed] = useState(false);
-  if (!online) {
-    return <p className="grid h-28 place-items-center px-3 text-center text-xs text-muted">That PC is off</p>;
-  }
-  if (failed) {
-    return (
-      <p className="grid h-28 place-items-center px-3 text-center text-xs text-muted">
-        This image cannot be shown here.
-      </p>
-    );
-  }
-  return (
-    <img
-      alt=""
-      loading="lazy"
-      decoding="async"
-      src={`/api/v1/files/${fileId}/stream`}
-      className={clsx('bg-panel2 object-cover', className)}
-      style={{ width: '100%', aspectRatio: ratio ? String(ratio) : '1', maxHeight: '18rem' }}
-      onLoad={(e) => {
-        const img = e.currentTarget;
-        if (!img.naturalWidth || !img.naturalHeight) return;
-        const next = img.naturalWidth / img.naturalHeight;
-        setRatio(next);
-        onRatio?.(next);
-      }}
-      onError={() => setFailed(true)}
-    />
-  );
+  // A cached derived preview can still be available when the original storage is offline.
+  return <LibraryImage key={fileId} fileId={fileId} alt={online ? '' : 'Cached preview; original storage unavailable'}
+    className={clsx('bg-panel2', className)} style={{ width: '100%', aspectRatio: ratio ? String(ratio) : '1', maxHeight: '18rem' }}
+    onRatio={(next) => { setRatio(next); onRatio?.(next); }} />;
 }
 
 export function SizedFrame({

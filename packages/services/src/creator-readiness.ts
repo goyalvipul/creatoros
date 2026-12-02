@@ -27,10 +27,10 @@ export async function creatorReadiness(ctx: Ctx, brandId: string) {
       // Do not expose scanner paths or raw provider errors.
     }
   }
-  add('Canonical identity', !identity.referenceFileIds.length ? 'WARNING' :
+  add('Canonical identity index', !identity.referenceFileIds.length ? 'WARNING' :
     valid === identity.referenceFileIds.length ? 'PASS' : 'BLOCKED',
-    valid + '/' + identity.referenceFileIds.length + ' canonical references available. Identity source: ' + identity.sourceName +
-    (!identity.referenceFileIds.length ? '. Required only for identity-preserving workflows.' : '.'));
+    valid + '/' + identity.referenceFileIds.length + ' canonical references indexed. Identity source: ' + identity.sourceName +
+    (!identity.referenceFileIds.length ? '. Required only for identity-preserving workflows.' : '. Use Verify source or workflow preflight to check original bytes.'));
   const assets = defaults.assets;
   let available = 0;
   for (const asset of assets) {

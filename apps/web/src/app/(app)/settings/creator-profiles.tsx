@@ -3,10 +3,11 @@
 import { useEffect, useState } from 'react';
 import { useMe } from '@/components/shell';
 import { Button, Card, CardTitle, Field, Input, Notice, Textarea } from '@/components/ui';
-import { patch, put, refresh, useApi } from '@/lib/api';
+import { post, put, refresh, useApi } from '@/lib/api';
+import { brandDetailsFromText, mergeCreatorProfileImport, type BrandDetails } from '@/lib/creator-profile-import';
 import { useCatalog, type Brand } from '@/lib/options';
 import { DuplicateProfile, IdentitySharing, ProfileReadiness, ProfileVoiceTest, type EffectiveProfile } from './creator-profile-p1';
-import { CreatorThumb, ProfileLibraryPicker, ProfileAssets, ProfileUpload, ProfileVoice, ProfileProduction, readDefaults, type ProductionDefaults } from './creator-production-assets';
+import { CreatorThumb, ProfileFileLabel, ProfileLibraryPicker, ProfileAssets, ProfileUpload, ProfileVoice, ProfileProduction, readDefaults, type ProductionDefaults } from './creator-production-assets';
 
 const sections = [
   {
@@ -54,33 +55,22 @@ function normalize(value: Record<string, unknown> | null, brandId: string | null
   return result;
 }
 
-function importProfile(raw: string, brandId: string | null): Profile {
-  const value: unknown = JSON.parse(raw);
-  if (!value || typeof value !== 'object' || Array.isArray(value))
-    throw new Error('Choose a single profile JSON object.');
-  const row = value as Record<string, unknown>;
-  if ('brandId' in row && row.brandId !== brandId)
-    throw new Error('This JSON belongs to another creator. Select that creator first.');
-  for (const [key, label, limit] of fields) {
-    if (key in row && (typeof row[key] !== 'string' || (row[key] as string).length > limit))
-      throw new Error(label + ' must be text, at most ' + limit + ' characters.');
-  }
-  if ('referenceFileIds' in row) {
-    const refs = row.referenceFileIds;
-    if (
-      !Array.isArray(refs) ||
-      refs.length > 8 ||
-      new Set(refs).size !== refs.length ||
-      refs.some(
-        (id) =>
-          typeof id !== 'string' ||
-          !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id),
-      )
-    )
-      throw new Error('Reference IDs must be unique UUIDs (maximum eight).');
-  }
-  return normalize(row, brandId);
-}
+const fieldHelp: Record<string, string> = {
+  name: 'Name your audience sees, e.g. Ananya Rose.',
+  niche: 'Audience, subject and format, e.g. short-form personal growth for English-speaking adults.',
+  characterName: 'Consistent character identity used by production agents.',
+  languages: 'Preferred spoken and written languages, e.g. English, Punjabi.',
+  tone: 'Personality and emotional delivery, e.g. calm, candid, empathetic.',
+  voice: 'Accent, pacing, resonance and speaking/singing direction. Select the actual voice in VoiceStudio.',
+  themes: 'Recurring topics and creative motifs.',
+  characterNotes: 'Permanent visual identity, proportions, distinguishing marks and non-negotiable features.',
+  visualNotes: 'Camera, lighting, environments and continuity rules.',
+  avoid: 'Unwanted topics, visual defects, actions or styles.',
+  hashtags: 'Approved optional hashtags; workflows may generate relevant new tags.',
+  links: 'Verified official links only.',
+  disclosure: 'Required creator or AI disclosure instructions.',
+};
+type ProfilePreview = Record<string, unknown> & { brandDetails?: BrandDetails };
 
 export function CreatorProfiles({ initialBrandId }: { initialBrandId: string | null }) {
   const catalog = useCatalog();
@@ -170,7 +160,8 @@ function ProfileEditor({
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [raw, setRaw] = useState('');
-  const [preview, setPreview] = useState<Profile | null>(null);
+  const [preview, setPreview] = useState<ProfilePreview | null>(null);
+  const [previewBasis, setPreviewBasis] = useState('');
   const [tab, setTab] = useState('Overview');
   const [referenceSource, setReferenceSource] = useState<'LIBRARY' | 'UPLOAD' | null>(null);
   const dirty = draft !== null || brandDraft !== null;
@@ -202,26 +193,13 @@ function ProfileEditor({
     setError('');
     setMessage('');
     try {
-      if (draft) {
-        const saved = await put<Record<string, unknown>>('/ai/profile', draft);
-        await profile.mutate(saved, false);
-        await refresh('/ai/profile/effective', '/ai/profile/readiness');
-        setDraft(null);
-      }
-      if (brand && brandDraft) {
-        const pillars = brandDraft.pillars
-          .split('\n')
-          .map((line) => line.trim())
-          .filter(Boolean);
-        if (pillars.length > 100 || pillars.some((line) => line.length > 200))
-          throw new Error('Use at most 100 content pillars, up to 200 characters each.');
-        await patch('/brands/' + brand.id, {
-          description: brandDraft.description || null,
-          contentPillars: pillars,
-        });
-        onBrandSaved();
-        setBrandDraft(null);
-      }
+      const payload = { ...(draft ?? { brandId }), ...(brand && brandDraft ? { brandDetails: brandDetailsFromText(brandDraft) } : {}) };
+      const saved = await put<Record<string, unknown>>('/ai/profile', payload);
+      await profile.mutate(saved, false);
+      setDraft(null);
+      setBrandDraft(null);
+      onBrandSaved();
+      void refresh('/ai/profile/effective', '/ai/profile/readiness').catch(() => {});
       setMessage('Saved creator profile.');
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not save creator profile.');
@@ -273,7 +251,9 @@ function ProfileEditor({
           <CardTitle>Brand details</CardTitle>
           <div className="grid gap-3 md:grid-cols-2">
           <Field label="Description">
+            <p className="text-xs text-muted">What the creator makes, for whom, and why it matters.</p>
             <Textarea
+              placeholder="A short introduction to the creator and their audience…"
               rows={3}
               maxLength={2000}
               disabled={!owner || busy}
@@ -282,7 +262,9 @@ function ProfileEditor({
             />
           </Field>
           <Field label="Content pillars (one per line)">
+            <p className="text-xs text-muted">Recurring topics. Example: personal growth, relationships, meaningful living.</p>
             <Textarea
+              placeholder={'Personal growth\nRelationships\nLife lessons'}
               rows={3}
               disabled={!owner || busy}
               value={brandValue.pillars}
@@ -305,6 +287,7 @@ function ProfileEditor({
           <div className="grid gap-3 md:grid-cols-2">
             {section.fields.map(([key, label, limit]) => (
               <Field key={key} label={label}>
+                <p className="text-xs text-muted">{fieldHelp[key]}</p>
                 {limit <= 200 ? <Input maxLength={limit} disabled={!owner || busy} value={String(value[key] ?? '')} onChange={(e) => update(key, e.target.value)} /> :
                   <Textarea rows={3} maxLength={limit} disabled={!owner || busy} value={String(value[key] ?? '')} onChange={(e) => update(key, e.target.value)} />}
                 <span className="text-xs text-muted">
@@ -357,7 +340,7 @@ function ProfileEditor({
         <p className="text-xs text-muted">The saved identity source supplies these references. Local references below are retained but inactive while linked.</p>
         <div className="flex flex-wrap gap-2 py-2">
           {(effective.data?.sourceBrandId !== brandId ? effective.data?.referenceFileIds ?? [] : []).map((id) =>
-            <div key={id} className="w-24"><CreatorThumb fileId={id} label="Inherited identity" /></div>)}
+            <div key={id} className="w-40 min-w-0"><CreatorThumb fileId={id} label="Inherited identity" /><ProfileFileLabel fileId={id} verify={owner} /></div>)}
         </div>
         <a className="text-xs underline" href={'/creator-profiles?brandId=' + encodeURIComponent(value.productionDefaults.sharedIdentity.sourceBrandId)}>Manage source identity</a>
       </Card>}
@@ -369,12 +352,13 @@ function ProfileEditor({
             {brandId && <Button size="sm" disabled={busy || value.referenceFileIds.length >= 8} onClick={() => setReferenceSource(referenceSource === 'UPLOAD' ? null : 'UPLOAD')}>Upload</Button>}
           </div>}
         </div>
-        <p className="mb-3 text-xs text-muted">Keep the primary identity image first. Wardrobe, locations and props belong in creative assets.</p>
+        <p className="mb-3 text-xs text-muted">Keep the primary identity image first. Cached previews may work when storage is offline; use Verify source to check the actual image supplied to the executor. Wardrobe, locations and props belong in creative assets.</p>
         {!value.referenceFileIds.length && <div className="rounded-lg border border-dashed border-border p-5 text-center"><p className="text-sm font-medium">No canonical references selected</p><p className="mt-1 text-xs text-muted">Choose clear images of the creator from Library or upload new files.</p></div>}
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-4">
           {value.referenceFileIds.map((id, index) => <div key={id} className="min-w-0 rounded-lg border border-border p-2">
             <CreatorThumb fileId={id} label={'Identity reference ' + (index + 1)} />
             <p className="mt-2 truncate text-xs font-medium">{index === 0 ? 'Primary identity' : 'Reference ' + (index + 1)}</p>
+            <ProfileFileLabel fileId={id} verify={owner} />
             {owner && <div className="mt-2 flex flex-wrap gap-1">
               <Button size="sm" disabled={busy || index === 0} onClick={() => move(index, -1)}>↑</Button>
               <Button size="sm" disabled={busy || index === value.referenceFileIds.length - 1} onClick={() => move(index, 1)}>↓</Button>
@@ -403,75 +387,77 @@ function ProfileEditor({
       {tab === 'Production' && <ProfileProduction value={value.productionDefaults} disabled={!owner || busy} onChange={updateProduction} />}
       {!brandId && ['Sounds', 'VoiceStudio'].includes(tab) && <Notice>Select a specific creator to configure assets or voice.</Notice>}
       {tab === 'JSON' && <Card>
-        <CardTitle>Profile JSON</CardTitle>
-        <Button
-          size="sm"
-          onClick={() => {
-            const url = URL.createObjectURL(
-              new Blob([JSON.stringify(value, null, 2)], { type: 'application/json' }),
-            );
-            const link = document.createElement('a');
-            link.href = url;
-            link.download = 'creator-profile-' + (brandId ?? 'default') + '.json';
-            link.click();
-            URL.revokeObjectURL(url);
-          }}
-        >
-          Export JSON
-        </Button>
-        {owner && (
-          <>
-            <Field label="Paste a creator profile JSON to preview">
-              <Textarea
-                rows={5}
-                value={raw}
-                disabled={busy}
-                onChange={(e) => {
-                  setRaw(e.target.value);
+        <CardTitle>Import / export creator profile</CardTitle>
+        <p className="text-sm text-muted">Import a complete profile or just the fields you want to change. Missing fields keep the current draft, including approved images and VoiceStudio settings. Existing Library IDs are referenced; media bytes and credentials are not exported.</p>
+        <div className="my-3 flex flex-wrap gap-2">
+          <Button size="sm" disabled={busy} onClick={() => {
+            try {
+              const bundle = { schemaVersion: 1, ...value, ...(brand ? { brandDetails: brandDetailsFromText(brandValue) } : {}) };
+              const url = URL.createObjectURL(new Blob([JSON.stringify(bundle, null, 2)], { type: 'application/json' }));
+              const link = document.createElement('a');
+              link.href = url; link.download = 'creator-profile-' + (brandId ?? 'default') + '.json'; link.click();
+              setTimeout(() => URL.revokeObjectURL(url), 1000);
+            } catch (e) { setError(e instanceof Error ? e.message : 'Could not export profile.'); }
+          }}>Export full JSON</Button>
+          {owner && <Button size="sm" disabled={busy} onClick={() => {
+            const template = { schemaVersion: 1, ...(brand ? { brandDetails: { description: '', contentPillars: [] } } : {}),
+              ...Object.fromEntries(fields.map(([key]) => [key, ''])),
+              productionDefaults: { preferredEngine: null, assetMode: 'AUTO' },
+            };
+            setRaw(JSON.stringify(template, null, 2)); setPreview(null);
+            setMessage('Template loaded. Fill in desired fields and remove fields you do not want to change.');
+          }}>Load editable template</Button>}
+        </div>
+        {owner && <>
+          <Field label="Upload profile JSON">
+            <input type="file" accept=".json,application/json" disabled={busy} className="block w-full text-sm" onChange={async (e) => {
+              const file = e.currentTarget.files?.[0];
+              e.currentTarget.value = '';
+              if (!file) return;
+              try {
+                if (file.size > 262144) throw new Error('Profile JSON must be at most 256 KiB.');
+                setRaw(await file.text()); setPreview(null); setError('');
+              } catch (error) { setError(error instanceof Error ? error.message : 'Could not read file.'); }
+            }} />
+          </Field>
+          <Field label="Or paste JSON">
+            <Textarea rows={6} placeholder="Paste the creator profile JSON here…" value={raw} disabled={busy}
+              onChange={(e) => { setRaw(e.target.value); setPreview(null); }} />
+          </Field>
+          <Button size="sm" variant="primary" busy={busy} disabled={busy || !raw.trim()} onClick={async () => {
+            setBusy(true); onSaving(true); setError(''); setPreview(null);
+            try {
+              const merged = mergeCreatorProfileImport(raw, value, brandId, brand ? brandValue : undefined);
+              const validated = await post<ProfilePreview>('/ai/profile/preview', merged);
+              setPreviewBasis(JSON.stringify([value, brandValue]));
+              setPreview(validated);
+            } catch (error) { setError(error instanceof Error ? error.message : 'Invalid JSON.'); }
+            finally { setBusy(false); onSaving(false); }
+          }}>Validate and preview</Button>
+          {preview && <div className="mt-3 space-y-2 rounded-lg border border-border p-3">
+            <p className="text-sm font-medium">Validated draft for {brand?.name ?? 'workspace default'}</p>
+            <p className="text-xs text-muted">No profile has been saved. Imported file IDs and identity links were checked; changed VoiceStudio settings are validated on Save.</p>
+            <div className="grid gap-2 sm:grid-cols-2">
+              {fields.filter(([key]) => preview[key] !== value[key]).map(([key, label]) => <div key={key} className="rounded-md bg-panel2 p-2"><p className="text-xs font-medium">{label}</p><p className="whitespace-pre-wrap break-words text-sm">{String(preview[key] ?? '') || 'Clear field'}</p></div>)}
+              {preview.brandDetails && <div className="rounded-md bg-panel2 p-2"><p className="text-xs font-medium">Brand details</p><p className="whitespace-pre-wrap text-sm">{preview.brandDetails.description || 'No description'}</p><p className="text-xs text-muted">{preview.brandDetails.contentPillars.length} content pillars</p></div>}
+            </div>
+            <details><summary className="cursor-pointer text-xs font-medium">Inspect complete validated JSON</summary><pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap break-all text-xs">{JSON.stringify(preview, null, 2)}</pre></details>
+            <div className="flex gap-2">
+              <Button size="sm" variant="primary" disabled={busy} onClick={() => {
+                if (!window.confirm('Apply validated fields to the current creator draft? Review Images and VoiceStudio, then Save.')) return;
+                if (previewBasis !== JSON.stringify([value, brandValue])) {
+                  setError('The profile changed after validation. Preview the import again.');
                   setPreview(null);
-                }}
-              />
-            </Field>
-            <Button
-              size="sm"
-              disabled={busy || !raw.trim()}
-              onClick={() => {
-                try {
-                  setPreview(importProfile(raw, brandId));
-                  setError('');
-                } catch (e) {
-                  setError(e instanceof Error ? e.message : 'Invalid JSON.');
-                  setPreview(null);
+                  return;
                 }
-              }}
-            >
-              Validate and preview
-            </Button>
-            {preview && (
-              <>
-                <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap break-all text-xs">
-                  {JSON.stringify(preview, null, 2)}
-                </pre>
-                <Button
-                  disabled={busy}
-                  onClick={() => {
-                    if (
-                      !window.confirm(
-                        'Replace the current profile draft with this JSON? Save is still required.',
-                      )
-                    )
-                      return;
-                    setDraft(preview);
-                    setPreview(null);
-                    setRaw('');
-                  }}
-                >
-                  Apply to draft
-                </Button>
-              </>
-            )}
-          </>
-        )}
+                setDraft(normalize(preview, brandId));
+                if (preview.brandDetails) setBrandDraft({ description: preview.brandDetails.description ?? '', pillars: preview.brandDetails.contentPillars.join('\n') });
+                setPreview(null); setRaw(''); setMessage('Imported into draft. Review changes and save when ready.'); setTab('Identity');
+              }}>Apply to draft</Button>
+              <Button size="sm" disabled={busy} onClick={() => setPreview(null)}>Cancel preview</Button>
+            </div>
+          </div>}
+        </>}
       </Card>}
     </div>
   );

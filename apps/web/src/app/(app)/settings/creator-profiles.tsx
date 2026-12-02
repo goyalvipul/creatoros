@@ -196,6 +196,10 @@ function ProfileEditor({
     pillars: (brand?.contentPillars ?? []).join('\n'),
   };
   const update = (key: string, next: unknown) => setDraft({ ...value, [key]: next });
+  const updateProduction = (next: ProductionDefaults | ((previous: ProductionDefaults) => ProductionDefaults)) => setDraft((prev) => {
+    const current = prev ?? value;
+    return { ...current, productionDefaults: typeof next === 'function' ? next(current.productionDefaults) : next };
+  });
   const move = (index: number, delta: number) => {
     const refs = [...value.referenceFileIds];
     const target = index + delta;
@@ -389,12 +393,12 @@ function ProfileEditor({
             )}
           </>
         )}
-        {owner && brandId && <ProfileUpload brandId={brandId} kind="IMAGE" disabled={busy || value.referenceFileIds.length >= 8} onAdded={(id) => setDraft((prev) => { const current = prev ?? value; return { ...current, referenceFileIds: [...new Set([...current.referenceFileIds, id])].slice(0, 8) }; })} />}
+        {owner && brandId && <ProfileUpload brandId={brandId} kind="IMAGE" maxFiles={8 - value.referenceFileIds.length} disabled={busy || value.referenceFileIds.length >= 8} onAdded={(id) => setDraft((prev) => { const current = prev ?? value; return { ...current, referenceFileIds: [...new Set([...current.referenceFileIds, id])].slice(0, 8) }; })} />}
       </Card>}
-      {brandId && tab === 'Images' && <ProfileAssets brandId={brandId} kind="IMAGE" value={value.productionDefaults} disabled={!owner || busy} onChange={(v) => update('productionDefaults', v)} />}
-      {brandId && tab === 'Sounds' && <ProfileAssets brandId={brandId} kind="AUDIO" value={value.productionDefaults} disabled={!owner || busy} onChange={(v) => update('productionDefaults', v)} />}
-      {brandId && tab === 'VoiceStudio' && <ProfileVoice value={value.productionDefaults} disabled={!owner || busy} onChange={(v) => update('productionDefaults', v)} />}
-      {tab === 'Production' && <ProfileProduction value={value.productionDefaults} disabled={!owner || busy} onChange={(v) => update('productionDefaults', v)} />}
+      {brandId && tab === 'Images' && <ProfileAssets brandId={brandId} kind="IMAGE" value={value.productionDefaults} disabled={!owner || busy} onChange={updateProduction} />}
+      {brandId && tab === 'Sounds' && <ProfileAssets brandId={brandId} kind="AUDIO" value={value.productionDefaults} disabled={!owner || busy} onChange={updateProduction} />}
+      {brandId && tab === 'VoiceStudio' && <ProfileVoice value={value.productionDefaults} disabled={!owner || busy} onChange={updateProduction} />}
+      {tab === 'Production' && <ProfileProduction value={value.productionDefaults} disabled={!owner || busy} onChange={updateProduction} />}
       {!brandId && ['Sounds', 'VoiceStudio'].includes(tab) && <Notice>Select a specific creator to configure assets or voice.</Notice>}
       {tab === 'JSON' && <Card>
         <CardTitle>Profile JSON</CardTitle>

@@ -228,6 +228,10 @@ export function requiredAgentCapabilities(c: AgentConfig): string[] {
   const required: string[] = stages.filter(
     (s) => !['RENDER', 'THUMBNAIL', 'FINALIZE', 'AUDIO_PREPARATION', 'REFERENCE_INGESTION'].includes(s),
   );
+  if (c.research === 'FACEBOOK') {
+    const index = required.indexOf('RESEARCH');
+    if (index !== -1) required[index] = 'FACEBOOK_RESEARCH';
+  }
   if (stages.includes('RENDER')) required.push('REFERENCE_IMAGES');
   if (c.assetQuality) required.push('IMAGE_REVIEW');
   return [...new Set(required)];

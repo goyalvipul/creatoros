@@ -123,7 +123,7 @@ export async function previewPlayground(ctx: Ctx, id: string, raw: z.infer<typeo
       instructions: instructions + '\n\nTest-specific brief:\n' + p.input.instructions,
     });
     if (mapped?.query !== undefined) {
-      if (input.taskType !== 'RESEARCH') throw badRequest('Mapped query requires research.');
+      if (input.taskType !== 'RESEARCH' || input.provider !== 'VIDIQ') throw badRequest('Mapped query requires vidIQ research.');
       input = agentTaskInput.parse({ ...input, query: mapped.query });
     }
     if (mapped?.instructions.length)
@@ -182,7 +182,7 @@ export async function previewPlayground(ctx: Ctx, id: string, raw: z.infer<typeo
     assets,
     workflowContext,
     warnings,
-    resultSchema: agentResultSchema(input.taskType),
+    resultSchema: agentResultSchema(input.taskType, input.taskType === 'RESEARCH' ? input.provider : undefined),
     reservation: {
       tasks: 1,
       images: input.taskType === 'IMAGE_GENERATION' ? 1 : 0,
@@ -228,7 +228,7 @@ export async function queuePlayground(ctx: Ctx, id: string, raw: Input) {
   if (p.previewHash && p.previewHash !== resolved.previewHash)
     throw conflict('Resolved test input changed. Preview again before authorizing execution.');
   if (resolved.input.taskType === 'RESEARCH' && !p.acceptResearch)
-    throw badRequest('Explicitly authorize the reserved vidIQ credits for this test.');
+    throw badRequest('Explicitly authorize research and any reserved vidIQ credits for this test.');
   if (resolved.input.taskType === 'IMAGE_GENERATION' && !resolved.input.projectId)
     throw badRequest('Select a dedicated draft test project.');
   return ctx.db.transaction(async (tx) => {

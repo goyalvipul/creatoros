@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { sql } from '@creatoros/db';
 import { z } from 'zod';
+import { researchSourceId } from './facebook-research';
 import { openAgentFile } from './agent-file';
 import { importBinaryMedia, importReferenceVideo, MAX_REFERENCE_VIDEO_BYTES } from './gateway-media';
 import { badRequest, conflict, notFound, type Ctx } from './types';
@@ -248,7 +249,7 @@ export async function extractReferenceAudio(
 export const referenceSourceInput = z
   .object({
     brandId: z.uuid(),
-    videoId: z.string().regex(/^[A-Za-z0-9_-]{11}$/),
+    videoId: researchSourceId,
     fileId: z.uuid().nullable(),
     originPath: referenceImportInput.shape.path.nullable(),
     rightsConfirmed: z.literal(true),

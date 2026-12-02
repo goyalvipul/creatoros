@@ -411,7 +411,7 @@ export function registerAgentStudio(app: FastifyInstance, deps: AppDeps) {
       summary: 'Revoke research media source',
       role: 'OWNER',
       params,
-      body: z.object({ videoId: z.string().regex(/^[A-Za-z0-9_-]{11}$/) }).strict(),
+      body: z.object({ videoId: z.string().regex(/^(?:[A-Za-z0-9_-]{11}|facebook:[0-9]{5,32})$/) }).strict(),
     },
     async ({ ctx, params, body }) => revokeReferenceSource(ctx, params.id, body.videoId),
   );

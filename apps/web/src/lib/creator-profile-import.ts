@@ -14,7 +14,7 @@ export function mergeCreatorProfileImport(raw: string, current: Record<string, u
   if ('brandId' in data && data.brandId !== brandId)
     throw new Error('This JSON belongs to a different creator. Select that creator or remove brandId to explicitly import portable instructions.');
   // Do not silently clear canonical images, approved voices or other omitted settings.
-  const merged = { ...current, ...data, brandId };
+  const merged: Record<string, unknown> = { ...current, ...data, brandId };
   if (isObject(data.productionDefaults) && isObject(current.productionDefaults))
     merged.productionDefaults = { ...current.productionDefaults, ...data.productionDefaults };
   if ('brandDetails' in data && !brandId) throw new Error('Select a creator before importing brand details.');

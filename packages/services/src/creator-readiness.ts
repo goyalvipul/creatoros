@@ -42,6 +42,17 @@ export async function creatorReadiness(ctx: Ctx, brandId: string) {
   }
   add('Reusable assets', available === assets.length ? 'PASS' : 'WARNING',
     available + '/' + assets.length + ' indexed assets available. Optional assets do not prevent new scene generation.');
+  const [connection] = rows<{ ready: boolean }>(await ctx.db.execute(sql`
+    select exists(
+      select 1 from mcp_agent_subscriptions s join ai_gateway_connections g on g.org_id=s.org_id
+      where s.org_id=${ctx.orgId} and s.owner_id=${ctx.userId} and s.revoked_at is null
+        and s.expires_at>now() and s.callback_enc is not null and g.enabled
+        and g.agent_exclusive and g.mode='hosted' and g.hosted_owner=s.owner_id and g.hosted_hash=s.credential_hash
+    ) as ready
+  `));
+  add('Agent execution connection', connection?.ready ? 'PASS' : 'WARNING',
+    connection?.ready ? 'An authorized exclusive production subscription is present.' :
+      'Connect an active exclusive production subscription before starting agent workflows.');
   const scanner = await workflowUploadScanner(ctx);
   add('ChatGPT image transfer', scanner === 'READY' ? 'PASS' : 'WARNING',
     scanner === 'READY' ? 'Dedicated image upload scanner is online.' :

@@ -26,7 +26,7 @@ import {
   validateLtxDraft,
   type LtxPreset,
 } from '@creatoros/domain';
-import { openAgentFile } from './agent-file';
+import { readAgentFileBytes } from './agent-file';
 import { audit } from './audit';
 import { isUpscaleVideo, originalAfterUpscaleFailure, UPSCALE_FAILED, type SavedVideo } from './ltx-history';
 import { notifyGenerationReady } from './notifications';
@@ -651,23 +651,12 @@ interface ClaimedJob {
 }
 
 async function readUpload(
-  file: { body: ReadableStream<Uint8Array>; name: string; mime: string },
+  file: { bytes: Buffer; name: string; mime: string },
   jobId: string,
 ) {
-  const reader = file.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  const cap = 250 * 1024 * 1024;
-  for (;;) {
-    const next = await reader.read();
-    if (next.done) break;
-    total += next.value.byteLength;
-    if (total > cap) throw badRequest('That file is over 250 MB, so it was not sent to ComfyUI.');
-    chunks.push(next.value);
-  }
   const base = (file.name.split(/[/\\]/).pop() || 'file').replace(/[^A-Za-z0-9._-]+/g, '_');
   return {
-    bytes: Buffer.concat(chunks),
+    bytes: file.bytes,
     name: `cos_${jobId.slice(0, 8)}_${base}`,
     mime: file.mime || 'application/octet-stream',
   };
@@ -977,7 +966,7 @@ export async function submitLtxJob(db: Db, env: ServiceEnv, jobId: string) {
     // uploaded them to the other PC. Do not trust an existing filename or an upload response.
     const originalImage = settings.imageFileId
       ? await readUpload(
-          await openAgentFile(db, env, claimed.orgId, String(settings.imageFileId)),
+          await readAgentFileBytes(db, env, claimed.orgId, String(settings.imageFileId), 250 * 1024 * 1024),
           claimed.id,
         )
       : null;
@@ -1006,7 +995,7 @@ export async function submitLtxJob(db: Db, env: ServiceEnv, jobId: string) {
       ? await uploadToComfy(
           worker.baseUrl,
           await readUpload(
-            await openAgentFile(db, env, claimed.orgId, String(settings.audioFileId)),
+            await readAgentFileBytes(db, env, claimed.orgId, String(settings.audioFileId), 250 * 1024 * 1024),
             claimed.id,
           ),
         )

@@ -12,13 +12,13 @@ const inter = Inter({
 });
 
 export const metadata: Metadata = {
-  title: { default: 'Creator OS', template: '%s · Creator OS' },
+  title: { default: 'Kemokem', template: '%s · Kemokem' },
   description: 'Private creative production, publishing and collaboration command centre.',
   manifest: '/manifest.webmanifest',
   appleWebApp: { capable: true, title: 'Kemokem', statusBarStyle: 'default' },
   icons: {
     icon: [
-      { url: '/brand/kemokem-favicon.ico' },
+      { url: '/favicon.ico', type: 'image/x-icon' },
       { url: '/brand/kemokem-favicon-16.png', sizes: '16x16', type: 'image/png' },
       { url: '/brand/kemokem-favicon-32.png', sizes: '32x32', type: 'image/png' },
       { url: '/brand/kemokem-favicon-48.png', sizes: '48x48', type: 'image/png' },

@@ -6,6 +6,7 @@ import { post, useApi } from '@/lib/api';
 import { AgentAudioPicker } from '@/components/agent-audio-picker';
 import { AgentContextFields, type SkillVersion } from '@/components/agent-knowledge';
 import type { Config } from '@/components/agent-studio-card';
+import { readDefaults } from '@/app/(app)/settings/creator-production-assets';
 
 const field = 'block w-full min-w-0 rounded-lg border border-border bg-panel p-2 text-sm';
 const base = '/integrations/ai-gateway/agent-studio';
@@ -91,6 +92,13 @@ export function WorkflowConfigurationFields({
     { keepPreviousData: false },
   );
   const video = c.workflow === 'H3_SHORT' || c.workflow === 'LTX_SHORT';
+  const profile = useApi<{ productionDefaults?: unknown } | null>(c.brandId && (video || c.workflow === 'IMAGE') ? '/ai/profile' : null, {
+    query: { brandId: c.brandId }, keepPreviousData: false,
+  });
+  const defaults = readDefaults(profile.data?.productionDefaults);
+  const styles = defaults.assets.filter((a) => ['WARDROBE', 'LOCATION', 'PROP'].includes(a.role));
+  const selectedStyles = c.creatorStyleFileIds ?? [];
+  const defaultVoice = defaults.voiceStudio;
   function number(name: NumberField, label: string, min: number, max: number, fallback: number) {
     return (
       <label className="block text-sm">
@@ -129,9 +137,39 @@ export function WorkflowConfigurationFields({
             </select>
             <span className="block text-xs text-muted">
               Scene images are generated during the workflow. Preserve requires approved identity images at
-              the image stage; Auto permits original generation when none are configured.
+              workflow start; Auto permits original generation when none are configured.
             </span>
           </label>
+        )}
+        {(video || c.workflow === 'IMAGE') && (
+          <div className="space-y-2 rounded-lg border border-border p-3">
+            <div className="flex items-center justify-between gap-2">
+              <strong className="text-sm">Creator style references</strong>
+              <a className="text-xs underline" href={'/creator-profiles?brandId=' + encodeURIComponent(c.brandId)}>Manage profile</a>
+            </div>
+            <p className="text-xs text-muted">Optional. Select only the wardrobe, location or props needed for this workflow. ChatGPT may create new scenes when these are empty.</p>
+            {profile.error && <p className="text-xs text-bad">{profile.error.message}</p>}
+            {styles.map((a) => <label key={a.role + a.fileId} className="flex items-center gap-2 text-sm">
+              <input type="checkbox" checked={selectedStyles.includes(a.fileId)}
+                disabled={!selectedStyles.includes(a.fileId) && selectedStyles.length >= 5}
+                onChange={(e) => update({ creatorStyleFileIds: e.target.checked ? [...selectedStyles, a.fileId] : selectedStyles.filter((id) => id !== a.fileId) })} />
+              <img alt="" src={'/api/v1/files/' + a.fileId + '/stream'} className="size-10 rounded object-cover" />
+              <span className="min-w-0 flex-1">{a.role} · {a.instructions || 'Approved style reference'}</span>
+            </label>)}
+            {selectedStyles.filter((id) => !styles.some((a) => a.fileId === id)).map((id) =>
+              <Button key={id} size="sm" onClick={() => update({ creatorStyleFileIds: selectedStyles.filter((v) => v !== id) })}>Remove unavailable reference</Button>
+            )}
+            {!styles.length && <p className="text-xs text-muted">No optional style assets configured.</p>}
+            {c.workflow === 'LTX_SHORT' && <p className="text-xs font-medium">LTX: one coherent starting image, composed from identity and selected style references.</p>}
+            {video && c.assetQuality && <label className="block text-sm">Scene acquisition policy
+              <select className={field} value={c.assetMode ?? ''} onChange={(e) => update({ assetMode: (e.target.value || undefined) as Config['assetMode'] })}>
+                <option value="">Inherit creator profile ({defaults.assetMode})</option>
+                <option value="AUTO">Reuse or generate automatically</option>
+                <option value="GENERATE_NEW">Generate fresh scene</option>
+                <option value="LIBRARY_ONLY">Approved Library scenes only</option>
+              </select>
+            </label>}
+          </div>
         )}
         <div className="grid gap-2 sm:grid-cols-2">
           <label className="block text-sm">
@@ -213,6 +251,7 @@ export function WorkflowConfigurationFields({
                   update({
                     ...graphReset,
                     assetQuality: e.target.checked,
+                    assetMode: e.target.checked ? c.assetMode : undefined,
                     imageReviewInstructions: undefined,
                   })
                 }
@@ -451,7 +490,7 @@ export function WorkflowConfigurationFields({
                     ...graphReset,
                     h3Audio: undefined,
                     referenceAudio: undefined,
-                    ttsAudio: undefined,
+                    ttsAudio: undefined, inheritCreatorVoice: false,
                     durationMode: undefined,
                     ...(c.workflow === 'LTX_SHORT'
                       ? { ltx: { ...ltx, audioFileId: undefined, audioStartSec: 0 } }
@@ -480,6 +519,18 @@ export function WorkflowConfigurationFields({
             </label>
             {audioMode === 'TTS' && (
               <div className="space-y-2">
+                {defaultVoice && <div className="rounded-lg border border-border p-3 text-sm">
+                  <strong>Creator VoiceStudio default</strong>
+                  <p className="text-xs text-muted">{defaultVoice.profileId} · {defaultVoice.speed}x · {defaultVoice.workerMode}</p>
+                  <Button size="sm" variant={c.inheritCreatorVoice ? 'primary' : 'secondary'} onClick={() => {
+                    setTtsProvider('VOICESTUDIO'); setVoiceWorker(defaultVoice.workerId); setVoiceId(defaultVoice.profileId);
+                    setVoiceSpeed(defaultVoice.speed); setVoiceAuto(defaultVoice.workerMode === 'AUTO');
+                    update({ ...graphReset, inheritCreatorVoice: true, ttsAudio: { ...defaultVoice, creatorId: c.brandId },
+                      durationMode: c.durationMode ?? 'NARRATION', h3Audio: undefined, referenceAudio: undefined, referenceFromResearch: undefined,
+                      ...(c.workflow === 'LTX_SHORT' ? { ltx: { ...ltx, audioFileId: undefined, audioStartSec: 0 } } : {}) });
+                  }}>{c.inheritCreatorVoice ? 'Using creator default' : 'Use creator default'}</Button>
+                  <p className="text-xs text-muted">New runs resolve the current approved profile. Selecting an explicit voice below overrides it.</p>
+                </div>}
                 <label className="block text-sm">
                   Speech provider
                   <select
@@ -487,7 +538,7 @@ export function WorkflowConfigurationFields({
                     value={ttsProvider}
                     onChange={(e) => {
                       setTtsProvider(e.target.value as typeof ttsProvider);
-                      update({ ttsAudio: undefined, durationMode: undefined, ...graphReset });
+                      update({ ttsAudio: undefined, inheritCreatorVoice: false, durationMode: undefined, ...graphReset });
                     }}
                   >
                     <option value="VOICESTUDIO">VoiceStudio — preferred</option>
@@ -505,7 +556,7 @@ export function WorkflowConfigurationFields({
                           onChange={(e) => {
                             setVoiceWorker(e.target.value);
                             setVoiceId('');
-                            update({ ttsAudio: undefined, durationMode: undefined, ...graphReset });
+                            update({ ttsAudio: undefined, inheritCreatorVoice: false, durationMode: undefined, ...graphReset });
                           }}
                         >
                           <option value="">Select a paired Windows PC</option>
@@ -526,7 +577,7 @@ export function WorkflowConfigurationFields({
                         onClick={() => {
                           setVoiceWorker(capableVoiceWorkers[0]!.id);
                           setVoiceId('');
-                          update({ ttsAudio: undefined, durationMode: undefined, ...graphReset });
+                          update({ ttsAudio: undefined, inheritCreatorVoice: false, durationMode: undefined, ...graphReset });
                         }}
                       >
                         Use detected machine
@@ -538,7 +589,7 @@ export function WorkflowConfigurationFields({
                         checked={voiceAuto}
                         onChange={(e) => {
                           setVoiceAuto(e.target.checked);
-                          update({ ttsAudio: undefined, durationMode: undefined, ...graphReset });
+                          update({ ttsAudio: undefined, inheritCreatorVoice: false, durationMode: undefined, ...graphReset });
                         }}
                       />
                       Auto narration GPU — prefer RTX 3090, only when the exact approved voice is present and
@@ -551,7 +602,7 @@ export function WorkflowConfigurationFields({
                         value={voiceId}
                         onChange={(e) => {
                           setVoiceId(e.target.value);
-                          update({ ttsAudio: undefined, durationMode: undefined, ...graphReset });
+                          update({ ttsAudio: undefined, inheritCreatorVoice: false, durationMode: undefined, ...graphReset });
                         }}
                       >
                         <option value="">Select saved voice</option>
@@ -574,7 +625,7 @@ export function WorkflowConfigurationFields({
                         value={voiceSpeed}
                         onChange={(e) => {
                           setVoiceSpeed(Number(e.target.value));
-                          update({ ttsAudio: undefined, durationMode: undefined, ...graphReset });
+                          update({ ttsAudio: undefined, inheritCreatorVoice: false, durationMode: undefined, ...graphReset });
                         }}
                       />
                     </label>
@@ -622,6 +673,7 @@ export function WorkflowConfigurationFields({
                     }
                     onChange={(e) =>
                       update({
+                        inheritCreatorVoice: false,
                         ttsAudio: !e.target.checked
                           ? undefined
                           : ttsProvider === 'QWEN'

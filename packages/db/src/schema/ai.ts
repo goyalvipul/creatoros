@@ -50,6 +50,7 @@ export const aiProfiles = pgTable(
     characterName: text('character_name').notNull().default(''),
     characterNotes: text('character_notes').notNull().default(''),
     referenceFileIds: jsonb('reference_file_ids').$type<string[]>().notNull().default([]),
+    productionDefaults: jsonb('production_defaults').$type<Record<string, unknown>>().notNull().default({}),
     updatedAt: updatedAt(),
   },
   (t) => [uniqueIndex('ai_profiles_org_brand_uq').on(t.orgId, t.brandId)],

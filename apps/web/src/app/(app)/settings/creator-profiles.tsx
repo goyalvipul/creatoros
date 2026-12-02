@@ -161,6 +161,7 @@ function ProfileEditor({
   const [message, setMessage] = useState('');
   const [raw, setRaw] = useState('');
   const [preview, setPreview] = useState<ProfilePreview | null>(null);
+  const [previewBasis, setPreviewBasis] = useState('');
   const [tab, setTab] = useState('Overview');
   const [referenceSource, setReferenceSource] = useState<'LIBRARY' | 'UPLOAD' | null>(null);
   const dirty = draft !== null || brandDraft !== null;
@@ -428,6 +429,7 @@ function ProfileEditor({
             try {
               const merged = mergeCreatorProfileImport(raw, value, brandId, brand ? brandValue : undefined);
               const validated = await post<ProfilePreview>('/ai/profile/preview', merged);
+              setPreviewBasis(JSON.stringify([value, brandValue]));
               setPreview(validated);
             } catch (error) { setError(error instanceof Error ? error.message : 'Invalid JSON.'); }
             finally { setBusy(false); onSaving(false); }
@@ -443,6 +445,11 @@ function ProfileEditor({
             <div className="flex gap-2">
               <Button size="sm" variant="primary" disabled={busy} onClick={() => {
                 if (!window.confirm('Apply validated fields to the current creator draft? Review Images and VoiceStudio, then Save.')) return;
+                if (previewBasis !== JSON.stringify([value, brandValue])) {
+                  setError('The profile changed after validation. Preview the import again.');
+                  setPreview(null);
+                  return;
+                }
                 setDraft(normalize(preview, brandId));
                 if (preview.brandDetails) setBrandDraft({ description: preview.brandDetails.description ?? '', pillars: preview.brandDetails.contentPillars.join('\n') });
                 setPreview(null); setRaw(''); setMessage('Imported into draft. Review changes and save when ready.'); setTab('Identity');

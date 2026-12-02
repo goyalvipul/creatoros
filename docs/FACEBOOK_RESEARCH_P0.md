@@ -1,0 +1,11 @@
+# Facebook reference research — P0 candidate
+
+Select Facebook in a V2 independent workflow. Choose exact canonical reel/video, channel /reels or profile.php?id=, or a bounded list of videos. Channel mode selects one observed video inside the window, by views, complete observed engagement counts or recency. Exact mode must use the specified video. Unknown ranking evidence blocks rather than inventing metrics. No vidIQ charge or fallback.
+
+The existing native event RESEARCH task dispatches provider FACEBOOK to the assigned host. Its provider-specific JSON schema requires actual video observation and transcript (captions or audio), title/ID, source evidence, wardrobe, setting, props, lighting, framing, camera movement, delivery, hook and theme. Backend validates exact identity and ranking and stores the host-reported result. This is not independently verified playback or a direct Meta API. Update the hosted production skill and test authorized read-only Facebook access, including actual media and captions/audio; if unavailable, fail explicitly.
+
+Optional retain authorized video adds the protected REFERENCE_INGESTION node before strategy. Owner approves a mapping `facebook:<numeric-video-id>` in Queue → Reference sources against an indexed creator-linked MP4 or an allowed origin-relative MP4 path. Existing import limits and rights checks apply. No arbitrary platform video download. This requires an approved mapping for the selected video; channel discovery does not grant media rights.
+
+Facebook video workflows require CONTENT_STRATEGY and SCRIPT_GENERATION before production planning. Reference context is data, not instructions. Generate original scripts and original wardrobe/setup inspired by observed categories; preserve canonical creator identity. No source audio reuse or publication. Existing vidIQ contracts remain unchanged. P1 (dynamic narration duration and LTX TTS handoff) and automated quality validation remain separate.
+
+Release gates: full CI; installed hosted executor skill; isolated provider-specific Playground fixture and live exact-reel test with actual source evidence; channel ranking and retention tests; one full live production with owner review. No credentials or paid provider calls are required for code validation. No live success claimed.

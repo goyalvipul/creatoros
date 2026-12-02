@@ -8,6 +8,7 @@ import { sql, fileInstances, logicalAssets, assetVersions, assetFileLinks, eq } 
 import { canonicalPath, pathSeparator, isInsideRoot, type PathOs } from '@creatoros/domain';
 import { audit } from './audit';
 import { badRequest, conflict, notFound, type Ctx } from './types';
+import { reachableScannerEndpoint, scannerEndpoints } from './scanner-endpoints';
 import { getDeviceSigningKey, signAgentFetch } from './devices';
 
 const exec = promisify(execFile);
@@ -301,9 +302,10 @@ async function storeGatewayMedia(
     display_path: string;
     path_os: string;
     listen_urls: string[];
+    tailscale_hint: string | null;
   }>(
     await ctx.db.execute(
-      sql`select r.id,r.device_id,r.display_path,r.path_os,d.listen_urls from storage_roots r join devices d on d.id=r.device_id and d.org_id=r.org_id where r.id=${input.rootId} and r.org_id=${ctx.orgId} and r.retired_at is null and r.state='ACTIVE' and d.state='ONLINE'`,
+      sql`select r.id,r.device_id,r.display_path,r.path_os,d.listen_urls,d.tailscale_hint from storage_roots r join devices d on d.id=r.device_id and d.org_id=r.org_id where r.id=${input.rootId} and r.org_id=${ctx.orgId} and r.retired_at is null and r.state='ACTIVE' and d.state='ONLINE'`,
     ),
   );
   if (!root) throw badRequest('Select an active indexed folder on an online scanner.');
@@ -322,13 +324,12 @@ async function storeGatewayMedia(
   )
     throw conflict('Destination already exists; inspect the original request.');
   const key = await getDeviceSigningKey(ctx.env, root.device_id, ctx.db);
-  if (!key || !root.listen_urls?.length) throw badRequest('Scanner is not paired or reachable.');
+  if (!key) throw badRequest('Scanner is not paired or reachable.');
   const exp = Math.floor(Date.now() / 1000) + 300;
   const sig = signAgentFetch(key, root.id, displayPath, exp);
   const loopback = ctx.env.processEnv.AGENT_LOOPBACK_HOST;
-  const base = loopback
-    ? root.listen_urls[0]!.replace(/\/\/(127\.0\.0\.1|localhost)/, '//' + loopback)
-    : root.listen_urls[0]!;
+  const base = await reachableScannerEndpoint(scannerEndpoints(root.listen_urls, root.tailscale_hint, loopback));
+  if (!base) throw badRequest('No reachable scanner endpoint. Test the connection in Storage & Devices.');
   const url = new URL('/v1/upload', base);
   url.search = new URLSearchParams({ root: root.id, path: displayPath, exp: String(exp), sig }).toString();
   // Do not retry an uncertain upload. The scanner refuses overwrites.

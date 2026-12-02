@@ -164,7 +164,16 @@ export async function createAgentTask(
     dailyImages: number;
     vidiqCredits: number;
   },
-  playground?: { acceptResearch: boolean },
+  playground?: {
+    acceptResearch: boolean;
+    context?: {
+      identityPolicy: 'AUTO' | 'PRESERVE' | 'GENERATE' | 'FACELESS';
+      refs: string[];
+      styles: CreatorProductionDefaults['assets'];
+      fingerprints: Record<string, string>;
+      sourceBrandId: string;
+    };
+  },
 ) {
   const input = agentTaskInput.parse(raw);
   return ctx.db.transaction(async (tx) => {
@@ -358,27 +367,38 @@ export async function createAgentTask(
         selectedStyleReferences: runIdentity.styles ?? [],
       });
     }
+    const testContext = playground?.context;
+    if (testContext) {
+      if (testContext.sourceBrandId !== creatorContext.identitySourceBrandId)
+        throw conflict('Creator identity source changed after preview.');
+      Object.assign(creatorContext, {
+        reference_file_ids: testContext.refs,
+        identityPolicy: testContext.identityPolicy,
+        selectedStyleReferences: testContext.styles,
+      });
+    }
     if (
       input.taskType === 'IMAGE_GENERATION' ||
       input.taskType === 'VIDEO_REVIEW' ||
       input.taskType === 'IMAGE_REVIEW'
     ) {
       const currentCanonical = profile?.reference_file_ids ?? [];
-      const canonical = runIdentity?.refs ?? currentCanonical;
+      const canonical = runIdentity?.refs ?? testContext?.refs ?? currentCanonical;
       if (canonical.some((id) => !currentCanonical.includes(id)))
         throw badRequest('A snapshotted canonical reference is no longer approved.');
       if (
         !canonical.length &&
         (runIdentity
           ? runIdentity.policy === 'PRESERVE'
-          : !!(profile?.character_name || profile?.character_notes))
+          : testContext ? testContext.identityPolicy === 'PRESERVE' : !!(profile?.character_name || profile?.character_notes))
       )
         throw badRequest('Add approved canonical character reference images first.');
       if (canonical.some((id, i) => input.referenceFileIds[i] !== id))
         throw badRequest('Canonical creator references must appear first and in their approved order.');
       // Explicit workflow-selected style references remain scoped to this creator and
       // must still be approved and unchanged. They are never canonical identity.
-      const selectedStyles = input.taskType === 'VIDEO_REVIEW' ? [] : (runIdentity?.styles ?? []);
+      const selectedStyles = input.taskType === 'VIDEO_REVIEW' ? [] : (runIdentity?.styles ?? testContext?.styles ?? []);
+      const approvedFingerprints = runIdentity?.fingerprints ?? testContext?.fingerprints;
       const approvedStyleIds = new Set<string>();
       if (selectedStyles.length) {
         const [record] = rows<{ production_defaults: unknown }>(
@@ -390,14 +410,16 @@ export async function createAgentTask(
           if (!input.referenceFileIds.includes(style.fileId)) continue;
           if (!['WARDROBE', 'LOCATION', 'PROP'].includes(style.role) ||
               !current.some((asset) => asset.fileId === style.fileId && asset.role === style.role && asset.instructions === style.instructions) ||
-              !runIdentity?.fingerprints?.[style.fileId] ||
-              runIdentity.fingerprints[style.fileId] !== await imageFingerprint(tx, ctx.orgId, style.fileId))
+              !approvedFingerprints?.[style.fileId] ||
+              approvedFingerprints[style.fileId] !== await imageFingerprint(tx, ctx.orgId, style.fileId))
             throw badRequest('A selected style reference changed or is no longer approved; start a new run.');
           approvedStyleIds.add(style.fileId);
         }
       }
       // Explicit owner selection authorizes the extra scene references; all must be available.
       for (const id of input.referenceFileIds) {
+        if (testContext && testContext.fingerprints[id] !== await imageFingerprint(tx, ctx.orgId, id))
+          throw conflict('A preview reference changed. Preview the test again.');
         if (
           !rows(
             await tx.execute(sql`select id from file_instances where org_id=${ctx.orgId} and id=${id}

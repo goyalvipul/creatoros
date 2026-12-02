@@ -5,6 +5,7 @@ import { redactSecrets } from '@creatoros/domain';
 import { h3Form } from './h3-form';
 import { generateH3 } from './h3';
 import { getAiProfile, inspectProductionSemantics, aiStatus } from './ai';
+import { effectiveCreatorProduction } from './creator-identity';
 import {
   localImageInputSchema,
   validateLocalImageInput,
@@ -188,7 +189,7 @@ export async function submitProductionPlan(ctx: Ctx, input: Input, id: string, n
     if (prior.id !== id) throw conflict('A plan already exists for this run/project. Inspect its status.');
     return { id: prior.id, state: prior.state };
   }
-  const profile = await getAiProfile(ctx, project.brandId);
+  const profile = project.brandId ? await effectiveCreatorProduction(ctx, project.brandId) : await getAiProfile(ctx, null);
   let reviewRefs = [...new Set([...(profile?.referenceFileIds ?? []), ...input.qualityReferenceFileIds])];
   if (nativeRunId) {
     // This argument is server-internal, never part of the public production-plan schema.

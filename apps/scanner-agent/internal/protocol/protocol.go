@@ -135,6 +135,7 @@ type Heartbeat struct {
 	OS           string       `json:"os,omitempty"`
 	ListenURLs   []string     `json:"listenUrls"`
 	TailscaleIP  string       `json:"tailscaleIp,omitempty"`
+	ScannerListenerReady *bool `json:"scannerListenerReady,omitempty"`
 	Load         *Load        `json:"load,omitempty"`
 	Roots        []RootHealth `json:"roots"`
 }
@@ -162,6 +163,8 @@ type Config struct {
 	MaxConcurrentHash int          `json:"maxConcurrentHash"`
 	Roots             []RootConfig `json:"roots"`
 	Revoked           bool         `json:"revoked"`
+	ScannerRestartID string `json:"scannerRestartId,omitempty"`
+	ScannerRestartUntil string `json:"scannerRestartUntil,omitempty"`
 }
 
 type PreviewRequest struct {

@@ -1194,10 +1194,11 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
         : c,
       c.graph || r.dagNode || r.snapshot.trigger
         ? {
-            prior,
+            ...(backlog ? {prior} : {}),
             mapped,
             dependencies: r.dagNode ? dagDependencies : dependencies,
             trigger: r.snapshot.trigger,
+            ...(!backlog ? {prior} : {}),
           }
         : prior,
       key,

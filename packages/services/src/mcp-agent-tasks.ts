@@ -172,6 +172,8 @@ export async function createAgentTask(
       styles: CreatorProductionDefaults['assets'];
       fingerprints: Record<string, string>;
       sourceBrandId: string;
+      selectedVoice?: unknown;
+      engine?: string | null;
     };
   },
 ) {
@@ -311,6 +313,8 @@ export async function createAgentTask(
           styles: CreatorProductionDefaults['assets'] | null;
           fingerprints: Record<string, string> | null;
           policy: string | null;
+          selectedVoice: unknown;
+          engine: string | null;
           research: string | null;
           backlogBriefs: BacklogBrief[] | null;
           videoIndex: number | null;
@@ -318,6 +322,7 @@ export async function createAgentTask(
           await tx.execute(sql`
       select snapshot->'referenceFileIds' as refs,snapshot->'identitySource' as "identitySource",snapshot->'styleReferences' as styles,
         snapshot->'referenceFingerprints' as fingerprints,snapshot->'config'->>'identityPolicy' as policy,
+        snapshot->'config'->'ttsAudio' as "selectedVoice",snapshot->'config'->>'workflow' as engine,
         snapshot->'config'->>'research' as research,snapshot->'backlogBriefs' as "backlogBriefs",(snapshot->>'videoIndex')::int as "videoIndex"
       from agent_runs where id=${binding.runId} and org_id=${ctx.orgId} and owner_id=${ctx.userId}
     `),
@@ -365,6 +370,8 @@ export async function createAgentTask(
         reference_file_ids: runIdentity.refs,
         identityPolicy: runIdentity.policy ?? 'AUTO',
         selectedStyleReferences: runIdentity.styles ?? [],
+        selectedVoice: runIdentity.selectedVoice,
+        selectedEngine: runIdentity.engine,
       });
     }
     const testContext = playground?.context;
@@ -375,6 +382,8 @@ export async function createAgentTask(
         reference_file_ids: testContext.refs,
         identityPolicy: testContext.identityPolicy,
         selectedStyleReferences: testContext.styles,
+        selectedVoice: testContext.selectedVoice ?? null,
+        selectedEngine: testContext.engine ?? null,
       });
     }
     if (

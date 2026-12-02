@@ -58,7 +58,7 @@ export async function previewPlayground(ctx: Ctx, id: string, raw: z.infer<typeo
   const { creatorContext } = await agentCreatorContext(ctx, p.input.brandId, true);
   const assets = await approvedAgentAssets(ctx, p.input.brandId);
   let input = resolved.input;
-  let identityPolicy: AgentConfig['identityPolicy'] = 'AUTO';
+  let identityPolicy: AgentConfig['identityPolicy'] = creatorContext.character_name || creatorContext.character_notes ? 'PRESERVE' : 'AUTO';
   let styles: CreatorProductionDefaults['assets'] = [];
   let workflowContext: unknown = null;
   let effectiveSourceTask: unknown = null;

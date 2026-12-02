@@ -1,3 +1,4 @@
+import { effectiveCreatorProduction } from './creator-identity';
 import { creatorProductionDefaultsSchema, type CreatorProductionDefaults } from './creator-production-defaults';
 import { styleReferenceDirection, readBacklogStyle } from './backlog-style-reference';
 import { h3SegmentDurations } from './agent-studio-contract';
@@ -102,7 +103,7 @@ export async function agentCreatorContext(ctx: Ctx, brandId: string, includeAppr
       from brands where org_id=${ctx.orgId} and id=${brandId} and active and deleted_at is null`),
   );
   if (!brand) throw notFound('Active creator');
-  const [profile] = rows<{
+  const [localProfile] = rows<{
     reference_file_ids: string[];
     character_name: string;
     character_notes: string;
@@ -113,6 +114,13 @@ export async function agentCreatorContext(ctx: Ctx, brandId: string, includeAppr
     from ai_profiles where org_id=${ctx.orgId} and brand_id=${brandId}
   `),
   );
+  const identity = await effectiveCreatorProduction(ctx, brandId);
+  const profile = localProfile ? {
+    ...localProfile,
+    reference_file_ids: identity.referenceFileIds,
+    character_name: identity.characterName,
+    character_notes: identity.characterNotes,
+  } : undefined;
   const channels = rows<{ name: string; purpose: string | null; language: string; goals: string | null }>(
     await ctx.db
       .execute(sql`select left(name,300) as name,left(purpose,1000) as purpose,language,left(goals,1000) as goals
@@ -136,6 +144,9 @@ export async function agentCreatorContext(ctx: Ctx, brandId: string, includeAppr
     contentPillars: brand.contentPillars,
     channels,
     profileConfigured: !!profile,
+    identitySourceBrandId: identity.sourceBrandId,
+    identitySourceName: identity.sourceName,
+    productionDefaults: identity.productionDefaults,
     approvedMemory,
   };
   return { profile, creatorContext };
@@ -287,6 +298,7 @@ export async function createAgentTask(
     const [runIdentity] = binding
       ? rows<{
           refs: string[];
+          identitySource: { sourceBrandId: string; characterName: string; characterNotes: string } | null;
           styles: CreatorProductionDefaults['assets'] | null;
           fingerprints: Record<string, string> | null;
           policy: string | null;
@@ -295,7 +307,7 @@ export async function createAgentTask(
           videoIndex: number | null;
         }>(
           await tx.execute(sql`
-      select snapshot->'referenceFileIds' as refs,snapshot->'styleReferences' as styles,
+      select snapshot->'referenceFileIds' as refs,snapshot->'identitySource' as "identitySource",snapshot->'styleReferences' as styles,
         snapshot->'referenceFingerprints' as fingerprints,snapshot->'config'->>'identityPolicy' as policy,
         snapshot->'config'->>'research' as research,snapshot->'backlogBriefs' as "backlogBriefs",(snapshot->>'videoIndex')::int as "videoIndex"
       from agent_runs where id=${binding.runId} and org_id=${ctx.orgId} and owner_id=${ctx.userId}
@@ -337,7 +349,10 @@ export async function createAgentTask(
     )
       throw forbidden('Style reference requires an assigned backlog run.');
     if (runIdentity) {
+      if (runIdentity.identitySource && runIdentity.identitySource.sourceBrandId !== creatorContext.identitySourceBrandId)
+        throw conflict('Creator identity source changed. Start a new run.');
       Object.assign(creatorContext, {
+        ...(runIdentity.identitySource ? { character_name: runIdentity.identitySource.characterName, character_notes: runIdentity.identitySource.characterNotes } : {}),
         reference_file_ids: runIdentity.refs,
         identityPolicy: runIdentity.policy ?? 'AUTO',
         selectedStyleReferences: runIdentity.styles ?? [],

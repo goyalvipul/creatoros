@@ -1,6 +1,7 @@
 import { sql, type Db } from '@creatoros/db';
 import { AppError, type ServiceEnv } from './types';
 import { getDeviceSigningKey, signAgentFetch } from './devices';
+import { scannerEndpoints } from './scanner-endpoints';
 import { boundedScannerBody, fetchScannerMedia } from './scanner-transport';
 
 const rowsOf = <T>(r: unknown): T[] => (r as { rows: T[] }).rows;
@@ -31,11 +32,12 @@ export async function openAgentFile(
     deviceId: string;
     deviceState: string;
     listenUrls: string[];
+    tailscaleHint: string | null;
     rootState: string;
   }>(
     await db.execute(sql`
       select f.id, f.root_id as "rootId", f.display_path as "displayPath", f.file_name as "fileName", f.mime, f.size::float8 as size,
-             f.availability, d.id as "deviceId", d.state as "deviceState", d.listen_urls as "listenUrls", r.state as "rootState"
+             f.availability, d.id as "deviceId", d.state as "deviceState", d.listen_urls as "listenUrls", d.tailscale_hint as "tailscaleHint", r.state as "rootState"
       from file_instances f join devices d on d.id = f.device_id join storage_roots r on r.id = f.root_id
       where f.id = ${fileInstanceId} and f.org_id = ${orgId} and f.archived_at is null`),
   );
@@ -55,9 +57,7 @@ export async function openAgentFile(
   const exp = Math.floor(Date.now() / 1000) + 120;
   const sig = signAgentFetch(key, f.rootId, f.displayPath, exp);
   const loopback = env.processEnv.AGENT_LOOPBACK_HOST;
-  const urls = (f.listenUrls ?? []).map((u) =>
-    loopback ? u.replace(/\/\/(127\.0\.0\.1|localhost)/, `//${loopback}`) : u,
-  );
+  const urls = scannerEndpoints(f.listenUrls, f.tailscaleHint, loopback);
   const upstream = await fetchScannerMedia(urls, { rootId: f.rootId, displayPath: f.displayPath, exp, sig }, fetchImpl);
   if (!upstream.ok || !upstream.body) {
     void upstream.body?.cancel().catch(() => {});

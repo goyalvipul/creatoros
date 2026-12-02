@@ -3,7 +3,7 @@ import { existsSync, readFileSync, statSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { resolve, sep } from 'node:path';
 import { generationJobs, generationOutputs, gpuWorkers, qwenDrafts, sql, type Db } from '@creatoros/db';
-import { openAgentFile } from './agent-file';
+import { readAgentFileBytes } from './agent-file';
 import { attachJobToProject, fileForWorker, readWorkerQueue } from './comfy';
 import { notifyGenerationReady } from './notifications';
 import { audit } from './audit';
@@ -514,10 +514,10 @@ export async function submitQwenJob(db: Db, env: ServiceEnv, jobId: string) {
         mime: 'audio/wav',
       });
     } else if (settings.audioFileId) {
-      const opened = await openAgentFile(db, env, claimed.orgId, settings.audioFileId);
+      const opened = await readAgentFileBytes(db, env, claimed.orgId, settings.audioFileId, 80 * 1024 * 1024);
       audioName = await uploadBytes(
         worker.baseUrl,
-        await readStream(opened.body, opened.name, opened.mime, claimed.id),
+        await readStream(new Blob([new Uint8Array(opened.bytes)]).stream(), opened.name, opened.mime, claimed.id),
       );
     } else if (settings.audioUploadName) {
       audioName = await fileForWorker(env.attachmentsDir, claimed.orgId, worker, {

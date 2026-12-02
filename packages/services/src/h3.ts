@@ -18,7 +18,7 @@ import {
   type H3TaskMode,
 } from '@creatoros/db';
 import { h3AspectRatio } from '@creatoros/domain';
-import { openAgentFile } from './agent-file';
+import { readAgentFileBytes } from './agent-file';
 import { audit } from './audit';
 import {
   fileForWorker,
@@ -758,8 +758,8 @@ async function loadMediaBytes(
   maxBytes = 80 * 1024 * 1024,
 ) {
   if (file.fileId) {
-    const opened = await openAgentFile(db, env, orgId, file.fileId);
-    return readStream(opened.body, opened.name, opened.mime, `${orgId}-${file.fileId}`, label, maxBytes);
+    const opened = await readAgentFileBytes(db, env, orgId, file.fileId, maxBytes);
+    return readStream(new Blob([new Uint8Array(opened.bytes)]).stream(), opened.name, opened.mime, `${orgId}-${file.fileId}`, label, maxBytes);
   }
   const name = file.uploadName;
   if (!name || name.includes('..') || name.includes('\\') || name.startsWith('/'))
@@ -1074,10 +1074,10 @@ export async function submitH3Job(db: Db, env: ServiceEnv, jobId: string) {
       if (cached) return cached;
       let stored = uploadName ?? null;
       if (fileId) {
-        const opened = await openAgentFile(db, env, claimed.orgId, fileId);
+        const opened = await readAgentFileBytes(db, env, claimed.orgId, fileId, 80 * 1024 * 1024);
         stored = await uploadBytes(
           worker.baseUrl,
-          await readStream(opened.body, opened.name, opened.mime, `${claimed.id}-${names.size}`, label),
+          await readStream(new Blob([new Uint8Array(opened.bytes)]).stream(), opened.name, opened.mime, `${claimed.id}-${names.size}`, label),
         );
       } else if (uploadName) {
         stored = await fileForWorker(env.attachmentsDir, claimed.orgId, worker, {

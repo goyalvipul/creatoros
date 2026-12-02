@@ -15,6 +15,8 @@ import {
   planTrimOutput,
   type PathOs,
 } from '@creatoros/domain';
+import { retryScannerRead } from './scanner-transport';
+import { reachableScannerEndpoint, scannerEndpoints } from './scanner-endpoints';
 import { openAgentFile } from './agent-file';
 import { syncFolderAssets } from './assets';
 import { audit } from './audit';
@@ -626,11 +628,13 @@ export async function runServerVideoTrims(db: Db, env: ServiceEnv): Promise<numb
   const sourcePath = join(dir, 'source');
   const outputPath = join(dir, 'clip.mp4');
   try {
-    const opened = await openAgentFile(db, env, edit.orgId, edit.sourceId);
-    await pipeline(
-      Readable.fromWeb(opened.body as import('node:stream/web').ReadableStream),
-      createWriteStream(sourcePath),
-    );
+    await retryScannerRead(async () => {
+      const opened = await openAgentFile(db, env, edit.orgId, edit.sourceId);
+      await pipeline(
+        Readable.fromWeb(opened.body as import('node:stream/web').ReadableStream),
+        createWriteStream(sourcePath),
+      );
+    });
     const args = (
       edit.mode === 'FAST'
         ? fastTrimArgs({ startMs: edit.startMs, endMs: edit.endMs })
@@ -733,9 +737,9 @@ async function uploadTrim(
   size: number,
   outputPath: string,
 ) {
-  const root = rowsOf<{ listenUrls: string[]; deviceName: string }>(
+  const root = rowsOf<{ listenUrls: string[]; tailscaleHint: string | null; deviceName: string }>(
     await db.execute(sql`
-      select d.listen_urls as "listenUrls", d.display_name as "deviceName"
+      select d.listen_urls as "listenUrls", d.tailscale_hint as "tailscaleHint", d.display_name as "deviceName"
       from storage_roots r join devices d on d.id = r.device_id
       where r.id = ${edit.rootId} and r.org_id = ${edit.orgId}`),
   )[0];
@@ -745,12 +749,12 @@ async function uploadTrim(
   const exp = Math.floor(Date.now() / 1000) + 60 * 60;
   const sig = signAgentFetch(key, edit.rootId, edit.toPath, exp);
   const loopback = env.processEnv.AGENT_LOOPBACK_HOST;
-  const urls = (root.listenUrls ?? []).map((u) =>
-    loopback ? u.replace(/\/\/(127\.0\.0\.1|localhost)/, `//${loopback}`) : u,
-  );
+  const urls = scannerEndpoints(root.listenUrls, root.tailscaleHint, loopback);
   if (!urls.length) throw new Error('The scanner has not reported an address the server can reach.');
   let lastErr = '';
-  for (const base of urls) {
+  const endpoint = await reachableScannerEndpoint(urls);
+  if (!endpoint) throw new Error('No reachable scanner endpoint.');
+  for (const base of [endpoint]) {
     const u = `${base.replace(/\/$/, '')}/v1/upload?root=${encodeURIComponent(edit.rootId)}&path=${encodeURIComponent(edit.toPath)}&exp=${exp}&sig=${sig}`;
     try {
       const upstream = await fetch(u, {
@@ -770,7 +774,7 @@ async function uploadTrim(
       return;
     } catch (e) {
       if ((e as Error).message.includes('already in that folder')) throw e;
-      lastErr = (e as Error).message;
+      lastErr = 'Upload outcome uncertain; inspect the destination before retrying.';
     }
   }
   throw new Error(

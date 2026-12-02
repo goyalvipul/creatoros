@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { openAgentFile } from './agent-file';
+import { retryScannerRead } from './scanner-transport';
 import { badRequest, notFound, type Ctx } from './types';
 
 const exec = promisify(execFile);
@@ -19,6 +20,7 @@ export async function gatewayMediaBytes(ctx: Ctx, id: string, kind: 'IMAGE' | 'V
   if (!f || f.file_type !== kind) throw notFound('Media');
   if (f.size > max) throw badRequest('File exceeds gateway media size limit.');
   const totalSignal = AbortSignal.timeout(30000);
+  return retryScannerRead(async () => {
   const file = await openAgentFile(ctx.db, ctx.env, ctx.orgId, id, (url, init) =>
     fetch(url, { ...init, signal: init?.signal ? AbortSignal.any([init.signal, totalSignal]) : totalSignal }),
   );
@@ -43,6 +45,7 @@ export async function gatewayMediaBytes(ctx: Ctx, id: string, kind: 'IMAGE' | 'V
   if (!size || (Number.isFinite(file.size) && file.size > 0 && file.size !== size) || (kind === 'IMAGE' && f.size > 0 && f.size !== size))
     throw badRequest('The original media download was incomplete. Rescan the source folder and retry.');
   return Buffer.concat(chunks);
+  }, totalSignal);
 }
 export function referenceMime(bytes: Buffer) {
   return bytes[0] === 255 && bytes[1] === 216

@@ -51,6 +51,64 @@ export default function StoragePage() {
   );
 }
 
+function scannerRestartPending(device: any) {
+  const r = device.load?._scannerRestart;
+  return r?.state === 'PENDING' && Date.parse(r.expiresAt) > Date.now();
+}
+
+function ScannerConnectivity({ device: d }: { device: any }) {
+  const info = d.load?._scannerConnectivity;
+  const restart = d.load?._scannerRestart;
+  const fresh = info?.checkedAt && Date.now() - Date.parse(info.checkedAt) < 120_000;
+  const reachable = d.state === 'ONLINE' && fresh && info.status === 'REACHABLE';
+  const failed = d.state === 'ONLINE' && fresh && info.status === 'UNREACHABLE';
+  const label =
+    d.state !== 'ONLINE' ? 'Offline — last known result' :
+    !fresh ? 'Not recently checked' :
+    reachable ? 'Reachable' :
+    failed ? 'Unreachable' : 'No supported endpoint';
+  return (
+    <div className="mt-3 space-y-2 rounded-lg border border-border p-3">
+      <div className="flex flex-wrap items-center justify-between gap-1">
+        <span className="text-sm font-medium">Media connectivity</span>
+        <span className={failed ? 'text-xs text-warn' : 'text-xs text-muted'}>{label}</span>
+      </div>
+      <KV
+        items={[
+          ['Local listener', typeof d.load?.scannerListenerReady === 'boolean'
+            ? (d.load.scannerListenerReady ? 'Ready' : 'Recovering')
+            : 'Agent update required for watchdog'],
+          ['Tailscale hint', d.tailscaleHint ?? 'Not reported'],
+          ['Selected endpoint', reachable ? info.selectedEndpoint : '—'],
+          ['Last health check', info?.checkedAt ? ago(info.checkedAt) : 'never'],
+          ['Last successful check', info?.lastSuccessAt ? ago(info.lastSuccessAt) : 'never'],
+        ]}
+      />
+      {Array.isArray(info?.endpoints) && info.endpoints.length > 0 && (
+        <div className="space-y-1 text-xs">
+          {info.endpoints.map((e: any) => (
+            <div className="flex flex-wrap items-center justify-between gap-x-2" key={e.endpoint}>
+              <span className="break-all text-muted">{e.kind} · {e.endpoint}</span>
+              <span className={e.reachable === false ? 'text-warn' : 'text-muted'}>
+                {e.reachable === null ? 'Not probed' : e.reachable ? `OK · ${e.latencyMs} ms` : 'Failed'}
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
+      {restart?.state === 'PENDING' && (
+        <p className="text-xs text-muted">
+          {scannerRestartPending(d) ? 'Listener restart requested; waiting for the scanner and idle transfers.' : 'Restart request expired without confirmation. Check the scanner before retrying.'}
+        </p>
+      )}
+      {restart?.state === 'SUCCEEDED' && (
+        <p className="text-xs text-muted">Listener restarted {ago(restart.completedAt)}. Test the connection to verify server access.</p>
+      )}
+      <p className="text-xs text-muted">Health checks test the scanner HTTP endpoint, not signed access to an individual file.</p>
+    </div>
+  );
+}
+
 function Devices() {
   const devices = useApi<any[]>('/devices', { refreshInterval: 10_000 });
   const codes = useApi<any[]>('/pairing-codes');
@@ -90,13 +148,14 @@ function Devices() {
                         ['Host', `${d.hostname} (${d.os})`],
                         ['Hardware', d.hardwareLabel ?? '—'],
                         ['Agent', d.agentVersion ?? '—'],
-                        ['Last seen', d.lastSeenAt ? ago(d.lastSeenAt) : 'never'],
+                        ['Last heartbeat', d.lastSeenAt ? ago(d.lastSeenAt) : 'never'],
                         ['Folders', String(d.rootCount)],
                         ['Files', `${d.fileCount} (${bytes(d.totalBytes)})`],
                         ...(d.lastError ? [['Last error', d.lastError] as [string, string]] : []),
                       ]}
                     />
                   </div>
+                  <ScannerConnectivity device={d} />
                   {d.state === 'OFFLINE' && (
                     <p className="mt-2 text-xs text-muted">
                       Offline devices are “temporarily unavailable”: their files are never reported missing
@@ -105,6 +164,33 @@ function Devices() {
                   )}
                   {d.state !== 'REVOKED' && (
                     <div className="mt-3 flex flex-wrap gap-2">
+                      {d.state === 'ONLINE' && (
+                        <>
+                          <ActionButton
+                            size="sm"
+                            onAction={async () => {
+                              await post(`/devices/${d.id}/connectivity`, {});
+                              await refresh('/devices');
+                            }}
+                          >
+                            Test connection
+                          </ActionButton>
+                          {typeof d.load?.scannerListenerReady === 'boolean' && (
+                            <ActionButton
+                              size="sm"
+                              disabled={scannerRestartPending(d)}
+                              confirm="Restart this scanner's media listener when active transfers finish? Scanning and other agents continue running."
+                              success="Restart requested. Completion will appear after the scanner reports a healthy replacement listener."
+                              onAction={async () => {
+                                await post(`/devices/${d.id}/scanner-restart`, {});
+                                await refresh('/devices');
+                              }}
+                            >
+                              Restart scanner listener
+                            </ActionButton>
+                          )}
+                        </>
+                      )}
                       <Button
                         size="sm"
                         onClick={() => {

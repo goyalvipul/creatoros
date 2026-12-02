@@ -3,6 +3,7 @@ import { fileInstances, sql } from '@creatoros/db';
 import { FileOpError, planPublishUpload, type PathOs } from '@creatoros/domain';
 import { syncFolderAssets } from './assets';
 import { audit } from './audit';
+import { reachableScannerEndpoint, scannerEndpoints } from './scanner-endpoints';
 import { getDeviceSigningKey, signAgentFetch } from './devices';
 import { linkPublishFile } from './publish-run';
 import { AppError, badRequest, conflict, notFound, type Ctx } from './types';
@@ -40,10 +41,11 @@ export async function uploadPublishVideo(
     deviceName: string;
     deviceState: string;
     listenUrls: string[];
+    tailscaleHint: string | null;
   }>(
     await ctx.db.execute(sql`
       select r.id, r.device_id as "deviceId", r.display_path as "displayPath", r.path_os as "pathOs", r.state,
-             d.display_name as "deviceName", d.state as "deviceState", d.listen_urls as "listenUrls"
+             d.display_name as "deviceName", d.state as "deviceState", d.listen_urls as "listenUrls", d.tailscale_hint as "tailscaleHint"
       from storage_roots r
       join devices d on d.id = r.device_id
       where r.id = ${input.rootId} and r.org_id = ${ctx.orgId} and r.retired_at is null`),
@@ -79,15 +81,15 @@ export async function uploadPublishVideo(
   const exp = Math.floor(Date.now() / 1000) + 60 * 60;
   const sig = signAgentFetch(key, root.id, planned.displayPath, exp);
   const loopback = ctx.env.processEnv.AGENT_LOOPBACK_HOST;
-  const urls = (root.listenUrls ?? []).map((u) =>
-    loopback ? u.replace(/\/\/(127\.0\.0\.1|localhost)/, `//${loopback}`) : u,
-  );
+  const urls = scannerEndpoints(root.listenUrls, root.tailscaleHint, loopback);
   if (!urls.length)
     throw new AppError(503, 'NO_LISTEN_URL', 'The scanner has not reported an address the server can reach.');
 
   let saved: { size: number } | null = null;
   let lastErr = '';
-  for (const base of urls) {
+  const endpoint = await reachableScannerEndpoint(urls, fetchImpl);
+  if (!endpoint) throw new AppError(503, 'AGENT_UNREACHABLE', 'No scanner endpoint passed the health check.');
+  for (const base of [endpoint]) {
     const u = `${base.replace(/\/$/, '')}/v1/upload?root=${encodeURIComponent(root.id)}&path=${encodeURIComponent(planned.displayPath)}&exp=${exp}&sig=${sig}`;
     try {
       const upstream = await fetchImpl(u, {
@@ -126,7 +128,7 @@ export async function uploadPublishVideo(
       break;
     } catch (e) {
       if (e instanceof AppError) throw e;
-      lastErr = (e as Error).message;
+      lastErr = 'Upload outcome uncertain; inspect the destination before retrying.';
     }
   }
   if (!saved) {

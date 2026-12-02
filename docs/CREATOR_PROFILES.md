@@ -59,3 +59,9 @@ Run history exposes actual LTX starting-image file IDs and VoiceStudio job/profi
 - Verify Playground preview and task reference IDs, inherited voice, and stale preview rejection.
 - Verify LTX still renders exactly one coherent starting image and run history shows the actual renderer input. Verify H3 reference mapping and targeted recovery.
 - Check desktop and mobile layout; run formatting, lint, types, unit/integration/E2E and CodeQL before merge. Live GPU/audio/image acceptance is a separate owner-authorized test.
+
+### Creator profile UX acceptance (P1 follow-up)
+
+The profile screen uses one creator navigator, a compact summary and Overview, with existing tabs retained. Canonical references and creative assets are displayed as cards. Library search and uploads open on demand; the picker supports root filters and cursor pagination. Image preview errors show an explicit retry state rather than a broken image. A failed stream is not proof that the file is missing. Investigate the actual scanner/stream response if preview retries fail. Sharing and duplication are expandable identity controls. Save and discard are in the creator header, not an overlay.
+
+Before merge, visually inspect the actual rendered page at 1440px, 1024px and 390px widths, including light/dark mode, keyboard navigation, a creator without references, valid and unavailable thumbnails, Library pagination, file selection/upload, image/audio categories, dirty-state switching, JSON, shared identities, voice generation and readiness. Confirm all P0/P1 actions remain reachable and that controls do not cover content. The UX is not accepted solely because source changes were committed.

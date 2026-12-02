@@ -5,6 +5,7 @@ import { useMe } from '@/components/shell';
 import { Button, Card, CardTitle, Field, Input, Notice, Select, Textarea } from '@/components/ui';
 import { patch, put, useApi } from '@/lib/api';
 import { useCatalog, type Brand } from '@/lib/options';
+import { ProfileAssets, ProfileUpload, ProfileVoice, ProfileProduction, readDefaults, type ProductionDefaults } from './creator-production-assets';
 
 const sections = [
   {
@@ -42,11 +43,11 @@ const sections = [
   },
 ] as const;
 const fields = sections.flatMap((section) => [...section.fields]);
-type Profile = Record<string, unknown> & { brandId: string | null; referenceFileIds: string[] };
+type Profile = Record<string, unknown> & { brandId: string | null; referenceFileIds: string[]; productionDefaults: ProductionDefaults };
 type LibraryFile = { id: string; fileName: string; fileType: string; effectiveAvailability?: string };
 
 function normalize(value: Record<string, unknown> | null, brandId: string | null): Profile {
-  const result: Profile = { brandId, referenceFileIds: [] };
+  const result: Profile = { brandId, referenceFileIds: [], productionDefaults: readDefaults(value?.productionDefaults) };
   for (const [key] of fields) result[key] = typeof value?.[key] === 'string' ? value[key] : '';
   if (Array.isArray(value?.referenceFileIds))
     result.referenceFileIds = value.referenceFileIds.filter((id): id is string => typeof id === 'string');
@@ -108,6 +109,12 @@ export function CreatorProfiles({ initialBrandId }: { initialBrandId: string | n
           Each creator has independent context. The workspace default is only for unassigned work; it is not
           another creator's identity.
         </p>
+        <div className="mb-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+          {brands.filter((b) => b.active !== false).map((b) => <button type="button" key={b.id} disabled={saving} className={'flex items-center gap-3 rounded-lg border p-3 text-left text-sm ' + (selected === b.id ? 'border-accent bg-panel2' : 'border-border hover:bg-panel2')} onClick={() => {
+            if (dirty && !window.confirm('Discard unsaved creator changes?')) return;
+            setDirty(false); setSelected(b.id);
+          }}><span className="grid size-10 shrink-0 place-items-center rounded-lg bg-panel2 font-semibold">{b.name.slice(0, 1)}</span><span className="min-w-0 flex-1 font-medium">{b.name}</span><span className="text-xs text-muted">{selected === b.id ? 'Selected' : 'Manage'}</span></button>)}
+        </div>
         <Field label="Creator">
           <Select
             value={selected}
@@ -170,6 +177,7 @@ function ProfileEditor({
   const [message, setMessage] = useState('');
   const [raw, setRaw] = useState('');
   const [preview, setPreview] = useState<Profile | null>(null);
+  const [tab, setTab] = useState('Identity');
   const [query, setQuery] = useState('');
   const [search, setSearch] = useState('');
   const library = useApi<{ items: LibraryFile[]; nextCursor: string | null }>(owner ? '/library' : null, {
@@ -232,7 +240,10 @@ function ProfileEditor({
     <div className="space-y-4">
       {error && <Notice tone="bad">{error}</Notice>}
       {message && <Notice>{message}</Notice>}
-      {brand && (
+      <div className="flex flex-wrap gap-1 rounded-lg border border-border bg-panel p-2">
+        {['Identity', 'Images', 'Sounds', 'VoiceStudio', 'Production', 'Instructions', 'JSON'].map((t) => <Button key={t} size="sm" variant={tab === t ? 'primary' : undefined} onClick={() => setTab(t)}>{t}</Button>)}
+      </div>
+      {brand && tab === 'Identity' && (
         <Card>
           <CardTitle>Brand details — {brand.name}</CardTitle>
           <Field label="Description">
@@ -261,7 +272,7 @@ function ProfileEditor({
           </p>
         </Card>
       )}
-      {sections.map((section) => (
+      {sections.filter((section) => tab === 'Identity' ? section.title === 'Identity' : tab === 'Instructions' && section.title !== 'Identity').map((section) => (
         <Card key={section.title}>
           <CardTitle>{section.title}</CardTitle>
           <div className="grid gap-3 md:grid-cols-2">
@@ -282,7 +293,7 @@ function ProfileEditor({
           </div>
         </Card>
       ))}
-      <Card>
+      {tab === 'Images' && <Card>
         <CardTitle>Permanent image references ({value.referenceFileIds.length}/8)</CardTitle>
         <p className="mb-3 text-xs text-muted">
           First image is the recommended identity authority. Keep project wardrobe, scenes and locations
@@ -298,8 +309,7 @@ function ProfileEditor({
                 loading="lazy"
               />
               <span className="min-w-0 flex-1 break-all text-xs">
-                {index === 0 ? 'Primary · ' : 'Supporting · '}
-                {id}
+                {index === 0 ? 'Primary face / identity' : 'Supporting identity reference ' + (index + 1)}
               </span>
               {owner && (
                 <>
@@ -379,8 +389,14 @@ function ProfileEditor({
             )}
           </>
         )}
-      </Card>
-      <Card>
+        {owner && brandId && <ProfileUpload brandId={brandId} kind="IMAGE" disabled={busy || value.referenceFileIds.length >= 8} onAdded={(id) => setDraft((prev) => { const current = prev ?? value; return { ...current, referenceFileIds: [...new Set([...current.referenceFileIds, id])].slice(0, 8) }; })} />}
+      </Card>}
+      {brandId && tab === 'Images' && <ProfileAssets brandId={brandId} kind="IMAGE" value={value.productionDefaults} disabled={!owner || busy} onChange={(v) => update('productionDefaults', v)} />}
+      {brandId && tab === 'Sounds' && <ProfileAssets brandId={brandId} kind="AUDIO" value={value.productionDefaults} disabled={!owner || busy} onChange={(v) => update('productionDefaults', v)} />}
+      {brandId && tab === 'VoiceStudio' && <ProfileVoice value={value.productionDefaults} disabled={!owner || busy} onChange={(v) => update('productionDefaults', v)} />}
+      {tab === 'Production' && <ProfileProduction value={value.productionDefaults} disabled={!owner || busy} onChange={(v) => update('productionDefaults', v)} />}
+      {!brandId && ['Sounds', 'VoiceStudio'].includes(tab) && <Notice>Select a specific creator to configure assets or voice.</Notice>}
+      {tab === 'JSON' && <Card>
         <CardTitle>Profile JSON</CardTitle>
         <Button
           size="sm"
@@ -450,7 +466,7 @@ function ProfileEditor({
             )}
           </>
         )}
-      </Card>
+      </Card>}
       {owner && (
         <div className="sticky bottom-2 flex flex-wrap items-center gap-2 rounded-lg border border-border bg-panel p-3">
           <Button variant="primary" busy={busy} disabled={!dirty || busy} onClick={() => void save()}>

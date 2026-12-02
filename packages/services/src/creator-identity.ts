@@ -1,6 +1,7 @@
 import { sql } from '@creatoros/db';
 import { creatorProductionDefaultsSchema, type CreatorProductionDefaults } from './creator-production-defaults';
-import { badRequest, notFound, type Ctx } from './types';
+import { badRequest, conflict, notFound, type Ctx } from './types';
+import { agentConfigSchema, type AgentConfig } from './agent-studio-contract';
 
 const rows = <T>(v: unknown) => (v as { rows: T[] }).rows;
 
@@ -86,4 +87,24 @@ export async function effectiveCreatorProduction(ctx: Ctx, brandId: string) {
       voiceStudio: link.shareVoice ? sourceDefaults.voiceStudio : defaults.voiceStudio,
     },
   };
+}
+
+/** Same effective configuration for workflow admission and Playground previews. */
+export async function resolveCreatorProduction(ctx: Ctx, config: AgentConfig) {
+  const identity = await effectiveCreatorProduction(ctx, config.brandId);
+  const defaults = identity.productionDefaults;
+  const voice = config.inheritCreatorVoice ? defaults.voiceStudio : null;
+  if (config.inheritCreatorVoice && !voice)
+    throw conflict('Configure the approved VoiceStudio default in Creator profiles.');
+  const styleReferences = (config.creatorStyleFileIds ?? []).map((id) => {
+    const asset = defaults.assets.find((a) => a.fileId === id && ['WARDROBE', 'LOCATION', 'PROP'].includes(a.role));
+    if (!asset) throw conflict('A selected style reference is no longer approved in Creator profiles.');
+    return asset;
+  });
+  const resolved = agentConfigSchema.parse({
+    ...config,
+    assetMode: config.assetMode ?? (config.assetQuality ? defaults.assetMode : 'AUTO'),
+    ...(voice ? { ttsAudio: { ...voice, creatorId: config.brandId } } : {}),
+  });
+  return { config: resolved, styleReferences, identity };
 }

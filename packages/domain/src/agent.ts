@@ -141,6 +141,7 @@ export const heartbeatSchema = z.object({
   os: z.string().max(100).optional(),
   listenUrls: z.array(z.string().url()).max(10).default([]),
   tailscaleIp: z.string().max(100).optional(),
+  scannerListenerReady: z.boolean().optional(),
   load: z
     .object({
       cpuPct: z.number().optional(),
@@ -225,6 +226,8 @@ export const agentConfigSchema = z.object({
   maxConcurrentHash: z.number().int(),
   roots: z.array(agentRootConfigSchema),
   revoked: z.boolean(),
+  scannerRestartId: z.uuid().optional(),
+  scannerRestartUntil: z.iso.datetime().optional(),
 });
 export type AgentConfig = z.infer<typeof agentConfigSchema>;
 

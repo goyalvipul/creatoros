@@ -2,6 +2,7 @@
 
 import { richHtmlToText, BUILT_IN_TEMPLATES } from '@creatoros/domain';
 import clsx from 'clsx';
+import { ContentBacklog } from '@/components/content-backlog';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
@@ -118,6 +119,18 @@ function nextStickyColor(rows: IdeaRow[], wallColors: Record<string, string>) {
 }
 
 export function ContentPlayground() {
+  const [tab,setTab] = useState<'wall'|'backlog'>('wall');
+  useEffect(() => { if (new URLSearchParams(window.location.search).get('tab') === 'backlog') setTab('backlog'); }, []);
+  return <div className="space-y-5">
+    <nav aria-label="Content views" className="flex gap-2 border-b border-border">
+      {(['wall','backlog'] as const).map(value=><button key={value} type="button" aria-pressed={tab===value} className={clsx('border-b-2 px-4 py-3 text-sm font-semibold',tab===value?'border-accent text-accent':'border-transparent text-muted hover:text-ink')} onClick={()=>setTab(value)}>{value==='wall'?'My Wall':'Backlog'}</button>)}
+    </nav>
+    <div hidden={tab!=='wall'}><IdeaWall/></div>
+    {tab==='backlog' && <ContentBacklog/>}
+  </div>;
+}
+
+function IdeaWall() {
   const router = useRouter();
   const brands = useBrands();
   const { id: workspaceId } = useWorkspace();

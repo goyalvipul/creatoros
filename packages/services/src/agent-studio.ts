@@ -1748,7 +1748,7 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
         productionPlanInputSchema.parse({
           runId: r.production_run_id,
           form,
-          sourceEvidence: research
+          sourceEvidence: backlog ? JSON.stringify({ source: 'CONTENT_BACKLOG', backlogId: backlog.id, concept: backlog.concept }) : research
             ? JSON.stringify({ hostReported: true, source: research }).slice(0, 20000)
             : 'Original owner-directed content; no external research claimed.',
           brief: plan.brief,

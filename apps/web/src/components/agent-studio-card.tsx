@@ -86,7 +86,7 @@ export type Config = {
   durationSec: number;
   h3SegmentSeconds?: number;
   videosPerRun?: number;
-  research: 'NONE' | 'VIDIQ';
+  research: 'NONE' | 'VIDIQ' | 'BACKLOG';
   researchQuery?: string;
   vidiqWatch?: boolean;
   acceptHostCreditRisk?: boolean;
@@ -339,7 +339,7 @@ export function AgentStudioCard() {
   );
   const extra = config.graph?.filter((n) => !required.includes(n.stage)).length ?? 0;
   const neededTasks =
-    count * (baseTasks + extra + (config.research === 'VIDIQ' ? 1 : 0)) + (config.retrySlots ?? 0);
+    count * (baseTasks + extra + (config.research === 'VIDIQ' ? 1 : 0) + (config.ttsAudio || config.research === 'BACKLOG' ? 2 : 0)) + (config.retrySlots ?? 0);
   const baseImages = video ? imageAttempts + 1 : config.workflow === 'IMAGE' ? 1 : 0;
   const neededImages = count * baseImages + (baseImages ? (config.retrySlots ?? 0) : 0);
   const neededCredits = config.research === 'VIDIQ' ? count * (config.vidiqWatch ? 15 : 5) : 0;
@@ -1023,6 +1023,7 @@ export function AgentStudioCard() {
                       ...c,
                       research: e.target.value as Config['research'],
                       graph: undefined,
+                      referenceFromResearch: e.target.value === 'VIDIQ' ? c.referenceFromResearch : undefined,
                       vidiqCredits: e.target.value === 'VIDIQ' ? 5 : 0,
                       vidiqWatch: false,
                       acceptHostCreditRisk: false,
@@ -1031,8 +1032,10 @@ export function AgentStudioCard() {
                 >
                   <option value="NONE">Original content</option>
                   <option value="VIDIQ">vidIQ outlier search</option>
+                  {video && <option value="BACKLOG">Content Backlog (owner ideas)</option>}
                 </select>
               </label>
+              {config.research === 'BACKLOG' && <p className="text-xs text-muted">Uses the oldest pending idea for this creator from Content → Backlog. One idea per video. No external research or vidIQ credits.</p>}
               {config.research === 'VIDIQ' && (
                 <div className="space-y-2 rounded border border-border p-3">
                   <label className="block text-sm">

@@ -61,7 +61,7 @@ export function defaultStages(
               ];
   if (assetQuality && ['H3_SHORT', 'LTX_SHORT'].includes(workflow))
     stages.splice(stages.indexOf('IMAGE_GENERATION'), 0, 'ASSET_PLANNING');
-  if (ttsAudio && workflow === 'H3_SHORT') stages.unshift('CONTENT_STRATEGY', 'SCRIPT_GENERATION');
+  if ((ttsAudio && workflow === 'H3_SHORT') || research === 'BACKLOG') stages.unshift('CONTENT_STRATEGY', 'SCRIPT_GENERATION');
   if ((h3Audio || ttsAudio) && workflow === 'H3_SHORT')
     stages.splice(stages.indexOf('RENDER'), 0, 'AUDIO_PREPARATION');
   return research === 'VIDIQ'

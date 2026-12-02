@@ -1512,6 +1512,9 @@ export function IndependentWorkflows({
                 onChange={(e) =>
                   updateConfig({
                     brandId: e.target.value,
+                    creatorStyleFileIds: [],
+                    inheritCreatorVoice: false,
+                    assetMode: undefined,
                     projectId: null,
                     learningIds: [],
                     ltx: undefined,
@@ -1559,6 +1562,9 @@ export function IndependentWorkflows({
                     referenceAudio: undefined,
                     referenceFromResearch: undefined,
                     ttsAudio: voice,
+                    inheritCreatorVoice: voice ? draft.config.inheritCreatorVoice : false,
+                    assetMode: video && wasVideo ? draft.config.assetMode : undefined,
+                    creatorStyleFileIds: video || workflow === 'IMAGE' ? draft.config.creatorStyleFileIds : [],
                     durationMode: voice ? draft.config.durationMode : undefined,
                     research: !video && draft.config.research === 'BACKLOG' ? 'NONE' : draft.config.research,
                     maxRegenerations: 0,

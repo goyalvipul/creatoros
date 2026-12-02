@@ -1,5 +1,5 @@
 import { creatorAssetKind, creatorProductionDefaultsSchema } from './creator-production-defaults';
-import { verifyVoiceStudioSelection } from './voicestudio';
+import { verifyVoiceStudioSelection, voiceStudioWorkers } from './voicestudio';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import {
@@ -290,8 +290,14 @@ export async function saveAiProfile(ctx: Ctx, input: Record<string, unknown> & {
         throw badRequest('Choose an indexed library file of the correct type.');
     }
     if (productionDefaults.voiceStudio && JSON.stringify(productionDefaults.voiceStudio) !==
-      JSON.stringify(creatorProductionDefaultsSchema.parse(existing?.productionDefaults ?? {}).voiceStudio))
-      await verifyVoiceStudioSelection(ctx, productionDefaults.voiceStudio);
+      JSON.stringify(creatorProductionDefaultsSchema.parse(existing?.productionDefaults ?? {}).voiceStudio)) {
+      const voice = productionDefaults.voiceStudio;
+      await verifyVoiceStudioSelection(ctx, voice);
+      if (!(await voiceStudioWorkers(ctx)).some((worker) =>
+        worker.available && (voice.workerMode === 'AUTO' || worker.id === voice.workerId) &&
+        worker.profiles.some((profile) => profile.locked && profile.id === voice.profileId && profile.revision === voice.profileRevision)))
+        throw badRequest('Select an available locked VoiceStudio profile.');
+    }
   }
   const values = {
     name: text('name', 120),

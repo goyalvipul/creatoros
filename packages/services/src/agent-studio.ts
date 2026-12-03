@@ -1088,6 +1088,7 @@ async function sceneAssets(ctx: Ctx, r: Run, prepare: boolean): Promise<Prepared
         ['SCENE', 'WARDROBE', 'LOCATION', 'EQUIPMENT'].indexOf(b.asset.role),
     );
   for (const { asset, index } of ordered) {
+    const requiredChecks = c.ltx?.scenePreset === 'PODCAST' ? [...new Set([...asset.requiredChecks, 'equipment' as const, 'wardrobe' as const])] : asset.requiredChecks;
     let correction = '';
     let approved: string | undefined;
     for (let attempt = 0; attempt <= c.imageCorrections; attempt++) {
@@ -1156,8 +1157,8 @@ async function sceneAssets(ctx: Ctx, r: Run, prepare: boolean): Promise<Prepared
           referenceFileIds: refs,
           role: asset.role,
           faceless: c.identityPolicy === 'FACELESS',
-          requirements: c.ltx?.scenePreset === 'PODCAST' ? (podcastSceneDirection + '\n' + asset.requirement).slice(0, 2000) : asset.requirement,
-          requiredChecks: asset.requiredChecks,
+          requirements: c.ltx?.scenePreset === 'PODCAST' ? (podcastSceneDirection + '\n' + asset.requirement).slice(0, 6000) : asset.requirement,
+          requiredChecks,
           instructions: [
             c.research === 'BACKLOG' && backlogDirection,
             taskInstructions(c, { role: asset.role, requirement: asset.requirement }),
@@ -1180,7 +1181,7 @@ async function sceneAssets(ctx: Ctx, r: Run, prepare: boolean): Promise<Prepared
       )
         throw conflict('Reviewed image changed. Do not render.');
       const failed = review.checks.some((ch) => ch.status === 'FAIL');
-      if (imageReviewAccepted({ ...asset, faceless: c.identityPolicy === 'FACELESS' }, review)) {
+      if (imageReviewAccepted({ ...asset, requiredChecks, faceless: c.identityPolicy === 'FACELESS' }, review)) {
         approved = fileId;
         break;
       }

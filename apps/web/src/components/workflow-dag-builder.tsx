@@ -196,6 +196,7 @@ export function WorkflowDagBuilder({
   const [connect, setConnect] = useState('');
   const [zoom, setZoom] = useState(0.85);
   const [palette, setPalette] = useState('');
+  const [roleSearch, setRoleSearch] = useState('');
   const [message, setMessage] = useState('');
   const [preview, setPreview] = useState<NodePreview | null>(null);
   const gesture = useRef<NodeGesture | null>(null);
@@ -209,6 +210,8 @@ export function WorkflowDagBuilder({
   const canvas = useRef<HTMLDivElement>(null);
   const viewport = useRef<HTMLDivElement>(null);
   const node = nodes.find((n) => n.id === selected) ?? nodes[0];
+  const visibleRoles = roles.filter((r) => r.stage !== 'IMAGE_REVIEW' &&
+    (r.name + ' ' + label(r.stage)).toLowerCase().includes(roleSearch.trim().toLowerCase()));
   const positioned = nodes.map((n, i) => ({
     ...n,
     position:
@@ -390,21 +393,22 @@ export function WorkflowDagBuilder({
   return (
     <section className="rounded-xl border border-border p-3 space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h4 className="font-semibold">V2 workflow canvas</h4>
+        <h4 className="font-semibold">Workflow canvas</h4>
         <p className="text-xs text-muted">
-          Unique nodes · reusable agent revisions · durable dependency execution
+          Drag agents onto nodes to bind them. Drag nodes to arrange the flow; select a node to edit its settings.
         </p>
       </div>
       {!readOnly && (
-        <div className="space-y-2">
+        <div className="space-y-2 rounded-lg border border-border bg-panel2 p-3">
+          <label className="block text-xs font-medium">Find a reusable agent
+            <input className={field} type="search" value={roleSearch} placeholder="Search agent name or capability" onChange={(e) => setRoleSearch(e.target.value)} />
+          </label>
           <div className="flex flex-wrap items-end gap-2">
             <label className="block text-xs grow min-w-0">
               Reusable agent palette
               <select className={field} value={palette} onChange={(e) => setPalette(e.target.value)}>
                 <option value="">Choose a role to add</option>
-                {roles
-                  .filter((r) => r.stage !== 'IMAGE_REVIEW')
-                  .map((r) => (
+                {visibleRoles.map((r) => (
                     <option key={r.id + ':' + r.revision} value={r.id + ':' + r.revision}>
                       {r.name} · v{r.revision}
                     </option>
@@ -421,10 +425,8 @@ export function WorkflowDagBuilder({
               Add or bind agent
             </Button>
           </div>
-          <div className="flex flex-wrap gap-1 max-h-24 overflow-auto">
-            {roles
-              .filter((r) => r.stage !== 'IMAGE_REVIEW')
-              .map((r) => (
+          <div className="flex flex-wrap gap-2 max-h-36 overflow-auto">
+            {visibleRoles.map((r) => (
                 <div
                   key={r.id + ':' + r.revision}
                   draggable
@@ -432,9 +434,10 @@ export function WorkflowDagBuilder({
                     e.dataTransfer.setData('application/x-kemokem-role', r.id + ':' + r.revision);
                     e.dataTransfer.effectAllowed = 'copy';
                   }}
-                  className="cursor-grab rounded border border-border p-1 text-xs"
+                  className="cursor-grab rounded-md border border-border bg-panel px-2 py-1.5 text-xs active:cursor-grabbing"
                 >
-                  {r.name} · v{r.revision}
+                  <span className="block font-medium">{r.name} · v{r.revision}</span>
+                  <span className="block text-[10px] text-muted">{label(r.stage)}</span>
                 </div>
               ))}
           </div>
@@ -483,11 +486,12 @@ export function WorkflowDagBuilder({
           Connect {connect} to its dependent node. Click the destination or drag from the source.
         </p>
       )}
+      <div className="grid min-w-0 items-start gap-3 xl:grid-cols-[minmax(0,1fr)_320px]">
       <div
         ref={viewport}
         aria-label="Scrollable workflow canvas"
         className="w-full min-w-0 overflow-auto rounded-lg border border-border bg-panel2"
-        style={{ height: 460 }}
+        style={{ height: 560 }}
       >
         <div style={{ width: width * zoom, height: height * zoom, position: 'relative' }}>
           <div
@@ -624,9 +628,9 @@ export function WorkflowDagBuilder({
         </div>
       </div>
       {node && (
-        <fieldset disabled={readOnly} className="min-w-0 space-y-3 rounded border border-border p-3">
+        <fieldset disabled={readOnly} className="min-w-0 space-y-3 rounded-lg border border-border p-3 xl:max-h-[560px] xl:overflow-auto">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h5 className="font-semibold">Node: {node.id}</h5>
+            <div className="min-w-0"><p className="text-xs text-muted">Node inspector</p><h5 className="break-words font-semibold capitalize">{label(node.stage)}</h5><p className="break-all text-xs text-muted">{node.id}</p></div>
             <Button size="sm" onClick={() => setConnect(connect === node.id ? '' : node.id)}>
               {connect === node.id ? 'Cancel connection' : 'Connect from this node'}
             </Button>
@@ -860,6 +864,7 @@ export function WorkflowDagBuilder({
           </Button>
         </fieldset>
       )}
+      </div>
     </section>
   );
 }

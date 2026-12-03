@@ -63,10 +63,15 @@ function ScannerConnectivity({ device: d }: { device: any }) {
   const reachable = d.state === 'ONLINE' && fresh && info.status === 'REACHABLE';
   const failed = d.state === 'ONLINE' && fresh && info.status === 'UNREACHABLE';
   const label =
-    d.state !== 'ONLINE' ? 'Offline — last known result' :
-    !fresh ? 'Not recently checked' :
-    reachable ? 'Reachable' :
-    failed ? 'Unreachable' : 'No supported endpoint';
+    d.state !== 'ONLINE'
+      ? 'Offline — last known result'
+      : !fresh
+        ? 'Not recently checked'
+        : reachable
+          ? 'Reachable'
+          : failed
+            ? 'Unreachable'
+            : 'No supported endpoint';
   return (
     <div className="mt-3 space-y-2 rounded-lg border border-border p-3">
       <div className="flex flex-wrap items-center justify-between gap-1">
@@ -75,9 +80,14 @@ function ScannerConnectivity({ device: d }: { device: any }) {
       </div>
       <KV
         items={[
-          ['Local listener', typeof d.load?.scannerListenerReady === 'boolean'
-            ? (d.load.scannerListenerReady ? 'Ready' : 'Recovering')
-            : 'Agent update required for watchdog'],
+          [
+            'Local listener',
+            typeof d.load?.scannerListenerReady === 'boolean'
+              ? d.load.scannerListenerReady
+                ? 'Ready'
+                : 'Recovering'
+              : 'Agent update required for watchdog',
+          ],
           ['Tailscale hint', d.tailscaleHint ?? 'Not reported'],
           ['Selected endpoint', reachable ? info.selectedEndpoint : '—'],
           ['Last health check', info?.checkedAt ? ago(info.checkedAt) : 'never'],
@@ -88,7 +98,9 @@ function ScannerConnectivity({ device: d }: { device: any }) {
         <div className="space-y-1 text-xs">
           {info.endpoints.map((e: any) => (
             <div className="flex flex-wrap items-center justify-between gap-x-2" key={e.endpoint}>
-              <span className="break-all text-muted">{e.kind} · {e.endpoint}</span>
+              <span className="break-all text-muted">
+                {e.kind} · {e.endpoint}
+              </span>
               <span className={e.reachable === false ? 'text-warn' : 'text-muted'}>
                 {e.reachable === null ? 'Not probed' : e.reachable ? `OK · ${e.latencyMs} ms` : 'Failed'}
               </span>
@@ -98,13 +110,19 @@ function ScannerConnectivity({ device: d }: { device: any }) {
       )}
       {restart?.state === 'PENDING' && (
         <p className="text-xs text-muted">
-          {scannerRestartPending(d) ? 'Listener restart requested; waiting for the scanner and idle transfers.' : 'Restart request expired without confirmation. Check the scanner before retrying.'}
+          {scannerRestartPending(d)
+            ? 'Listener restart requested; waiting for the scanner and idle transfers.'
+            : 'Restart request expired without confirmation. Check the scanner before retrying.'}
         </p>
       )}
       {restart?.state === 'SUCCEEDED' && (
-        <p className="text-xs text-muted">Listener restarted {ago(restart.completedAt)}. Test the connection to verify server access.</p>
+        <p className="text-xs text-muted">
+          Listener restarted {ago(restart.completedAt)}. Test the connection to verify server access.
+        </p>
       )}
-      <p className="text-xs text-muted">Health checks test the scanner HTTP endpoint, not signed access to an individual file.</p>
+      <p className="text-xs text-muted">
+        Health checks test the scanner HTTP endpoint, not signed access to an individual file.
+      </p>
     </div>
   );
 }

@@ -1,5 +1,8 @@
 import { sql } from '@creatoros/db';
-import { creatorProductionDefaultsSchema, type CreatorProductionDefaults } from './creator-production-defaults';
+import {
+  creatorProductionDefaultsSchema,
+  type CreatorProductionDefaults,
+} from './creator-production-defaults';
 import { badRequest, conflict, notFound, type Ctx } from './types';
 import { agentConfigSchema, type AgentConfig } from './agent-studio-contract';
 
@@ -37,7 +40,8 @@ export function validateIdentitySource(
   sourceRefs: string[],
 ) {
   if (brandId === sourceBrandId) throw badRequest('A creator cannot inherit its own identity.');
-  if (sourceDefaults.sharedIdentity) throw badRequest('Choose the original identity creator, not another linked creator.');
+  if (sourceDefaults.sharedIdentity)
+    throw badRequest('Choose the original identity creator, not another linked creator.');
   if (!sourceRefs.length) throw badRequest('The source creator needs approved canonical images.');
 }
 
@@ -53,7 +57,10 @@ export async function validateIdentityLink(ctx: Ctx, brandId: string, defaults: 
     await ctx.db.execute(sql`select id from ai_profiles where org_id=${ctx.orgId}
       and production_defaults->'sharedIdentity'->>'sourceBrandId'=${brandId} limit 1`),
   );
-  if (dependents.length) throw badRequest('Other creators use this identity. Unlink them before linking this creator to another source.');
+  if (dependents.length)
+    throw badRequest(
+      'Other creators use this identity. Unlink them before linking this creator to another source.',
+    );
 }
 
 export async function effectiveCreatorProduction(ctx: Ctx, brandId: string) {
@@ -97,7 +104,9 @@ export async function resolveCreatorProduction(ctx: Ctx, config: AgentConfig) {
   if (config.inheritCreatorVoice && !voice)
     throw conflict('Configure the approved VoiceStudio default in Creator profiles.');
   const styleReferences = (config.creatorStyleFileIds ?? []).map((id) => {
-    const asset = defaults.assets.find((a) => a.fileId === id && ['WARDROBE', 'LOCATION', 'PROP'].includes(a.role));
+    const asset = defaults.assets.find(
+      (a) => a.fileId === id && ['WARDROBE', 'LOCATION', 'PROP'].includes(a.role),
+    );
     if (!asset) throw conflict('A selected style reference is no longer approved in Creator profiles.');
     return asset;
   });
@@ -111,23 +120,29 @@ export async function resolveCreatorProduction(ctx: Ctx, config: AgentConfig) {
 
 /** Owner dashboard directories must show the same effective canonical references as task admission. */
 export async function creatorIdentityDirectory(ctx: Ctx) {
-  const creators = rows<{ id: string; name: string }>(await ctx.db.execute(sql`
+  const creators = rows<{ id: string; name: string }>(
+    await ctx.db.execute(sql`
     select id,name from brands where org_id=${ctx.orgId} and active and deleted_at is null order by name
-  `));
-  return Promise.all(creators.map(async (creator) => {
-    try {
-      const identity = await effectiveCreatorProduction(ctx, creator.id);
-      const available = rows<{ id: string }>(await ctx.db.execute(sql`
+  `),
+  );
+  return Promise.all(
+    creators.map(async (creator) => {
+      try {
+        const identity = await effectiveCreatorProduction(ctx, creator.id);
+        const available = rows<{ id: string }>(
+          await ctx.db.execute(sql`
         select id from file_instances where org_id=${ctx.orgId} and archived_at is null
           and file_type='IMAGE' and availability='AVAILABLE'
           and id::text in (select jsonb_array_elements_text(${JSON.stringify(identity.referenceFileIds)}::jsonb))
-      `));
-      const availableIds = new Set(available.map((file) => file.id));
-      const referenceFileIds = identity.referenceFileIds.filter((id) => availableIds.has(id));
-      return { ...creator, referenceFileIds, referenceFileId: referenceFileIds[0] ?? null };
-    } catch {
-      // One invalid identity link must not break the whole owner dashboard.
-      return { ...creator, referenceFileIds: [], referenceFileId: null };
-    }
-  }));
+      `),
+        );
+        const availableIds = new Set(available.map((file) => file.id));
+        const referenceFileIds = identity.referenceFileIds.filter((id) => availableIds.has(id));
+        return { ...creator, referenceFileIds, referenceFileId: referenceFileIds[0] ?? null };
+      } catch {
+        // One invalid identity link must not break the whole owner dashboard.
+        return { ...creator, referenceFileIds: [], referenceFileId: null };
+      }
+    }),
+  );
 }

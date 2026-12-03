@@ -1,5 +1,8 @@
 import { effectiveCreatorProduction } from './creator-identity';
-import { creatorProductionDefaultsSchema, type CreatorProductionDefaults } from './creator-production-defaults';
+import {
+  creatorProductionDefaultsSchema,
+  type CreatorProductionDefaults,
+} from './creator-production-defaults';
 import { styleReferenceDirection, readBacklogStyle } from './backlog-style-reference';
 import { h3SegmentDurations } from './agent-studio-contract';
 import { createHash, randomUUID } from 'node:crypto';
@@ -116,12 +119,14 @@ export async function agentCreatorContext(ctx: Ctx, brandId: string, includeAppr
   `),
   );
   const identity = await effectiveCreatorProduction(ctx, brandId);
-  const profile = localProfile ? {
-    ...localProfile,
-    reference_file_ids: identity.referenceFileIds,
-    character_name: identity.characterName,
-    character_notes: identity.characterNotes,
-  } : undefined;
+  const profile = localProfile
+    ? {
+        ...localProfile,
+        reference_file_ids: identity.referenceFileIds,
+        character_name: identity.characterName,
+        character_notes: identity.characterNotes,
+      }
+    : undefined;
   const channels = rows<{ name: string; purpose: string | null; language: string; goals: string | null }>(
     await ctx.db
       .execute(sql`select left(name,300) as name,left(purpose,1000) as purpose,language,left(goals,1000) as goals
@@ -364,10 +369,18 @@ export async function createAgentTask(
     )
       throw forbidden('Style reference requires an assigned backlog run.');
     if (runIdentity) {
-      if (runIdentity.identitySource && runIdentity.identitySource.sourceBrandId !== creatorContext.identitySourceBrandId)
+      if (
+        runIdentity.identitySource &&
+        runIdentity.identitySource.sourceBrandId !== creatorContext.identitySourceBrandId
+      )
         throw conflict('Creator identity source changed. Start a new run.');
       Object.assign(creatorContext, {
-        ...(runIdentity.identitySource ? { character_name: runIdentity.identitySource.characterName, character_notes: runIdentity.identitySource.characterNotes } : {}),
+        ...(runIdentity.identitySource
+          ? {
+              character_name: runIdentity.identitySource.characterName,
+              character_notes: runIdentity.identitySource.characterNotes,
+            }
+          : {}),
         reference_file_ids: runIdentity.refs,
         identityPolicy: runIdentity.policy ?? 'AUTO',
         selectedStyleReferences: runIdentity.styles ?? [],
@@ -400,14 +413,17 @@ export async function createAgentTask(
         !canonical.length &&
         (runIdentity
           ? runIdentity.policy === 'PRESERVE'
-          : testContext ? testContext.identityPolicy === 'PRESERVE' : !!(profile?.character_name || profile?.character_notes))
+          : testContext
+            ? testContext.identityPolicy === 'PRESERVE'
+            : !!(profile?.character_name || profile?.character_notes))
       )
         throw badRequest('Add approved canonical character reference images first.');
       if (canonical.some((id, i) => input.referenceFileIds[i] !== id))
         throw badRequest('Canonical creator references must appear first and in their approved order.');
       // Explicit workflow-selected style references remain scoped to this creator and
       // must still be approved and unchanged. They are never canonical identity.
-      const selectedStyles = input.taskType === 'VIDEO_REVIEW' ? [] : (runIdentity?.styles ?? testContext?.styles ?? []);
+      const selectedStyles =
+        input.taskType === 'VIDEO_REVIEW' ? [] : (runIdentity?.styles ?? testContext?.styles ?? []);
       const approvedFingerprints = runIdentity?.fingerprints ?? testContext?.fingerprints;
       const approvedStyleIds = new Set<string>();
       if (selectedStyles.length) {
@@ -418,17 +434,24 @@ export async function createAgentTask(
         const current = creatorProductionDefaultsSchema.parse(record?.production_defaults ?? {}).assets;
         for (const style of selectedStyles) {
           if (!input.referenceFileIds.includes(style.fileId)) continue;
-          if (!['WARDROBE', 'LOCATION', 'PROP'].includes(style.role) ||
-              !current.some((asset) => asset.fileId === style.fileId && asset.role === style.role && asset.instructions === style.instructions) ||
-              !approvedFingerprints?.[style.fileId] ||
-              approvedFingerprints[style.fileId] !== await imageFingerprint(tx, ctx.orgId, style.fileId))
+          if (
+            !['WARDROBE', 'LOCATION', 'PROP'].includes(style.role) ||
+            !current.some(
+              (asset) =>
+                asset.fileId === style.fileId &&
+                asset.role === style.role &&
+                asset.instructions === style.instructions,
+            ) ||
+            !approvedFingerprints?.[style.fileId] ||
+            approvedFingerprints[style.fileId] !== (await imageFingerprint(tx, ctx.orgId, style.fileId))
+          )
             throw badRequest('A selected style reference changed or is no longer approved; start a new run.');
           approvedStyleIds.add(style.fileId);
         }
       }
       // Explicit owner selection authorizes the extra scene references; all must be available.
       for (const id of input.referenceFileIds) {
-        if (testContext && testContext.fingerprints[id] !== await imageFingerprint(tx, ctx.orgId, id))
+        if (testContext && testContext.fingerprints[id] !== (await imageFingerprint(tx, ctx.orgId, id)))
           throw conflict('A preview reference changed. Preview the test again.');
         if (
           !rows(

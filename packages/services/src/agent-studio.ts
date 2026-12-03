@@ -178,16 +178,22 @@ async function isolated(ctx: Ctx, subscriptionId: string) {
   );
   return !!s?.ok;
 }
-const ltxSceneDirection = 'LTX accepts exactly one starting still per render. Compose one coherent scene with the creator identity, selected wardrobe, environment, lighting and props. Never create a collage, contact sheet or multiple panels. Use that one scene for every planned segment of this render.';
+const ltxSceneDirection =
+  'LTX accepts exactly one starting still per render. Compose one coherent scene with the creator identity, selected wardrobe, environment, lighting and props. Never create a collage, contact sheet or multiple panels. Use that one scene for every planned segment of this render.';
 
 function sceneReferenceIds(r: Run) {
-  return [...new Set([...r.snapshot.referenceFileIds, ...(r.snapshot.styleReferences ?? []).map((a) => a.fileId)])];
+  return [
+    ...new Set([...r.snapshot.referenceFileIds, ...(r.snapshot.styleReferences ?? []).map((a) => a.fileId)]),
+  ];
 }
 
 function sceneReferenceDirection(r: Run) {
   const styles = r.snapshot.styleReferences ?? [];
-  return styles.length ? 'Selected style references are NOT identity authorities. Preserve canonical identity. Use these references only for their assigned roles: ' +
-    JSON.stringify(styles) + '. Do not adopt a person’s face or body from style images.' : '';
+  return styles.length
+    ? 'Selected style references are NOT identity authorities. Preserve canonical identity. Use these references only for their assigned roles: ' +
+        JSON.stringify(styles) +
+        '. Do not adopt a person’s face or body from style images.'
+    : '';
 }
 
 async function verifyConfig(ctx: Ctx, c: AgentConfig, allowUnconnected = false, deferRuntime = false) {
@@ -512,14 +518,21 @@ export async function preflightAgentRun(ctx: Ctx, id: string) {
     // A database row or cached thumbnail alone does not prove the executor can read the original.
     const references = [...new Set([...refs, ...styleReferences.map((asset) => asset.fileId)])].slice(0, 8);
     for (let i = 0; i < references.length; i += 2) {
-      await Promise.all(references.slice(i, i + 2).map(async (ref) =>
-        inspect(refs.includes(ref) ? 'Identity' : 'Style reference', 'BLOCKED', async () => {
-          const before = await imageFingerprint(ctx.db, ctx.orgId, ref);
-          await verifyReferenceImage(ctx, ref);
-          if (before !== await imageFingerprint(ctx.db, ctx.orgId, ref))
-            throw conflict('Reference changed during verification. Rescan and retry.');
-        }, 'Original reference bytes verified: ' + ref),
-      ));
+      await Promise.all(
+        references.slice(i, i + 2).map(async (ref) =>
+          inspect(
+            refs.includes(ref) ? 'Identity' : 'Style reference',
+            'BLOCKED',
+            async () => {
+              const before = await imageFingerprint(ctx.db, ctx.orgId, ref);
+              await verifyReferenceImage(ctx, ref);
+              if (before !== (await imageFingerprint(ctx.db, ctx.orgId, ref)))
+                throw conflict('Reference changed during verification. Rescan and retry.');
+            },
+            'Original reference bytes verified: ' + ref,
+          ),
+        ),
+      );
     }
     const scanner = await workflowUploadScanner(ctx);
     add(
@@ -694,14 +707,18 @@ export async function startAgentRun(ctx: Ctx, id: string, scheduled = false) {
     if (needsImages && c.identityPolicy === 'PRESERVE' && !refs.length)
       throw conflict('Add approved canonical identity references in Creator profiles before starting.');
     if (needsImages && !refs.length && c.identityPolicy !== 'FACELESS')
-      warnings.push('No canonical identity images selected; the workflow will generate its own visual references.');
+      warnings.push(
+        'No canonical identity images selected; the workflow will generate its own visual references.',
+      );
     if (needsImages) {
       for (const ref of new Set([...refs, ...profileConfig.styleReferences.map((a) => a.fileId)])) {
         try {
           referenceFingerprints[ref] = await imageFingerprint(tx, ctx.orgId, ref);
         } catch (e) {
           if (!(e instanceof AppError) || e.code !== 'NOT_FOUND') throw e;
-          throw conflict('Selected creator reference is unavailable. Inspect Creator profiles and Library: ' + ref);
+          throw conflict(
+            'Selected creator reference is unavailable. Inspect Creator profiles and Library: ' + ref,
+          );
         }
       }
     }
@@ -745,7 +762,11 @@ export async function startAgentRun(ctx: Ctx, id: string, scheduled = false) {
       referenceFileIds: refs,
       referenceFingerprints,
       styleReferences: profileConfig.styleReferences,
-      identitySource: { sourceBrandId: identity.sourceBrandId, characterName: identity.characterName, characterNotes: identity.characterNotes },
+      identitySource: {
+        sourceBrandId: identity.sourceBrandId,
+        characterName: identity.characterName,
+        characterNotes: identity.characterNotes,
+      },
       videoIndex: 1,
       trigger,
     };
@@ -1034,7 +1055,12 @@ async function sceneAssets(ctx: Ctx, r: Run, prepare: boolean): Promise<Prepared
     throw conflict('Missing scene asset plan.');
   const sceneFiles = plan.segments.map(() => [] as string[]);
   const refs = sceneReferenceIds(r);
-  if (c.workflow === 'LTX_SHORT' && (assetPlan.assets.length !== 1 || assetPlan.assets[0]?.role !== 'SCENE' || assetPlan.assets[0].segmentIndexes.length !== plan.segments.length))
+  if (
+    c.workflow === 'LTX_SHORT' &&
+    (assetPlan.assets.length !== 1 ||
+      assetPlan.assets[0]?.role !== 'SCENE' ||
+      assetPlan.assets[0].segmentIndexes.length !== plan.segments.length)
+  )
     throw conflict('LTX requires one consolidated SCENE image for every segment of this render.');
   for (const ref of refs) {
     const fingerprint = await imageFingerprint(ctx.db, ctx.orgId, ref);
@@ -1075,7 +1101,8 @@ async function sceneAssets(ctx: Ctx, r: Run, prepare: boolean): Promise<Prepared
       if (canReuse && !imageTask) {
         fileId = asset.reuseFileId!;
       } else {
-        if (c.assetMode === 'LIBRARY_ONLY') throw conflict('Library-only mode requires a suitable approved scene; generation is disabled.');
+        if (c.assetMode === 'LIBRARY_ONLY')
+          throw conflict('Library-only mode requires a suitable approved scene; generation is disabled.');
         // A previously reviewed reused file that changed must never be silently replaced.
         if (existingReview && !imageTask) throw conflict('Approved reused asset changed or is unavailable.');
         const prompt = [
@@ -1407,7 +1434,8 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
             : '') +
           timing +
           (c.workflow === 'LTX_SHORT' ? ltxSceneDirection + '\n\n' : '') +
-          sceneReferenceDirection(r) + '\n\n' +
+          sceneReferenceDirection(r) +
+          '\n\n' +
           instructions({
             research,
             strategy: available('CONTENT_STRATEGY')
@@ -1434,7 +1462,12 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
   if (key === 'ASSET_PLANNING') {
     const plan = await resultFor(ctx, r, 'PRODUCTION_PLANNING');
     if (plan.taskType !== 'PRODUCTION_PLANNING') throw conflict('Invalid production plan.');
-    const candidates = c.assetMode === 'GENERATE_NEW' ? [] : (await approvedAgentAssets(ctx, r.brand_id)).filter((a) => !sceneReferenceIds(r).includes(a.fileId));
+    const candidates =
+      c.assetMode === 'GENERATE_NEW'
+        ? []
+        : (await approvedAgentAssets(ctx, r.brand_id)).filter(
+            (a) => !sceneReferenceIds(r).includes(a.fileId),
+          );
     if (
       await queueStage(ctx, r, key, {
         ...common,
@@ -1449,9 +1482,14 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
           (c.identityPolicy === 'FACELESS'
             ? 'No character required: for SCENE require setting and artifacts; for WARDROBE require wardrobe and artifacts. Do not require identity or anatomy unless actually relevant.\n\n'
             : '') +
-          (c.workflow === 'LTX_SHORT' ? ltxSceneDirection + ' Return exactly one SCENE asset covering every segment.\n\n' : '') +
-          (c.assetMode === 'LIBRARY_ONLY' ? 'Reuse a suitable approved scene candidate; do not request generation.\n\n' : '') +
-          sceneReferenceDirection(r) + '\n\n' +
+          (c.workflow === 'LTX_SHORT'
+            ? ltxSceneDirection + ' Return exactly one SCENE asset covering every segment.\n\n'
+            : '') +
+          (c.assetMode === 'LIBRARY_ONLY'
+            ? 'Reuse a suitable approved scene candidate; do not request generation.\n\n'
+            : '') +
+          sceneReferenceDirection(r) +
+          '\n\n' +
           instructions({ brief: plan.brief, styleBrief: plan.styleBrief, imagePrompt: plan.imagePrompt })
         ).slice(0, 20000),
       })
@@ -1481,7 +1519,14 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
         taskType: 'IMAGE_GENERATION',
         referenceFileIds: sceneReferenceIds(r),
         aspect: c.aspect,
-        instructions: ([c.workflow === 'LTX_SHORT' ? ltxSceneDirection : '', sceneReferenceDirection(r), imageInstructions].filter(Boolean).join('\n\n')).slice(0, 20000),
+        instructions: [
+          c.workflow === 'LTX_SHORT' ? ltxSceneDirection : '',
+          sceneReferenceDirection(r),
+          imageInstructions,
+        ]
+          .filter(Boolean)
+          .join('\n\n')
+          .slice(0, 20000),
       })
     )
       await next();
@@ -1694,7 +1739,11 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
     const plan = await resultFor(ctx, r, 'PRODUCTION_PLANNING');
     if (plan.taskType !== 'PRODUCTION_PLANNING') throw conflict('Missing verified render inputs.');
     const images = await renderAssets(ctx, r);
-    if (c.workflow === 'LTX_SHORT' && (images.all.length !== 1 || images.sceneFiles.some((files) => files.length !== 1 || files[0] !== images.primary)))
+    if (
+      c.workflow === 'LTX_SHORT' &&
+      (images.all.length !== 1 ||
+        images.sceneFiles.some((files) => files.length !== 1 || files[0] !== images.primary))
+    )
       throw conflict('LTX requires exactly one consolidated starting image.');
     assertH3SegmentDurations(c, plan.segments);
     // Validate both exact project inputs before reserving a video GPU or queuing a job.

@@ -147,9 +147,19 @@ export function ImageThumb({
 }) {
   const [ratio, setRatio] = useState<number | null>(null);
   // A cached derived preview can still be available when the original storage is offline.
-  return <LibraryImage key={fileId} fileId={fileId} alt={online ? '' : 'Cached preview; original storage unavailable'}
-    className={clsx('bg-panel2', className)} style={{ width: '100%', aspectRatio: ratio ? String(ratio) : '1', maxHeight: '18rem' }}
-    onRatio={(next) => { setRatio(next); onRatio?.(next); }} />;
+  return (
+    <LibraryImage
+      key={fileId}
+      fileId={fileId}
+      alt={online ? '' : 'Cached preview; original storage unavailable'}
+      className={clsx('bg-panel2', className)}
+      style={{ width: '100%', aspectRatio: ratio ? String(ratio) : '1', maxHeight: '18rem' }}
+      onRatio={(next) => {
+        setRatio(next);
+        onRatio?.(next);
+      }}
+    />
+  );
 }
 
 export function SizedFrame({

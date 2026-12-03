@@ -241,7 +241,10 @@ export async function agentHeartbeat(db: Db, agent: AuthedAgent, input: unknown)
   const wasOffline = agent.device.state === 'OFFLINE';
   const advertised = scannerEndpoints(body.listenUrls);
   const hint = isTailnetIp(body.tailscaleIp) ? body.tailscaleIp : null;
-  const load = { ...body.load, ...(body.scannerListenerReady !== undefined ? { scannerListenerReady: body.scannerListenerReady } : {}) };
+  const load = {
+    ...body.load,
+    ...(body.scannerListenerReady !== undefined ? { scannerListenerReady: body.scannerListenerReady } : {}),
+  };
   await db
     .update(devices)
     .set({

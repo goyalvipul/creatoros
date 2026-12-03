@@ -517,7 +517,12 @@ export async function submitQwenJob(db: Db, env: ServiceEnv, jobId: string) {
       const opened = await readAgentFileBytes(db, env, claimed.orgId, settings.audioFileId, 80 * 1024 * 1024);
       audioName = await uploadBytes(
         worker.baseUrl,
-        await readStream(new Blob([new Uint8Array(opened.bytes)]).stream(), opened.name, opened.mime, claimed.id),
+        await readStream(
+          new Blob([new Uint8Array(opened.bytes)]).stream(),
+          opened.name,
+          opened.mime,
+          claimed.id,
+        ),
       );
     } else if (settings.audioUploadName) {
       audioName = await fileForWorker(env.attachmentsDir, claimed.orgId, worker, {

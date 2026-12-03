@@ -264,7 +264,12 @@ function Result({ value }: { value: unknown }) {
       <div className="space-y-3">
         {typeof r.fileId === 'string' && /^[a-f0-9-]{36}$/i.test(r.fileId) && (
           <div className="rounded-lg border border-border p-2">
-            <LibraryImage fileId={String(r.fileId)} alt="Generated test asset" className="mx-auto aspect-square max-h-96 max-w-96 rounded" contain />
+            <LibraryImage
+              fileId={String(r.fileId)}
+              alt="Generated test asset"
+              className="mx-auto aspect-square max-h-96 max-w-96 rounded"
+              contain
+            />
             <a
               className="block text-sm underline break-all"
               href={'/api/v1/files/' + r.fileId + '/stream?download=1'}
@@ -1008,13 +1013,32 @@ export function WorkflowPlayground({
               <Disclosure label="Effective task instructions — test fixture" value={preview.input} />
               <div className="space-y-2 rounded-lg border border-border p-3">
                 <strong className="text-sm">Resolved creator profile</strong>
-                <p className="text-xs text-muted">Identity source: {str(preview.creatorContext.identitySourceName) || 'Independent creator'}</p>
+                <p className="text-xs text-muted">
+                  Identity source: {str(preview.creatorContext.identitySourceName) || 'Independent creator'}
+                </p>
                 <div className="flex flex-wrap gap-2">
-                  {array(preview.input.referenceFileIds).filter((id): id is string => typeof id === 'string' &&
-                    /^[0-9a-f-]{36}$/i.test(id)).map((id) => <LibraryImage key={id} fileId={id} alt="Assigned test reference" className="size-16 rounded-lg" compact />)}
+                  {array(preview.input.referenceFileIds)
+                    .filter((id): id is string => typeof id === 'string' && /^[0-9a-f-]{36}$/i.test(id))
+                    .map((id) => (
+                      <LibraryImage
+                        key={id}
+                        fileId={id}
+                        alt="Assigned test reference"
+                        className="size-16 rounded-lg"
+                        compact
+                      />
+                    ))}
                 </div>
-                <p className="text-xs text-muted">Voice: {str(obj(obj(preview.workflowContext).voice).profileId) || str(obj(obj(preview.creatorContext.productionDefaults).voiceStudio).profileId) || 'Not configured'}</p>
-                <p className="text-xs text-muted">References shown here are the resolved fixture input. Native GPU/audio execution is not started by Playground preview.</p>
+                <p className="text-xs text-muted">
+                  Voice:{' '}
+                  {str(obj(obj(preview.workflowContext).voice).profileId) ||
+                    str(obj(obj(preview.creatorContext.productionDefaults).voiceStudio).profileId) ||
+                    'Not configured'}
+                </p>
+                <p className="text-xs text-muted">
+                  References shown here are the resolved fixture input. Native GPU/audio execution is not
+                  started by Playground preview.
+                </p>
               </div>
               <Disclosure label="Effective creator context — test fixture" value={preview.creatorContext} />
               {preview.effectiveSourceTask != null && (

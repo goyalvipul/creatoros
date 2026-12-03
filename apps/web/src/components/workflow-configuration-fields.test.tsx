@@ -7,7 +7,9 @@ import { WorkflowConfigurationFields } from './workflow-configuration-fields';
 const catalog = vi.hoisted(() => ({
   error: undefined as Error | undefined,
   worker: {
-    id: 'worker-3060', label: 'RTX 3060', available: true,
+    id: 'worker-3060',
+    label: 'RTX 3060',
+    available: true,
     profiles: [{ id: 'voice-ananya', name: 'AnanyaEmotional', revision: 'a'.repeat(64), locked: true }],
   },
   mutate: vi.fn(),
@@ -28,30 +30,65 @@ vi.mock('@/app/(app)/settings/creator-production-assets', () => ({
 }));
 
 const original: Config = {
-  name: 'Ananya test', brandId: 'ananya', subscriptionId: '', workflow: 'H3_SHORT',
-  schedule: { kind: 'MANUAL', time: '07:00' }, instructions: '', skills: [], memory: [],
-  projectId: null, workerId: 'video-worker', aspect: '9:16', durationSec: 16,
-  research: 'BACKLOG', dailyTasks: 10, dailyImages: 2, vidiqCredits: 0,
+  name: 'Ananya test',
+  brandId: 'ananya',
+  subscriptionId: '',
+  workflow: 'H3_SHORT',
+  schedule: { kind: 'MANUAL', time: '07:00' },
+  instructions: '',
+  skills: [],
+  memory: [],
+  projectId: null,
+  workerId: 'video-worker',
+  aspect: '9:16',
+  durationSec: 16,
+  research: 'BACKLOG',
+  dailyTasks: 10,
+  dailyImages: 2,
+  vidiqCredits: 0,
   ttsAudio: { voice: 'MehakNatural.wav', rightsConfirmed: true },
-  dag: [{ id: 'AUDIO_PREPARATION', stage: 'AUDIO_PREPARATION', join: 'ALL_SETTLED',
-    dependsOn: [], agentId: 'pinned-audio-role', revision: 3, position: { x: 100, y: 100 } }],
+  dag: [
+    {
+      id: 'AUDIO_PREPARATION',
+      stage: 'AUDIO_PREPARATION',
+      join: 'ALL_SETTLED',
+      dependsOn: [],
+      agentId: 'pinned-audio-role',
+      revision: 3,
+      position: { x: 100, y: 100 },
+    },
+  ],
 };
 const approved: NonNullable<Config['ttsAudio']> = {
-  provider: 'VOICESTUDIO', workerId: catalog.worker.id, workerMode: 'AUTO',
-  profileId: catalog.worker.profiles[0]!.id, profileRevision: catalog.worker.profiles[0]!.revision,
-  creatorId: original.brandId, speed: 1, rightsConfirmed: true,
+  provider: 'VOICESTUDIO',
+  workerId: catalog.worker.id,
+  workerMode: 'AUTO',
+  profileId: catalog.worker.profiles[0]!.id,
+  profileRevision: catalog.worker.profiles[0]!.revision,
+  creatorId: original.brandId,
+  speed: 1,
+  rightsConfirmed: true,
 };
 
 function Harness({ initial }: { initial: Config }) {
   const [config, setConfig] = useState(initial);
   const [pending, setPending] = useState(false);
-  return <>
-    <WorkflowConfigurationFields config={config} update={(patch) => setConfig((old) => ({ ...old, ...patch }))}
-      skills={[]} projects={[]} sourceAgents={[]} section="audio"
-      audioPending={pending} onAudioPendingChange={setPending} />
-    <output data-testid="config">{JSON.stringify(config)}</output>
-    <output data-testid="pending">{String(pending)}</output>
-  </>;
+  return (
+    <>
+      <WorkflowConfigurationFields
+        config={config}
+        update={(patch) => setConfig((old) => ({ ...old, ...patch }))}
+        skills={[]}
+        projects={[]}
+        sourceAgents={[]}
+        section="audio"
+        audioPending={pending}
+        onAudioPendingChange={setPending}
+      />
+      <output data-testid="config">{JSON.stringify(config)}</output>
+      <output data-testid="pending">{String(pending)}</output>
+    </>
+  );
 }
 
 describe('Workflow narration draft persistence', () => {
@@ -69,7 +106,9 @@ describe('Workflow narration draft persistence', () => {
     host.remove();
   });
   const findField = (host: HTMLElement, label: string) =>
-    Array.from(host.querySelectorAll('label')).find((element) => element.textContent?.trim().startsWith(label));
+    Array.from(host.querySelectorAll('label')).find((element) =>
+      element.textContent?.trim().startsWith(label),
+    );
   function choose(label: string, value: string) {
     const select = findField(host, label)?.querySelector('select');
     if (!select) throw new Error('Missing field: ' + label);

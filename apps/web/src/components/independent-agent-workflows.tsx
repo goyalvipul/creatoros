@@ -42,23 +42,43 @@ function voiceSignature(config: Config) {
     config.inheritCreatorVoice === true,
     voice?.provider ?? (voice ? 'QWEN_LEGACY' : null),
     voice?.provider === 'VOICESTUDIO'
-      ? [voice.workerId, voice.workerMode ?? 'PINNED', voice.profileId, voice.profileRevision,
-          voice.creatorId, voice.speed, voice.rightsConfirmed]
-      : voice ? [voice.voice, voice.rightsConfirmed] : null,
+      ? [
+          voice.workerId,
+          voice.workerMode ?? 'PINNED',
+          voice.profileId,
+          voice.profileRevision,
+          voice.creatorId,
+          voice.speed,
+          voice.rightsConfirmed,
+        ]
+      : voice
+        ? [voice.voice, voice.rightsConfirmed]
+        : null,
   ]);
 }
 
 function workflowSaveError(error: unknown) {
   if (error instanceof ApiError) {
     if (error.status === 502 || error.status === 504 || error.status === 0)
-      return error.message + ' — save outcome may be uncertain. Verify the saved workflow revision before retrying.';
+      return (
+        error.message +
+        ' — save outcome may be uncertain. Verify the saved workflow revision before retrying.'
+      );
     const details = error.details;
-    const issues = Array.isArray(details) ? details : details && typeof details === 'object' && 'issues' in details && Array.isArray(details.issues) ? details.issues : [];
-    const messages = issues.slice(0, 8).map((issue: unknown) => {
-      if (!issue || typeof issue !== 'object' || !('message' in issue) || typeof issue.message !== 'string') return '';
-      const path = 'path' in issue && Array.isArray(issue.path) ? issue.path.join('.') : '';
-      return (path ? path + ': ' : '') + issue.message;
-    }).filter(Boolean);
+    const issues = Array.isArray(details)
+      ? details
+      : details && typeof details === 'object' && 'issues' in details && Array.isArray(details.issues)
+        ? details.issues
+        : [];
+    const messages = issues
+      .slice(0, 8)
+      .map((issue: unknown) => {
+        if (!issue || typeof issue !== 'object' || !('message' in issue) || typeof issue.message !== 'string')
+          return '';
+        const path = 'path' in issue && Array.isArray(issue.path) ? issue.path.join('.') : '';
+        return (path ? path + ': ' : '') + issue.message;
+      })
+      .filter(Boolean);
     return [error.message, ...messages].join(' · ');
   }
   return error instanceof Error ? error.message : 'Workflow request failed.';
@@ -962,7 +982,9 @@ export function IndependentWorkflows({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
-  const [editTab, setEditTab] = useState<'canvas' | 'general' | 'production' | 'audio' | 'schedule' | 'knowledge' | 'advanced'>('canvas');
+  const [editTab, setEditTab] = useState<
+    'canvas' | 'general' | 'production' | 'audio' | 'schedule' | 'knowledge' | 'advanced'
+  >('canvas');
   const [audioPending, setAudioPending] = useState(false);
   const [configEpoch, setConfigEpoch] = useState(0);
   const [advanced, setAdvanced] = useState(false);
@@ -1124,12 +1146,21 @@ export function IndependentWorkflows({
     setError('');
     setNotice('');
     try {
-      const response = await post<{ id: string; revision: number; definition?: Definition }>(base + path, body);
+      const response = await post<{ id: string; revision: number; definition?: Definition }>(
+        base + path,
+        body,
+      );
       const submitted = body as Partial<Definition> | null;
       const isDefinition = submitted?.kind === 'workflow' && !!submitted.config;
-      if (isDefinition && (!response?.definition || !response.revision ||
-        voiceSignature(response.definition.config) !== voiceSignature(submitted.config!))) {
-        throw new Error('Server did not confirm the requested voice configuration. Verify the saved revision before retrying.');
+      if (
+        isDefinition &&
+        (!response?.definition ||
+          !response.revision ||
+          voiceSignature(response.definition.config) !== voiceSignature(submitted.config!))
+      ) {
+        throw new Error(
+          'Server did not confirm the requested voice configuration. Verify the saved revision before retrying.',
+        );
       }
       let refreshed = true;
       try {
@@ -1148,8 +1179,12 @@ export function IndependentWorkflows({
         setId(null);
         setAdoptId(null);
       }
-      setNotice((isDefinition ? 'Saved workflow revision ' + response.revision + ' with confirmed voice configuration.' : 'Changes saved.') +
-        (refreshed ? '' : ' List refresh failed; reload before starting another execution.'));
+      setNotice(
+        (isDefinition
+          ? 'Saved workflow revision ' + response.revision + ' with confirmed voice configuration.'
+          : 'Changes saved.') +
+          (refreshed ? '' : ' List refresh failed; reload before starting another execution.'),
+      );
       return true;
     } catch (e) {
       setError(workflowSaveError(e));
@@ -1486,459 +1521,523 @@ export function IndependentWorkflows({
                     ? 'Convert existing agent to workflow'
                     : 'Create workflow'}
               </h3>
-              <p className="text-sm text-muted">{draft.config.name || 'Untitled workflow'} · Draft changes stay local until saved.</p>
+              <p className="text-sm text-muted">
+                {draft.config.name || 'Untitled workflow'} · Draft changes stay local until saved.
+              </p>
             </div>
             <Button disabled={busy} onClick={() => setDraft(null)}>
               Back to workflows
             </Button>
           </div>
-          <nav aria-label="Workflow editor sections" className="flex flex-wrap gap-1 rounded-lg border border-border bg-panel2 p-1">
-            {([
-              ['canvas', 'Canvas'],
-              ['general', 'General'],
-              ['production', 'Production & budgets'],
-              ['audio', 'Audio & voice'],
-              ['schedule', 'Schedule'],
-              ['knowledge', 'Skills & memory'],
-              ['advanced', 'Advanced JSON'],
-            ] as const).map(([tab, title]) => (
-              <button key={tab} type="button" aria-pressed={editTab === tab}
-                className={'rounded-md px-3 py-2 text-sm font-medium ' + (editTab === tab ? 'bg-panel text-accent shadow-sm' : 'text-muted hover:text-foreground')}
+          <nav
+            aria-label="Workflow editor sections"
+            className="flex flex-wrap gap-1 rounded-lg border border-border bg-panel2 p-1"
+          >
+            {(
+              [
+                ['canvas', 'Canvas'],
+                ['general', 'General'],
+                ['production', 'Production & budgets'],
+                ['audio', 'Audio & voice'],
+                ['schedule', 'Schedule'],
+                ['knowledge', 'Skills & memory'],
+                ['advanced', 'Advanced JSON'],
+              ] as const
+            ).map(([tab, title]) => (
+              <button
+                key={tab}
+                type="button"
+                aria-pressed={editTab === tab}
+                className={
+                  'rounded-md px-3 py-2 text-sm font-medium ' +
+                  (editTab === tab ? 'bg-panel text-accent shadow-sm' : 'text-muted hover:text-foreground')
+                }
                 disabled={advanced && tab !== 'advanced'}
-                onClick={() => setEditTab(tab)}>
-                {title}{tab === 'audio' && audioPending ? ' •' : ''}
+                onClick={() => setEditTab(tab)}
+              >
+                {title}
+                {tab === 'audio' && audioPending ? ' •' : ''}
               </button>
             ))}
           </nav>
           <div className="flex flex-wrap gap-2 text-xs text-muted">
-            <span className="rounded border border-border px-2 py-1">{draft.config.dag?.length ?? graph.length} nodes</span>
-            <span className="rounded border border-border px-2 py-1">Source: {draft.config.research === 'BACKLOG' ? 'Content Backlog' : draft.config.research}</span>
-            <span className="rounded border border-border px-2 py-1">Approved draft voice: {draft.config.ttsAudio?.provider === 'VOICESTUDIO' ? 'VoiceStudio · ' + draft.config.ttsAudio.profileId + ' · ' + draft.config.ttsAudio.speed + 'x' : draft.config.ttsAudio ? 'Legacy Qwen' : 'No generated narration'}</span>
+            <span className="rounded border border-border px-2 py-1">
+              {draft.config.dag?.length ?? graph.length} nodes
+            </span>
+            <span className="rounded border border-border px-2 py-1">
+              Source: {draft.config.research === 'BACKLOG' ? 'Content Backlog' : draft.config.research}
+            </span>
+            <span className="rounded border border-border px-2 py-1">
+              Approved draft voice:{' '}
+              {draft.config.ttsAudio?.provider === 'VOICESTUDIO'
+                ? 'VoiceStudio · ' +
+                  draft.config.ttsAudio.profileId +
+                  ' · ' +
+                  draft.config.ttsAudio.speed +
+                  'x'
+                : draft.config.ttsAudio
+                  ? 'Legacy Qwen'
+                  : 'No generated narration'}
+            </span>
           </div>
           <div hidden={editTab !== 'canvas'} className="space-y-3">
-          {draft.schemaVersion === 2 ? (
-            <WorkflowDagBuilder
-              nodes={draft.config.dag ?? []}
-              required={required}
-              roles={roles}
-              onChange={(dag) => updateConfig({ dag })}
-            />
-          ) : (
-            <>
-              <Button
-                onClick={() =>
-                  setDraft({
-                    ...draft,
-                    schemaVersion: 2,
-                    config: {
-                      ...draft.config,
-                      dag: upgrade(draft.config, draft.bindings),
-                      graph: undefined,
-                      parallelCreative: false,
-                    },
-                    bindings: draft.bindings.filter((b) => b.stage === 'IMAGE_REVIEW'),
-                  })
-                }
-              >
-                Upgrade to V2 DAG
-              </Button>
-              <AgentWorkflowBuilder
+            {draft.schemaVersion === 2 ? (
+              <WorkflowDagBuilder
+                nodes={draft.config.dag ?? []}
                 required={required}
-                graph={draft.config.graph}
-                onChange={(value) => updateConfig({ graph: value })}
+                roles={roles}
+                onChange={(dag) => updateConfig({ dag })}
               />
-              <label className="flex items-center gap-2 text-sm">
-                <input
-                  type="checkbox"
-                  checked={!!draft.config.parallelCreative}
-                  onChange={(e) => updateConfig({ parallelCreative: e.target.checked, graph })}
-                />
-                Allow dependency-ready creative tasks to run in parallel
-              </label>
-              <label className="flex items-center gap-2 text-sm">
-                <input
-                  type="checkbox"
-                  checked={!!draft.config.skipOptionalAnalytics}
-                  disabled={
-                    draft.config.workflow === 'ANALYTICS' ||
-                    !graph.some((n) => n.stage === 'ANALYTICS_REVIEW')
-                  }
-                  onChange={(e) => updateConfig({ skipOptionalAnalytics: e.target.checked, graph })}
-                />
-                Skip optional analytics if verified publication data is unavailable
-              </label>
-            </>
-          )}
-          </div>
-          <div hidden={editTab !== 'general'} className="space-y-3">
-          <label className="block text-sm">
-            Workflow name
-            <input
-              className={field}
-              value={draft.config.name}
-              onChange={(e) => updateConfig({ name: e.target.value })}
-            />
-          </label>
-          <div className="grid gap-2 sm:grid-cols-2">
-            <label className="block text-sm">
-              Creator
-              <select
-                className={field}
-                value={draft.config.brandId}
-                disabled={!!id || !!adoptId}
-                onChange={(e) =>
-                  updateConfig({
-                    brandId: e.target.value,
-                    creatorStyleFileIds: [],
-                    inheritCreatorVoice: false,
-                    assetMode: undefined,
-                    projectId: null,
-                    learningIds: [],
-                    ltx: undefined,
-                    h3Audio: undefined,
-                    referenceAudio: undefined,
-                    referenceFromResearch: undefined,
-                    ttsAudio: undefined,
-                    durationMode: undefined,
-                  })
-                }
-              >
-                <option value="">Choose creator</option>
-                {brands.map((b) => (
-                  <option key={b.id} value={b.id}>
-                    {b.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="block text-sm">
-              Production type
-              <select
-                className={field}
-                value={draft.config.workflow}
-                onChange={(e) => {
-                  setAudioPending(false);
-                  const workflow = e.target.value as Config['workflow'];
-                  const video = ['H3_SHORT', 'LTX_SHORT'].includes(workflow);
-                  const wasVideo = ['H3_SHORT', 'LTX_SHORT'].includes(draft.config.workflow);
-                  const voice =
-                    video && wasVideo && draft.config.ttsAudio?.provider === 'VOICESTUDIO'
-                      ? draft.config.ttsAudio
-                      : undefined;
-                  updateConfig({
-                    workflow,
-                    workerMode: video ? 'AUTO' : 'PINNED',
-                    workerId: null,
-                    graph: undefined,
-                    parallelCreative: false,
-                    skipOptionalAnalytics: false,
-                    assetQuality: video && wasVideo ? draft.config.assetQuality : false,
-                    maxSceneAssets: workflow === 'LTX_SHORT' ? 1 : draft.config.maxSceneAssets,
-                    imageReviewInstructions:
-                      video && wasVideo ? draft.config.imageReviewInstructions : undefined,
-                    h3Audio: undefined,
-                    referenceAudio: undefined,
-                    referenceFromResearch: undefined,
-                    ttsAudio: voice,
-                    inheritCreatorVoice: voice ? draft.config.inheritCreatorVoice : false,
-                    assetMode: video && wasVideo ? draft.config.assetMode : undefined,
-                    creatorStyleFileIds: video || workflow === 'IMAGE' ? draft.config.creatorStyleFileIds : [],
-                    durationMode: voice ? draft.config.durationMode : undefined,
-                    research: !video && draft.config.research === 'BACKLOG' ? 'NONE' : draft.config.research,
-                    maxRegenerations: 0,
-                    projectId: null,
-                    ltx:
-                      workflow === 'LTX_SHORT'
-                        ? { audioStartSec: 0, loraName: '', loraStrength: 0.75 }
-                        : undefined,
-                  });
-                }}
-              >
-                {['STRATEGY', 'SCRIPT', 'IMAGE', 'H3_SHORT', 'LTX_SHORT', 'ANALYTICS'].map((w) => (
-                  <option key={w} value={w}>
-                    {label(w)}
-                  </option>
-                ))}
-              </select>
-            </label>
-            {['H3_SHORT', 'LTX_SHORT'].includes(draft.config.workflow) && (
-              <label className="block text-sm">
-                GPU assignment
-                <select
-                  className={field}
-                  value={draft.config.workerMode ?? 'PINNED'}
-                  onChange={(e) =>
-                    updateConfig({ workerMode: e.target.value as 'AUTO' | 'PINNED', workerId: null })
+            ) : (
+              <>
+                <Button
+                  onClick={() =>
+                    setDraft({
+                      ...draft,
+                      schemaVersion: 2,
+                      config: {
+                        ...draft.config,
+                        dag: upgrade(draft.config, draft.bindings),
+                        graph: undefined,
+                        parallelCreative: false,
+                      },
+                      bindings: draft.bindings.filter((b) => b.stage === 'IMAGE_REVIEW'),
+                    })
                   }
                 >
-                  <option value="PINNED">Pinned worker</option>
-                  <option value="AUTO">Auto — prefer RTX 3090, then compatible available GPU</option>
-                </select>
-              </label>
+                  Upgrade to V2 DAG
+                </Button>
+                <AgentWorkflowBuilder
+                  required={required}
+                  graph={draft.config.graph}
+                  onChange={(value) => updateConfig({ graph: value })}
+                />
+                <label className="flex items-center gap-2 text-sm">
+                  <input
+                    type="checkbox"
+                    checked={!!draft.config.parallelCreative}
+                    onChange={(e) => updateConfig({ parallelCreative: e.target.checked, graph })}
+                  />
+                  Allow dependency-ready creative tasks to run in parallel
+                </label>
+                <label className="flex items-center gap-2 text-sm">
+                  <input
+                    type="checkbox"
+                    checked={!!draft.config.skipOptionalAnalytics}
+                    disabled={
+                      draft.config.workflow === 'ANALYTICS' ||
+                      !graph.some((n) => n.stage === 'ANALYTICS_REVIEW')
+                    }
+                    onChange={(e) => updateConfig({ skipOptionalAnalytics: e.target.checked, graph })}
+                  />
+                  Skip optional analytics if verified publication data is unavailable
+                </label>
+              </>
             )}
+          </div>
+          <div hidden={editTab !== 'general'} className="space-y-3">
             <label className="block text-sm">
-              Worker
-              <select
-                className={field}
-                disabled={draft.config.workerMode === 'AUTO'}
-                value={draft.config.workerId ?? ''}
-                onChange={(e) => updateConfig({ workerId: e.target.value || null })}
-              >
-                <option value="">No worker</option>
-                {workers.map((w) => (
-                  <option key={w.id} value={w.id}>
-                    {w.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="block text-sm">
-              Subscription
-              <select
-                className={field}
-                value={draft.config.subscriptionId}
-                onChange={(e) => updateConfig({ subscriptionId: e.target.value })}
-              >
-                <option value="">Disconnected draft</option>
-                {subscriptions.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.id.slice(0, 12)}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="block text-sm">
-              Schedule
-              <select
-                className={field}
-                value={draft.config.schedule.kind}
-                onChange={(e) =>
-                  updateConfig({
-                    schedule: {
-                      ...draft.config.schedule,
-                      kind: e.target.value as Config['schedule']['kind'],
-                    },
-                  })
-                }
-              >
-                {['MANUAL', 'DAILY', 'WEEKLY', 'ON_RUN_COMPLETED', 'ON_RUN_BLOCKED'].map((s) => (
-                  <option key={s} value={s}>
-                    {label(s)}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="block text-sm">
-              Time (Vancouver)
+              Workflow name
               <input
-                type="time"
                 className={field}
-                value={draft.config.schedule.time}
-                onChange={(e) =>
-                  updateConfig({ schedule: { ...draft.config.schedule, time: e.target.value } })
-                }
+                value={draft.config.name}
+                onChange={(e) => updateConfig({ name: e.target.value })}
               />
             </label>
-          </div>
-          <label className="block text-sm">
-            Workflow instructions
-            <textarea
-              className={field}
-              rows={4}
-              value={draft.config.instructions}
-              onChange={(e) => updateConfig({ instructions: e.target.value })}
-            />
-          </label>
-          </div>
-          <div hidden={!(['production', 'audio', 'schedule', 'knowledge'] as string[]).includes(editTab)}>
-          <WorkflowConfigurationFields
-            key={(id ?? adoptId ?? draft.config.brandId) + ':' + draft.config.workflow + ':' + configEpoch}
-            section={editTab === 'production' || editTab === 'audio' || editTab === 'schedule' || editTab === 'knowledge' ? editTab : undefined}
-            audioPending={audioPending}
-            onAudioPendingChange={setAudioPending}
-            config={draft.config}
-            update={updateConfig}
-            skills={skills}
-            projects={projects}
-            workers={workers}
-            sourceAgents={[
-              ...legacy,
-              ...workflows.map((w) => ({ id: w.executorId, name: w.name, config: w.definition.config })),
-            ]}
-          />
-          </div>
-          <div hidden={editTab !== 'canvas'} className="space-y-3">
-          {bindingStages.length > 0 && (
-            <h4 className="font-medium text-sm">
-              {draft.schemaVersion === 2
-                ? 'Bind mandatory image review role'
-                : 'Bind reusable agents to stages'}
-            </h4>
-          )}
-          {bindingStages.length > 0 && <>
-          <p className="text-xs text-muted">
-            Drag a role from the palette to a matching stage, or use the revision selector.
-          </p>
-          <div className="flex flex-wrap gap-2">
-            {roles.map((r) => (
-              <div
-                key={r.id + ':' + r.revision}
-                draggable
-                className="cursor-grab rounded border border-border bg-panel2 p-2 text-xs"
-                onDragStart={(e) => {
-                  e.dataTransfer.setData('application/x-kemokem-role', r.id + ':' + r.revision);
-                  e.dataTransfer.effectAllowed = 'copy';
-                }}
-              >
-                {r.name} · v{r.revision}
-              </div>
-            ))}
-          </div>
-          {bindingStages.map((stage) => (
-            <label
-              key={stage}
-              className="block text-sm rounded border border-border p-2"
-              onDragOver={(e) => e.preventDefault()}
-              onDrop={(e) => {
-                e.preventDefault();
-                const role = roles.find(
-                  (r) => r.id + ':' + r.revision === e.dataTransfer.getData('application/x-kemokem-role'),
-                );
-                if (!role || role.stage !== stage) {
-                  setError('Drop a reusable agent with the matching capability.');
-                  return;
-                }
-                setDraft((old) =>
-                  old
-                    ? {
-                        ...old,
-                        bindings: [
-                          ...old.bindings.filter((b) => b.stage !== stage),
-                          { stage, agentId: role.id, revision: role.revision },
-                        ],
-                      }
-                    : old,
-                );
-                setError('');
-              }}
-            >
-              {label(stage)}
-              <select
-                className={field}
-                value={
-                  draft.bindings.find((b) => b.stage === stage)
-                    ? draft.bindings
-                        .filter((b) => b.stage === stage)
-                        .map((b) => b.agentId + ':' + b.revision)[0]
-                    : ''
-                }
-                onChange={(e) => {
-                  const role = roles.find((r) => r.id + ':' + r.revision === e.target.value);
-                  setDraft((old) =>
-                    old
-                      ? {
-                          ...old,
-                          bindings: [
-                            ...old.bindings.filter((b) => b.stage !== stage),
-                            ...(role ? [{ stage: stage, agentId: role.id, revision: role.revision }] : []),
-                          ],
-                        }
-                      : old,
-                  );
-                  setNotice('');
-                }}
-              >
-                <option value="">Choose reusable agent revision</option>
-                {roles
-                  .filter((r) => r.stage === stage)
-                  .map((r) => (
-                    <option key={r.id + ':' + r.revision} value={r.id + ':' + r.revision}>
-                      {r.name} · v{r.revision}
+            <div className="grid gap-2 sm:grid-cols-2">
+              <label className="block text-sm">
+                Creator
+                <select
+                  className={field}
+                  value={draft.config.brandId}
+                  disabled={!!id || !!adoptId}
+                  onChange={(e) =>
+                    updateConfig({
+                      brandId: e.target.value,
+                      creatorStyleFileIds: [],
+                      inheritCreatorVoice: false,
+                      assetMode: undefined,
+                      projectId: null,
+                      learningIds: [],
+                      ltx: undefined,
+                      h3Audio: undefined,
+                      referenceAudio: undefined,
+                      referenceFromResearch: undefined,
+                      ttsAudio: undefined,
+                      durationMode: undefined,
+                    })
+                  }
+                >
+                  <option value="">Choose creator</option>
+                  {brands.map((b) => (
+                    <option key={b.id} value={b.id}>
+                      {b.name}
                     </option>
                   ))}
-              </select>
-            </label>
-          ))}
-          </>}
-          </div>
-          <div hidden={editTab !== 'advanced'} className="space-y-3">
-          <Button
-            onClick={() => {
-              setAdvancedJson(JSON.stringify(draft.config, null, 2));
-              setAdvanced(!advanced);
-            }}
-          >
-            {advanced ? 'Discard unapplied' : 'Edit'} advanced configuration JSON
-          </Button>
-          {advanced && (
-            <div className="space-y-2">
-              <p className="text-xs text-muted">
-                Set exact budgets, research opt-in, creator audio/LoRA, project, skills, learning and schedule
-                details here. Apply before saving.
-              </p>
+                </select>
+              </label>
+              <label className="block text-sm">
+                Production type
+                <select
+                  className={field}
+                  value={draft.config.workflow}
+                  onChange={(e) => {
+                    setAudioPending(false);
+                    const workflow = e.target.value as Config['workflow'];
+                    const video = ['H3_SHORT', 'LTX_SHORT'].includes(workflow);
+                    const wasVideo = ['H3_SHORT', 'LTX_SHORT'].includes(draft.config.workflow);
+                    const voice =
+                      video && wasVideo && draft.config.ttsAudio?.provider === 'VOICESTUDIO'
+                        ? draft.config.ttsAudio
+                        : undefined;
+                    updateConfig({
+                      workflow,
+                      workerMode: video ? 'AUTO' : 'PINNED',
+                      workerId: null,
+                      graph: undefined,
+                      parallelCreative: false,
+                      skipOptionalAnalytics: false,
+                      assetQuality: video && wasVideo ? draft.config.assetQuality : false,
+                      maxSceneAssets: workflow === 'LTX_SHORT' ? 1 : draft.config.maxSceneAssets,
+                      imageReviewInstructions:
+                        video && wasVideo ? draft.config.imageReviewInstructions : undefined,
+                      h3Audio: undefined,
+                      referenceAudio: undefined,
+                      referenceFromResearch: undefined,
+                      ttsAudio: voice,
+                      inheritCreatorVoice: voice ? draft.config.inheritCreatorVoice : false,
+                      assetMode: video && wasVideo ? draft.config.assetMode : undefined,
+                      creatorStyleFileIds:
+                        video || workflow === 'IMAGE' ? draft.config.creatorStyleFileIds : [],
+                      durationMode: voice ? draft.config.durationMode : undefined,
+                      research:
+                        !video && draft.config.research === 'BACKLOG' ? 'NONE' : draft.config.research,
+                      maxRegenerations: 0,
+                      projectId: null,
+                      ltx:
+                        workflow === 'LTX_SHORT'
+                          ? { audioStartSec: 0, loraName: '', loraStrength: 0.75 }
+                          : undefined,
+                    });
+                  }}
+                >
+                  {['STRATEGY', 'SCRIPT', 'IMAGE', 'H3_SHORT', 'LTX_SHORT', 'ANALYTICS'].map((w) => (
+                    <option key={w} value={w}>
+                      {label(w)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {['H3_SHORT', 'LTX_SHORT'].includes(draft.config.workflow) && (
+                <label className="block text-sm">
+                  GPU assignment
+                  <select
+                    className={field}
+                    value={draft.config.workerMode ?? 'PINNED'}
+                    onChange={(e) =>
+                      updateConfig({ workerMode: e.target.value as 'AUTO' | 'PINNED', workerId: null })
+                    }
+                  >
+                    <option value="PINNED">Pinned worker</option>
+                    <option value="AUTO">Auto — prefer RTX 3090, then compatible available GPU</option>
+                  </select>
+                </label>
+              )}
+              <label className="block text-sm">
+                Worker
+                <select
+                  className={field}
+                  disabled={draft.config.workerMode === 'AUTO'}
+                  value={draft.config.workerId ?? ''}
+                  onChange={(e) => updateConfig({ workerId: e.target.value || null })}
+                >
+                  <option value="">No worker</option>
+                  {workers.map((w) => (
+                    <option key={w.id} value={w.id}>
+                      {w.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="block text-sm">
+                Subscription
+                <select
+                  className={field}
+                  value={draft.config.subscriptionId}
+                  onChange={(e) => updateConfig({ subscriptionId: e.target.value })}
+                >
+                  <option value="">Disconnected draft</option>
+                  {subscriptions.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.id.slice(0, 12)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="block text-sm">
+                Schedule
+                <select
+                  className={field}
+                  value={draft.config.schedule.kind}
+                  onChange={(e) =>
+                    updateConfig({
+                      schedule: {
+                        ...draft.config.schedule,
+                        kind: e.target.value as Config['schedule']['kind'],
+                      },
+                    })
+                  }
+                >
+                  {['MANUAL', 'DAILY', 'WEEKLY', 'ON_RUN_COMPLETED', 'ON_RUN_BLOCKED'].map((s) => (
+                    <option key={s} value={s}>
+                      {label(s)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="block text-sm">
+                Time (Vancouver)
+                <input
+                  type="time"
+                  className={field}
+                  value={draft.config.schedule.time}
+                  onChange={(e) =>
+                    updateConfig({ schedule: { ...draft.config.schedule, time: e.target.value } })
+                  }
+                />
+              </label>
+            </div>
+            <label className="block text-sm">
+              Workflow instructions
               <textarea
                 className={field}
-                rows={12}
-                aria-label="Advanced workflow configuration"
-                value={advancedJson}
-                onChange={(e) => setAdvancedJson(e.target.value)}
+                rows={4}
+                value={draft.config.instructions}
+                onChange={(e) => updateConfig({ instructions: e.target.value })}
               />
-              <Button
-                busy={busy}
-                onClick={async () => {
-                  setBusy(true);
-                  try {
-                    const raw: unknown = JSON.parse(advancedJson);
-                    const config = await post<Config>(base + '/agents/import-preview', {
-                      schemaVersion: 1,
-                      config: raw,
-                    });
-                    setDraft({ ...draft, config });
-                    setConfigEpoch((n) => n + 1);
-                    setAudioPending(false);
-                    setAdvanced(false);
-                    setEditTab('audio');
-                    setNotice('JSON applied to draft. Review the voice and save the workflow.');
-                    setError('');
-                  } catch (err) {
-                    setError(err instanceof Error ? err.message : 'Invalid JSON.');
-                  } finally {
-                    setBusy(false);
-                  }
-                }}
-              >
-                Apply advanced configuration
-              </Button>
-            </div>
-          )}
+            </label>
+          </div>
+          <div hidden={!(['production', 'audio', 'schedule', 'knowledge'] as string[]).includes(editTab)}>
+            <WorkflowConfigurationFields
+              key={(id ?? adoptId ?? draft.config.brandId) + ':' + draft.config.workflow + ':' + configEpoch}
+              section={
+                editTab === 'production' ||
+                editTab === 'audio' ||
+                editTab === 'schedule' ||
+                editTab === 'knowledge'
+                  ? editTab
+                  : undefined
+              }
+              audioPending={audioPending}
+              onAudioPendingChange={setAudioPending}
+              config={draft.config}
+              update={updateConfig}
+              skills={skills}
+              projects={projects}
+              workers={workers}
+              sourceAgents={[
+                ...legacy,
+                ...workflows.map((w) => ({ id: w.executorId, name: w.name, config: w.definition.config })),
+              ]}
+            />
+          </div>
+          <div hidden={editTab !== 'canvas'} className="space-y-3">
+            {bindingStages.length > 0 && (
+              <h4 className="font-medium text-sm">
+                {draft.schemaVersion === 2
+                  ? 'Bind mandatory image review role'
+                  : 'Bind reusable agents to stages'}
+              </h4>
+            )}
+            {bindingStages.length > 0 && (
+              <>
+                <p className="text-xs text-muted">
+                  Drag a role from the palette to a matching stage, or use the revision selector.
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  {roles.map((r) => (
+                    <div
+                      key={r.id + ':' + r.revision}
+                      draggable
+                      className="cursor-grab rounded border border-border bg-panel2 p-2 text-xs"
+                      onDragStart={(e) => {
+                        e.dataTransfer.setData('application/x-kemokem-role', r.id + ':' + r.revision);
+                        e.dataTransfer.effectAllowed = 'copy';
+                      }}
+                    >
+                      {r.name} · v{r.revision}
+                    </div>
+                  ))}
+                </div>
+                {bindingStages.map((stage) => (
+                  <label
+                    key={stage}
+                    className="block text-sm rounded border border-border p-2"
+                    onDragOver={(e) => e.preventDefault()}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      const role = roles.find(
+                        (r) =>
+                          r.id + ':' + r.revision === e.dataTransfer.getData('application/x-kemokem-role'),
+                      );
+                      if (!role || role.stage !== stage) {
+                        setError('Drop a reusable agent with the matching capability.');
+                        return;
+                      }
+                      setDraft((old) =>
+                        old
+                          ? {
+                              ...old,
+                              bindings: [
+                                ...old.bindings.filter((b) => b.stage !== stage),
+                                { stage, agentId: role.id, revision: role.revision },
+                              ],
+                            }
+                          : old,
+                      );
+                      setError('');
+                    }}
+                  >
+                    {label(stage)}
+                    <select
+                      className={field}
+                      value={
+                        draft.bindings.find((b) => b.stage === stage)
+                          ? draft.bindings
+                              .filter((b) => b.stage === stage)
+                              .map((b) => b.agentId + ':' + b.revision)[0]
+                          : ''
+                      }
+                      onChange={(e) => {
+                        const role = roles.find((r) => r.id + ':' + r.revision === e.target.value);
+                        setDraft((old) =>
+                          old
+                            ? {
+                                ...old,
+                                bindings: [
+                                  ...old.bindings.filter((b) => b.stage !== stage),
+                                  ...(role
+                                    ? [{ stage: stage, agentId: role.id, revision: role.revision }]
+                                    : []),
+                                ],
+                              }
+                            : old,
+                        );
+                        setNotice('');
+                      }}
+                    >
+                      <option value="">Choose reusable agent revision</option>
+                      {roles
+                        .filter((r) => r.stage === stage)
+                        .map((r) => (
+                          <option key={r.id + ':' + r.revision} value={r.id + ':' + r.revision}>
+                            {r.name} · v{r.revision}
+                          </option>
+                        ))}
+                    </select>
+                  </label>
+                ))}
+              </>
+            )}
+          </div>
+          <div hidden={editTab !== 'advanced'} className="space-y-3">
+            <Button
+              onClick={() => {
+                setAdvancedJson(JSON.stringify(draft.config, null, 2));
+                setAdvanced(!advanced);
+              }}
+            >
+              {advanced ? 'Discard unapplied' : 'Edit'} advanced configuration JSON
+            </Button>
+            {advanced && (
+              <div className="space-y-2">
+                <p className="text-xs text-muted">
+                  Set exact budgets, research opt-in, creator audio/LoRA, project, skills, learning and
+                  schedule details here. Apply before saving.
+                </p>
+                <textarea
+                  className={field}
+                  rows={12}
+                  aria-label="Advanced workflow configuration"
+                  value={advancedJson}
+                  onChange={(e) => setAdvancedJson(e.target.value)}
+                />
+                <Button
+                  busy={busy}
+                  onClick={async () => {
+                    setBusy(true);
+                    try {
+                      const raw: unknown = JSON.parse(advancedJson);
+                      const config = await post<Config>(base + '/agents/import-preview', {
+                        schemaVersion: 1,
+                        config: raw,
+                      });
+                      setDraft({ ...draft, config });
+                      setConfigEpoch((n) => n + 1);
+                      setAudioPending(false);
+                      setAdvanced(false);
+                      setEditTab('audio');
+                      setNotice('JSON applied to draft. Review the voice and save the workflow.');
+                      setError('');
+                    } catch (err) {
+                      setError(err instanceof Error ? err.message : 'Invalid JSON.');
+                    } finally {
+                      setBusy(false);
+                    }
+                  }}
+                >
+                  Apply advanced configuration
+                </Button>
+              </div>
+            )}
           </div>
           <div className="sticky bottom-0 z-10 space-y-2 rounded-lg border border-border bg-panel p-3 shadow-sm">
-            {error && <p role="alert" className="break-words text-sm text-bad">{error}</p>}
-            {audioPending && <p role="status" className="text-sm text-warn">Approve the new voice in Audio & voice before saving. The previous configuration is still intact.</p>}
-            {advanced && <p className="text-sm text-warn">Apply or close the advanced JSON editor before saving.</p>}
-            {draft.config.ttsAudio && !draft.config.ttsAudio.provider && <p className="text-sm text-warn">This draft uses an implicit legacy Qwen preset. Explicitly approve a speech provider in Audio & voice before saving.</p>}
+            {error && (
+              <p role="alert" className="break-words text-sm text-bad">
+                {error}
+              </p>
+            )}
+            {audioPending && (
+              <p role="status" className="text-sm text-warn">
+                Approve the new voice in Audio & voice before saving. The previous configuration is still
+                intact.
+              </p>
+            )}
+            {advanced && (
+              <p className="text-sm text-warn">Apply or close the advanced JSON editor before saving.</p>
+            )}
+            {draft.config.ttsAudio && !draft.config.ttsAudio.provider && (
+              <p className="text-sm text-warn">
+                This draft uses an implicit legacy Qwen preset. Explicitly approve a speech provider in Audio
+                & voice before saving.
+              </p>
+            )}
             <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-xs text-muted">Save creates a new workflow revision.</span>
-            <div className="flex flex-wrap gap-2">
-            <Button
-              variant="primary"
-              busy={busy}
-              disabled={audioPending || advanced || (!!draft.config.ttsAudio && !draft.config.ttsAudio.provider)}
-              onClick={() =>
-                void action(
-                  '/workflows' + (id ? '/' + id : adoptId ? '/adopt/' + adoptId : ''),
-                  {
-                    ...draft,
-                    bindings: draft.bindings.filter((b) => bindingStages.includes(b.stage)),
-                  },
-                  true,
-                )
-              }
-            >
-              Save workflow
-            </Button>
-            <Button disabled={busy} onClick={() => setDraft(null)}>Cancel</Button>
-            </div>
+              <span className="text-xs text-muted">Save creates a new workflow revision.</span>
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  variant="primary"
+                  busy={busy}
+                  disabled={
+                    audioPending || advanced || (!!draft.config.ttsAudio && !draft.config.ttsAudio.provider)
+                  }
+                  onClick={() =>
+                    void action(
+                      '/workflows' + (id ? '/' + id : adoptId ? '/adopt/' + adoptId : ''),
+                      {
+                        ...draft,
+                        bindings: draft.bindings.filter((b) => bindingStages.includes(b.stage)),
+                      },
+                      true,
+                    )
+                  }
+                >
+                  Save workflow
+                </Button>
+                <Button disabled={busy} onClick={() => setDraft(null)}>
+                  Cancel
+                </Button>
+              </div>
             </div>
           </div>
         </div>

@@ -650,10 +650,7 @@ interface ClaimedJob {
   startedAt: Date | null;
 }
 
-async function readUpload(
-  file: { bytes: Buffer; name: string; mime: string },
-  jobId: string,
-) {
+async function readUpload(file: { bytes: Buffer; name: string; mime: string }, jobId: string) {
   const base = (file.name.split(/[/\\]/).pop() || 'file').replace(/[^A-Za-z0-9._-]+/g, '_');
   return {
     bytes: file.bytes,

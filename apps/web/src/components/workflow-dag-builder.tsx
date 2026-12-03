@@ -210,8 +210,11 @@ export function WorkflowDagBuilder({
   const canvas = useRef<HTMLDivElement>(null);
   const viewport = useRef<HTMLDivElement>(null);
   const node = nodes.find((n) => n.id === selected) ?? nodes[0];
-  const visibleRoles = roles.filter((r) => r.stage !== 'IMAGE_REVIEW' &&
-    (r.name + ' ' + label(r.stage)).toLowerCase().includes(roleSearch.trim().toLowerCase()));
+  const visibleRoles = roles.filter(
+    (r) =>
+      r.stage !== 'IMAGE_REVIEW' &&
+      (r.name + ' ' + label(r.stage)).toLowerCase().includes(roleSearch.trim().toLowerCase()),
+  );
   const positioned = nodes.map((n, i) => ({
     ...n,
     position:
@@ -395,13 +398,21 @@ export function WorkflowDagBuilder({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h4 className="font-semibold">Workflow canvas</h4>
         <p className="text-xs text-muted">
-          Drag agents onto nodes to bind them. Drag nodes to arrange the flow; select a node to edit its settings.
+          Drag agents onto nodes to bind them. Drag nodes to arrange the flow; select a node to edit its
+          settings.
         </p>
       </div>
       {!readOnly && (
         <div className="space-y-2 rounded-lg border border-border bg-panel2 p-3">
-          <label className="block text-xs font-medium">Find a reusable agent
-            <input className={field} type="search" value={roleSearch} placeholder="Search agent name or capability" onChange={(e) => setRoleSearch(e.target.value)} />
+          <label className="block text-xs font-medium">
+            Find a reusable agent
+            <input
+              className={field}
+              type="search"
+              value={roleSearch}
+              placeholder="Search agent name or capability"
+              onChange={(e) => setRoleSearch(e.target.value)}
+            />
           </label>
           <div className="flex flex-wrap items-end gap-2">
             <label className="block text-xs grow min-w-0">
@@ -409,10 +420,10 @@ export function WorkflowDagBuilder({
               <select className={field} value={palette} onChange={(e) => setPalette(e.target.value)}>
                 <option value="">Choose a role to add</option>
                 {visibleRoles.map((r) => (
-                    <option key={r.id + ':' + r.revision} value={r.id + ':' + r.revision}>
-                      {r.name} · v{r.revision}
-                    </option>
-                  ))}
+                  <option key={r.id + ':' + r.revision} value={r.id + ':' + r.revision}>
+                    {r.name} · v{r.revision}
+                  </option>
+                ))}
               </select>
             </label>
             <Button
@@ -427,19 +438,21 @@ export function WorkflowDagBuilder({
           </div>
           <div className="flex flex-wrap gap-2 max-h-36 overflow-auto">
             {visibleRoles.map((r) => (
-                <div
-                  key={r.id + ':' + r.revision}
-                  draggable
-                  onDragStart={(e) => {
-                    e.dataTransfer.setData('application/x-kemokem-role', r.id + ':' + r.revision);
-                    e.dataTransfer.effectAllowed = 'copy';
-                  }}
-                  className="cursor-grab rounded-md border border-border bg-panel px-2 py-1.5 text-xs active:cursor-grabbing"
-                >
-                  <span className="block font-medium">{r.name} · v{r.revision}</span>
-                  <span className="block text-[10px] text-muted">{label(r.stage)}</span>
-                </div>
-              ))}
+              <div
+                key={r.id + ':' + r.revision}
+                draggable
+                onDragStart={(e) => {
+                  e.dataTransfer.setData('application/x-kemokem-role', r.id + ':' + r.revision);
+                  e.dataTransfer.effectAllowed = 'copy';
+                }}
+                className="cursor-grab rounded-md border border-border bg-panel px-2 py-1.5 text-xs active:cursor-grabbing"
+              >
+                <span className="block font-medium">
+                  {r.name} · v{r.revision}
+                </span>
+                <span className="block text-[10px] text-muted">{label(r.stage)}</span>
+              </div>
+            ))}
           </div>
         </div>
       )}
@@ -487,383 +500,396 @@ export function WorkflowDagBuilder({
         </p>
       )}
       <div className="grid min-w-0 items-start gap-3 xl:grid-cols-[minmax(0,1fr)_320px]">
-      <div
-        ref={viewport}
-        aria-label="Scrollable workflow canvas"
-        className="w-full min-w-0 overflow-auto rounded-lg border border-border bg-panel2"
-        style={{ height: 560 }}
-      >
-        <div style={{ width: width * zoom, height: height * zoom, position: 'relative' }}>
-          <div
-            ref={canvas}
-            onDragOver={(e) => e.preventDefault()}
-            onDrop={(e) => drop(e)}
-            style={{
-              width,
-              height,
-              transform: 'scale(' + zoom + ')',
-              transformOrigin: 'top left',
-              position: 'absolute',
-            }}
-          >
-            <svg
-              width={width}
-              height={height}
-              className="pointer-events-none absolute inset-0 text-muted"
-              aria-hidden="true"
-            >
-              <defs>
-                <marker id="dag-arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
-                  <path d="M0 0L8 4L0 8Z" fill="currentColor" />
-                </marker>
-              </defs>
-              {positioned.flatMap((n) =>
-                n.dependsOn.map((d) => {
-                  const from = positioned.find((x) => x.id === d);
-                  if (!from) return null;
-                  const x1 = from.position.x + 200,
-                    y1 = from.position.y + 42,
-                    x2 = n.position.x,
-                    y2 = n.position.y + 42,
-                    mid = (x1 + x2) / 2;
-                  return (
-                    <path
-                      key={d + ':' + n.id}
-                      d={
-                        'M' +
-                        x1 +
-                        ',' +
-                        y1 +
-                        ' C' +
-                        mid +
-                        ',' +
-                        y1 +
-                        ' ' +
-                        mid +
-                        ',' +
-                        y2 +
-                        ' ' +
-                        x2 +
-                        ',' +
-                        y2
-                      }
-                      stroke="currentColor"
-                      strokeWidth="1.7"
-                      fill="none"
-                      markerEnd="url(#dag-arrow)"
-                    />
-                  );
-                }),
-              )}
-              {preview?.connecting &&
-                (() => {
-                  const from = positioned.find((n) => n.id === preview.id);
-                  if (!from) return null;
-                  const x = from.position.x + 200;
-                  const y = from.position.y + 42;
-                  return (
-                    <path
-                      d={`M${x},${y} L${preview.position.x},${preview.position.y}`}
-                      stroke="currentColor"
-                      strokeWidth="2"
-                      strokeDasharray="5 4"
-                      fill="none"
-                      markerEnd="url(#dag-arrow)"
-                    />
-                  );
-                })()}
-            </svg>
-            {positioned.map((n) => (
-              <button
-                key={n.id}
-                type="button"
-                data-workflow-node={n.id}
-                draggable={false}
-                onPointerDown={(e) => beginNode(e, n.id, n.position)}
-                onPointerMove={moveNode}
-                onPointerUp={finishNode}
-                onPointerCancel={cancelNode}
-                onLostPointerCapture={cancelNode}
-                onDragOver={(e) => e.preventDefault()}
-                onDrop={(e) => drop(e, n.id)}
-                onClick={(e) => {
-                  if (e.detail !== 0 && suppressClick.current) {
-                    suppressClick.current = false;
-                    return;
-                  }
-                  if (!readOnly && connect && connect !== n.id) link(connect, n.id);
-                  setSelected(n.id);
-                }}
-                className={
-                  'absolute select-none rounded-lg border p-2 bg-panel text-left shadow-sm ' +
-                  (readOnly ? 'cursor-pointer ' : 'cursor-grab active:cursor-grabbing ') +
-                  (node?.id === n.id || preview?.id === n.id ? 'border-accent' : 'border-border')
-                }
-                style={{
-                  left: n.position.x,
-                  top: n.position.y,
-                  width: 200,
-                  minHeight: 84,
-                  touchAction: readOnly ? 'auto' : 'none',
-                  zIndex: preview?.id === n.id ? 2 : 1,
-                }}
-              >
-                <span className="block text-[10px] text-muted">
-                  {label(n.stage)} {required.includes(n.stage) && n.id === n.stage ? '· required' : ''}
-                </span>
-                <span className="block truncate text-sm font-medium">
-                  {roles.find((r) => r.id === n.agentId && r.revision === n.revision)?.name ??
-                    (n.agentId
-                      ? 'Pinned role unavailable'
-                      : native.includes(n.stage)
-                        ? 'Native operation'
-                        : 'Bind reusable agent')}
-                </span>
-                <span className="block text-[10px] text-muted truncate">
-                  {n.id} · {n.dependsOn.length} inputs {n.revision ? `· v${n.revision}` : ''}
-                </span>
-              </button>
-            ))}
-          </div>
-        </div>
-      </div>
-      {node && (
-        <fieldset disabled={readOnly} className="min-w-0 space-y-3 rounded-lg border border-border p-3 xl:max-h-[560px] xl:overflow-auto">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="min-w-0"><p className="text-xs text-muted">Node inspector</p><h5 className="break-words font-semibold capitalize">{label(node.stage)}</h5><p className="break-all text-xs text-muted">{node.id}</p></div>
-            <Button size="sm" onClick={() => setConnect(connect === node.id ? '' : node.id)}>
-              {connect === node.id ? 'Cancel connection' : 'Connect from this node'}
-            </Button>
-          </div>
-          <label className="block text-sm">
-            Selected reusable agent revision
-            <select
-              className={field}
-              value={node.agentId ? node.agentId + ':' + node.revision : ''}
-              onChange={(e) => {
-                const role = roles.find((r) => r.id + ':' + r.revision === e.target.value);
-                if (role) bind(node.id, role);
-                else update(node.id, { agentId: undefined, revision: undefined });
+        <div
+          ref={viewport}
+          aria-label="Scrollable workflow canvas"
+          className="w-full min-w-0 overflow-auto rounded-lg border border-border bg-panel2"
+          style={{ height: 560 }}
+        >
+          <div style={{ width: width * zoom, height: height * zoom, position: 'relative' }}>
+            <div
+              ref={canvas}
+              onDragOver={(e) => e.preventDefault()}
+              onDrop={(e) => drop(e)}
+              style={{
+                width,
+                height,
+                transform: 'scale(' + zoom + ')',
+                transformOrigin: 'top left',
+                position: 'absolute',
               }}
             >
-              <option value="">Choose compatible role</option>
-              {roles
-                .filter((r) => r.stage === node.stage)
-                .map((r) => (
-                  <option key={r.id + ':' + r.revision} value={r.id + ':' + r.revision}>
-                    {r.name} · v{r.revision}
-                  </option>
-                ))}
-            </select>
-          </label>
-          {!native.includes(node.stage) && (
-            <label className="block text-sm">
-              Node-specific instructions
-              <textarea
-                rows={3}
-                maxLength={2000}
-                className={field}
-                value={node.instructions ?? ''}
-                onChange={(e) => update(node.id, { instructions: e.target.value })}
-              />
-            </label>
-          )}
-          <h5 className="font-medium text-sm">Dependencies</h5>
-          {nodes
-            .filter((n) => n.id !== node.id)
-            .map((n) => (
-              <label key={n.id} className="flex gap-2 text-xs">
-                <input
-                  type="checkbox"
-                  checked={node.dependsOn.includes(n.id)}
-                  onChange={(e) => {
-                    if (e.target.checked) link(n.id, node.id);
-                    else update(node.id, { dependsOn: node.dependsOn.filter((d) => d !== n.id) });
+              <svg
+                width={width}
+                height={height}
+                className="pointer-events-none absolute inset-0 text-muted"
+                aria-hidden="true"
+              >
+                <defs>
+                  <marker id="dag-arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+                    <path d="M0 0L8 4L0 8Z" fill="currentColor" />
+                  </marker>
+                </defs>
+                {positioned.flatMap((n) =>
+                  n.dependsOn.map((d) => {
+                    const from = positioned.find((x) => x.id === d);
+                    if (!from) return null;
+                    const x1 = from.position.x + 200,
+                      y1 = from.position.y + 42,
+                      x2 = n.position.x,
+                      y2 = n.position.y + 42,
+                      mid = (x1 + x2) / 2;
+                    return (
+                      <path
+                        key={d + ':' + n.id}
+                        d={
+                          'M' +
+                          x1 +
+                          ',' +
+                          y1 +
+                          ' C' +
+                          mid +
+                          ',' +
+                          y1 +
+                          ' ' +
+                          mid +
+                          ',' +
+                          y2 +
+                          ' ' +
+                          x2 +
+                          ',' +
+                          y2
+                        }
+                        stroke="currentColor"
+                        strokeWidth="1.7"
+                        fill="none"
+                        markerEnd="url(#dag-arrow)"
+                      />
+                    );
+                  }),
+                )}
+                {preview?.connecting &&
+                  (() => {
+                    const from = positioned.find((n) => n.id === preview.id);
+                    if (!from) return null;
+                    const x = from.position.x + 200;
+                    const y = from.position.y + 42;
+                    return (
+                      <path
+                        d={`M${x},${y} L${preview.position.x},${preview.position.y}`}
+                        stroke="currentColor"
+                        strokeWidth="2"
+                        strokeDasharray="5 4"
+                        fill="none"
+                        markerEnd="url(#dag-arrow)"
+                      />
+                    );
+                  })()}
+              </svg>
+              {positioned.map((n) => (
+                <button
+                  key={n.id}
+                  type="button"
+                  data-workflow-node={n.id}
+                  draggable={false}
+                  onPointerDown={(e) => beginNode(e, n.id, n.position)}
+                  onPointerMove={moveNode}
+                  onPointerUp={finishNode}
+                  onPointerCancel={cancelNode}
+                  onLostPointerCapture={cancelNode}
+                  onDragOver={(e) => e.preventDefault()}
+                  onDrop={(e) => drop(e, n.id)}
+                  onClick={(e) => {
+                    if (e.detail !== 0 && suppressClick.current) {
+                      suppressClick.current = false;
+                      return;
+                    }
+                    if (!readOnly && connect && connect !== n.id) link(connect, n.id);
+                    setSelected(n.id);
                   }}
-                />
-                {n.id} · {label(n.stage)}
-              </label>
-            ))}
-          <label className="block text-sm">
-            Join policy
-            <select
-              className={field}
-              value={node.join}
-              onChange={(e) => update(node.id, { join: e.target.value as DagNode['join'] })}
-            >
-              <option value="ALL_SETTLED">All incoming branches settled</option>
-              <option value="ALL_SUCCEEDED">All succeeded</option>
-              {!(required.includes(node.stage) && node.id === node.stage) && (
-                <option value="ANY_SUCCEEDED">Any succeeded (after all settle)</option>
-              )}
-            </select>
-          </label>
-          <label className="flex gap-2 text-sm">
-            <input
-              type="checkbox"
-              disabled={!node.dependsOn.length}
-              checked={!!node.condition}
-              onChange={(e) =>
-                update(node.id, {
-                  condition: e.target.checked
-                    ? { expression: leaf(node.dependsOn[0]!), onFalse: 'BLOCK' }
-                    : undefined,
-                })
-              }
-            />
-            Configure condition
-          </label>
-          {node.condition && (
-            <>
-              <ExpressionEditor
-                value={node.condition.expression}
-                sources={node.dependsOn}
-                onChange={(expression) => update(node.id, { condition: { ...node.condition!, expression } })}
-              />
+                  className={
+                    'absolute select-none rounded-lg border p-2 bg-panel text-left shadow-sm ' +
+                    (readOnly ? 'cursor-pointer ' : 'cursor-grab active:cursor-grabbing ') +
+                    (node?.id === n.id || preview?.id === n.id ? 'border-accent' : 'border-border')
+                  }
+                  style={{
+                    left: n.position.x,
+                    top: n.position.y,
+                    width: 200,
+                    minHeight: 84,
+                    touchAction: readOnly ? 'auto' : 'none',
+                    zIndex: preview?.id === n.id ? 2 : 1,
+                  }}
+                >
+                  <span className="block text-[10px] text-muted">
+                    {label(n.stage)} {required.includes(n.stage) && n.id === n.stage ? '· required' : ''}
+                  </span>
+                  <span className="block truncate text-sm font-medium">
+                    {roles.find((r) => r.id === n.agentId && r.revision === n.revision)?.name ??
+                      (n.agentId
+                        ? 'Pinned role unavailable'
+                        : native.includes(n.stage)
+                          ? 'Native operation'
+                          : 'Bind reusable agent')}
+                  </span>
+                  <span className="block text-[10px] text-muted truncate">
+                    {n.id} · {n.dependsOn.length} inputs {n.revision ? `· v${n.revision}` : ''}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+        {node && (
+          <fieldset
+            disabled={readOnly}
+            className="min-w-0 space-y-3 rounded-lg border border-border p-3 xl:max-h-[560px] xl:overflow-auto"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="min-w-0">
+                <p className="text-xs text-muted">Node inspector</p>
+                <h5 className="break-words font-semibold capitalize">{label(node.stage)}</h5>
+                <p className="break-all text-xs text-muted">{node.id}</p>
+              </div>
+              <Button size="sm" onClick={() => setConnect(connect === node.id ? '' : node.id)}>
+                {connect === node.id ? 'Cancel connection' : 'Connect from this node'}
+              </Button>
+            </div>
+            <label className="block text-sm">
+              Selected reusable agent revision
+              <select
+                className={field}
+                value={node.agentId ? node.agentId + ':' + node.revision : ''}
+                onChange={(e) => {
+                  const role = roles.find((r) => r.id + ':' + r.revision === e.target.value);
+                  if (role) bind(node.id, role);
+                  else update(node.id, { agentId: undefined, revision: undefined });
+                }}
+              >
+                <option value="">Choose compatible role</option>
+                {roles
+                  .filter((r) => r.stage === node.stage)
+                  .map((r) => (
+                    <option key={r.id + ':' + r.revision} value={r.id + ':' + r.revision}>
+                      {r.name} · v{r.revision}
+                    </option>
+                  ))}
+              </select>
+            </label>
+            {!native.includes(node.stage) && (
               <label className="block text-sm">
-                False route
-                <select
+                Node-specific instructions
+                <textarea
+                  rows={3}
+                  maxLength={2000}
                   className={field}
-                  value={node.condition.onFalse}
-                  onChange={(e) =>
+                  value={node.instructions ?? ''}
+                  onChange={(e) => update(node.id, { instructions: e.target.value })}
+                />
+              </label>
+            )}
+            <h5 className="font-medium text-sm">Dependencies</h5>
+            {nodes
+              .filter((n) => n.id !== node.id)
+              .map((n) => (
+                <label key={n.id} className="flex gap-2 text-xs">
+                  <input
+                    type="checkbox"
+                    checked={node.dependsOn.includes(n.id)}
+                    onChange={(e) => {
+                      if (e.target.checked) link(n.id, node.id);
+                      else update(node.id, { dependsOn: node.dependsOn.filter((d) => d !== n.id) });
+                    }}
+                  />
+                  {n.id} · {label(n.stage)}
+                </label>
+              ))}
+            <label className="block text-sm">
+              Join policy
+              <select
+                className={field}
+                value={node.join}
+                onChange={(e) => update(node.id, { join: e.target.value as DagNode['join'] })}
+              >
+                <option value="ALL_SETTLED">All incoming branches settled</option>
+                <option value="ALL_SUCCEEDED">All succeeded</option>
+                {!(required.includes(node.stage) && node.id === node.stage) && (
+                  <option value="ANY_SUCCEEDED">Any succeeded (after all settle)</option>
+                )}
+              </select>
+            </label>
+            <label className="flex gap-2 text-sm">
+              <input
+                type="checkbox"
+                disabled={!node.dependsOn.length}
+                checked={!!node.condition}
+                onChange={(e) =>
+                  update(node.id, {
+                    condition: e.target.checked
+                      ? { expression: leaf(node.dependsOn[0]!), onFalse: 'BLOCK' }
+                      : undefined,
+                  })
+                }
+              />
+              Configure condition
+            </label>
+            {node.condition && (
+              <>
+                <ExpressionEditor
+                  value={node.condition.expression}
+                  sources={node.dependsOn}
+                  onChange={(expression) =>
+                    update(node.id, { condition: { ...node.condition!, expression } })
+                  }
+                />
+                <label className="block text-sm">
+                  False route
+                  <select
+                    className={field}
+                    value={node.condition.onFalse}
+                    onChange={(e) =>
+                      update(node.id, {
+                        condition: { ...node.condition!, onFalse: e.target.value as 'BLOCK' | 'SKIP' },
+                      })
+                    }
+                  >
+                    <option value="BLOCK">Block run</option>
+                    {!(required.includes(node.stage) && node.id === node.stage) && (
+                      <option value="SKIP">Skip this branch</option>
+                    )}
+                  </select>
+                </label>
+              </>
+            )}
+            {!native.includes(node.stage) && (
+              <div className="space-y-2">
+                <h5 className="font-medium text-sm">Typed input mappings</h5>
+                {(node.mappings ?? []).map((m, i) => {
+                  const change = (p: Partial<DagMapping>) =>
                     update(node.id, {
-                      condition: { ...node.condition!, onFalse: e.target.value as 'BLOCK' | 'SKIP' },
+                      mappings: node.mappings!.map((v, j) => (j === i ? { ...v, ...p } : v)),
+                    });
+                  return (
+                    <div key={i} className="space-y-1 rounded border border-border p-2">
+                      <label className="block text-xs">
+                        Source node
+                        <select
+                          className={field}
+                          value={m.nodeId}
+                          onChange={(e) => change({ nodeId: e.target.value })}
+                        >
+                          {node.dependsOn.map((d) => (
+                            <option key={d}>{d}</option>
+                          ))}
+                        </select>
+                      </label>
+                      <label className="block text-xs">
+                        Output path
+                        <input
+                          className={field}
+                          value={m.path}
+                          onChange={(e) => change({ path: e.target.value })}
+                        />
+                      </label>
+                      <label className="block text-xs">
+                        Input name
+                        <input
+                          className={field}
+                          value={m.name}
+                          onChange={(e) => change({ name: e.target.value })}
+                        />
+                      </label>
+                      <label className="block text-xs">
+                        Typed target
+                        <select
+                          className={field}
+                          value={m.target}
+                          onChange={(e) => change({ target: e.target.value as DagMapping['target'] })}
+                        >
+                          <option value="context">Named context</option>
+                          <option value="instructions">Instruction input data</option>
+                          {node.stage === 'RESEARCH' && <option value="query">Research query</option>}
+                        </select>
+                      </label>
+                      <label className="block text-xs">
+                        Transformation
+                        <select
+                          className={field}
+                          value={m.transform}
+                          onChange={(e) => change({ transform: e.target.value as DagMapping['transform'] })}
+                        >
+                          {['NONE', 'TEXT', 'JSON'].map((t) => (
+                            <option key={t}>{t}</option>
+                          ))}
+                        </select>
+                      </label>
+                      <label className="block text-xs">
+                        Default (optional)
+                        <input
+                          className={field}
+                          value={scalarText(m.fallback)}
+                          onChange={(e) =>
+                            change({ fallback: e.target.value ? scalar(e.target.value) : undefined })
+                          }
+                        />
+                      </label>
+                      <label className="flex gap-2 text-xs">
+                        <input
+                          type="checkbox"
+                          checked={m.required}
+                          onChange={(e) => change({ required: e.target.checked })}
+                        />
+                        Required
+                      </label>
+                      <Button
+                        size="sm"
+                        onClick={() =>
+                          update(node.id, { mappings: node.mappings!.filter((_, j) => j !== i) })
+                        }
+                      >
+                        Remove mapping
+                      </Button>
+                    </div>
+                  );
+                })}
+                <Button
+                  size="sm"
+                  disabled={!node.dependsOn.length || (node.mappings?.length ?? 0) >= 12}
+                  onClick={() =>
+                    update(node.id, {
+                      mappings: [
+                        ...(node.mappings ?? []),
+                        {
+                          nodeId: node.dependsOn[0]!,
+                          path: '',
+                          name: 'input' + ((node.mappings?.length ?? 0) + 1),
+                          target: 'context',
+                          required: true,
+                          transform: 'NONE',
+                        },
+                      ],
                     })
                   }
                 >
-                  <option value="BLOCK">Block run</option>
-                  {!(required.includes(node.stage) && node.id === node.stage) && (
-                    <option value="SKIP">Skip this branch</option>
-                  )}
-                </select>
-              </label>
-            </>
-          )}
-          {!native.includes(node.stage) && (
-            <div className="space-y-2">
-              <h5 className="font-medium text-sm">Typed input mappings</h5>
-              {(node.mappings ?? []).map((m, i) => {
-                const change = (p: Partial<DagMapping>) =>
-                  update(node.id, { mappings: node.mappings!.map((v, j) => (j === i ? { ...v, ...p } : v)) });
-                return (
-                  <div key={i} className="space-y-1 rounded border border-border p-2">
-                    <label className="block text-xs">
-                      Source node
-                      <select
-                        className={field}
-                        value={m.nodeId}
-                        onChange={(e) => change({ nodeId: e.target.value })}
-                      >
-                        {node.dependsOn.map((d) => (
-                          <option key={d}>{d}</option>
-                        ))}
-                      </select>
-                    </label>
-                    <label className="block text-xs">
-                      Output path
-                      <input
-                        className={field}
-                        value={m.path}
-                        onChange={(e) => change({ path: e.target.value })}
-                      />
-                    </label>
-                    <label className="block text-xs">
-                      Input name
-                      <input
-                        className={field}
-                        value={m.name}
-                        onChange={(e) => change({ name: e.target.value })}
-                      />
-                    </label>
-                    <label className="block text-xs">
-                      Typed target
-                      <select
-                        className={field}
-                        value={m.target}
-                        onChange={(e) => change({ target: e.target.value as DagMapping['target'] })}
-                      >
-                        <option value="context">Named context</option>
-                        <option value="instructions">Instruction input data</option>
-                        {node.stage === 'RESEARCH' && <option value="query">Research query</option>}
-                      </select>
-                    </label>
-                    <label className="block text-xs">
-                      Transformation
-                      <select
-                        className={field}
-                        value={m.transform}
-                        onChange={(e) => change({ transform: e.target.value as DagMapping['transform'] })}
-                      >
-                        {['NONE', 'TEXT', 'JSON'].map((t) => (
-                          <option key={t}>{t}</option>
-                        ))}
-                      </select>
-                    </label>
-                    <label className="block text-xs">
-                      Default (optional)
-                      <input
-                        className={field}
-                        value={scalarText(m.fallback)}
-                        onChange={(e) =>
-                          change({ fallback: e.target.value ? scalar(e.target.value) : undefined })
-                        }
-                      />
-                    </label>
-                    <label className="flex gap-2 text-xs">
-                      <input
-                        type="checkbox"
-                        checked={m.required}
-                        onChange={(e) => change({ required: e.target.checked })}
-                      />
-                      Required
-                    </label>
-                    <Button
-                      size="sm"
-                      onClick={() => update(node.id, { mappings: node.mappings!.filter((_, j) => j !== i) })}
-                    >
-                      Remove mapping
-                    </Button>
-                  </div>
+                  Add mapping
+                </Button>
+              </div>
+            )}
+            <Button
+              disabled={required.includes(node.stage) && node.id === node.stage}
+              onClick={() => {
+                onChange(
+                  nodes
+                    .filter((n) => n.id !== node.id)
+                    .map((n) => ({ ...n, dependsOn: n.dependsOn.filter((d) => d !== node.id) })),
                 );
-              })}
-              <Button
-                size="sm"
-                disabled={!node.dependsOn.length || (node.mappings?.length ?? 0) >= 12}
-                onClick={() =>
-                  update(node.id, {
-                    mappings: [
-                      ...(node.mappings ?? []),
-                      {
-                        nodeId: node.dependsOn[0]!,
-                        path: '',
-                        name: 'input' + ((node.mappings?.length ?? 0) + 1),
-                        target: 'context',
-                        required: true,
-                        transform: 'NONE',
-                      },
-                    ],
-                  })
-                }
-              >
-                Add mapping
-              </Button>
-            </div>
-          )}
-          <Button
-            disabled={required.includes(node.stage) && node.id === node.stage}
-            onClick={() => {
-              onChange(
-                nodes
-                  .filter((n) => n.id !== node.id)
-                  .map((n) => ({ ...n, dependsOn: n.dependsOn.filter((d) => d !== node.id) })),
-              );
-              setSelected('');
-            }}
-          >
-            Remove optional node
-          </Button>
-        </fieldset>
-      )}
+                setSelected('');
+              }}
+            >
+              Remove optional node
+            </Button>
+          </fieldset>
+        )}
       </div>
     </section>
   );

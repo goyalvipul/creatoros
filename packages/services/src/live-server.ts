@@ -206,12 +206,24 @@ async function pullLibraryFile(
   const loopback = env.processEnv.AGENT_LOOPBACK_HOST;
   const urls = scannerEndpoints(file.listenUrls, file.tailscaleHint, loopback);
   await retryScannerRead(async () => {
-  const upstream = await fetchScannerMedia(urls, { rootId: file.rootId, displayPath: file.displayPath, exp, sig, deviceId: file.deviceId });
-  if (!upstream.ok || !upstream.body) throw new Error('Could not read the library file.');
-  await pipeline(
-    Readable.fromWeb(boundedScannerBody(upstream.body, undefined, upstream.headers.has('content-length') ? Number(upstream.headers.get('content-length')) : undefined) as import('node:stream/web').ReadableStream),
-    createWriteStream(dest),
-  );
+    const upstream = await fetchScannerMedia(urls, {
+      rootId: file.rootId,
+      displayPath: file.displayPath,
+      exp,
+      sig,
+      deviceId: file.deviceId,
+    });
+    if (!upstream.ok || !upstream.body) throw new Error('Could not read the library file.');
+    await pipeline(
+      Readable.fromWeb(
+        boundedScannerBody(
+          upstream.body,
+          undefined,
+          upstream.headers.has('content-length') ? Number(upstream.headers.get('content-length')) : undefined,
+        ) as import('node:stream/web').ReadableStream,
+      ),
+      createWriteStream(dest),
+    );
   });
   const expected = sha256 || file.fullHash;
   if (expected) {

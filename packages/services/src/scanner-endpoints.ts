@@ -22,8 +22,13 @@ export function scannerEndpoints(
       const url = new URL(value);
       if (
         !['http:', 'https:'].includes(url.protocol) ||
-        url.username || url.password || url.search || url.hash || url.pathname !== '/'
-      ) continue;
+        url.username ||
+        url.password ||
+        url.search ||
+        url.hash ||
+        url.pathname !== '/'
+      )
+        continue;
       if (loopback && ['localhost', '127.0.0.1'].includes(url.hostname)) url.hostname = loopback;
       urls.push(url.origin);
     } catch {
@@ -34,7 +39,8 @@ export function scannerEndpoints(
   if (isTailnetIp(hint)) {
     const known = valid.filter((value) => new URL(value).hostname === hint);
     const fallback = 'http://' + hint + ':' + DEFAULT_PORT;
-    const defaultPort = valid.length === 0 || valid.some((value) => new URL(value).port === String(DEFAULT_PORT));
+    const defaultPort =
+      valid.length === 0 || valid.some((value) => new URL(value).port === String(DEFAULT_PORT));
     return [...new Set([...known, ...(known.length === 0 && defaultPort ? [fallback] : []), ...valid])];
   }
   return valid;

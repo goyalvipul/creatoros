@@ -16,5 +16,9 @@ function ProfilesPage() {
 }
 
 export default function Page() {
-  return <Suspense fallback={<Spinner />}><ProfilesPage /></Suspense>;
+  return (
+    <Suspense fallback={<Spinner />}>
+      <ProfilesPage />
+    </Suspense>
+  );
 }

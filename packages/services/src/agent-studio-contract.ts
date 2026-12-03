@@ -85,7 +85,11 @@ export const agentConfigSchema = z
     workerMode: z.enum(['PINNED', 'AUTO']).default('PINNED'),
     identityPolicy: z.enum(['AUTO', 'PRESERVE', 'GENERATE', 'FACELESS']).optional().default('AUTO'),
     inheritCreatorVoice: z.boolean().optional(),
-    creatorStyleFileIds: z.array(uuid).max(5).refine((ids) => new Set(ids).size === ids.length).optional(),
+    creatorStyleFileIds: z
+      .array(uuid)
+      .max(5)
+      .refine((ids) => new Set(ids).size === ids.length)
+      .optional(),
     assetMode: z.enum(['AUTO', 'GENERATE_NEW', 'LIBRARY_ONLY']).optional(),
     parallelCreative: z.boolean().optional().default(false),
     skipOptionalAnalytics: z.boolean().optional().default(false),

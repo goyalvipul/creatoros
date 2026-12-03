@@ -24,18 +24,27 @@ describe('scanner transport', () => {
   });
 
   it('reports missing originals without including the signed URL', async () => {
-    await expect(fetchScannerMedia(['http://scanner.local'], input, async () => new Response(null, { status: 404 })))
-      .rejects.toMatchObject({ code: 'FILE_MISSING', status: 410 });
+    await expect(
+      fetchScannerMedia(['http://scanner.local'], input, async () => new Response(null, { status: 404 })),
+    ).rejects.toMatchObject({ code: 'FILE_MISSING', status: 410 });
   });
 
   it('preserves an unsatisfiable range response', async () => {
-    const response = await fetchScannerMedia(['http://scanner.local'], input, async () => new Response(null, { status: 416 }));
+    const response = await fetchScannerMedia(
+      ['http://scanner.local'],
+      input,
+      async () => new Response(null, { status: 416 }),
+    );
     expect(response.status).toBe(416);
   });
 
   it('stops an idle body and cancels the upstream', async () => {
     let cancelled = false;
-    const body = new ReadableStream<Uint8Array>({ cancel() { cancelled = true; } });
+    const body = new ReadableStream<Uint8Array>({
+      cancel() {
+        cancelled = true;
+      },
+    });
     const reader = boundedScannerBody(body, 10).getReader();
     await expect(reader.read()).rejects.toMatchObject({ code: 'MEDIA_TIMEOUT' });
     expect(cancelled).toBe(true);

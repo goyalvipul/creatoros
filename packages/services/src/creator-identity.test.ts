@@ -31,10 +31,16 @@ function fixture(...records: unknown[]): Ctx {
 describe('Shared creator identity', () => {
   it('inherits the source identity and explicitly shared voice, not source style assets', async () => {
     const targetAssets = [{ fileId: file, role: 'PROP', instructions: 'Local props' }];
-    const resolved = await effectiveCreatorProduction(fixture(
-      row('Hard Truths', [], { sharedIdentity: { sourceBrandId: source, shareVoice: true }, assets: targetAssets }),
-      row('Workout', [file], { voiceStudio: voice, assets: [{ fileId: file, role: 'WARDROBE' }] }),
-    ), child);
+    const resolved = await effectiveCreatorProduction(
+      fixture(
+        row('Hard Truths', [], {
+          sharedIdentity: { sourceBrandId: source, shareVoice: true },
+          assets: targetAssets,
+        }),
+        row('Workout', [file], { voiceStudio: voice, assets: [{ fileId: file, role: 'WARDROBE' }] }),
+      ),
+      child,
+    );
     expect(resolved.sourceBrandId).toBe(source);
     expect(resolved.referenceFileIds).toEqual([file]);
     expect(resolved.characterName).toBe('Workout');
@@ -43,10 +49,13 @@ describe('Shared creator identity', () => {
   });
 
   it('retains local voice unless the owner explicitly shares it', async () => {
-    const resolved = await effectiveCreatorProduction(fixture(
-      row('Child', [], { sharedIdentity: { sourceBrandId: source, shareVoice: false } }),
-      row('Source', [file], { voiceStudio: voice }),
-    ), child);
+    const resolved = await effectiveCreatorProduction(
+      fixture(
+        row('Child', [], { sharedIdentity: { sourceBrandId: source, shareVoice: false } }),
+        row('Source', [file], { voiceStudio: voice }),
+      ),
+      child,
+    );
     expect(resolved.referenceFileIds).toEqual([file]);
     expect(resolved.productionDefaults.voiceStudio).toBeNull();
   });
@@ -54,13 +63,23 @@ describe('Shared creator identity', () => {
   it('rejects self links, linked sources, missing canonical images and removed sources', async () => {
     const empty = creatorProductionDefaultsSchema.parse({});
     expect(() => validateIdentitySource(child, child, empty, [file])).toThrow();
-    expect(() => validateIdentitySource(child, source, creatorProductionDefaultsSchema.parse({
-      sharedIdentity: { sourceBrandId: child, shareVoice: false },
-    }), [file])).toThrow();
+    expect(() =>
+      validateIdentitySource(
+        child,
+        source,
+        creatorProductionDefaultsSchema.parse({
+          sharedIdentity: { sourceBrandId: child, shareVoice: false },
+        }),
+        [file],
+      ),
+    ).toThrow();
     expect(() => validateIdentitySource(child, source, empty, [])).toThrow();
-    await expect(effectiveCreatorProduction(fixture(
-      row('Child', [file], { sharedIdentity: { sourceBrandId: source } }), null,
-    ), child)).rejects.toThrow();
+    await expect(
+      effectiveCreatorProduction(
+        fixture(row('Child', [file], { sharedIdentity: { sourceBrandId: source } }), null),
+        child,
+      ),
+    ).rejects.toThrow();
   });
 
   it('preserves independent legacy profiles without new link metadata', async () => {

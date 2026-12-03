@@ -282,7 +282,12 @@ export async function saveAiProfile(ctx: Ctx, input: Record<string, unknown> & {
   );
   if (input.productionDefaults !== undefined) {
     if (brandId) await validateIdentityLink(ctx, brandId, productionDefaults);
-    if (!brandId && (productionDefaults.assets.length || productionDefaults.voiceStudio || productionDefaults.sharedIdentity))
+    if (
+      !brandId &&
+      (productionDefaults.assets.length ||
+        productionDefaults.voiceStudio ||
+        productionDefaults.sharedIdentity)
+    )
       throw badRequest('Select a specific creator for production assets and voice.');
     for (const asset of productionDefaults.assets) {
       const result = await ctx.db.execute(sql`select id from file_instances
@@ -291,13 +296,26 @@ export async function saveAiProfile(ctx: Ctx, input: Record<string, unknown> & {
       if (!(result as unknown as { rows: unknown[] }).rows.length)
         throw badRequest('Choose an indexed library file of the correct type.');
     }
-    if (productionDefaults.voiceStudio && JSON.stringify(productionDefaults.voiceStudio) !==
-      JSON.stringify(creatorProductionDefaultsSchema.parse(existing?.productionDefaults ?? {}).voiceStudio)) {
+    if (
+      productionDefaults.voiceStudio &&
+      JSON.stringify(productionDefaults.voiceStudio) !==
+        JSON.stringify(creatorProductionDefaultsSchema.parse(existing?.productionDefaults ?? {}).voiceStudio)
+    ) {
       const voice = productionDefaults.voiceStudio;
       await verifyVoiceStudioSelection(ctx, voice);
-      if (!(await voiceStudioWorkers(ctx)).some((worker) =>
-        worker.available && (voice.workerMode === 'AUTO' || worker.id === voice.workerId) &&
-        worker.profiles.some((profile) => profile.locked && profile.id === voice.profileId && profile.revision === voice.profileRevision)))
+      if (
+        !(await voiceStudioWorkers(ctx)).some(
+          (worker) =>
+            worker.available &&
+            (voice.workerMode === 'AUTO' || worker.id === voice.workerId) &&
+            worker.profiles.some(
+              (profile) =>
+                profile.locked &&
+                profile.id === voice.profileId &&
+                profile.revision === voice.profileRevision,
+            ),
+        )
+      )
         throw badRequest('Select an available locked VoiceStudio profile.');
     }
   }

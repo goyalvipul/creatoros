@@ -143,14 +143,17 @@ export function aiRoutes(app: FastifyInstance, deps: AppDeps) {
   // Owner uploads use the existing validated scanner importer, not an arbitrary path.
   app.post('/ai/profile/media', { bodyLimit: MAX_MEDIA_BASE64_CHARS + 16384 }, async (req) => {
     owner(req, deps);
-    const body = z.object({
-      brandId: z.string().uuid(),
-      rootId: z.string().uuid(),
-      fileName: z.string().max(120),
-      mime: z.string().max(80),
-      kind: z.enum(['IMAGE', 'AUDIO']),
-      base64: z.string().max(MAX_MEDIA_BASE64_CHARS),
-    }).strict().parse(req.body);
+    const body = z
+      .object({
+        brandId: z.string().uuid(),
+        rootId: z.string().uuid(),
+        fileName: z.string().max(120),
+        mime: z.string().max(80),
+        kind: z.enum(['IMAGE', 'AUDIO']),
+        base64: z.string().max(MAX_MEDIA_BASE64_CHARS),
+      })
+      .strict()
+      .parse(req.body);
     const { kind, ...upload } = body;
     const data = await uploadGatewayMedia(ctxFor(deps, req), upload, randomUUID(), kind);
     return { data, meta: { requestId: req.correlationId }, error: null };

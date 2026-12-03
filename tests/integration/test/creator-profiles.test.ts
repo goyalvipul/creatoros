@@ -100,30 +100,54 @@ describe('shared creator identity admission', () => {
     expect(b.status).toBe(201);
     const first = a.body.data.id;
     const second = b.body.data.id;
-    expect((await api.call('PUT', path, {
-      cookie, headers, body: { brandId: first, characterName: 'Source character' },
-    })).status).toBe(200);
-    expect((await api.call('PUT', path, {
-      cookie, headers, body: { brandId: second, characterName: 'Independent character' },
-    })).status).toBe(200);
+    expect(
+      (
+        await api.call('PUT', path, {
+          cookie,
+          headers,
+          body: { brandId: first, characterName: 'Source character' },
+        })
+      ).status,
+    ).toBe(200);
+    expect(
+      (
+        await api.call('PUT', path, {
+          cookie,
+          headers,
+          body: { brandId: second, characterName: 'Independent character' },
+        })
+      ).status,
+    ).toBe(200);
 
     const effective = await api.call('GET', path + '/effective?brandId=' + second, { cookie });
     expect(effective.status).toBe(200);
     expect(effective.body.data).toMatchObject({
-      sourceBrandId: second, characterName: 'Independent character', referenceFileIds: [],
+      sourceBrandId: second,
+      characterName: 'Independent character',
+      referenceFileIds: [],
     });
     for (const sourceBrandId of [second, first]) {
       const result = await api.call('PUT', path, {
-        cookie, headers, body: { brandId: second, productionDefaults: {
-          sharedIdentity: { sourceBrandId, shareVoice: false },
-        } },
+        cookie,
+        headers,
+        body: {
+          brandId: second,
+          productionDefaults: {
+            sharedIdentity: { sourceBrandId, shareVoice: false },
+          },
+        },
       });
       expect(result.status).toBe(400);
     }
     const missing = await api.call('PUT', path, {
-      cookie, headers, body: { brandId: second, productionDefaults: {
-        sharedIdentity: { sourceBrandId: randomUUID(), shareVoice: false },
-      } },
+      cookie,
+      headers,
+      body: {
+        brandId: second,
+        productionDefaults: {
+          sharedIdentity: { sourceBrandId: randomUUID(), shareVoice: false },
+        },
+      },
     });
     expect(missing.status).toBe(404);
     const unchanged = await api.call('GET', path + '?brandId=' + second, { cookie });
@@ -153,12 +177,24 @@ describe('complete profile import', () => {
     expect((await api.call('PUT', path, { cookie, headers, body: bundle })).status).toBe(200);
     const after = await api.call('GET', path + '?brandId=' + brandId, { cookie });
     expect(after.body.data).toMatchObject({ name: 'Ananya', niche: 'Fitness' });
-    expect((await api.call('POST', path + '/preview', {
-      cookie, headers, body: { ...bundle, referenceFileIds: [randomUUID()] },
-    })).status).toBe(400);
-    expect((await api.call('PUT', path, {
-      cookie, headers, body: { ...bundle, niche: 'Invalid update', referenceFileIds: [randomUUID()] },
-    })).status).toBe(400);
+    expect(
+      (
+        await api.call('POST', path + '/preview', {
+          cookie,
+          headers,
+          body: { ...bundle, referenceFileIds: [randomUUID()] },
+        })
+      ).status,
+    ).toBe(400);
+    expect(
+      (
+        await api.call('PUT', path, {
+          cookie,
+          headers,
+          body: { ...bundle, niche: 'Invalid update', referenceFileIds: [randomUUID()] },
+        })
+      ).status,
+    ).toBe(400);
     expect((await api.call('GET', path + '?brandId=' + brandId, { cookie })).body.data.niche).toBe('Fitness');
     expect((await api.call('POST', path + '/preview', { body: bundle })).status).toBe(401);
   });

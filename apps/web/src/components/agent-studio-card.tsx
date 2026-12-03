@@ -123,6 +123,8 @@ type Run = {
   detail: string | null;
   projectId: string | null;
   triggerRunId?: string | null;
+  createdAt?: string;
+  updatedAt?: string;
   jobId: string | null;
   fileId: string | null;
 };

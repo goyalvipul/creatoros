@@ -93,7 +93,7 @@ export function registerAgentStudio(app: FastifyInstance, deps: AppDeps) {
         runs: rows(
           await ctx.db
             .execute(sql`select id,agent_id as "agentId",slot,revision,state,stage,detail,trigger_run_id as "triggerRunId",project_id as "projectId",
-    production_run_id as "productionRunId",plan_id as "planId",job_id as "jobId",file_id as "fileId",created_at as "createdAt",updated_at as "updatedAt"
+    production_run_id as "productionRunId",plan_id as "planId",job_id as "jobId",file_id as "fileId",created_at as "createdAt",updated_at as "updatedAt",jsonb_path_query_array(snapshot, '$.config.dag[*].id') as "stageOrder"
     from agent_runs where org_id=${ctx.orgId} and owner_id=${ctx.userId} order by created_at desc limit 100`),
         ),
         usage: rows(

@@ -104,7 +104,7 @@ export type Config = {
   maxSceneAssets?: number;
   imageCorrections?: number;
   retrySlots?: number;
-  ltx?: { audioFileId?: string; audioStartSec: number; loraName: string; loraStrength: number };
+  ltx?: { audioFileId?: string; audioStartSec: number; loraName: string; loraStrength: number; scenePreset?: 'PODCAST'; motionPrompt?: string };
 };
 type Agent = {
   id: string;

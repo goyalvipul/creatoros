@@ -185,12 +185,14 @@ export function WorkflowDagBuilder({
   roles,
   onChange,
   readOnly = false,
+  onTestNode,
 }: {
   nodes: DagNode[];
   required: WorkflowStage[];
   roles: Role[];
   onChange: (v: DagNode[]) => void;
   readOnly?: boolean;
+  onTestNode?: (nodeId: string) => void;
 }) {
   const [selected, setSelected] = useState('');
   const [connect, setConnect] = useState('');
@@ -650,6 +652,7 @@ export function WorkflowDagBuilder({
               <Button size="sm" onClick={() => setConnect(connect === node.id ? '' : node.id)}>
                 {connect === node.id ? 'Cancel connection' : 'Connect from this node'}
               </Button>
+              {onTestNode && node.agentId && !native.includes(node.stage) && <Button size="sm" onClick={() => onTestNode(node.id)}>Test node</Button>}
             </div>
             <label className="block text-sm">
               Selected reusable agent revision

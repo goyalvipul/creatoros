@@ -370,3 +370,68 @@ it('requires explicit VoiceStudio inheritance and unique optional creator style 
   expect(agentConfigSchema.safeParse({ ...base, creatorStyleFileIds: [id] }).success).toBe(true);
   expect(agentConfigSchema.safeParse({ ...base, assetMode: 'LIBRARY_ONLY' }).success).toBe(false);
 });
+
+it('requires a newly reviewed single podcast image, LTX motion prompt and VoiceStudio', () => {
+  const stages = [
+    'CONTENT_STRATEGY',
+    'SCRIPT_GENERATION',
+    'PRODUCTION_PLANNING',
+    'ASSET_PLANNING',
+    'IMAGE_GENERATION',
+    'AUDIO_PREPARATION',
+    'RENDER',
+    'VIDEO_REVIEW',
+    'SEO_GENERATION',
+    'THUMBNAIL',
+    'FINALIZE',
+  ];
+  const raw = {
+    ...base,
+    workflow: 'LTX_SHORT',
+    workerId: null,
+    workerMode: 'AUTO',
+    research: 'BACKLOG',
+    durationMode: 'FIXED',
+    durationSec: 16,
+    assetQuality: true,
+    assetMode: 'GENERATE_NEW',
+    identityPolicy: 'PRESERVE',
+    maxSceneAssets: 1,
+    imageCorrections: 0,
+    dailyTasks: 10,
+    dailyImages: 2,
+    ttsAudio: {
+      provider: 'VOICESTUDIO',
+      workerId: id,
+      workerMode: 'AUTO',
+      profileId: 'ananya',
+      profileRevision: 'a'.repeat(64),
+      creatorId: id,
+      speed: 0.9,
+      rightsConfirmed: true,
+    },
+    ltx: {
+      audioStartSec: 0,
+      loraName: 'installed.safetensors',
+      loraStrength: 0,
+      scenePreset: 'PODCAST',
+      motionPrompt: 'Locked camera, natural speech into a microphone.',
+    },
+    dag: stages.map((stage, i) => ({ id: stage, stage, dependsOn: i ? [stages[i - 1]] : [] })),
+  };
+  const c = agentConfigSchema.parse(raw);
+  expect(workflowStages(c)).toEqual(stages);
+  expect(plannedResources(c)).toEqual({ tasks: 9, images: 2, renders: 2, credits: 0 });
+  expect(c.ltx?.motionPrompt).toBe(raw.ltx.motionPrompt);
+  for (const patch of [
+    { assetQuality: false },
+    { assetMode: 'AUTO' },
+    { identityPolicy: 'GENERATE' },
+    { maxSceneAssets: 2 },
+    { aspect: '16:9' },
+    { workflow: 'H3_SHORT' },
+    { ltx: { ...raw.ltx, motionPrompt: undefined } },
+    { ttsAudio: { provider: 'QWEN', voice: 'MehakNatural.wav', rightsConfirmed: true } },
+  ])
+    expect(agentConfigSchema.safeParse({ ...raw, ...patch }).success).toBe(false);
+});

@@ -124,7 +124,7 @@ export async function listComposedWorkflows(ctx: Ctx) {
       select w.id,w.executor_id as "executorId",w.revision,w.definition,a.name,a.enabled,
         a.last_error as "lastError"
       from composed_workflows w join agent_definitions a on a.id=w.executor_id
-      where w.org_id=${ctx.orgId} and w.owner_id=${ctx.userId} and a.org_id=w.org_id and a.owner_id=w.owner_id
+      where w.org_id=${ctx.orgId} and w.owner_id=${ctx.userId} and a.org_id=w.org_id and a.owner_id=w.owner_id and a.archived_at is null
       order by a.name
     `),
   );
@@ -135,11 +135,50 @@ export async function composedExecutor(ctx: Ctx, id: string) {
     await ctx.db.execute(sql`
       select w.* from composed_workflows w join agent_definitions a on a.id=w.executor_id
       where w.id=${id} and w.org_id=${ctx.orgId} and w.owner_id=${ctx.userId}
-        and a.org_id=w.org_id and a.owner_id=w.owner_id
+        and a.org_id=w.org_id and a.owner_id=w.owner_id and a.archived_at is null
     `),
   );
   if (!w) throw notFound('Workflow');
   return w;
+}
+
+/** Archive instead of cascading through immutable runs, tasks and project history. */
+export async function archiveComposedWorkflow(ctx: Ctx, id: string) {
+  return ctx.db.transaction(async (tx) => {
+    const scoped = { ...ctx, db: tx };
+    await lock(scoped);
+    const w = await composedExecutor(scoped, id);
+    const [a] = rows<{ enabled: boolean }>(
+      await tx.execute(
+        sql`select enabled from agent_definitions where id=${w.executor_id} and org_id=${ctx.orgId} and owner_id=${ctx.userId} and archived_at is null for update`,
+      ),
+    );
+    if (!a) throw notFound('Workflow');
+    if (a.enabled) throw conflict('Disable the workflow schedule before deleting.');
+    if (
+      rows(
+        await tx.execute(
+          sql`select id from agent_runs where agent_id=${w.executor_id} and state in ('ACTIVE','PAUSED','QUEUED','BLOCKED','FAILED') limit 1`,
+        ),
+      ).length
+    )
+      throw conflict('Stop or finish unresolved runs before deleting the workflow.');
+    if (
+      rows(
+        await tx.execute(
+          sql`select id from agent_definitions where org_id=${ctx.orgId} and archived_at is null and config->'schedule'->>'sourceAgentId'=${w.executor_id}::text limit 1`,
+        ),
+      ).length
+    )
+      throw conflict('Remove dependent workflow event triggers before deleting.');
+    await tx.execute(
+      sql`update agent_definitions set enabled=false,archived_at=now(),updated_at=now() where id=${w.executor_id} and org_id=${ctx.orgId} and owner_id=${ctx.userId}`,
+    );
+    await audit(scoped, 'agent.workflow.archive', { type: 'workflow', id }, undefined, {
+      executorId: w.executor_id,
+    });
+    return { id, archived: true };
+  });
 }
 
 /** Compile immutable role revisions into the existing protected production graph. */
@@ -229,7 +268,7 @@ export async function saveComposedWorkflow(
         await tx.execute(sql`
           select a.id from agent_definitions a
           where a.id=${adoptExecutorId} and a.org_id=${ctx.orgId} and a.owner_id=${ctx.userId}
-            and not exists(select 1 from composed_workflows w where w.executor_id=a.id)
+            and a.archived_at is null and not exists(select 1 from composed_workflows w where w.executor_id=a.id)
         `),
       );
       if (!legacy) throw notFound('Legacy agent profile');

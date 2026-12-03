@@ -538,3 +538,11 @@ See [Creator Profiles](CREATOR_PROFILES.md). Identity sharing is owner-configure
 - Run time labels measure creation to latest recorded update, not an inferred GPU duration. The compact compute and latest-event panels link to full detail tabs.
 
 - Focused execution centre validation passed pinned Prettier, web TypeScript and the model/UI regression suite. Full repository CI remains the merge gate.
+
+
+### LTX podcast workflow and workflow deletion
+
+- Podcast mode is opt-in through `ltx.scenePreset = "PODCAST"`. It requires LTX_SHORT, vertical 9:16, PRESERVE identity, GENERATE_NEW assets, independent scene quality review, exactly one scene, VoiceStudio narration from zero and a nonempty `ltx.motionPrompt`.
+- Canonical identity and explicitly selected creator WARDROBE, LOCATION and PROP assets feed scene generation only. A new, fingerprint-verified reviewed scene must pass equipment and wardrobe checks in addition to existing mandatory checks. The sole render image must be a current run image and not any input identity or style reference. LTX uses the configured motion prompt directly and a podcast-specific negative prompt. Existing non-podcast revisions retain their old prompt behavior. No H3 fallback.
+- LTX engine conversion retains previous narration node pins while requiring explicit VoiceStudio approval or a valid library audio choice. Choose an installed LoRA and approve audio in Audio & voice. A zero-strength LoRA is supported by the existing form and still must pass the worker inventory check. Do not use a nonzero Mehak identity LoRA for Ananya without explicit owner approval.
+- Delete workflow archives a disabled executor via additive migration 0078; previous run records, revisions, tasks and generated projects remain intact. Unresolved runs and incoming workflow-event dependencies must be resolved first. Archived executors are excluded from workflow and legacy configuration lists, and cannot be run, edited, enabled or recovered. Historical execution labels remain available.

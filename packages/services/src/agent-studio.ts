@@ -178,6 +178,11 @@ async function isolated(ctx: Ctx, subscriptionId: string) {
   );
   return !!s?.ok;
 }
+const podcastSceneDirection =
+  'Mandatory podcast framing: one vertical seated medium close-up (mid torso to head), three-quarter angle facing an unseen conversation partner across a visible boom-mounted microphone. Keep mouth and face unobstructed. Use approved wardrobe, warm podcast studio location and microphone references only for their assigned style roles. Preserve canonical face, hair and tattoos. No tight face crop, straight-on passport portrait, collage, captions, logos or social UI. Generate a new coherent still suitable as the sole LTX starting frame.';
+function ltxSceneBrief(c: AgentConfig) {
+  return ltxSceneDirection + (c.ltx?.scenePreset === 'PODCAST' ? '\n\n' + podcastSceneDirection : '');
+}
 const ltxSceneDirection =
   'LTX accepts exactly one starting still per render. Compose one coherent scene with the creator identity, selected wardrobe, environment, lighting and props. Never create a collage, contact sheet or multiple panels. Use that one scene for every planned segment of this render.';
 
@@ -274,7 +279,7 @@ export async function previewAgentDefinition(ctx: Ctx, raw: unknown) {
     c.schedule.sourceAgentId &&
     !rows(
       await ctx.db.execute(
-        sql`select id from agent_definitions where id=${c.schedule.sourceAgentId} and org_id=${ctx.orgId} and owner_id=${ctx.userId} and brand_id=${c.brandId}`,
+        sql`select id from agent_definitions where id=${c.schedule.sourceAgentId} and org_id=${ctx.orgId} and owner_id=${ctx.userId} and brand_id=${c.brandId} and archived_at is null`,
       ),
     ).length
   )
@@ -304,7 +309,7 @@ export async function saveAgentDefinition(ctx: Ctx, raw: AgentConfig, id?: strin
       if (
         !rows(
           await tx.execute(
-            sql`select id from agent_definitions where id=${c.schedule.sourceAgentId} and org_id=${ctx.orgId} and owner_id=${ctx.userId} and brand_id=${c.brandId}`,
+            sql`select id from agent_definitions where id=${c.schedule.sourceAgentId} and org_id=${ctx.orgId} and owner_id=${ctx.userId} and brand_id=${c.brandId} and archived_at is null`,
           ),
         ).length
       )
@@ -328,7 +333,7 @@ export async function saveAgentDefinition(ctx: Ctx, raw: AgentConfig, id?: strin
     if (id) {
       const [old] = rows<Definition>(
         await tx.execute(
-          sql`select * from agent_definitions where id=${id} and org_id=${ctx.orgId} and owner_id=${ctx.userId} for update`,
+          sql`select * from agent_definitions where id=${id} and org_id=${ctx.orgId} and owner_id=${ctx.userId} and archived_at is null for update`,
         ),
       );
       if (!old) throw notFound('Agent');
@@ -362,7 +367,7 @@ export async function enableAgentDefinition(ctx: Ctx, id: string, enabled: boole
     await lockOrg(scoped);
     const [a] = rows<Definition>(
       await tx.execute(
-        sql`select * from agent_definitions where id=${id} and org_id=${ctx.orgId} and owner_id=${ctx.userId} for update`,
+        sql`select * from agent_definitions where id=${id} and org_id=${ctx.orgId} and owner_id=${ctx.userId} and archived_at is null for update`,
       ),
     );
     if (!a) throw notFound('Agent');
@@ -406,7 +411,7 @@ export async function enableAgentDefinition(ctx: Ctx, id: string, enabled: boole
 export async function preflightAgentRun(ctx: Ctx, id: string) {
   const [definition] = rows<Definition>(
     await ctx.db.execute(sql`
-    select * from agent_definitions where id=${id} and org_id=${ctx.orgId} and owner_id=${ctx.userId}
+    select * from agent_definitions where id=${id} and org_id=${ctx.orgId} and owner_id=${ctx.userId} and archived_at is null
   `),
   );
   if (!definition) throw notFound('Workflow');
@@ -651,7 +656,7 @@ export async function startAgentRun(ctx: Ctx, id: string, scheduled = false) {
     await lockOrg(scoped);
     const [a] = rows<Definition>(
       await tx.execute(
-        sql`select * from agent_definitions where id=${id} and org_id=${ctx.orgId} and owner_id=${ctx.userId} for update`,
+        sql`select * from agent_definitions where id=${id} and org_id=${ctx.orgId} and owner_id=${ctx.userId} and archived_at is null for update`,
       ),
     );
     if (!a) throw notFound('Agent');
@@ -1084,6 +1089,10 @@ async function sceneAssets(ctx: Ctx, r: Run, prepare: boolean): Promise<Prepared
         ['SCENE', 'WARDROBE', 'LOCATION', 'EQUIPMENT'].indexOf(b.asset.role),
     );
   for (const { asset, index } of ordered) {
+    const requiredChecks =
+      c.ltx?.scenePreset === 'PODCAST'
+        ? [...new Set([...asset.requiredChecks, 'equipment' as const, 'wardrobe' as const])]
+        : asset.requiredChecks;
     let correction = '';
     let approved: string | undefined;
     for (let attempt = 0; attempt <= c.imageCorrections; attempt++) {
@@ -1108,7 +1117,7 @@ async function sceneAssets(ctx: Ctx, r: Run, prepare: boolean): Promise<Prepared
         const prompt = [
           c.research === 'BACKLOG' && backlogDirection,
           taskInstructions(c, null, 'IMAGE_GENERATION'),
-          c.workflow === 'LTX_SHORT' && ltxSceneDirection,
+          c.workflow === 'LTX_SHORT' && ltxSceneBrief(c),
           sceneReferenceDirection(r),
           'Asset role: ' + asset.role,
           'Required for scene(s): ' + asset.segmentIndexes.map((i) => i + 1).join(', '),
@@ -1152,12 +1161,16 @@ async function sceneAssets(ctx: Ctx, r: Run, prepare: boolean): Promise<Prepared
           referenceFileIds: refs,
           role: asset.role,
           faceless: c.identityPolicy === 'FACELESS',
-          requirements: asset.requirement,
-          requiredChecks: asset.requiredChecks,
+          requirements:
+            c.ltx?.scenePreset === 'PODCAST'
+              ? (podcastSceneDirection + '\n' + asset.requirement).slice(0, 6000)
+              : asset.requirement,
+          requiredChecks,
           instructions: [
             c.research === 'BACKLOG' && backlogDirection,
             taskInstructions(c, { role: asset.role, requirement: asset.requirement }),
             sceneReferenceDirection(r),
+            c.ltx?.scenePreset === 'PODCAST' && podcastSceneDirection,
             c.imageReviewInstructions,
           ]
             .filter(Boolean)
@@ -1175,7 +1188,9 @@ async function sceneAssets(ctx: Ctx, r: Run, prepare: boolean): Promise<Prepared
       )
         throw conflict('Reviewed image changed. Do not render.');
       const failed = review.checks.some((ch) => ch.status === 'FAIL');
-      if (imageReviewAccepted({ ...asset, faceless: c.identityPolicy === 'FACELESS' }, review)) {
+      if (
+        imageReviewAccepted({ ...asset, requiredChecks, faceless: c.identityPolicy === 'FACELESS' }, review)
+      ) {
         approved = fileId;
         break;
       }
@@ -1433,7 +1448,7 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
               '\n\nRetrieve input.styleReferenceId using kemokem_agent_task_reference before returning the plan.\n\n'
             : '') +
           timing +
-          (c.workflow === 'LTX_SHORT' ? ltxSceneDirection + '\n\n' : '') +
+          (c.workflow === 'LTX_SHORT' ? ltxSceneBrief(c) + '\n\n' : '') +
           sceneReferenceDirection(r) +
           '\n\n' +
           instructions({
@@ -1483,7 +1498,7 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
             ? 'No character required: for SCENE require setting and artifacts; for WARDROBE require wardrobe and artifacts. Do not require identity or anatomy unless actually relevant.\n\n'
             : '') +
           (c.workflow === 'LTX_SHORT'
-            ? ltxSceneDirection + ' Return exactly one SCENE asset covering every segment.\n\n'
+            ? ltxSceneBrief(c) + ' Return exactly one SCENE asset covering every segment.\n\n'
             : '') +
           (c.assetMode === 'LIBRARY_ONLY'
             ? 'Reuse a suitable approved scene candidate; do not request generation.\n\n'
@@ -1520,7 +1535,7 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
         referenceFileIds: sceneReferenceIds(r),
         aspect: c.aspect,
         instructions: [
-          c.workflow === 'LTX_SHORT' ? ltxSceneDirection : '',
+          c.workflow === 'LTX_SHORT' ? ltxSceneBrief(c) : '',
           sceneReferenceDirection(r),
           imageInstructions,
         ]
@@ -1745,6 +1760,16 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
         images.sceneFiles.some((files) => files.length !== 1 || files[0] !== images.primary))
     )
       throw conflict('LTX requires exactly one consolidated starting image.');
+    if (
+      c.workflow === 'LTX_SHORT' &&
+      c.ltx?.scenePreset === 'PODCAST' &&
+      (!c.assetQuality ||
+        sceneReferenceIds(r).includes(images.primary) ||
+        !(await isRunImage(ctx, r.id, r.project_id!, images.primary)))
+    )
+      throw conflict(
+        'Podcast LTX requires the new reviewed scene image, not a canonical or style reference.',
+      );
     assertH3SegmentDurations(c, plan.segments);
     // Validate both exact project inputs before reserving a video GPU or queuing a job.
     const ltxAudio =
@@ -1849,8 +1874,13 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
             audioFileId: audio.audioFileId,
             audioStartSec: audio.audioStartSec,
             durationSec: c.durationSec,
-            prompt: [plan.masterPrompt, ...plan.segments.map((s) => s.prompt)].join('\n').slice(0, 16000),
-            negativePrompt: workflow.preset.negativePrompt,
+            prompt:
+              c.ltx.motionPrompt ??
+              [plan.masterPrompt, ...plan.segments.map((s) => s.prompt)].join('\n').slice(0, 16000),
+            negativePrompt:
+              c.ltx.scenePreset === 'PODCAST'
+                ? 'identity change, face morphing, distorted lips, bad teeth, lip sync mismatch, robotic motion, frozen frame, flickering, abrupt cut, camera zoom, shaky camera, extra limbs, bad anatomy, microphone obstruction, captions, watermarks, logos'
+                : workflow.preset.negativePrompt,
             width: width!,
             height: height!,
             fps: 30,
@@ -2040,7 +2070,7 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
         !!c.referenceAudio ||
         !!c.referenceFromResearch ||
         !!c.ttsAudio,
-      requireLipSync: false,
+      requireLipSync: c.ltx?.scenePreset === 'PODCAST',
       requirePhysicalAccuracy: true,
     });
     if (!quality.eligible) {
@@ -2458,6 +2488,14 @@ export async function controlAgentRun(ctx: Ctx, id: string, action: 'pause' | 'r
     )
       throw conflict('Invalid run transition.');
     if (action === 'resume') {
+      if (
+        !rows(
+          await tx.execute(
+            sql`select id from agent_definitions where id=${r.agent_id} and archived_at is null`,
+          ),
+        ).length
+      )
+        throw conflict('Workflow is deleted.');
       if (!(await isolated(scoped, r.snapshot.config.subscriptionId)))
         throw conflict('Reconnect isolated execution first.');
       await renewAgentReservation(scoped, r.id);
@@ -2524,6 +2562,14 @@ export async function retryAgentStage(ctx: Ctx, runId: string, taskId: string) {
     );
     if (!r) throw notFound('Agent run');
     if (r.state !== 'BLOCKED') throw conflict('Only a blocked run can recover a task.');
+    if (
+      !rows(
+        await tx.execute(
+          sql`select id from agent_definitions where id=${r.agent_id} and archived_at is null`,
+        ),
+      ).length
+    )
+      throw conflict('Workflow is deleted.');
     if (
       rows(
         await tx.execute(sql`select id from agent_runs where org_id=${ctx.orgId} and id<>${r.id}

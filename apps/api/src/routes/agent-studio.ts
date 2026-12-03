@@ -11,6 +11,7 @@ import {
   previewComposedWorkflow,
   saveComposedWorkflow,
   composedExecutor,
+  archiveComposedWorkflow,
   reusableAgentTestInput,
   testReusableAgent,
   referenceImportInput,
@@ -87,7 +88,7 @@ export function registerAgentStudio(app: FastifyInstance, deps: AppDeps) {
         composedWorkflows: await listComposedWorkflows(ctx),
         agents: rows(
           await ctx.db
-            .execute(sql`select id,name,brand_id as "brandId",enabled,revision,config,last_error as "lastError",updated_at as "updatedAt" from agent_definitions
+            .execute(sql`select id,name,brand_id as "brandId",enabled,revision,config,last_error as "lastError",updated_at as "updatedAt",archived_at as "archivedAt" from agent_definitions
     where org_id=${ctx.orgId} and owner_id=${ctx.userId} order by name`),
         ),
         runs: rows(
@@ -626,6 +627,17 @@ export function registerAgentStudio(app: FastifyInstance, deps: AppDeps) {
       body: composedWorkflowInput,
     },
     async ({ ctx, body, params }) => saveComposedWorkflow(ctx, body, params.id),
+  );
+  route(
+    {
+      method: 'POST',
+      url: base + '/workflows/:id/delete',
+      tag: 'AI Gateway',
+      summary: 'Delete a disabled workflow while preserving historical executions',
+      role: 'OWNER',
+      params,
+    },
+    async ({ ctx, params }) => archiveComposedWorkflow(ctx, params.id),
   );
   route(
     {

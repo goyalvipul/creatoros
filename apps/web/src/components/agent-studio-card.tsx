@@ -104,9 +104,17 @@ export type Config = {
   maxSceneAssets?: number;
   imageCorrections?: number;
   retrySlots?: number;
-  ltx?: { audioFileId?: string; audioStartSec: number; loraName: string; loraStrength: number };
+  ltx?: {
+    audioFileId?: string;
+    audioStartSec: number;
+    loraName: string;
+    loraStrength: number;
+    scenePreset?: 'PODCAST';
+    motionPrompt?: string;
+  };
 };
 type Agent = {
+  archivedAt?: string | null;
   id: string;
   name: string;
   enabled: boolean;
@@ -483,7 +491,7 @@ export function AgentStudioCard() {
       </div>
     );
   const workflowExecutors = new Set((data.composedWorkflows ?? []).map((w) => w.executorId));
-  const legacyAgents = data.agents.filter((a) => !workflowExecutors.has(a.id));
+  const legacyAgents = data.agents.filter((a) => !a.archivedAt && !workflowExecutors.has(a.id));
   const visibleAgents = legacyAgents.filter((a) =>
     (a.name + ' ' + (data.brands.find((b) => b.id === a.config.brandId)?.name ?? ''))
       .toLowerCase()

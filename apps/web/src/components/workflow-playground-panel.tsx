@@ -342,6 +342,7 @@ export function WorkflowPlayground({
   workflows,
   runs,
   initialRoleKey = '',
+  initialNode,
 }: {
   roles: ReusableRole[];
   brands: Brand[];
@@ -351,22 +352,41 @@ export function WorkflowPlayground({
   workflows: ComposedWorkflow[];
   runs: SourceRun[];
   initialRoleKey?: string;
+  initialNode?: { workflowId: string; nodeId: string };
 }) {
   const { data, error, mutate } = useApi<TestRun[]>(base + '/playground', {
     refreshInterval: 5000,
     refreshWhenHidden: false,
   });
-  const [roleKey, setRoleKey] = useState(initialRoleKey),
-    [brandId, setBrandId] = useState(''),
+  const initialWorkflow = workflows.find((w) => w.id === initialNode?.workflowId);
+  const initialDagNode = initialWorkflow?.definition.config.dag?.find((n) => n.id === initialNode?.nodeId);
+  const initialRole = roles.find(
+    (r) => r.id === initialDagNode?.agentId && r.revision === initialDagNode?.revision,
+  );
+  const [roleKey, setRoleKey] = useState(initialRole ? keyOf(initialRole) : initialRoleKey),
+    [brandId, setBrandId] = useState(initialWorkflow?.definition.config.brandId ?? ''),
     [projectId, setProjectId] = useState(''),
     [subscription, setSubscription] = useState('');
-  const [workflowId, setWorkflowId] = useState(''),
-    [nodeId, setNodeId] = useState(''),
+  const [workflowId, setWorkflowId] = useState(initialWorkflow?.id ?? ''),
+    [nodeId, setNodeId] = useState(initialDagNode?.id ?? ''),
     [sourceRunId, setSourceRunId] = useState(''),
     [videoIndex, setVideoIndex] = useState(1);
   const [fixture, setFixture] = useState(() => {
-      const role = roles.find((r) => keyOf(r) === initialRoleKey);
-      return role ? pretty(defaults(role)) : '{}';
+      const role = initialRole ?? roles.find((r) => keyOf(r) === initialRoleKey);
+      if (!role) return '{}';
+      const f = defaults(role),
+        c = initialWorkflow?.definition.config;
+      if (c) {
+        if ('aspect' in f) f.aspect = c.aspect;
+        if ('durationSec' in f) f.durationSec = c.durationSec;
+        if ('query' in f) {
+          f.query = c.researchQuery ?? '';
+          f.watch = !!c.vidiqWatch;
+          f.reservedCredits = c.vidiqWatch ? 15 : 5;
+        }
+        if ('maxAssets' in f) f.maxAssets = c.maxSceneAssets ?? 1;
+      }
+      return pretty(f);
     }),
     [advanced, setAdvanced] = useState(false),
     [confirmed, setConfirmed] = useState(false),

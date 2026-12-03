@@ -123,6 +123,8 @@ type Run = {
   detail: string | null;
   projectId: string | null;
   triggerRunId?: string | null;
+  createdAt?: string;
+  updatedAt?: string;
   jobId: string | null;
   fileId: string | null;
 };
@@ -321,6 +323,7 @@ export function AgentStudioCard() {
   const [tab, setTab] = useState<Tab>('Overview');
   const [showLegacy, setShowLegacy] = useState(false);
   const [playgroundRole, setPlaygroundRole] = useState('');
+  const [playgroundNode, setPlaygroundNode] = useState<{ workflowId: string; nodeId: string } | undefined>();
   const [workflowFromRole, setWorkflowFromRole] = useState('');
   const [step, setStep] = useState(0);
   const [filter, setFilter] = useState('');
@@ -440,7 +443,10 @@ export function AgentStudioCard() {
     if (open && !window.confirm('Discard the unsaved agent configuration?')) return;
     setOpen(false);
     setTab(next);
-    if (next === 'Playground') setPlaygroundRole('');
+    if (next === 'Playground') {
+      setPlaygroundRole('');
+      setPlaygroundNode(undefined);
+    }
     setFilter('');
     setFailure('');
     setNotice('');
@@ -1566,6 +1572,7 @@ export function AgentStudioCard() {
               brands={data.brands}
               onSaved={mutate}
               onPlayground={(r) => {
+                setPlaygroundNode(undefined);
                 setPlaygroundRole(r.id + ':' + r.revision);
                 setTab('Playground');
               }}
@@ -1581,6 +1588,12 @@ export function AgentStudioCard() {
               workflows={data.composedWorkflows ?? []}
               legacy={legacyAgents}
               initialWorkflowId={workflowFromRole}
+              runs={data.runs}
+              onTestNode={(workflowId, nodeId) => {
+                setPlaygroundRole('');
+                setPlaygroundNode({ workflowId, nodeId });
+                setTab('Playground');
+              }}
               blank={blank}
               skills={data.skills}
               projects={data.projects}
@@ -1783,6 +1796,7 @@ export function AgentStudioCard() {
               workflows={data.composedWorkflows ?? []}
               runs={data.runs}
               initialRoleKey={playgroundRole}
+              initialNode={playgroundNode}
             />
           )}
           {tab === 'Runs' && (

@@ -133,7 +133,7 @@ export function WorkflowConfigurationFields({
   function approveVoice() {
     onAudioPendingChange?.(false);
   }
-  const ltx = c.ltx ?? { audioStartSec: 0, loraName: '', loraStrength: 0.75 };
+  const ltx: NonNullable<Config['ltx']> = c.ltx ?? { audioStartSec: 0, loraName: '', loraStrength: 0.75 };
   const h3Audio = c.h3Audio ?? { audioFileId: '', audioStartSec: 0, rightsConfirmed: true as const };
   const reference = c.referenceAudio ?? { videoFileId: '', startSec: 0, rightsConfirmed: true as const };
   return (

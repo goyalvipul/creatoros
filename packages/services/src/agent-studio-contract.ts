@@ -237,8 +237,23 @@ export const agentConfigSchema = z
         message:
           'LTX requires LoRA configuration and exactly one audio source: an approved library file or generated VoiceStudio narration from zero.',
       });
-    if (c.ltx?.scenePreset === 'PODCAST' && (c.workflow !== 'LTX_SHORT' || !c.assetQuality || c.maxSceneAssets !== 1 || c.assetMode !== 'GENERATE_NEW' || c.identityPolicy !== 'PRESERVE' || c.ttsAudio?.provider !== 'VOICESTUDIO' || !c.ltx.motionPrompt || c.aspect !== '9:16'))
-      ctx.addIssue({ code: 'custom', path: ['ltx','scenePreset'], message: 'Podcast LTX requires a new reviewed vertical scene, preserved identity, approved VoiceStudio narration and a motion prompt.' });
+    if (
+      c.ltx?.scenePreset === 'PODCAST' &&
+      (c.workflow !== 'LTX_SHORT' ||
+        !c.assetQuality ||
+        c.maxSceneAssets !== 1 ||
+        c.assetMode !== 'GENERATE_NEW' ||
+        c.identityPolicy !== 'PRESERVE' ||
+        c.ttsAudio?.provider !== 'VOICESTUDIO' ||
+        !c.ltx.motionPrompt ||
+        c.aspect !== '9:16')
+    )
+      ctx.addIssue({
+        code: 'custom',
+        path: ['ltx', 'scenePreset'],
+        message:
+          'Podcast LTX requires a new reviewed vertical scene, preserved identity, approved VoiceStudio narration and a motion prompt.',
+      });
     if (c.workerMode === 'AUTO' && !['H3_SHORT', 'LTX_SHORT'].includes(c.workflow))
       ctx.addIssue({ code: 'custom', message: 'Automatic GPU selection is for video workflows.' });
     if (c.workflow !== 'H3_SHORT' && c.maxRegenerations > 0)

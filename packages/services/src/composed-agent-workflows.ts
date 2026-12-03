@@ -148,15 +148,35 @@ export async function archiveComposedWorkflow(ctx: Ctx, id: string) {
     const scoped = { ...ctx, db: tx };
     await lock(scoped);
     const w = await composedExecutor(scoped, id);
-    const [a] = rows<{ enabled: boolean }>(await tx.execute(sql`select enabled from agent_definitions where id=${w.executor_id} and org_id=${ctx.orgId} and owner_id=${ctx.userId} and archived_at is null for update`));
+    const [a] = rows<{ enabled: boolean }>(
+      await tx.execute(
+        sql`select enabled from agent_definitions where id=${w.executor_id} and org_id=${ctx.orgId} and owner_id=${ctx.userId} and archived_at is null for update`,
+      ),
+    );
     if (!a) throw notFound('Workflow');
     if (a.enabled) throw conflict('Disable the workflow schedule before deleting.');
-    if (rows(await tx.execute(sql`select id from agent_runs where agent_id=${w.executor_id} and state in ('ACTIVE','PAUSED','QUEUED','BLOCKED','FAILED') limit 1`)).length)
+    if (
+      rows(
+        await tx.execute(
+          sql`select id from agent_runs where agent_id=${w.executor_id} and state in ('ACTIVE','PAUSED','QUEUED','BLOCKED','FAILED') limit 1`,
+        ),
+      ).length
+    )
       throw conflict('Stop or finish unresolved runs before deleting the workflow.');
-    if (rows(await tx.execute(sql`select id from agent_definitions where org_id=${ctx.orgId} and archived_at is null and config->'schedule'->>'sourceAgentId'=${w.executor_id}::text limit 1`)).length)
+    if (
+      rows(
+        await tx.execute(
+          sql`select id from agent_definitions where org_id=${ctx.orgId} and archived_at is null and config->'schedule'->>'sourceAgentId'=${w.executor_id}::text limit 1`,
+        ),
+      ).length
+    )
       throw conflict('Remove dependent workflow event triggers before deleting.');
-    await tx.execute(sql`update agent_definitions set enabled=false,archived_at=now(),updated_at=now() where id=${w.executor_id} and org_id=${ctx.orgId} and owner_id=${ctx.userId}`);
-    await audit(scoped, 'agent.workflow.archive', { type: 'workflow', id }, undefined, { executorId: w.executor_id });
+    await tx.execute(
+      sql`update agent_definitions set enabled=false,archived_at=now(),updated_at=now() where id=${w.executor_id} and org_id=${ctx.orgId} and owner_id=${ctx.userId}`,
+    );
+    await audit(scoped, 'agent.workflow.archive', { type: 'workflow', id }, undefined, {
+      executorId: w.executor_id,
+    });
     return { id, archived: true };
   });
 }

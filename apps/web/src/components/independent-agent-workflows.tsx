@@ -1030,7 +1030,14 @@ export function IndependentWorkflows({
     : [];
   const graph =
     draft?.config.graph ?? required.map((stage, i) => ({ stage, dependsOn: i ? [required[i - 1]!] : [] }));
-  const ltxIncomplete = draft?.config.workflow === 'LTX_SHORT' && (!draft.config.ltx?.loraName || (draft.config.ttsAudio ? draft.config.ttsAudio.provider !== 'VOICESTUDIO' || !!draft.config.ltx?.audioFileId || draft.config.ltx?.audioStartSec !== 0 : !draft.config.ltx?.audioFileId));
+  const ltxIncomplete =
+    draft?.config.workflow === 'LTX_SHORT' &&
+    (!draft.config.ltx?.loraName ||
+      (draft.config.ttsAudio
+        ? draft.config.ttsAudio.provider !== 'VOICESTUDIO' ||
+          !!draft.config.ltx?.audioFileId ||
+          draft.config.ltx?.audioStartSec !== 0
+        : !draft.config.ltx?.audioFileId));
   const bindingStages: RoleStage[] = [
     ...(draft?.schemaVersion === 2 ? [] : graph.map((n) => n.stage)),
     ...(draft?.config.assetQuality ? ['IMAGE_REVIEW' as const] : []),
@@ -1056,7 +1063,10 @@ export function IndependentWorkflows({
     const canonical = required.map((stage, i) => {
       const n = kept.find((n) => n.id === stage);
       const candidates = roles.filter((r) => r.stage === stage);
-      const unique = new Set(candidates.map((r) => r.id)).size === 1 ? candidates.reduce((best, r) => r.revision > best.revision ? r : best) : undefined;
+      const unique =
+        new Set(candidates.map((r) => r.id)).size === 1
+          ? candidates.reduce((best, r) => (r.revision > best.revision ? r : best))
+          : undefined;
       return {
         ...n,
         id: stage,
@@ -1124,8 +1134,17 @@ export function IndependentWorkflows({
         config.dag = reconcileDag(config, old.config);
       }
       const reviewRoles = roles.filter((r) => r.stage === 'IMAGE_REVIEW');
-      const review = new Set(reviewRoles.map((r) => r.id)).size === 1 ? reviewRoles.reduce((best, r) => r.revision > best.revision ? r : best) : undefined;
-      const bindings = config.assetQuality && !old.bindings.some((b) => b.stage === 'IMAGE_REVIEW') && review ? [...old.bindings, { stage: 'IMAGE_REVIEW' as const, agentId: review.id, revision: review.revision }] : old.bindings;
+      const review =
+        new Set(reviewRoles.map((r) => r.id)).size === 1
+          ? reviewRoles.reduce((best, r) => (r.revision > best.revision ? r : best))
+          : undefined;
+      const bindings =
+        config.assetQuality && !old.bindings.some((b) => b.stage === 'IMAGE_REVIEW') && review
+          ? [
+              ...old.bindings,
+              { stage: 'IMAGE_REVIEW' as const, agentId: review.id, revision: review.revision },
+            ]
+          : old.bindings;
       return { ...old, config, bindings };
     });
     setNotice('');
@@ -1303,7 +1322,20 @@ export function IndependentWorkflows({
           <Button size="sm" disabled={canvasDirty} onClick={() => load(w, true)}>
             Clone workflow
           </Button>
-          <Button size="sm" disabled={busy || canvasDirty || w.enabled} onClick={() => { if (window.confirm('Delete this workflow? Past runs, assets and shared agents are preserved. Stop unresolved runs first.')) void action('/workflows/' + w.id + '/delete', {}); }}>Delete workflow</Button>
+          <Button
+            size="sm"
+            disabled={busy || canvasDirty || w.enabled}
+            onClick={() => {
+              if (
+                window.confirm(
+                  'Delete this workflow? Past runs, assets and shared agents are preserved. Stop unresolved runs first.',
+                )
+              )
+                void action('/workflows/' + w.id + '/delete', {});
+            }}
+          >
+            Delete workflow
+          </Button>
           <Button
             size="sm"
             disabled={canvasDirty}
@@ -1941,7 +1973,9 @@ export function IndependentWorkflows({
                     const video = ['H3_SHORT', 'LTX_SHORT'].includes(workflow);
                     const wasVideo = ['H3_SHORT', 'LTX_SHORT'].includes(draft.config.workflow);
                     const voice =
-                      video && wasVideo && (workflow === 'LTX_SHORT' || draft.config.ttsAudio?.provider === 'VOICESTUDIO')
+                      video &&
+                      wasVideo &&
+                      (workflow === 'LTX_SHORT' || draft.config.ttsAudio?.provider === 'VOICESTUDIO')
                         ? draft.config.ttsAudio
                         : undefined;
                     updateConfig({
@@ -1951,7 +1985,8 @@ export function IndependentWorkflows({
                       graph: undefined,
                       parallelCreative: false,
                       skipOptionalAnalytics: false,
-                      assetQuality: workflow === 'LTX_SHORT' || (video && wasVideo ? !!draft.config.assetQuality : false),
+                      assetQuality:
+                        workflow === 'LTX_SHORT' || (video && wasVideo ? !!draft.config.assetQuality : false),
                       maxSceneAssets: workflow === 'LTX_SHORT' ? 1 : draft.config.maxSceneAssets,
                       imageReviewInstructions:
                         video && wasVideo ? draft.config.imageReviewInstructions : undefined,
@@ -1970,13 +2005,15 @@ export function IndependentWorkflows({
                       projectId: null,
                       ltx:
                         workflow === 'LTX_SHORT'
-                          ? draft.config.ltx ?? { audioStartSec: 0, loraName: '', loraStrength: 0.75 }
+                          ? (draft.config.ltx ?? { audioStartSec: 0, loraName: '', loraStrength: 0.75 })
                           : undefined,
                     });
                     if (workflow === 'LTX_SHORT') {
                       setAudioPending(!!voice && voice.provider !== 'VOICESTUDIO');
                       setEditTab('audio');
-                      setNotice('Select an installed LTX LoRA and approve VoiceStudio or a library audio source before saving.');
+                      setNotice(
+                        'Select an installed LTX LoRA and approve VoiceStudio or a library audio source before saving.',
+                      );
                     }
                   }}
                 >
@@ -2256,7 +2293,12 @@ export function IndependentWorkflows({
                 {error}
               </p>
             )}
-            {ltxIncomplete && <p role="alert" className="text-sm text-bad">LTX needs an installed LoRA and one approved audio source. Open Audio &amp; voice to complete these fields.</p>}
+            {ltxIncomplete && (
+              <p role="alert" className="text-sm text-bad">
+                LTX needs an installed LoRA and one approved audio source. Open Audio &amp; voice to complete
+                these fields.
+              </p>
+            )}
             {audioPending && (
               <p role="status" className="text-sm text-warn">
                 Approve the new voice in Audio & voice before saving. The previous configuration is still
@@ -2279,7 +2321,10 @@ export function IndependentWorkflows({
                   variant="primary"
                   busy={busy}
                   disabled={
-                    audioPending || advanced || !!ltxIncomplete || (!!draft.config.ttsAudio && !draft.config.ttsAudio.provider)
+                    audioPending ||
+                    advanced ||
+                    !!ltxIncomplete ||
+                    (!!draft.config.ttsAudio && !draft.config.ttsAudio.provider)
                   }
                   onClick={() =>
                     void action(

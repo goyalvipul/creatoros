@@ -178,7 +178,8 @@ async function isolated(ctx: Ctx, subscriptionId: string) {
   );
   return !!s?.ok;
 }
-const podcastSceneDirection = 'Mandatory podcast framing: one vertical seated medium close-up (mid torso to head), three-quarter angle facing an unseen conversation partner across a visible boom-mounted microphone. Keep mouth and face unobstructed. Use approved wardrobe, warm podcast studio location and microphone references only for their assigned style roles. Preserve canonical face, hair and tattoos. No tight face crop, straight-on passport portrait, collage, captions, logos or social UI. Generate a new coherent still suitable as the sole LTX starting frame.';
+const podcastSceneDirection =
+  'Mandatory podcast framing: one vertical seated medium close-up (mid torso to head), three-quarter angle facing an unseen conversation partner across a visible boom-mounted microphone. Keep mouth and face unobstructed. Use approved wardrobe, warm podcast studio location and microphone references only for their assigned style roles. Preserve canonical face, hair and tattoos. No tight face crop, straight-on passport portrait, collage, captions, logos or social UI. Generate a new coherent still suitable as the sole LTX starting frame.';
 function ltxSceneBrief(c: AgentConfig) {
   return ltxSceneDirection + (c.ltx?.scenePreset === 'PODCAST' ? '\n\n' + podcastSceneDirection : '');
 }
@@ -1088,7 +1089,10 @@ async function sceneAssets(ctx: Ctx, r: Run, prepare: boolean): Promise<Prepared
         ['SCENE', 'WARDROBE', 'LOCATION', 'EQUIPMENT'].indexOf(b.asset.role),
     );
   for (const { asset, index } of ordered) {
-    const requiredChecks = c.ltx?.scenePreset === 'PODCAST' ? [...new Set([...asset.requiredChecks, 'equipment' as const, 'wardrobe' as const])] : asset.requiredChecks;
+    const requiredChecks =
+      c.ltx?.scenePreset === 'PODCAST'
+        ? [...new Set([...asset.requiredChecks, 'equipment' as const, 'wardrobe' as const])]
+        : asset.requiredChecks;
     let correction = '';
     let approved: string | undefined;
     for (let attempt = 0; attempt <= c.imageCorrections; attempt++) {
@@ -1157,7 +1161,10 @@ async function sceneAssets(ctx: Ctx, r: Run, prepare: boolean): Promise<Prepared
           referenceFileIds: refs,
           role: asset.role,
           faceless: c.identityPolicy === 'FACELESS',
-          requirements: c.ltx?.scenePreset === 'PODCAST' ? (podcastSceneDirection + '\n' + asset.requirement).slice(0, 6000) : asset.requirement,
+          requirements:
+            c.ltx?.scenePreset === 'PODCAST'
+              ? (podcastSceneDirection + '\n' + asset.requirement).slice(0, 6000)
+              : asset.requirement,
           requiredChecks,
           instructions: [
             c.research === 'BACKLOG' && backlogDirection,
@@ -1181,7 +1188,9 @@ async function sceneAssets(ctx: Ctx, r: Run, prepare: boolean): Promise<Prepared
       )
         throw conflict('Reviewed image changed. Do not render.');
       const failed = review.checks.some((ch) => ch.status === 'FAIL');
-      if (imageReviewAccepted({ ...asset, requiredChecks, faceless: c.identityPolicy === 'FACELESS' }, review)) {
+      if (
+        imageReviewAccepted({ ...asset, requiredChecks, faceless: c.identityPolicy === 'FACELESS' }, review)
+      ) {
         approved = fileId;
         break;
       }
@@ -1751,9 +1760,16 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
         images.sceneFiles.some((files) => files.length !== 1 || files[0] !== images.primary))
     )
       throw conflict('LTX requires exactly one consolidated starting image.');
-    if (c.workflow === 'LTX_SHORT' && c.ltx?.scenePreset === 'PODCAST' &&
-      (!c.assetQuality || sceneReferenceIds(r).includes(images.primary) || !(await isRunImage(ctx, r.id, r.project_id!, images.primary))))
-      throw conflict('Podcast LTX requires the new reviewed scene image, not a canonical or style reference.');
+    if (
+      c.workflow === 'LTX_SHORT' &&
+      c.ltx?.scenePreset === 'PODCAST' &&
+      (!c.assetQuality ||
+        sceneReferenceIds(r).includes(images.primary) ||
+        !(await isRunImage(ctx, r.id, r.project_id!, images.primary)))
+    )
+      throw conflict(
+        'Podcast LTX requires the new reviewed scene image, not a canonical or style reference.',
+      );
     assertH3SegmentDurations(c, plan.segments);
     // Validate both exact project inputs before reserving a video GPU or queuing a job.
     const ltxAudio =
@@ -1858,8 +1874,13 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
             audioFileId: audio.audioFileId,
             audioStartSec: audio.audioStartSec,
             durationSec: c.durationSec,
-            prompt: c.ltx.motionPrompt ?? [plan.masterPrompt, ...plan.segments.map((s) => s.prompt)].join('\n').slice(0, 16000),
-            negativePrompt: c.ltx.scenePreset === 'PODCAST' ? 'identity change, face morphing, distorted lips, bad teeth, lip sync mismatch, robotic motion, frozen frame, flickering, abrupt cut, camera zoom, shaky camera, extra limbs, bad anatomy, microphone obstruction, captions, watermarks, logos' : workflow.preset.negativePrompt,
+            prompt:
+              c.ltx.motionPrompt ??
+              [plan.masterPrompt, ...plan.segments.map((s) => s.prompt)].join('\n').slice(0, 16000),
+            negativePrompt:
+              c.ltx.scenePreset === 'PODCAST'
+                ? 'identity change, face morphing, distorted lips, bad teeth, lip sync mismatch, robotic motion, frozen frame, flickering, abrupt cut, camera zoom, shaky camera, extra limbs, bad anatomy, microphone obstruction, captions, watermarks, logos'
+                : workflow.preset.negativePrompt,
             width: width!,
             height: height!,
             fps: 30,
@@ -2467,7 +2488,14 @@ export async function controlAgentRun(ctx: Ctx, id: string, action: 'pause' | 'r
     )
       throw conflict('Invalid run transition.');
     if (action === 'resume') {
-      if (!rows(await tx.execute(sql`select id from agent_definitions where id=${r.agent_id} and archived_at is null`)).length) throw conflict('Workflow is deleted.');
+      if (
+        !rows(
+          await tx.execute(
+            sql`select id from agent_definitions where id=${r.agent_id} and archived_at is null`,
+          ),
+        ).length
+      )
+        throw conflict('Workflow is deleted.');
       if (!(await isolated(scoped, r.snapshot.config.subscriptionId)))
         throw conflict('Reconnect isolated execution first.');
       await renewAgentReservation(scoped, r.id);
@@ -2534,7 +2562,14 @@ export async function retryAgentStage(ctx: Ctx, runId: string, taskId: string) {
     );
     if (!r) throw notFound('Agent run');
     if (r.state !== 'BLOCKED') throw conflict('Only a blocked run can recover a task.');
-    if (!rows(await tx.execute(sql`select id from agent_definitions where id=${r.agent_id} and archived_at is null`)).length) throw conflict('Workflow is deleted.');
+    if (
+      !rows(
+        await tx.execute(
+          sql`select id from agent_definitions where id=${r.agent_id} and archived_at is null`,
+        ),
+      ).length
+    )
+      throw conflict('Workflow is deleted.');
     if (
       rows(
         await tx.execute(sql`select id from agent_runs where org_id=${ctx.orgId} and id<>${r.id}

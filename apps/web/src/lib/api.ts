@@ -85,7 +85,8 @@ export async function api<T = any>(path: string, opts: CallOpts = {}): Promise<T
   let res: Response;
   let text: string;
   // Reads are safe to bound; never replay a mutation with an uncertain server outcome.
-  const signal = method === 'GET' ? AbortSignal.timeout(path.includes('/preflight') ? 210000 : 75000) : undefined;
+  const signal =
+    method === 'GET' ? AbortSignal.timeout(path.includes('/preflight') ? 210000 : 75000) : undefined;
   try {
     res = await fetch(`/api/v1${queuePath}`, {
       method,
@@ -96,7 +97,12 @@ export async function api<T = any>(path: string, opts: CallOpts = {}): Promise<T
       body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
     });
   } catch {
-    if (signal?.aborted) throw new ApiError(504, 'TIMEOUT', 'The server took too long to respond. Retry the read when storage and workers are reachable.');
+    if (signal?.aborted)
+      throw new ApiError(
+        504,
+        'TIMEOUT',
+        'The server took too long to respond. Retry the read when storage and workers are reachable.',
+      );
     if (method !== 'GET' && method !== 'DELETE') rememberOffline(method, queuePath, opts.body);
     throw new ApiError(
       0,
@@ -107,8 +113,13 @@ export async function api<T = any>(path: string, opts: CallOpts = {}): Promise<T
   try {
     text = await res.text();
   } catch {
-    if (signal?.aborted) throw new ApiError(504, 'TIMEOUT', 'The server took too long to respond. Retry the read.');
-    throw new ApiError(0, 'NETWORK', 'The response was interrupted. For changes, verify the saved state before retrying.');
+    if (signal?.aborted)
+      throw new ApiError(504, 'TIMEOUT', 'The server took too long to respond. Retry the read.');
+    throw new ApiError(
+      0,
+      'NETWORK',
+      'The response was interrupted. For changes, verify the saved state before retrying.',
+    );
   }
   let json: any = null;
   try {

@@ -21,30 +21,37 @@ export async function gatewayMediaBytes(ctx: Ctx, id: string, kind: 'IMAGE' | 'V
   if (f.size > max) throw badRequest('File exceeds gateway media size limit.');
   const totalSignal = AbortSignal.timeout(30000);
   return retryScannerRead(async () => {
-  const file = await openAgentFile(ctx.db, ctx.env, ctx.orgId, id, (url, init) =>
-    fetch(url, { ...init, signal: init?.signal ? AbortSignal.any([init.signal, totalSignal]) : totalSignal }),
-  );
-  if (file.size > max) {
-    void file.body.cancel().catch(() => {});
-    throw badRequest('File exceeds gateway media size limit.');
-  }
-  const reader = file.body.getReader();
-  const chunks: Buffer[] = [];
-  let size = 0;
-  try {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      size += value.byteLength;
-      if (size > max) throw badRequest('File exceeds gateway media size limit.');
-      chunks.push(Buffer.from(value));
+    const file = await openAgentFile(ctx.db, ctx.env, ctx.orgId, id, (url, init) =>
+      fetch(url, {
+        ...init,
+        signal: init?.signal ? AbortSignal.any([init.signal, totalSignal]) : totalSignal,
+      }),
+    );
+    if (file.size > max) {
+      void file.body.cancel().catch(() => {});
+      throw badRequest('File exceeds gateway media size limit.');
     }
-  } finally {
-    await reader.cancel().catch(() => {});
-  }
-  if (!size || (Number.isFinite(file.size) && file.size > 0 && file.size !== size) || (kind === 'IMAGE' && f.size > 0 && f.size !== size))
-    throw badRequest('The original media download was incomplete. Rescan the source folder and retry.');
-  return Buffer.concat(chunks);
+    const reader = file.body.getReader();
+    const chunks: Buffer[] = [];
+    let size = 0;
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        size += value.byteLength;
+        if (size > max) throw badRequest('File exceeds gateway media size limit.');
+        chunks.push(Buffer.from(value));
+      }
+    } finally {
+      await reader.cancel().catch(() => {});
+    }
+    if (
+      !size ||
+      (Number.isFinite(file.size) && file.size > 0 && file.size !== size) ||
+      (kind === 'IMAGE' && f.size > 0 && f.size !== size)
+    )
+      throw badRequest('The original media download was incomplete. Rescan the source folder and retry.');
+    return Buffer.concat(chunks);
   }, totalSignal);
 }
 export function referenceMime(bytes: Buffer) {

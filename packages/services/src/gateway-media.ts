@@ -328,7 +328,9 @@ async function storeGatewayMedia(
   const exp = Math.floor(Date.now() / 1000) + 300;
   const sig = signAgentFetch(key, root.id, displayPath, exp);
   const loopback = ctx.env.processEnv.AGENT_LOOPBACK_HOST;
-  const base = await reachableScannerEndpoint(scannerEndpoints(root.listen_urls, root.tailscale_hint, loopback));
+  const base = await reachableScannerEndpoint(
+    scannerEndpoints(root.listen_urls, root.tailscale_hint, loopback),
+  );
   if (!base) throw badRequest('No reachable scanner endpoint. Test the connection in Storage & Devices.');
   const url = new URL('/v1/upload', base);
   url.search = new URLSearchParams({ root: root.id, path: displayPath, exp: String(exp), sig }).toString();

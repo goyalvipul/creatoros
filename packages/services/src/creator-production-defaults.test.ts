@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { creatorAssetKind, creatorProductionDefaultsSchema, creatorVoiceSchema } from './creator-production-defaults';
+import {
+  creatorAssetKind,
+  creatorProductionDefaultsSchema,
+  creatorVoiceSchema,
+} from './creator-production-defaults';
 
 const id = 'c17b22af-4153-4a42-abf6-f8a5934cf933';
 
@@ -16,7 +20,10 @@ describe('Creator production defaults', () => {
   it('requires indexed UUIDs and separates sound from visual reference roles', () => {
     expect(creatorAssetKind('VOICE_REFERENCE')).toBe('AUDIO');
     expect(creatorAssetKind('WARDROBE')).toBe('IMAGE');
-    expect(creatorProductionDefaultsSchema.safeParse({ assets: [{ fileId: 'C:/test.png', role: 'AVATAR' }] }).success).toBe(false);
+    expect(
+      creatorProductionDefaultsSchema.safeParse({ assets: [{ fileId: 'C:/test.png', role: 'AVATAR' }] })
+        .success,
+    ).toBe(false);
     const asset = { fileId: id, role: 'WARDROBE', instructions: 'Clothing only' };
     expect(creatorProductionDefaultsSchema.parse({ assets: [asset] }).assets).toEqual([asset]);
     expect(creatorProductionDefaultsSchema.safeParse({ assets: [asset, asset] }).success).toBe(false);

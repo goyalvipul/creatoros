@@ -143,7 +143,15 @@ type Board = {
     state: string;
     detail: string | null;
   }[];
-  runGpuJobs: { id: string; runId: string; provider: string; status: string; error: string | null; startingImageFileId?: string | null; voiceProfileId?: string | null }[];
+  runGpuJobs: {
+    id: string;
+    runId: string;
+    provider: string;
+    status: string;
+    error: string | null;
+    startingImageFileId?: string | null;
+    voiceProfileId?: string | null;
+  }[];
   exclusive: boolean;
   parallelReads: boolean;
   skills: SkillVersion[];
@@ -1945,8 +1953,15 @@ export function AgentStudioCard() {
                             <Badge>{pretty(n.status)}</Badge>
                           </div>
                           <p className="break-all text-xs text-muted">{n.id}</p>
-                          {n.voiceProfileId && <p className="text-xs text-muted">VoiceStudio profile: {n.voiceProfileId}</p>}
-                          {n.startingImageFileId && <div className="mt-2 max-w-48 overflow-hidden rounded-lg border border-border"><p className="p-2 text-xs font-medium">Actual LTX starting image</p><ImageThumb fileId={n.startingImageFileId} /></div>}
+                          {n.voiceProfileId && (
+                            <p className="text-xs text-muted">VoiceStudio profile: {n.voiceProfileId}</p>
+                          )}
+                          {n.startingImageFileId && (
+                            <div className="mt-2 max-w-48 overflow-hidden rounded-lg border border-border">
+                              <p className="p-2 text-xs font-medium">Actual LTX starting image</p>
+                              <ImageThumb fileId={n.startingImageFileId} />
+                            </div>
+                          )}
                           {n.error && <p className="text-xs text-bad break-words">{n.error}</p>}
                         </div>
                       ))}
@@ -1979,7 +1994,12 @@ export function AgentStudioCard() {
                                 Recover this task
                               </Button>
                             )}
-                          {t.state === 'COMPLETED' && <GeneratedScenePreview result={t.result} brandId={data.agents.find((a) => a.id === run.agentId)?.config.brandId ?? null} />}
+                          {t.state === 'COMPLETED' && (
+                            <GeneratedScenePreview
+                              result={t.result}
+                              brandId={data.agents.find((a) => a.id === run.agentId)?.config.brandId ?? null}
+                            />
+                          )}
                           {t.result != null && (
                             <details className="mt-2 text-xs">
                               <summary className="cursor-pointer text-muted">
@@ -2132,7 +2152,6 @@ export function AgentStudioCard() {
   );
 }
 
-
 function GeneratedScenePreview({ result, brandId }: { result: unknown; brandId: string | null }) {
   const [description, setDescription] = useState('');
   const [category, setCategory] = useState('SCENE');
@@ -2141,33 +2160,78 @@ function GeneratedScenePreview({ result, brandId }: { result: unknown; brandId: 
   if (!result || typeof result !== 'object') return null;
   const row = result as Record<string, unknown>;
   const fileId = row.fileId;
-  if (row.taskType !== 'IMAGE_GENERATION' || typeof fileId !== 'string' ||
-      !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(fileId)) return null;
+  if (
+    row.taskType !== 'IMAGE_GENERATION' ||
+    typeof fileId !== 'string' ||
+    !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(fileId)
+  )
+    return null;
   return (
     <div className="mt-2 space-y-2 rounded-lg border border-border p-2">
       <div className="max-w-48 overflow-hidden rounded-md">
         <ImageThumb fileId={fileId} />
       </div>
-      <p className="text-xs text-muted">Generated project asset. It is not automatically a canonical identity reference.</p>
-      {brandId && <details>
-        <summary className="cursor-pointer text-xs font-medium">Approve for future reuse</summary>
-        <div className="space-y-2 pt-2">
-          <select className="w-full rounded-lg border border-border bg-panel p-2 text-sm" value={category} onChange={(e) => setCategory(e.target.value)} disabled={busy}>
-            {['SCENE', 'WARDROBE', 'LOCATION', 'EQUIPMENT', 'UNCATEGORIZED'].map((v) => <option key={v} value={v}>{v}</option>)}
-          </select>
-          <input className="w-full rounded-lg border border-border bg-panel p-2 text-sm" aria-label="Asset reuse description" placeholder="Describe the approved asset" maxLength={1000} value={description} onChange={(e) => setDescription(e.target.value)} disabled={busy} />
-          <Button size="sm" disabled={busy || !description.trim()} onClick={async () => {
-            if (!window.confirm('Approve this image for future reuse after reviewing it? This does not replace canonical identity.')) return;
-            setBusy(true); setMessage('');
-            try {
-              await post(path + '/assets/' + brandId, { fileId, category, description: description.trim(), approved: true });
-              setMessage('Approved in the creator asset catalogue.');
-            } catch (e) { setMessage(e instanceof Error ? e.message : 'Approval failed.'); }
-            finally { setBusy(false); }
-          }}>Approve asset</Button>
-          {message && <p className="text-xs text-muted">{message}</p>}
-        </div>
-      </details>}
+      <p className="text-xs text-muted">
+        Generated project asset. It is not automatically a canonical identity reference.
+      </p>
+      {brandId && (
+        <details>
+          <summary className="cursor-pointer text-xs font-medium">Approve for future reuse</summary>
+          <div className="space-y-2 pt-2">
+            <select
+              className="w-full rounded-lg border border-border bg-panel p-2 text-sm"
+              value={category}
+              onChange={(e) => setCategory(e.target.value)}
+              disabled={busy}
+            >
+              {['SCENE', 'WARDROBE', 'LOCATION', 'EQUIPMENT', 'UNCATEGORIZED'].map((v) => (
+                <option key={v} value={v}>
+                  {v}
+                </option>
+              ))}
+            </select>
+            <input
+              className="w-full rounded-lg border border-border bg-panel p-2 text-sm"
+              aria-label="Asset reuse description"
+              placeholder="Describe the approved asset"
+              maxLength={1000}
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              disabled={busy}
+            />
+            <Button
+              size="sm"
+              disabled={busy || !description.trim()}
+              onClick={async () => {
+                if (
+                  !window.confirm(
+                    'Approve this image for future reuse after reviewing it? This does not replace canonical identity.',
+                  )
+                )
+                  return;
+                setBusy(true);
+                setMessage('');
+                try {
+                  await post(path + '/assets/' + brandId, {
+                    fileId,
+                    category,
+                    description: description.trim(),
+                    approved: true,
+                  });
+                  setMessage('Approved in the creator asset catalogue.');
+                } catch (e) {
+                  setMessage(e instanceof Error ? e.message : 'Approval failed.');
+                } finally {
+                  setBusy(false);
+                }
+              }}
+            >
+              Approve asset
+            </Button>
+            {message && <p className="text-xs text-muted">{message}</p>}
+          </div>
+        </details>
+      )}
     </div>
   );
 }

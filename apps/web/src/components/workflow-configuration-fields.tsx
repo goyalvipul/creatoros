@@ -31,6 +31,9 @@ export function WorkflowConfigurationFields({
   projects,
   workers = [],
   sourceAgents,
+  section,
+  audioPending = false,
+  onAudioPendingChange,
 }: {
   config: Config;
   update: (v: Partial<Config>) => void;
@@ -38,6 +41,9 @@ export function WorkflowConfigurationFields({
   projects: Project[];
   workers?: { id: string; name: string }[];
   sourceAgents: { id: string; name: string; config: Config }[];
+  section?: 'production' | 'schedule' | 'audio' | 'knowledge';
+  audioPending?: boolean;
+  onAudioPendingChange?: (pending: boolean) => void;
 }) {
   const [mediaPath, setMediaPath] = useState('');
   const [rights, setRights] = useState(false);
@@ -93,9 +99,13 @@ export function WorkflowConfigurationFields({
     { keepPreviousData: false },
   );
   const video = c.workflow === 'H3_SHORT' || c.workflow === 'LTX_SHORT';
-  const profile = useApi<{ productionDefaults?: unknown } | null>(c.brandId && (video || c.workflow === 'IMAGE') ? '/ai/profile/effective' : null, {
-    query: { brandId: c.brandId }, keepPreviousData: false,
-  });
+  const profile = useApi<{ productionDefaults?: unknown } | null>(
+    c.brandId && (video || c.workflow === 'IMAGE') ? '/ai/profile/effective' : null,
+    {
+      query: { brandId: c.brandId },
+      keepPreviousData: false,
+    },
+  );
   const defaults = readDefaults(profile.data?.productionDefaults);
   const styles = defaults.assets.filter((a) => ['WARDROBE', 'LOCATION', 'PROP'].includes(a.role));
   const selectedStyles = c.creatorStyleFileIds ?? [];
@@ -116,12 +126,22 @@ export function WorkflowConfigurationFields({
     );
   }
   const graphReset = { graph: undefined, parallelCreative: false, skipOptionalAnalytics: false };
+  // Draft voice controls must not clear the approved narration or its DAG while editing.
+  function changeVoice() {
+    onAudioPendingChange?.(true);
+  }
+  function approveVoice() {
+    onAudioPendingChange?.(false);
+  }
   const ltx = c.ltx ?? { audioStartSec: 0, loraName: '', loraStrength: 0.75 };
   const h3Audio = c.h3Audio ?? { audioFileId: '', audioStartSec: 0, rightsConfirmed: true as const };
   const reference = c.referenceAudio ?? { videoFileId: '', startSec: 0, rightsConfirmed: true as const };
   return (
     <div className="space-y-4">
-      <section className="rounded-lg border border-border p-3 space-y-2">
+      <section
+        hidden={!!section && section !== 'production'}
+        className="rounded-lg border border-border p-3 space-y-2"
+      >
         <h4 className="font-medium">Production and budgets</h4>
         {(video || c.workflow === 'IMAGE') && (
           <label className="block text-sm">
@@ -146,30 +166,72 @@ export function WorkflowConfigurationFields({
           <div className="space-y-2 rounded-lg border border-border p-3">
             <div className="flex items-center justify-between gap-2">
               <strong className="text-sm">Creator style references</strong>
-              <a className="text-xs underline" href={'/creator-profiles?brandId=' + encodeURIComponent(c.brandId)}>Manage profile</a>
+              <a
+                className="text-xs underline"
+                href={'/creator-profiles?brandId=' + encodeURIComponent(c.brandId)}
+              >
+                Manage profile
+              </a>
             </div>
-            <p className="text-xs text-muted">Optional. Select only the wardrobe, location or props needed for this workflow. ChatGPT may create new scenes when these are empty.</p>
+            <p className="text-xs text-muted">
+              Optional. Select only the wardrobe, location or props needed for this workflow. ChatGPT may
+              create new scenes when these are empty.
+            </p>
             {profile.error && <p className="text-xs text-bad">{profile.error.message}</p>}
-            {styles.map((a) => <label key={a.role + a.fileId} className="flex items-center gap-2 text-sm">
-              <input type="checkbox" checked={selectedStyles.includes(a.fileId)}
-                disabled={!selectedStyles.includes(a.fileId) && selectedStyles.length >= 5}
-                onChange={(e) => update({ creatorStyleFileIds: e.target.checked ? [...selectedStyles, a.fileId] : selectedStyles.filter((id) => id !== a.fileId) })} />
-              <LibraryImage fileId={a.fileId} className="size-10 shrink-0 rounded" compact />
-              <span className="min-w-0 flex-1">{a.role} · {a.instructions || 'Approved style reference'}</span>
-            </label>)}
-            {selectedStyles.filter((id) => !styles.some((a) => a.fileId === id)).map((id) =>
-              <Button key={id} size="sm" onClick={() => update({ creatorStyleFileIds: selectedStyles.filter((v) => v !== id) })}>Remove unavailable reference</Button>
-            )}
+            {styles.map((a) => (
+              <label key={a.role + a.fileId} className="flex items-center gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  checked={selectedStyles.includes(a.fileId)}
+                  disabled={!selectedStyles.includes(a.fileId) && selectedStyles.length >= 5}
+                  onChange={(e) =>
+                    update({
+                      creatorStyleFileIds: e.target.checked
+                        ? [...selectedStyles, a.fileId]
+                        : selectedStyles.filter((id) => id !== a.fileId),
+                    })
+                  }
+                />
+                <LibraryImage fileId={a.fileId} className="size-10 shrink-0 rounded" compact />
+                <span className="min-w-0 flex-1">
+                  {a.role} · {a.instructions || 'Approved style reference'}
+                </span>
+              </label>
+            ))}
+            {selectedStyles
+              .filter((id) => !styles.some((a) => a.fileId === id))
+              .map((id) => (
+                <Button
+                  key={id}
+                  size="sm"
+                  onClick={() => update({ creatorStyleFileIds: selectedStyles.filter((v) => v !== id) })}
+                >
+                  Remove unavailable reference
+                </Button>
+              ))}
             {!styles.length && <p className="text-xs text-muted">No optional style assets configured.</p>}
-            {c.workflow === 'LTX_SHORT' && <p className="text-xs font-medium">LTX: one coherent starting image, composed from identity and selected style references.</p>}
-            {video && c.assetQuality && <label className="block text-sm">Scene acquisition policy
-              <select className={field} value={c.assetMode ?? ''} onChange={(e) => update({ assetMode: (e.target.value || undefined) as Config['assetMode'] })}>
-                <option value="">Inherit creator profile ({defaults.assetMode})</option>
-                <option value="AUTO">Reuse or generate automatically</option>
-                <option value="GENERATE_NEW">Generate fresh scene</option>
-                <option value="LIBRARY_ONLY">Approved Library scenes only</option>
-              </select>
-            </label>}
+            {c.workflow === 'LTX_SHORT' && (
+              <p className="text-xs font-medium">
+                LTX: one coherent starting image, composed from identity and selected style references.
+              </p>
+            )}
+            {video && c.assetQuality && (
+              <label className="block text-sm">
+                Scene acquisition policy
+                <select
+                  className={field}
+                  value={c.assetMode ?? ''}
+                  onChange={(e) =>
+                    update({ assetMode: (e.target.value || undefined) as Config['assetMode'] })
+                  }
+                >
+                  <option value="">Inherit creator profile ({defaults.assetMode})</option>
+                  <option value="AUTO">Reuse or generate automatically</option>
+                  <option value="GENERATE_NEW">Generate fresh scene</option>
+                  <option value="LIBRARY_ONLY">Approved Library scenes only</option>
+                </select>
+              </label>
+            )}
           </div>
         )}
         <div className="grid gap-2 sm:grid-cols-2">
@@ -346,7 +408,10 @@ export function WorkflowConfigurationFields({
           </>
         )}
       </section>
-      <section className="rounded-lg border border-border p-3 space-y-2">
+      <section
+        hidden={!!section && section !== 'schedule'}
+        className="rounded-lg border border-border p-3 space-y-2"
+      >
         <h4 className="font-medium">Schedule details</h4>
         {c.schedule.kind === 'WEEKLY' && (
           <div className="flex flex-wrap gap-2">
@@ -398,7 +463,10 @@ export function WorkflowConfigurationFields({
         </p>
       </section>
       {video && (
-        <section className="rounded-lg border border-border p-3 space-y-2">
+        <section
+          hidden={!!section && section !== 'audio'}
+          className="rounded-lg border border-border p-3 space-y-2"
+        >
           <h4 className="font-medium">Audio and reference media</h4>
           {c.workflow === 'LTX_SHORT' && (
             <>
@@ -486,12 +554,18 @@ export function WorkflowConfigurationFields({
                 onChange={(e) => {
                   const mode = e.target.value as typeof audioMode;
                   setAudioMode(mode);
-                  if (c.workflow === 'LTX_SHORT' && mode === 'TTS') setTtsProvider('VOICESTUDIO');
+                  if (mode === 'TTS') {
+                    if (!c.ttsAudio || c.workflow === 'LTX_SHORT') setTtsProvider('VOICESTUDIO');
+                    changeVoice();
+                    return;
+                  }
+                  approveVoice();
                   update({
                     ...graphReset,
                     h3Audio: undefined,
                     referenceAudio: undefined,
-                    ttsAudio: undefined, inheritCreatorVoice: false,
+                    ttsAudio: undefined,
+                    inheritCreatorVoice: false,
                     durationMode: undefined,
                     ...(c.workflow === 'LTX_SHORT'
                       ? { ltx: { ...ltx, audioFileId: undefined, audioStartSec: 0 } }
@@ -520,18 +594,44 @@ export function WorkflowConfigurationFields({
             </label>
             {audioMode === 'TTS' && (
               <div className="space-y-2">
-                {defaultVoice && <div className="rounded-lg border border-border p-3 text-sm">
-                  <strong>Creator VoiceStudio default</strong>
-                  <p className="text-xs text-muted">{defaultVoice.profileId} · {defaultVoice.speed}x · {defaultVoice.workerMode}</p>
-                  <Button size="sm" variant={c.inheritCreatorVoice ? 'primary' : 'secondary'} onClick={() => {
-                    setTtsProvider('VOICESTUDIO'); setVoiceWorker(defaultVoice.workerId); setVoiceId(defaultVoice.profileId);
-                    setVoiceSpeed(defaultVoice.speed); setVoiceAuto(defaultVoice.workerMode === 'AUTO');
-                    update({ ...graphReset, inheritCreatorVoice: true, ttsAudio: { ...defaultVoice, creatorId: c.brandId },
-                      durationMode: c.durationMode ?? 'NARRATION', h3Audio: undefined, referenceAudio: undefined, referenceFromResearch: undefined,
-                      ...(c.workflow === 'LTX_SHORT' ? { ltx: { ...ltx, audioFileId: undefined, audioStartSec: 0 } } : {}) });
-                  }}>{c.inheritCreatorVoice ? 'Using creator default' : 'Use creator default'}</Button>
-                  <p className="text-xs text-muted">New runs resolve the current approved profile. Selecting an explicit voice below overrides it.</p>
-                </div>}
+                {defaultVoice && (
+                  <div className="rounded-lg border border-border p-3 text-sm">
+                    <strong>Creator VoiceStudio default</strong>
+                    <p className="text-xs text-muted">
+                      {defaultVoice.profileId} · {defaultVoice.speed}x · {defaultVoice.workerMode}
+                    </p>
+                    <Button
+                      size="sm"
+                      variant={c.inheritCreatorVoice ? 'primary' : 'secondary'}
+                      onClick={() => {
+                        setTtsProvider('VOICESTUDIO');
+                        setVoiceWorker(defaultVoice.workerId);
+                        setVoiceId(defaultVoice.profileId);
+                        setVoiceSpeed(defaultVoice.speed);
+                        setVoiceAuto(defaultVoice.workerMode === 'AUTO');
+                        approveVoice();
+                        update({
+                          ...graphReset,
+                          inheritCreatorVoice: true,
+                          ttsAudio: { ...defaultVoice, creatorId: c.brandId },
+                          durationMode: c.durationMode ?? (c.ttsAudio ? 'FIXED' : 'NARRATION'),
+                          h3Audio: undefined,
+                          referenceAudio: undefined,
+                          referenceFromResearch: undefined,
+                          ...(c.workflow === 'LTX_SHORT'
+                            ? { ltx: { ...ltx, audioFileId: undefined, audioStartSec: 0 } }
+                            : {}),
+                        });
+                      }}
+                    >
+                      {c.inheritCreatorVoice ? 'Using creator default' : 'Use creator default'}
+                    </Button>
+                    <p className="text-xs text-muted">
+                      New runs resolve the current approved profile. Selecting an explicit voice below
+                      overrides it.
+                    </p>
+                  </div>
+                )}
                 <label className="block text-sm">
                   Speech provider
                   <select
@@ -539,7 +639,7 @@ export function WorkflowConfigurationFields({
                     value={ttsProvider}
                     onChange={(e) => {
                       setTtsProvider(e.target.value as typeof ttsProvider);
-                      update({ ttsAudio: undefined, inheritCreatorVoice: false, durationMode: undefined, ...graphReset });
+                      changeVoice();
                     }}
                   >
                     <option value="VOICESTUDIO">VoiceStudio — preferred</option>
@@ -557,7 +657,7 @@ export function WorkflowConfigurationFields({
                           onChange={(e) => {
                             setVoiceWorker(e.target.value);
                             setVoiceId('');
-                            update({ ttsAudio: undefined, inheritCreatorVoice: false, durationMode: undefined, ...graphReset });
+                            changeVoice();
                           }}
                         >
                           <option value="">Select a paired Windows PC</option>
@@ -578,7 +678,7 @@ export function WorkflowConfigurationFields({
                         onClick={() => {
                           setVoiceWorker(capableVoiceWorkers[0]!.id);
                           setVoiceId('');
-                          update({ ttsAudio: undefined, inheritCreatorVoice: false, durationMode: undefined, ...graphReset });
+                          changeVoice();
                         }}
                       >
                         Use detected machine
@@ -590,7 +690,7 @@ export function WorkflowConfigurationFields({
                         checked={voiceAuto}
                         onChange={(e) => {
                           setVoiceAuto(e.target.checked);
-                          update({ ttsAudio: undefined, inheritCreatorVoice: false, durationMode: undefined, ...graphReset });
+                          changeVoice();
                         }}
                       />
                       Auto narration GPU — prefer RTX 3090, only when the exact approved voice is present and
@@ -603,10 +703,13 @@ export function WorkflowConfigurationFields({
                         value={voiceId}
                         onChange={(e) => {
                           setVoiceId(e.target.value);
-                          update({ ttsAudio: undefined, inheritCreatorVoice: false, durationMode: undefined, ...graphReset });
+                          changeVoice();
                         }}
                       >
                         <option value="">Select saved voice</option>
+                        {voiceId && !availableVoices.some((p) => p.id === voiceId) && (
+                          <option value={voiceId}>Saved profile {voiceId} (catalogue unavailable)</option>
+                        )}
                         {availableVoices.map((p) => (
                           <option key={p.id} value={p.id}>
                             {p.name}
@@ -626,12 +729,20 @@ export function WorkflowConfigurationFields({
                         value={voiceSpeed}
                         onChange={(e) => {
                           setVoiceSpeed(Number(e.target.value));
-                          update({ ttsAudio: undefined, inheritCreatorVoice: false, durationMode: undefined, ...graphReset });
+                          changeVoice();
                         }}
                       />
                     </label>
                     {voiceWorkers.error ? (
-                      <p className="text-xs text-bad">{voiceWorkers.error.message}</p>
+                      <div role="alert" className="flex flex-wrap items-center gap-2 text-xs text-bad">
+                        <span>
+                          Voice catalogue unavailable: {voiceWorkers.error.message}. Your approved
+                          configuration is retained.
+                        </span>
+                        <Button size="sm" onClick={() => void voiceWorkers.mutate()}>
+                          Retry catalogue
+                        </Button>
+                      </div>
                     ) : null}
                     {!capableVoiceWorkers.length ? (
                       <div className="text-xs text-muted">
@@ -653,15 +764,25 @@ export function WorkflowConfigurationFields({
                     ) : null}
                   </>
                 ) : (
-                  <p className="text-xs text-muted">Qwen preset: MehakNatural.wav</p>
+                  <p className="text-xs text-muted">
+                    Legacy Qwen preset: MehakNatural.wav. Select and approve VoiceStudio for a
+                    creator-specific voice. There is no automatic fallback.
+                  </p>
                 )}
                 <label className="flex items-start gap-2 text-sm">
                   <input
                     type="checkbox"
                     checked={
-                      ttsProvider === 'VOICESTUDIO'
-                        ? !!vs && vs.creatorId === c.brandId && vs.profileRevision === approvedVoice?.revision
-                        : !!c.ttsAudio && c.ttsAudio.provider !== 'VOICESTUDIO'
+                      !audioPending &&
+                      (ttsProvider === 'VOICESTUDIO'
+                        ? !!vs &&
+                          vs.creatorId === c.brandId &&
+                          vs.profileId === voiceId &&
+                          vs.workerId === voiceWorkerId &&
+                          vs.speed === voiceSpeed &&
+                          (vs.workerMode === 'AUTO') === voiceAuto &&
+                          (!approvedVoice || vs.profileRevision === approvedVoice.revision)
+                        : c.ttsAudio?.provider === 'QWEN')
                     }
                     disabled={
                       ttsProvider === 'VOICESTUDIO' &&
@@ -672,9 +793,17 @@ export function WorkflowConfigurationFields({
                         voiceSpeed < 0.75 ||
                         voiceSpeed > 1.25)
                     }
-                    onChange={(e) =>
+                    onChange={(e) => {
+                      if (!e.target.checked) {
+                        changeVoice();
+                        return;
+                      }
+                      approveVoice();
                       update({
                         inheritCreatorVoice: false,
+                        h3Audio: undefined,
+                        referenceAudio: undefined,
+                        referenceFromResearch: undefined,
                         ttsAudio: !e.target.checked
                           ? undefined
                           : ttsProvider === 'QWEN'
@@ -691,17 +820,40 @@ export function WorkflowConfigurationFields({
                                   rightsConfirmed: true,
                                 }
                               : undefined,
-                        durationMode: e.target.checked ? (c.durationMode ?? 'NARRATION') : undefined,
+                        durationMode: c.durationMode ?? (c.ttsAudio ? 'FIXED' : 'NARRATION'),
                         ...(c.workflow === 'LTX_SHORT'
                           ? { ltx: { ...ltx, audioFileId: undefined, audioStartSec: 0 } }
                           : {}),
                         ...graphReset,
-                      })
-                    }
+                      });
+                    }}
                   />
                   I approve this voice for this creator and have permission to synthesize original speech.
                 </label>
-                {c.ttsAudio && (
+                {audioPending && (
+                  <div role="status" className="space-y-2 rounded border border-border p-2 text-sm text-warn">
+                    <p>
+                      Approve the selected voice before saving. Existing audio settings and workflow nodes are
+                      retained until approval.
+                    </p>
+                    {c.ttsAudio && (
+                      <Button
+                        size="sm"
+                        onClick={() => {
+                          setTtsProvider(vs ? 'VOICESTUDIO' : 'QWEN');
+                          setVoiceWorker(vs?.workerId ?? '');
+                          setVoiceId(vs?.profileId ?? '');
+                          setVoiceSpeed(vs?.speed ?? 1);
+                          setVoiceAuto(vs ? vs.workerMode === 'AUTO' : true);
+                          approveVoice();
+                        }}
+                      >
+                        Restore approved voice
+                      </Button>
+                    )}
+                  </div>
+                )}
+                {c.ttsAudio && !audioPending && (
                   <label className="block text-sm">
                     Video timing
                     <select
@@ -884,89 +1036,93 @@ export function WorkflowConfigurationFields({
           </>
         </section>
       )}
-      <AgentContextFields
-        brandId={c.brandId}
-        skills={skills}
-        selected={c.sharedSkills ?? []}
-        lessons={c.learningIds ?? []}
-        onSkills={(v) => update({ sharedSkills: v })}
-        onLessons={(v) => update({ learningIds: v })}
-      />
-      <section className="rounded-lg border border-border p-3 space-y-2">
-        <h4 className="font-medium">Inline skills and memory</h4>
-        {c.skills.map((s, i) => (
-          <div className="space-y-1" key={i}>
-            <label className="block text-sm">
-              Skill name
-              <input
-                className={field}
-                value={s.name}
-                onChange={(e) =>
-                  update({ skills: c.skills.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)) })
-                }
-              />
-            </label>
-            <label className="block text-sm">
-              Instructions
-              <textarea
-                className={field}
-                rows={3}
-                value={s.instructions}
-                onChange={(e) =>
-                  update({
-                    skills: c.skills.map((x, j) => (j === i ? { ...x, instructions: e.target.value } : x)),
-                  })
-                }
-              />
-            </label>
-            <Button size="sm" onClick={() => update({ skills: c.skills.filter((_, j) => j !== i) })}>
-              Remove skill
-            </Button>
-          </div>
-        ))}
-        <Button
-          size="sm"
-          disabled={c.skills.length >= 5}
-          onClick={() => update({ skills: [...c.skills, { name: '', instructions: '' }] })}
-        >
-          Add inline skill
-        </Button>
-        {c.memory.map((m, i) => (
-          <div className="space-y-1" key={i}>
-            <label className="block text-sm">
-              Memory key
-              <input
-                className={field}
-                value={m.key}
-                onChange={(e) =>
-                  update({ memory: c.memory.map((x, j) => (j === i ? { ...x, key: e.target.value } : x)) })
-                }
-              />
-            </label>
-            <label className="block text-sm">
-              Memory value
-              <textarea
-                className={field}
-                rows={3}
-                value={m.value}
-                onChange={(e) =>
-                  update({ memory: c.memory.map((x, j) => (j === i ? { ...x, value: e.target.value } : x)) })
-                }
-              />
-            </label>
-            <Button size="sm" onClick={() => update({ memory: c.memory.filter((_, j) => j !== i) })}>
-              Remove memory
-            </Button>
-          </div>
-        ))}
-        <Button
-          size="sm"
-          disabled={c.memory.length >= 10}
-          onClick={() => update({ memory: [...c.memory, { key: '', value: '' }] })}
-        >
-          Add memory
-        </Button>
-      </section>
+      <div hidden={!!section && section !== 'knowledge'} className="space-y-3">
+        <AgentContextFields
+          brandId={c.brandId}
+          skills={skills}
+          selected={c.sharedSkills ?? []}
+          lessons={c.learningIds ?? []}
+          onSkills={(v) => update({ sharedSkills: v })}
+          onLessons={(v) => update({ learningIds: v })}
+        />
+        <section className="rounded-lg border border-border p-3 space-y-2">
+          <h4 className="font-medium">Inline skills and memory</h4>
+          {c.skills.map((s, i) => (
+            <div className="space-y-1" key={i}>
+              <label className="block text-sm">
+                Skill name
+                <input
+                  className={field}
+                  value={s.name}
+                  onChange={(e) =>
+                    update({ skills: c.skills.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)) })
+                  }
+                />
+              </label>
+              <label className="block text-sm">
+                Instructions
+                <textarea
+                  className={field}
+                  rows={3}
+                  value={s.instructions}
+                  onChange={(e) =>
+                    update({
+                      skills: c.skills.map((x, j) => (j === i ? { ...x, instructions: e.target.value } : x)),
+                    })
+                  }
+                />
+              </label>
+              <Button size="sm" onClick={() => update({ skills: c.skills.filter((_, j) => j !== i) })}>
+                Remove skill
+              </Button>
+            </div>
+          ))}
+          <Button
+            size="sm"
+            disabled={c.skills.length >= 5}
+            onClick={() => update({ skills: [...c.skills, { name: '', instructions: '' }] })}
+          >
+            Add inline skill
+          </Button>
+          {c.memory.map((m, i) => (
+            <div className="space-y-1" key={i}>
+              <label className="block text-sm">
+                Memory key
+                <input
+                  className={field}
+                  value={m.key}
+                  onChange={(e) =>
+                    update({ memory: c.memory.map((x, j) => (j === i ? { ...x, key: e.target.value } : x)) })
+                  }
+                />
+              </label>
+              <label className="block text-sm">
+                Memory value
+                <textarea
+                  className={field}
+                  rows={3}
+                  value={m.value}
+                  onChange={(e) =>
+                    update({
+                      memory: c.memory.map((x, j) => (j === i ? { ...x, value: e.target.value } : x)),
+                    })
+                  }
+                />
+              </label>
+              <Button size="sm" onClick={() => update({ memory: c.memory.filter((_, j) => j !== i) })}>
+                Remove memory
+              </Button>
+            </div>
+          ))}
+          <Button
+            size="sm"
+            disabled={c.memory.length >= 10}
+            onClick={() => update({ memory: [...c.memory, { key: '', value: '' }] })}
+          >
+            Add memory
+          </Button>
+        </section>
+      </div>
     </div>
   );
 }

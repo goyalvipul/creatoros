@@ -4,10 +4,30 @@ import { useEffect, useState } from 'react';
 import { useMe } from '@/components/shell';
 import { Button, Card, CardTitle, Field, Input, Notice, Textarea } from '@/components/ui';
 import { post, put, refresh, useApi } from '@/lib/api';
-import { brandDetailsFromText, mergeCreatorProfileImport, type BrandDetails } from '@/lib/creator-profile-import';
+import {
+  brandDetailsFromText,
+  mergeCreatorProfileImport,
+  type BrandDetails,
+} from '@/lib/creator-profile-import';
 import { useCatalog, type Brand } from '@/lib/options';
-import { DuplicateProfile, IdentitySharing, ProfileReadiness, ProfileVoiceTest, type EffectiveProfile } from './creator-profile-p1';
-import { CreatorThumb, ProfileFileLabel, ProfileLibraryPicker, ProfileAssets, ProfileUpload, ProfileVoice, ProfileProduction, readDefaults, type ProductionDefaults } from './creator-production-assets';
+import {
+  DuplicateProfile,
+  IdentitySharing,
+  ProfileReadiness,
+  ProfileVoiceTest,
+  type EffectiveProfile,
+} from './creator-profile-p1';
+import {
+  CreatorThumb,
+  ProfileFileLabel,
+  ProfileLibraryPicker,
+  ProfileAssets,
+  ProfileUpload,
+  ProfileVoice,
+  ProfileProduction,
+  readDefaults,
+  type ProductionDefaults,
+} from './creator-production-assets';
 
 const sections = [
   {
@@ -45,10 +65,18 @@ const sections = [
   },
 ] as const;
 const fields = sections.flatMap((section) => [...section.fields]);
-type Profile = Record<string, unknown> & { brandId: string | null; referenceFileIds: string[]; productionDefaults: ProductionDefaults };
+type Profile = Record<string, unknown> & {
+  brandId: string | null;
+  referenceFileIds: string[];
+  productionDefaults: ProductionDefaults;
+};
 
 function normalize(value: Record<string, unknown> | null, brandId: string | null): Profile {
-  const result: Profile = { brandId, referenceFileIds: [], productionDefaults: readDefaults(value?.productionDefaults) };
+  const result: Profile = {
+    brandId,
+    referenceFileIds: [],
+    productionDefaults: readDefaults(value?.productionDefaults),
+  };
   for (const [key] of fields) result[key] = typeof value?.[key] === 'string' ? value[key] : '';
   if (Array.isArray(value?.referenceFileIds))
     result.referenceFileIds = value.referenceFileIds.filter((id): id is string => typeof id === 'string');
@@ -94,38 +122,58 @@ export function CreatorProfiles({ initialBrandId }: { initialBrandId: string | n
   return (
     <div className="mx-auto max-w-[1440px] space-y-4">
       <header className="flex flex-wrap items-center justify-between gap-3">
-        <div><h1 className="text-xl font-semibold tracking-tight">Creator profiles</h1>
-          <p className="text-sm text-muted">Identity, creative assets and production defaults in one place.</p></div>
+        <div>
+          <h1 className="text-xl font-semibold tracking-tight">Creator profiles</h1>
+          <p className="text-sm text-muted">
+            Identity, creative assets and production defaults in one place.
+          </p>
+        </div>
       </header>
       <div className="grid items-start gap-4 lg:grid-cols-[220px_minmax(0,1fr)]">
-      <aside className="min-w-0 rounded-xl border border-border bg-panel p-2 lg:sticky lg:top-3">
-        <p className="px-2 py-2 text-xs font-medium text-muted">CREATORS</p>
-        <nav aria-label="Creators" className="flex gap-1 overflow-x-auto lg:flex-col">
-          {[{ id: '', name: 'Workspace default' }, ...brands.filter((b) => b.active !== false)].map((b) => <button
-            type="button" key={b.id} disabled={saving} aria-current={selected === b.id ? 'page' : undefined}
-            className={'flex shrink-0 items-center gap-2 rounded-lg border px-2 py-2 text-left text-sm lg:w-full ' +
-              (selected === b.id ? 'border-accent bg-panel2 font-semibold' : 'border-transparent hover:bg-panel2')}
-            onClick={() => { if (dirty && !window.confirm('Discard unsaved creator changes?')) return; setDirty(false); setSelected(b.id); }}>
-            <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-panel2 text-xs font-semibold">{b.name.slice(0, 1)}</span>
-            <span className="min-w-0 truncate">{b.name}</span>
-          </button>)}
-        </nav>
-      </aside>
-      <main className="min-w-0">
-      {selected && !brand ? (
-        <Notice tone="bad">Creator not found. Select an available creator.</Notice>
-      ) : (
-        <ProfileEditor
-          key={selected}
-          brand={brand ?? null}
-          creators={brands}
-          owner={owner}
-          onDirty={setDirty}
-          onSaving={setSaving}
-          onBrandSaved={() => void catalog.mutate()}
-        />
-      )}
-      </main>
+        <aside className="min-w-0 rounded-xl border border-border bg-panel p-2 lg:sticky lg:top-3">
+          <p className="px-2 py-2 text-xs font-medium text-muted">CREATORS</p>
+          <nav aria-label="Creators" className="flex gap-1 overflow-x-auto lg:flex-col">
+            {[{ id: '', name: 'Workspace default' }, ...brands.filter((b) => b.active !== false)].map((b) => (
+              <button
+                type="button"
+                key={b.id}
+                disabled={saving}
+                aria-current={selected === b.id ? 'page' : undefined}
+                className={
+                  'flex shrink-0 items-center gap-2 rounded-lg border px-2 py-2 text-left text-sm lg:w-full ' +
+                  (selected === b.id
+                    ? 'border-accent bg-panel2 font-semibold'
+                    : 'border-transparent hover:bg-panel2')
+                }
+                onClick={() => {
+                  if (dirty && !window.confirm('Discard unsaved creator changes?')) return;
+                  setDirty(false);
+                  setSelected(b.id);
+                }}
+              >
+                <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-panel2 text-xs font-semibold">
+                  {b.name.slice(0, 1)}
+                </span>
+                <span className="min-w-0 truncate">{b.name}</span>
+              </button>
+            ))}
+          </nav>
+        </aside>
+        <main className="min-w-0">
+          {selected && !brand ? (
+            <Notice tone="bad">Creator not found. Select an available creator.</Notice>
+          ) : (
+            <ProfileEditor
+              key={selected}
+              brand={brand ?? null}
+              creators={brands}
+              owner={owner}
+              onDirty={setDirty}
+              onSaving={setSaving}
+              onBrandSaved={() => void catalog.mutate()}
+            />
+          )}
+        </main>
       </div>
     </div>
   );
@@ -152,7 +200,8 @@ function ProfileEditor({
     keepPreviousData: false,
   });
   const effective = useApi<EffectiveProfile>(brandId ? '/ai/profile/effective' : null, {
-    query: { brandId }, keepPreviousData: false,
+    query: { brandId },
+    keepPreviousData: false,
   });
   const [draft, setDraft] = useState<Profile | null>(null);
   const [brandDraft, setBrandDraft] = useState<{ description: string; pillars: string } | null>(null);
@@ -176,10 +225,16 @@ function ProfileEditor({
     pillars: (brand?.contentPillars ?? []).join('\n'),
   };
   const update = (key: string, next: unknown) => setDraft({ ...value, [key]: next });
-  const updateProduction = (next: ProductionDefaults | ((previous: ProductionDefaults) => ProductionDefaults)) => setDraft((prev) => {
-    const current = prev ?? value;
-    return { ...current, productionDefaults: typeof next === 'function' ? next(current.productionDefaults) : next };
-  });
+  const updateProduction = (
+    next: ProductionDefaults | ((previous: ProductionDefaults) => ProductionDefaults),
+  ) =>
+    setDraft((prev) => {
+      const current = prev ?? value;
+      return {
+        ...current,
+        productionDefaults: typeof next === 'function' ? next(current.productionDefaults) : next,
+      };
+    });
   const move = (index: number, delta: number) => {
     const refs = [...value.referenceFileIds];
     const target = index + delta;
@@ -193,7 +248,10 @@ function ProfileEditor({
     setError('');
     setMessage('');
     try {
-      const payload = { ...(draft ?? { brandId }), ...(brand && brandDraft ? { brandDetails: brandDetailsFromText(brandDraft) } : {}) };
+      const payload = {
+        ...(draft ?? { brandId }),
+        ...(brand && brandDraft ? { brandDetails: brandDetailsFromText(brandDraft) } : {}),
+      };
       const saved = await put<Record<string, unknown>>('/ai/profile', payload);
       await profile.mutate(saved, false);
       setDraft(null);
@@ -212,65 +270,178 @@ function ProfileEditor({
     <div className="space-y-3">
       <header className="rounded-xl border border-border bg-panel p-4">
         <div className="flex flex-wrap items-center gap-3">
-          <div className="w-16 shrink-0">{value.productionDefaults.assets.find((a) => a.role === 'AVATAR')?.fileId || effective.data?.referenceFileIds[0] || value.referenceFileIds[0] ?
-            <CreatorThumb fileId={value.productionDefaults.assets.find((a) => a.role === 'AVATAR')?.fileId ?? effective.data?.referenceFileIds[0] ?? value.referenceFileIds[0]!} /> :
-            <div className="grid aspect-square place-items-center rounded-lg bg-panel2 text-xl font-semibold">{(brand?.name ?? 'Workspace').slice(0, 1)}</div>}</div>
-          <div className="min-w-0 flex-1"><h2 className="text-lg font-semibold">{brand?.name ?? 'Workspace default'}</h2>
+          <div className="w-16 shrink-0">
+            {value.productionDefaults.assets.find((a) => a.role === 'AVATAR')?.fileId ||
+            effective.data?.referenceFileIds[0] ||
+            value.referenceFileIds[0] ? (
+              <CreatorThumb
+                fileId={
+                  value.productionDefaults.assets.find((a) => a.role === 'AVATAR')?.fileId ??
+                  effective.data?.referenceFileIds[0] ??
+                  value.referenceFileIds[0]!
+                }
+              />
+            ) : (
+              <div className="grid aspect-square place-items-center rounded-lg bg-panel2 text-xl font-semibold">
+                {(brand?.name ?? 'Workspace').slice(0, 1)}
+              </div>
+            )}
+          </div>
+          <div className="min-w-0 flex-1">
+            <h2 className="text-lg font-semibold">{brand?.name ?? 'Workspace default'}</h2>
             <p className="truncate text-xs text-muted">{String(value.niche || 'Creator configuration')}</p>
-            <p className="mt-1 text-xs text-muted">{dirty ? 'Unsaved changes' : profile.data ? 'Saved configuration' : 'Not configured yet'}</p></div>
-          {owner && <div className="flex gap-2"><Button size="sm" disabled={!dirty || busy} onClick={() => { setDraft(null); setBrandDraft(null); setPreview(null); setError(''); setMessage(''); }}>Discard</Button>
-            <Button size="sm" variant="primary" busy={busy} disabled={!dirty || busy} onClick={() => void save()}>Save changes</Button></div>}
+            <p className="mt-1 text-xs text-muted">
+              {dirty ? 'Unsaved changes' : profile.data ? 'Saved configuration' : 'Not configured yet'}
+            </p>
+          </div>
+          {owner && (
+            <div className="flex gap-2">
+              <Button
+                size="sm"
+                disabled={!dirty || busy}
+                onClick={() => {
+                  setDraft(null);
+                  setBrandDraft(null);
+                  setPreview(null);
+                  setError('');
+                  setMessage('');
+                }}
+              >
+                Discard
+              </Button>
+              <Button
+                size="sm"
+                variant="primary"
+                busy={busy}
+                disabled={!dirty || busy}
+                onClick={() => void save()}
+              >
+                Save changes
+              </Button>
+            </div>
+          )}
         </div>
         <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
           {[
-            { label: 'Identity', detail: (value.productionDefaults.sharedIdentity ? (effective.data?.referenceFileIds.length ?? 0) : value.referenceFileIds.length) + ' canonical images', target: 'Images' },
-            { label: 'Voice', detail: (value.productionDefaults.sharedIdentity?.shareVoice ? effective.data?.productionDefaults.voiceStudio : value.productionDefaults.voiceStudio) ? 'Configured' : 'Not configured', target: 'VoiceStudio' },
-            { label: 'Assets', detail: value.productionDefaults.assets.length + ' attached', target: 'Images' },
-            { label: 'Engine', detail: value.productionDefaults.preferredEngine === 'LTX_SHORT' ? 'LTX' : value.productionDefaults.preferredEngine === 'H3_SHORT' ? 'MiniMax H3' : 'Workflow decides', target: 'Production' },
-          ].map((item) => <button type="button" key={item.label} onClick={() => setTab(item.target)} className="min-w-0 rounded-lg border border-border p-2 text-left hover:bg-panel2"><span className="block text-xs text-muted">{item.label}</span><span className="block truncate text-sm font-medium">{item.detail}</span></button>)}
+            {
+              label: 'Identity',
+              detail:
+                (value.productionDefaults.sharedIdentity
+                  ? (effective.data?.referenceFileIds.length ?? 0)
+                  : value.referenceFileIds.length) + ' canonical images',
+              target: 'Images',
+            },
+            {
+              label: 'Voice',
+              detail: (
+                value.productionDefaults.sharedIdentity?.shareVoice
+                  ? effective.data?.productionDefaults.voiceStudio
+                  : value.productionDefaults.voiceStudio
+              )
+                ? 'Configured'
+                : 'Not configured',
+              target: 'VoiceStudio',
+            },
+            {
+              label: 'Assets',
+              detail: value.productionDefaults.assets.length + ' attached',
+              target: 'Images',
+            },
+            {
+              label: 'Engine',
+              detail:
+                value.productionDefaults.preferredEngine === 'LTX_SHORT'
+                  ? 'LTX'
+                  : value.productionDefaults.preferredEngine === 'H3_SHORT'
+                    ? 'MiniMax H3'
+                    : 'Workflow decides',
+              target: 'Production',
+            },
+          ].map((item) => (
+            <button
+              type="button"
+              key={item.label}
+              onClick={() => setTab(item.target)}
+              className="min-w-0 rounded-lg border border-border p-2 text-left hover:bg-panel2"
+            >
+              <span className="block text-xs text-muted">{item.label}</span>
+              <span className="block truncate text-sm font-medium">{item.detail}</span>
+            </button>
+          ))}
         </div>
       </header>
       {error && <Notice tone="bad">{error}</Notice>}
       {message && <Notice>{message}</Notice>}
       <div className="flex gap-1 overflow-x-auto rounded-lg border border-border bg-panel p-1.5">
-        {['Overview', 'Identity', 'Images', 'Sounds', 'VoiceStudio', 'Production', 'Instructions', ...(owner && brandId ? ['Readiness'] : []), 'JSON'].map((t) => <Button key={t} size="sm" variant={tab === t ? 'primary' : undefined} onClick={() => setTab(t)}>{t}</Button>)}
+        {[
+          'Overview',
+          'Identity',
+          'Images',
+          'Sounds',
+          'VoiceStudio',
+          'Production',
+          'Instructions',
+          ...(owner && brandId ? ['Readiness'] : []),
+          'JSON',
+        ].map((t) => (
+          <Button key={t} size="sm" variant={tab === t ? 'primary' : undefined} onClick={() => setTab(t)}>
+            {t}
+          </Button>
+        ))}
       </div>
-      {tab === 'Overview' && <Card>
-        <CardTitle>Creator setup</CardTitle>
-        <div className="grid gap-2 sm:grid-cols-2">
-          {[
-            ['Identity', 'Public name, description and content pillars'], ['Images', 'Canonical identity, wardrobe, locations and props'],
-            ['Sounds', 'Reusable audio assets'], ['VoiceStudio', 'Approved voice and sample generation'],
-            ['Production', 'Video engine and scene generation policy'], ['Instructions', 'Creative direction and publishing context'],
-          ].map(([name, detail]) => <button type="button" key={name} className="rounded-lg border border-border p-3 text-left hover:bg-panel2" onClick={() => setTab(name!)}><strong className="block text-sm">{name}</strong><span className="text-xs text-muted">{detail}</span></button>)}
-        </div>
-      </Card>}
+      {tab === 'Overview' && (
+        <Card>
+          <CardTitle>Creator setup</CardTitle>
+          <div className="grid gap-2 sm:grid-cols-2">
+            {[
+              ['Identity', 'Public name, description and content pillars'],
+              ['Images', 'Canonical identity, wardrobe, locations and props'],
+              ['Sounds', 'Reusable audio assets'],
+              ['VoiceStudio', 'Approved voice and sample generation'],
+              ['Production', 'Video engine and scene generation policy'],
+              ['Instructions', 'Creative direction and publishing context'],
+            ].map(([name, detail]) => (
+              <button
+                type="button"
+                key={name}
+                className="rounded-lg border border-border p-3 text-left hover:bg-panel2"
+                onClick={() => setTab(name!)}
+              >
+                <strong className="block text-sm">{name}</strong>
+                <span className="text-xs text-muted">{detail}</span>
+              </button>
+            ))}
+          </div>
+        </Card>
+      )}
       {brandId && owner && tab === 'Overview' && <ProfileReadiness brandId={brandId} />}
       {brand && tab === 'Identity' && (
         <Card>
           <CardTitle>Brand details</CardTitle>
           <div className="grid gap-3 md:grid-cols-2">
-          <Field label="Description">
-            <p className="text-xs text-muted">What the creator makes, for whom, and why it matters.</p>
-            <Textarea
-              placeholder="A short introduction to the creator and their audience…"
-              rows={3}
-              maxLength={2000}
-              disabled={!owner || busy}
-              value={brandValue.description}
-              onChange={(e) => setBrandDraft({ ...brandValue, description: e.target.value })}
-            />
-          </Field>
-          <Field label="Content pillars (one per line)">
-            <p className="text-xs text-muted">Recurring topics. Example: personal growth, relationships, meaningful living.</p>
-            <Textarea
-              placeholder={'Personal growth\nRelationships\nLife lessons'}
-              rows={3}
-              disabled={!owner || busy}
-              value={brandValue.pillars}
-              onChange={(e) => setBrandDraft({ ...brandValue, pillars: e.target.value })}
-            />
-          </Field>
+            <Field label="Description">
+              <p className="text-xs text-muted">What the creator makes, for whom, and why it matters.</p>
+              <Textarea
+                placeholder="A short introduction to the creator and their audience…"
+                rows={3}
+                maxLength={2000}
+                disabled={!owner || busy}
+                value={brandValue.description}
+                onChange={(e) => setBrandDraft({ ...brandValue, description: e.target.value })}
+              />
+            </Field>
+            <Field label="Content pillars (one per line)">
+              <p className="text-xs text-muted">
+                Recurring topics. Example: personal growth, relationships, meaningful living.
+              </p>
+              <Textarea
+                placeholder={'Personal growth\nRelationships\nLife lessons'}
+                rows={3}
+                disabled={!owner || busy}
+                value={brandValue.pillars}
+                onChange={(e) => setBrandDraft({ ...brandValue, pillars: e.target.value })}
+              />
+            </Field>
           </div>
           <p className="mt-2 text-xs text-muted">
             Connected accounts:{' '}
@@ -281,184 +452,513 @@ function ProfileEditor({
           </p>
         </Card>
       )}
-      {sections.filter((section) => tab === 'Identity' ? section.title === 'Identity' : tab === 'Instructions' && section.title !== 'Identity').map((section) => (
-        <Card key={section.title}>
-          <CardTitle>{section.title}</CardTitle>
-          <div className="grid gap-3 md:grid-cols-2">
-            {section.fields.map(([key, label, limit]) => (
-              <Field key={key} label={label}>
-                <p className="text-xs text-muted">{fieldHelp[key]}</p>
-                {limit <= 200 ? <Input maxLength={limit} disabled={!owner || busy} value={String(value[key] ?? '')} onChange={(e) => update(key, e.target.value)} /> :
-                  <Textarea rows={3} maxLength={limit} disabled={!owner || busy} value={String(value[key] ?? '')} onChange={(e) => update(key, e.target.value)} />}
-                <span className="text-xs text-muted">
-                  {String(value[key] ?? '').length}/{limit}
-                </span>
-              </Field>
-            ))}
-          </div>
-        </Card>
-      ))}
+      {sections
+        .filter((section) =>
+          tab === 'Identity'
+            ? section.title === 'Identity'
+            : tab === 'Instructions' && section.title !== 'Identity',
+        )
+        .map((section) => (
+          <Card key={section.title}>
+            <CardTitle>{section.title}</CardTitle>
+            <div className="grid gap-3 md:grid-cols-2">
+              {section.fields.map(([key, label, limit]) => (
+                <Field key={key} label={label}>
+                  <p className="text-xs text-muted">{fieldHelp[key]}</p>
+                  {limit <= 200 ? (
+                    <Input
+                      maxLength={limit}
+                      disabled={!owner || busy}
+                      value={String(value[key] ?? '')}
+                      onChange={(e) => update(key, e.target.value)}
+                    />
+                  ) : (
+                    <Textarea
+                      rows={3}
+                      maxLength={limit}
+                      disabled={!owner || busy}
+                      value={String(value[key] ?? '')}
+                      onChange={(e) => update(key, e.target.value)}
+                    />
+                  )}
+                  <span className="text-xs text-muted">
+                    {String(value[key] ?? '').length}/{limit}
+                  </span>
+                </Field>
+              ))}
+            </div>
+          </Card>
+        ))}
       {brandId && tab === 'Identity' && (
         <details className="rounded-xl border border-border bg-panel p-3">
-          <summary className="cursor-pointer text-sm font-medium">Shared identity and profile duplication</summary>
+          <summary className="cursor-pointer text-sm font-medium">
+            Shared identity and profile duplication
+          </summary>
           <div className="mt-3 space-y-2">
-          <IdentitySharing brandId={brandId} creators={creators} value={value.productionDefaults}
-            effective={effective.data} disabled={!owner || busy} onChange={updateProduction} />
-          {owner && <DuplicateProfile brandId={brandId} creators={creators} disabled={busy}
-            onCopy={(source, resolved, options) => {
-              const sourceDefaults = readDefaults(source.productionDefaults);
-              setDraft((prev) => {
-                const current = prev ?? value;
-                const next: Profile = { ...current, productionDefaults: { ...current.productionDefaults } };
-                if (options.identity) {
-                  next.referenceFileIds = [...resolved.referenceFileIds];
-                  next.characterName = resolved.characterName;
-                  next.characterNotes = resolved.characterNotes;
-                  next.productionDefaults.sharedIdentity = null;
-                }
-                if (options.assets) next.productionDefaults.assets = [...sourceDefaults.assets];
-                if (options.voice) {
-                  next.productionDefaults.voiceStudio = resolved.productionDefaults.voiceStudio;
-                  if (next.productionDefaults.sharedIdentity)
-                    next.productionDefaults.sharedIdentity = { ...next.productionDefaults.sharedIdentity, shareVoice: false };
-                }
-                if (options.instructions) {
-                  for (const key of ['languages', 'tone', 'voice', 'themes', 'visualNotes', 'avoid'])
-                    next[key] = typeof source[key] === 'string' ? source[key] : '';
-                  next.productionDefaults.preferredEngine = sourceDefaults.preferredEngine;
-                  next.productionDefaults.assetMode = sourceDefaults.assetMode;
-                }
-                return next;
-              });
-            }} />}
+            <IdentitySharing
+              brandId={brandId}
+              creators={creators}
+              value={value.productionDefaults}
+              effective={effective.data}
+              disabled={!owner || busy}
+              onChange={updateProduction}
+            />
+            {owner && (
+              <DuplicateProfile
+                brandId={brandId}
+                creators={creators}
+                disabled={busy}
+                onCopy={(source, resolved, options) => {
+                  const sourceDefaults = readDefaults(source.productionDefaults);
+                  setDraft((prev) => {
+                    const current = prev ?? value;
+                    const next: Profile = {
+                      ...current,
+                      productionDefaults: { ...current.productionDefaults },
+                    };
+                    if (options.identity) {
+                      next.referenceFileIds = [...resolved.referenceFileIds];
+                      next.characterName = resolved.characterName;
+                      next.characterNotes = resolved.characterNotes;
+                      next.productionDefaults.sharedIdentity = null;
+                    }
+                    if (options.assets) next.productionDefaults.assets = [...sourceDefaults.assets];
+                    if (options.voice) {
+                      next.productionDefaults.voiceStudio = resolved.productionDefaults.voiceStudio;
+                      if (next.productionDefaults.sharedIdentity)
+                        next.productionDefaults.sharedIdentity = {
+                          ...next.productionDefaults.sharedIdentity,
+                          shareVoice: false,
+                        };
+                    }
+                    if (options.instructions) {
+                      for (const key of ['languages', 'tone', 'voice', 'themes', 'visualNotes', 'avoid'])
+                        next[key] = typeof source[key] === 'string' ? source[key] : '';
+                      next.productionDefaults.preferredEngine = sourceDefaults.preferredEngine;
+                      next.productionDefaults.assetMode = sourceDefaults.assetMode;
+                    }
+                    return next;
+                  });
+                }}
+              />
+            )}
           </div>
         </details>
       )}
-      {brandId && tab === 'Images' && value.productionDefaults.sharedIdentity && <Card>
-        <CardTitle>Inherited canonical references</CardTitle>
-        {effective.error && <Notice tone="bad">{effective.error.message}</Notice>}
-        <p className="text-xs text-muted">The saved identity source supplies these references. Local references below are retained but inactive while linked.</p>
-        <div className="flex flex-wrap gap-2 py-2">
-          {(effective.data?.sourceBrandId !== brandId ? effective.data?.referenceFileIds ?? [] : []).map((id) =>
-            <div key={id} className="w-40 min-w-0"><CreatorThumb fileId={id} label="Inherited identity" /><ProfileFileLabel fileId={id} verify={owner} /></div>)}
-        </div>
-        <a className="text-xs underline" href={'/creator-profiles?brandId=' + encodeURIComponent(value.productionDefaults.sharedIdentity.sourceBrandId)}>Manage source identity</a>
-      </Card>}
-      {tab === 'Images' && <Card>
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <CardTitle>Canonical identity ({value.referenceFileIds.length}/8)</CardTitle>
-          {owner && <div className="flex gap-1">
-            <Button size="sm" disabled={busy || value.referenceFileIds.length >= 8} onClick={() => setReferenceSource(referenceSource === 'LIBRARY' ? null : 'LIBRARY')}>+ From Library</Button>
-            {brandId && <Button size="sm" disabled={busy || value.referenceFileIds.length >= 8} onClick={() => setReferenceSource(referenceSource === 'UPLOAD' ? null : 'UPLOAD')}>Upload</Button>}
-          </div>}
-        </div>
-        <p className="mb-3 text-xs text-muted">Keep the primary identity image first. Cached previews may work when storage is offline; use Verify source to check the actual image supplied to the executor. Wardrobe, locations and props belong in creative assets.</p>
-        {!value.referenceFileIds.length && <div className="rounded-lg border border-dashed border-border p-5 text-center"><p className="text-sm font-medium">No canonical references selected</p><p className="mt-1 text-xs text-muted">Choose clear images of the creator from Library or upload new files.</p></div>}
-        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-4">
-          {value.referenceFileIds.map((id, index) => <div key={id} className="min-w-0 rounded-lg border border-border p-2">
-            <CreatorThumb fileId={id} label={'Identity reference ' + (index + 1)} />
-            <p className="mt-2 truncate text-xs font-medium">{index === 0 ? 'Primary identity' : 'Reference ' + (index + 1)}</p>
-            <ProfileFileLabel fileId={id} verify={owner} />
-            {owner && <div className="mt-2 flex flex-wrap gap-1">
-              <Button size="sm" disabled={busy || index === 0} onClick={() => move(index, -1)}>↑</Button>
-              <Button size="sm" disabled={busy || index === value.referenceFileIds.length - 1} onClick={() => move(index, 1)}>↓</Button>
-              <Button size="sm" disabled={busy} onClick={() => update('referenceFileIds', value.referenceFileIds.filter((ref) => ref !== id))}>Remove</Button>
-            </div>}
-          </div>)}
-        </div>
-        {owner && referenceSource && <div className="mt-3 space-y-2">
-          <div className="flex items-center justify-between"><strong className="text-sm">{referenceSource === 'LIBRARY' ? 'Select canonical references' : 'Upload canonical references'}</strong><Button size="sm" onClick={() => setReferenceSource(null)}>Close</Button></div>
-          {referenceSource === 'LIBRARY' ? <ProfileLibraryPicker kind="IMAGE" selectedIds={value.referenceFileIds} disabled={busy || value.referenceFileIds.length >= 8} onAdded={(id) => setDraft((prev) => { const current = prev ?? value; return { ...current, referenceFileIds: [...new Set([...current.referenceFileIds, id])].slice(0, 8) }; })} /> :
-            brandId && <ProfileUpload brandId={brandId} kind="IMAGE" maxFiles={8 - value.referenceFileIds.length} disabled={busy || value.referenceFileIds.length >= 8} onAdded={(id) => setDraft((prev) => { const current = prev ?? value; return { ...current, referenceFileIds: [...new Set([...current.referenceFileIds, id])].slice(0, 8) }; })} />}
-        </div>}
-      </Card>}
-      {brandId && tab === 'Images' && <ProfileAssets brandId={brandId} kind="IMAGE" value={value.productionDefaults} disabled={!owner || busy} onChange={updateProduction} />}
-      {brandId && tab === 'Sounds' && <ProfileAssets brandId={brandId} kind="AUDIO" value={value.productionDefaults} disabled={!owner || busy} onChange={updateProduction} />}
-      {brandId && tab === 'VoiceStudio' && <>
-        {value.productionDefaults.sharedIdentity?.shareVoice ? <Card>
-          <CardTitle>Inherited VoiceStudio voice</CardTitle>
-          <p className="text-sm">{effective.data?.productionDefaults.voiceStudio?.profileId ?? 'No resolved voice'} · {effective.data?.sourceName ?? 'Save changes to resolve source'}</p>
-          <p className="text-xs text-muted">Turn off shared voice under Identity to configure an independent default.</p>
-        </Card> : <ProfileVoice value={value.productionDefaults} disabled={!owner || busy} onChange={updateProduction} />}
-        {owner && !dirty && <ProfileVoiceTest brandId={brandId} voice={effective.data?.productionDefaults.voiceStudio ?? null} />}
-        {owner && dirty && <Notice>Save the profile before testing the resolved voice.</Notice>}
-      </>}
+      {brandId && tab === 'Images' && value.productionDefaults.sharedIdentity && (
+        <Card>
+          <CardTitle>Inherited canonical references</CardTitle>
+          {effective.error && <Notice tone="bad">{effective.error.message}</Notice>}
+          <p className="text-xs text-muted">
+            The saved identity source supplies these references. Local references below are retained but
+            inactive while linked.
+          </p>
+          <div className="flex flex-wrap gap-2 py-2">
+            {(effective.data?.sourceBrandId !== brandId ? (effective.data?.referenceFileIds ?? []) : []).map(
+              (id) => (
+                <div key={id} className="w-40 min-w-0">
+                  <CreatorThumb fileId={id} label="Inherited identity" />
+                  <ProfileFileLabel fileId={id} verify={owner} />
+                </div>
+              ),
+            )}
+          </div>
+          <a
+            className="text-xs underline"
+            href={
+              '/creator-profiles?brandId=' +
+              encodeURIComponent(value.productionDefaults.sharedIdentity.sourceBrandId)
+            }
+          >
+            Manage source identity
+          </a>
+        </Card>
+      )}
+      {tab === 'Images' && (
+        <Card>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <CardTitle>Canonical identity ({value.referenceFileIds.length}/8)</CardTitle>
+            {owner && (
+              <div className="flex gap-1">
+                <Button
+                  size="sm"
+                  disabled={busy || value.referenceFileIds.length >= 8}
+                  onClick={() => setReferenceSource(referenceSource === 'LIBRARY' ? null : 'LIBRARY')}
+                >
+                  + From Library
+                </Button>
+                {brandId && (
+                  <Button
+                    size="sm"
+                    disabled={busy || value.referenceFileIds.length >= 8}
+                    onClick={() => setReferenceSource(referenceSource === 'UPLOAD' ? null : 'UPLOAD')}
+                  >
+                    Upload
+                  </Button>
+                )}
+              </div>
+            )}
+          </div>
+          <p className="mb-3 text-xs text-muted">
+            Keep the primary identity image first. Cached previews may work when storage is offline; use
+            Verify source to check the actual image supplied to the executor. Wardrobe, locations and props
+            belong in creative assets.
+          </p>
+          {!value.referenceFileIds.length && (
+            <div className="rounded-lg border border-dashed border-border p-5 text-center">
+              <p className="text-sm font-medium">No canonical references selected</p>
+              <p className="mt-1 text-xs text-muted">
+                Choose clear images of the creator from Library or upload new files.
+              </p>
+            </div>
+          )}
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-4">
+            {value.referenceFileIds.map((id, index) => (
+              <div key={id} className="min-w-0 rounded-lg border border-border p-2">
+                <CreatorThumb fileId={id} label={'Identity reference ' + (index + 1)} />
+                <p className="mt-2 truncate text-xs font-medium">
+                  {index === 0 ? 'Primary identity' : 'Reference ' + (index + 1)}
+                </p>
+                <ProfileFileLabel fileId={id} verify={owner} />
+                {owner && (
+                  <div className="mt-2 flex flex-wrap gap-1">
+                    <Button size="sm" disabled={busy || index === 0} onClick={() => move(index, -1)}>
+                      ↑
+                    </Button>
+                    <Button
+                      size="sm"
+                      disabled={busy || index === value.referenceFileIds.length - 1}
+                      onClick={() => move(index, 1)}
+                    >
+                      ↓
+                    </Button>
+                    <Button
+                      size="sm"
+                      disabled={busy}
+                      onClick={() =>
+                        update(
+                          'referenceFileIds',
+                          value.referenceFileIds.filter((ref) => ref !== id),
+                        )
+                      }
+                    >
+                      Remove
+                    </Button>
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+          {owner && referenceSource && (
+            <div className="mt-3 space-y-2">
+              <div className="flex items-center justify-between">
+                <strong className="text-sm">
+                  {referenceSource === 'LIBRARY'
+                    ? 'Select canonical references'
+                    : 'Upload canonical references'}
+                </strong>
+                <Button size="sm" onClick={() => setReferenceSource(null)}>
+                  Close
+                </Button>
+              </div>
+              {referenceSource === 'LIBRARY' ? (
+                <ProfileLibraryPicker
+                  kind="IMAGE"
+                  selectedIds={value.referenceFileIds}
+                  disabled={busy || value.referenceFileIds.length >= 8}
+                  onAdded={(id) =>
+                    setDraft((prev) => {
+                      const current = prev ?? value;
+                      return {
+                        ...current,
+                        referenceFileIds: [...new Set([...current.referenceFileIds, id])].slice(0, 8),
+                      };
+                    })
+                  }
+                />
+              ) : (
+                brandId && (
+                  <ProfileUpload
+                    brandId={brandId}
+                    kind="IMAGE"
+                    maxFiles={8 - value.referenceFileIds.length}
+                    disabled={busy || value.referenceFileIds.length >= 8}
+                    onAdded={(id) =>
+                      setDraft((prev) => {
+                        const current = prev ?? value;
+                        return {
+                          ...current,
+                          referenceFileIds: [...new Set([...current.referenceFileIds, id])].slice(0, 8),
+                        };
+                      })
+                    }
+                  />
+                )
+              )}
+            </div>
+          )}
+        </Card>
+      )}
+      {brandId && tab === 'Images' && (
+        <ProfileAssets
+          brandId={brandId}
+          kind="IMAGE"
+          value={value.productionDefaults}
+          disabled={!owner || busy}
+          onChange={updateProduction}
+        />
+      )}
+      {brandId && tab === 'Sounds' && (
+        <ProfileAssets
+          brandId={brandId}
+          kind="AUDIO"
+          value={value.productionDefaults}
+          disabled={!owner || busy}
+          onChange={updateProduction}
+        />
+      )}
+      {brandId && tab === 'VoiceStudio' && (
+        <>
+          {value.productionDefaults.sharedIdentity?.shareVoice ? (
+            <Card>
+              <CardTitle>Inherited VoiceStudio voice</CardTitle>
+              <p className="text-sm">
+                {effective.data?.productionDefaults.voiceStudio?.profileId ?? 'No resolved voice'} ·{' '}
+                {effective.data?.sourceName ?? 'Save changes to resolve source'}
+              </p>
+              <p className="text-xs text-muted">
+                Turn off shared voice under Identity to configure an independent default.
+              </p>
+            </Card>
+          ) : (
+            <ProfileVoice
+              value={value.productionDefaults}
+              disabled={!owner || busy}
+              onChange={updateProduction}
+            />
+          )}
+          {owner && !dirty && (
+            <ProfileVoiceTest
+              brandId={brandId}
+              voice={effective.data?.productionDefaults.voiceStudio ?? null}
+            />
+          )}
+          {owner && dirty && <Notice>Save the profile before testing the resolved voice.</Notice>}
+        </>
+      )}
       {brandId && owner && tab === 'Readiness' && <ProfileReadiness brandId={brandId} />}
-      {tab === 'Production' && <ProfileProduction value={value.productionDefaults} disabled={!owner || busy} onChange={updateProduction} />}
-      {!brandId && ['Sounds', 'VoiceStudio'].includes(tab) && <Notice>Select a specific creator to configure assets or voice.</Notice>}
-      {tab === 'JSON' && <Card>
-        <CardTitle>Import / export creator profile</CardTitle>
-        <p className="text-sm text-muted">Import a complete profile or just the fields you want to change. Missing fields keep the current draft, including approved images and VoiceStudio settings. Existing Library IDs are referenced; media bytes and credentials are not exported.</p>
-        <div className="my-3 flex flex-wrap gap-2">
-          <Button size="sm" disabled={busy} onClick={() => {
-            try {
-              const bundle = { schemaVersion: 1, ...value, ...(brand ? { brandDetails: brandDetailsFromText(brandValue) } : {}) };
-              const url = URL.createObjectURL(new Blob([JSON.stringify(bundle, null, 2)], { type: 'application/json' }));
-              const link = document.createElement('a');
-              link.href = url; link.download = 'creator-profile-' + (brandId ?? 'default') + '.json'; link.click();
-              setTimeout(() => URL.revokeObjectURL(url), 1000);
-            } catch (e) { setError(e instanceof Error ? e.message : 'Could not export profile.'); }
-          }}>Export full JSON</Button>
-          {owner && <Button size="sm" disabled={busy} onClick={() => {
-            const template = { schemaVersion: 1, ...(brand ? { brandDetails: { description: '', contentPillars: [] } } : {}),
-              ...Object.fromEntries(fields.map(([key]) => [key, ''])),
-              productionDefaults: { preferredEngine: null, assetMode: 'AUTO' },
-            };
-            setRaw(JSON.stringify(template, null, 2)); setPreview(null);
-            setMessage('Template loaded. Fill in desired fields and remove fields you do not want to change.');
-          }}>Load editable template</Button>}
-        </div>
-        {owner && <>
-          <Field label="Upload profile JSON">
-            <input type="file" accept=".json,application/json" disabled={busy} className="block w-full text-sm" onChange={async (e) => {
-              const file = e.currentTarget.files?.[0];
-              e.currentTarget.value = '';
-              if (!file) return;
-              try {
-                if (file.size > 262144) throw new Error('Profile JSON must be at most 256 KiB.');
-                setRaw(await file.text()); setPreview(null); setError('');
-              } catch (error) { setError(error instanceof Error ? error.message : 'Could not read file.'); }
-            }} />
-          </Field>
-          <Field label="Or paste JSON">
-            <Textarea rows={6} placeholder="Paste the creator profile JSON here…" value={raw} disabled={busy}
-              onChange={(e) => { setRaw(e.target.value); setPreview(null); }} />
-          </Field>
-          <Button size="sm" variant="primary" busy={busy} disabled={busy || !raw.trim()} onClick={async () => {
-            setBusy(true); onSaving(true); setError(''); setPreview(null);
-            try {
-              const merged = mergeCreatorProfileImport(raw, value, brandId, brand ? brandValue : undefined);
-              const validated = await post<ProfilePreview>('/ai/profile/preview', merged);
-              setPreviewBasis(JSON.stringify([value, brandValue]));
-              setPreview(validated);
-            } catch (error) { setError(error instanceof Error ? error.message : 'Invalid JSON.'); }
-            finally { setBusy(false); onSaving(false); }
-          }}>Validate and preview</Button>
-          {preview && <div className="mt-3 space-y-2 rounded-lg border border-border p-3">
-            <p className="text-sm font-medium">Validated draft for {brand?.name ?? 'workspace default'}</p>
-            <p className="text-xs text-muted">No profile has been saved. Imported file IDs and identity links were checked; changed VoiceStudio settings are validated on Save.</p>
-            <div className="grid gap-2 sm:grid-cols-2">
-              {fields.filter(([key]) => preview[key] !== value[key]).map(([key, label]) => <div key={key} className="rounded-md bg-panel2 p-2"><p className="text-xs font-medium">{label}</p><p className="whitespace-pre-wrap break-words text-sm">{String(preview[key] ?? '') || 'Clear field'}</p></div>)}
-              {preview.brandDetails && <div className="rounded-md bg-panel2 p-2"><p className="text-xs font-medium">Brand details</p><p className="whitespace-pre-wrap text-sm">{preview.brandDetails.description || 'No description'}</p><p className="text-xs text-muted">{preview.brandDetails.contentPillars.length} content pillars</p></div>}
-            </div>
-            <details><summary className="cursor-pointer text-xs font-medium">Inspect complete validated JSON</summary><pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap break-all text-xs">{JSON.stringify(preview, null, 2)}</pre></details>
-            <div className="flex gap-2">
-              <Button size="sm" variant="primary" disabled={busy} onClick={() => {
-                if (!window.confirm('Apply validated fields to the current creator draft? Review Images and VoiceStudio, then Save.')) return;
-                if (previewBasis !== JSON.stringify([value, brandValue])) {
-                  setError('The profile changed after validation. Preview the import again.');
-                  setPreview(null);
-                  return;
+      {tab === 'Production' && (
+        <ProfileProduction
+          value={value.productionDefaults}
+          disabled={!owner || busy}
+          onChange={updateProduction}
+        />
+      )}
+      {!brandId && ['Sounds', 'VoiceStudio'].includes(tab) && (
+        <Notice>Select a specific creator to configure assets or voice.</Notice>
+      )}
+      {tab === 'JSON' && (
+        <Card>
+          <CardTitle>Import / export creator profile</CardTitle>
+          <p className="text-sm text-muted">
+            Import a complete profile or just the fields you want to change. Missing fields keep the current
+            draft, including approved images and VoiceStudio settings. Existing Library IDs are referenced;
+            media bytes and credentials are not exported.
+          </p>
+          <div className="my-3 flex flex-wrap gap-2">
+            <Button
+              size="sm"
+              disabled={busy}
+              onClick={() => {
+                try {
+                  const bundle = {
+                    schemaVersion: 1,
+                    ...value,
+                    ...(brand ? { brandDetails: brandDetailsFromText(brandValue) } : {}),
+                  };
+                  const url = URL.createObjectURL(
+                    new Blob([JSON.stringify(bundle, null, 2)], { type: 'application/json' }),
+                  );
+                  const link = document.createElement('a');
+                  link.href = url;
+                  link.download = 'creator-profile-' + (brandId ?? 'default') + '.json';
+                  link.click();
+                  setTimeout(() => URL.revokeObjectURL(url), 1000);
+                } catch (e) {
+                  setError(e instanceof Error ? e.message : 'Could not export profile.');
                 }
-                setDraft(normalize(preview, brandId));
-                if (preview.brandDetails) setBrandDraft({ description: preview.brandDetails.description ?? '', pillars: preview.brandDetails.contentPillars.join('\n') });
-                setPreview(null); setRaw(''); setMessage('Imported into draft. Review changes and save when ready.'); setTab('Identity');
-              }}>Apply to draft</Button>
-              <Button size="sm" disabled={busy} onClick={() => setPreview(null)}>Cancel preview</Button>
-            </div>
-          </div>}
-        </>}
-      </Card>}
+              }}
+            >
+              Export full JSON
+            </Button>
+            {owner && (
+              <Button
+                size="sm"
+                disabled={busy}
+                onClick={() => {
+                  const template = {
+                    schemaVersion: 1,
+                    ...(brand ? { brandDetails: { description: '', contentPillars: [] } } : {}),
+                    ...Object.fromEntries(fields.map(([key]) => [key, ''])),
+                    productionDefaults: { preferredEngine: null, assetMode: 'AUTO' },
+                  };
+                  setRaw(JSON.stringify(template, null, 2));
+                  setPreview(null);
+                  setMessage(
+                    'Template loaded. Fill in desired fields and remove fields you do not want to change.',
+                  );
+                }}
+              >
+                Load editable template
+              </Button>
+            )}
+          </div>
+          {owner && (
+            <>
+              <Field label="Upload profile JSON">
+                <input
+                  type="file"
+                  accept=".json,application/json"
+                  disabled={busy}
+                  className="block w-full text-sm"
+                  onChange={async (e) => {
+                    const file = e.currentTarget.files?.[0];
+                    e.currentTarget.value = '';
+                    if (!file) return;
+                    try {
+                      if (file.size > 262144) throw new Error('Profile JSON must be at most 256 KiB.');
+                      setRaw(await file.text());
+                      setPreview(null);
+                      setError('');
+                    } catch (error) {
+                      setError(error instanceof Error ? error.message : 'Could not read file.');
+                    }
+                  }}
+                />
+              </Field>
+              <Field label="Or paste JSON">
+                <Textarea
+                  rows={6}
+                  placeholder="Paste the creator profile JSON here…"
+                  value={raw}
+                  disabled={busy}
+                  onChange={(e) => {
+                    setRaw(e.target.value);
+                    setPreview(null);
+                  }}
+                />
+              </Field>
+              <Button
+                size="sm"
+                variant="primary"
+                busy={busy}
+                disabled={busy || !raw.trim()}
+                onClick={async () => {
+                  setBusy(true);
+                  onSaving(true);
+                  setError('');
+                  setPreview(null);
+                  try {
+                    const merged = mergeCreatorProfileImport(
+                      raw,
+                      value,
+                      brandId,
+                      brand ? brandValue : undefined,
+                    );
+                    const validated = await post<ProfilePreview>('/ai/profile/preview', merged);
+                    setPreviewBasis(JSON.stringify([value, brandValue]));
+                    setPreview(validated);
+                  } catch (error) {
+                    setError(error instanceof Error ? error.message : 'Invalid JSON.');
+                  } finally {
+                    setBusy(false);
+                    onSaving(false);
+                  }
+                }}
+              >
+                Validate and preview
+              </Button>
+              {preview && (
+                <div className="mt-3 space-y-2 rounded-lg border border-border p-3">
+                  <p className="text-sm font-medium">
+                    Validated draft for {brand?.name ?? 'workspace default'}
+                  </p>
+                  <p className="text-xs text-muted">
+                    No profile has been saved. Imported file IDs and identity links were checked; changed
+                    VoiceStudio settings are validated on Save.
+                  </p>
+                  <div className="grid gap-2 sm:grid-cols-2">
+                    {fields
+                      .filter(([key]) => preview[key] !== value[key])
+                      .map(([key, label]) => (
+                        <div key={key} className="rounded-md bg-panel2 p-2">
+                          <p className="text-xs font-medium">{label}</p>
+                          <p className="whitespace-pre-wrap break-words text-sm">
+                            {String(preview[key] ?? '') || 'Clear field'}
+                          </p>
+                        </div>
+                      ))}
+                    {preview.brandDetails && (
+                      <div className="rounded-md bg-panel2 p-2">
+                        <p className="text-xs font-medium">Brand details</p>
+                        <p className="whitespace-pre-wrap text-sm">
+                          {preview.brandDetails.description || 'No description'}
+                        </p>
+                        <p className="text-xs text-muted">
+                          {preview.brandDetails.contentPillars.length} content pillars
+                        </p>
+                      </div>
+                    )}
+                  </div>
+                  <details>
+                    <summary className="cursor-pointer text-xs font-medium">
+                      Inspect complete validated JSON
+                    </summary>
+                    <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap break-all text-xs">
+                      {JSON.stringify(preview, null, 2)}
+                    </pre>
+                  </details>
+                  <div className="flex gap-2">
+                    <Button
+                      size="sm"
+                      variant="primary"
+                      disabled={busy}
+                      onClick={() => {
+                        if (
+                          !window.confirm(
+                            'Apply validated fields to the current creator draft? Review Images and VoiceStudio, then Save.',
+                          )
+                        )
+                          return;
+                        if (previewBasis !== JSON.stringify([value, brandValue])) {
+                          setError('The profile changed after validation. Preview the import again.');
+                          setPreview(null);
+                          return;
+                        }
+                        setDraft(normalize(preview, brandId));
+                        if (preview.brandDetails)
+                          setBrandDraft({
+                            description: preview.brandDetails.description ?? '',
+                            pillars: preview.brandDetails.contentPillars.join('\n'),
+                          });
+                        setPreview(null);
+                        setRaw('');
+                        setMessage('Imported into draft. Review changes and save when ready.');
+                        setTab('Identity');
+                      }}
+                    >
+                      Apply to draft
+                    </Button>
+                    <Button size="sm" disabled={busy} onClick={() => setPreview(null)}>
+                      Cancel preview
+                    </Button>
+                  </div>
+                </div>
+              )}
+            </>
+          )}
+        </Card>
+      )}
     </div>
   );
 }

@@ -369,9 +369,12 @@ export async function storePreview(
 
 /** Internal server-side derived-cache writer; input ownership must be resolved by caller. */
 export async function writeDerivedPreview(
-  db: Db, env: ServiceEnv,
+  db: Db,
+  env: ServiceEnv,
   inst: { id: string; orgId: string; mediaObjectId: string | null },
-  bytes: Buffer, contentType: string, variant: string,
+  bytes: Buffer,
+  contentType: string,
+  variant: string,
 ) {
   if (bytes.length === 0 || bytes.length > 2_000_000 || !/^[a-z0-9-]{1,80}$/.test(variant))
     throw badRequest('Invalid derived preview.');
@@ -383,7 +386,9 @@ export async function writeDerivedPreview(
   try {
     await fs.writeFile(temp, bytes, { mode: 0o600 });
     await fs.rename(temp, abs);
-  } finally { await fs.rm(temp, { force: true }); }
+  } finally {
+    await fs.rm(temp, { force: true });
+  }
   await db
     .insert(derivedPreviews)
     .values({

@@ -10,17 +10,33 @@ export async function retryScannerRead<T>(read: () => Promise<T>, signal?: Abort
   try {
     return await read();
   } catch (error) {
-    const code = (error as { code?: string; cause?: { code?: string } })?.code ??
+    const code =
+      (error as { code?: string; cause?: { code?: string } })?.code ??
       (error as { cause?: { code?: string } })?.cause?.code;
-    const transient = ['AGENT_UNREACHABLE', 'MEDIA_TIMEOUT', 'MEDIA_INCOMPLETE', 'ECONNRESET', 'ETIMEDOUT', 'EPIPE', 'ERR_STREAM_PREMATURE_CLOSE', 'UND_ERR_SOCKET'].includes(code ?? '') ||
-      error instanceof TypeError || (error instanceof Error && ['TimeoutError', 'AbortError'].includes(error.name));
+    const transient =
+      [
+        'AGENT_UNREACHABLE',
+        'MEDIA_TIMEOUT',
+        'MEDIA_INCOMPLETE',
+        'ECONNRESET',
+        'ETIMEDOUT',
+        'EPIPE',
+        'ERR_STREAM_PREMATURE_CLOSE',
+        'UND_ERR_SOCKET',
+      ].includes(code ?? '') ||
+      error instanceof TypeError ||
+      (error instanceof Error && ['TimeoutError', 'AbortError'].includes(error.name));
     if (!transient || signal?.aborted) throw error;
     return read();
   }
 }
 
 /** Limit inactivity, not the total duration of a large valid media download. */
-export function boundedScannerBody(body: ReadableStream<Uint8Array>, idleMs = BODY_IDLE_MS, expectedSize?: number) {
+export function boundedScannerBody(
+  body: ReadableStream<Uint8Array>,
+  idleMs = BODY_IDLE_MS,
+  expectedSize?: number,
+) {
   const reader = body.getReader();
   let received = 0;
   return new ReadableStream<Uint8Array>({
@@ -30,12 +46,26 @@ export function boundedScannerBody(body: ReadableStream<Uint8Array>, idleMs = BO
         const result = await Promise.race([
           reader.read(),
           new Promise<never>((_, reject) => {
-            timer = setTimeout(() => reject(new AppError(504, 'MEDIA_TIMEOUT', 'Storage stopped sending media. Retry when the scanner is reachable.')), idleMs);
+            timer = setTimeout(
+              () =>
+                reject(
+                  new AppError(
+                    504,
+                    'MEDIA_TIMEOUT',
+                    'Storage stopped sending media. Retry when the scanner is reachable.',
+                  ),
+                ),
+              idleMs,
+            );
           }),
         ]);
         if (result.done) {
           if (expectedSize !== undefined && received !== expectedSize)
-            throw new AppError(502, 'MEDIA_INCOMPLETE', 'The scanner download ended before the expected size.');
+            throw new AppError(
+              502,
+              'MEDIA_INCOMPLETE',
+              'The scanner download ended before the expected size.',
+            );
           controller.close();
         } else {
           received += result.value.byteLength;
@@ -50,17 +80,32 @@ export function boundedScannerBody(body: ReadableStream<Uint8Array>, idleMs = BO
         if (timer) clearTimeout(timer);
       }
     },
-    cancel(reason) { return reader.cancel(reason); },
+    cancel(reason) {
+      return reader.cancel(reason);
+    },
   });
 }
 
 /** Existing paired scanner addresses only; never follow redirects or log signed URLs. */
 export async function fetchScannerMedia(
   urls: string[],
-  input: { rootId: string; displayPath: string; exp: number; sig: string; range?: string; signal?: AbortSignal; deviceId?: string },
+  input: {
+    rootId: string;
+    displayPath: string;
+    exp: number;
+    sig: string;
+    range?: string;
+    signal?: AbortSignal;
+    deviceId?: string;
+  },
   fetchImpl: typeof fetch = fetch,
 ) {
-  if (!urls.length) throw new AppError(503, 'NO_LISTEN_URL', 'The scanner has no reachable address. Check Storage & Devices.');
+  if (!urls.length)
+    throw new AppError(
+      503,
+      'NO_LISTEN_URL',
+      'The scanner has no reachable address. Check Storage & Devices.',
+    );
   const deadline = Date.now() + HEADER_BUDGET_MS;
   let failure = 'AGENT_UNREACHABLE';
   const candidates = [...new Set(urls)];
@@ -78,11 +123,19 @@ export async function fetchScannerMedia(
       const url = new URL(base);
       if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) continue;
       const upstream = await fetchImpl(
-        base.replace(/\/$/, '') + '/v1/stream?' + new URLSearchParams({
-          root: input.rootId, path: input.displayPath, exp: String(input.exp), sig: input.sig,
-        }),
-        { redirect: 'error', headers: input.range ? { range: input.range } : {},
-          signal: input.signal ? AbortSignal.any([input.signal, connect.signal]) : connect.signal },
+        base.replace(/\/$/, '') +
+          '/v1/stream?' +
+          new URLSearchParams({
+            root: input.rootId,
+            path: input.displayPath,
+            exp: String(input.exp),
+            sig: input.sig,
+          }),
+        {
+          redirect: 'error',
+          headers: input.range ? { range: input.range } : {},
+          signal: input.signal ? AbortSignal.any([input.signal, connect.signal]) : connect.signal,
+        },
       );
       if (upstream.ok || upstream.status === 416) {
         if (input.deviceId && upstream.ok) {
@@ -96,10 +149,23 @@ export async function fetchScannerMedia(
       else if (upstream.status === 401 || upstream.status === 403) failure = 'AGENT_ACCESS_DENIED';
     } catch {
       // Try the next paired address within a single connection budget.
-      if (input.deviceId && recentEndpoints.get(input.deviceId)?.endpoint === base) recentEndpoints.delete(input.deviceId);
-    } finally { clearTimeout(timer); }
+      if (input.deviceId && recentEndpoints.get(input.deviceId)?.endpoint === base)
+        recentEndpoints.delete(input.deviceId);
+    } finally {
+      clearTimeout(timer);
+    }
   }
-  if (failure === 'FILE_MISSING') throw new AppError(410, failure, 'Scanner could not find the indexed file. Rescan its storage folder.');
-  if (failure === 'AGENT_ACCESS_DENIED') throw new AppError(502, failure, 'Scanner rejected the signed media request. Check pairing, clock synchronization and root permissions.');
-  throw new AppError(503, failure, 'Server could not reach the storage scanner. Check its advertised address and connection in Storage & Devices.');
+  if (failure === 'FILE_MISSING')
+    throw new AppError(410, failure, 'Scanner could not find the indexed file. Rescan its storage folder.');
+  if (failure === 'AGENT_ACCESS_DENIED')
+    throw new AppError(
+      502,
+      failure,
+      'Scanner rejected the signed media request. Check pairing, clock synchronization and root permissions.',
+    );
+  throw new AppError(
+    503,
+    failure,
+    'Server could not reach the storage scanner. Check its advertised address and connection in Storage & Devices.',
+  );
 }

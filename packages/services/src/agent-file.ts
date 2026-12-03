@@ -58,7 +58,11 @@ export async function openAgentFile(
   const sig = signAgentFetch(key, f.rootId, f.displayPath, exp);
   const loopback = env.processEnv.AGENT_LOOPBACK_HOST;
   const urls = scannerEndpoints(f.listenUrls, f.tailscaleHint, loopback);
-  const upstream = await fetchScannerMedia(urls, { rootId: f.rootId, displayPath: f.displayPath, exp, sig, deviceId: f.deviceId }, fetchImpl);
+  const upstream = await fetchScannerMedia(
+    urls,
+    { rootId: f.rootId, displayPath: f.displayPath, exp, sig, deviceId: f.deviceId },
+    fetchImpl,
+  );
   if (!upstream.ok || !upstream.body) {
     void upstream.body?.cancel().catch(() => {});
     throw new AppError(502, 'AGENT_ERROR', 'Scanner returned an invalid media response.');
@@ -96,7 +100,8 @@ export async function readAgentFileBytes(
         const part = await reader.read();
         if (part.done) break;
         size += part.value.byteLength;
-        if (size > maxBytes) throw new AppError(413, 'MEDIA_TOO_LARGE', 'The original file exceeds the media size limit.');
+        if (size > maxBytes)
+          throw new AppError(413, 'MEDIA_TOO_LARGE', 'The original file exceeds the media size limit.');
         chunks.push(Buffer.from(part.value));
       }
       return { bytes: Buffer.concat(chunks), name: file.name, mime: file.mime };

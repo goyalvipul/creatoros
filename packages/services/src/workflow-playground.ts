@@ -58,7 +58,8 @@ export async function previewPlayground(ctx: Ctx, id: string, raw: z.infer<typeo
   const { creatorContext } = await agentCreatorContext(ctx, p.input.brandId, true);
   const assets = await approvedAgentAssets(ctx, p.input.brandId);
   let input = resolved.input;
-  let identityPolicy: AgentConfig['identityPolicy'] = creatorContext.character_name || creatorContext.character_notes ? 'PRESERVE' : 'AUTO';
+  let identityPolicy: AgentConfig['identityPolicy'] =
+    creatorContext.character_name || creatorContext.character_notes ? 'PRESERVE' : 'AUTO';
   let styles: CreatorProductionDefaults['assets'] = [];
   let selectedVoice: unknown = creatorContext.productionDefaults.voiceStudio;
   let engine: string | null = null;
@@ -206,28 +207,53 @@ export async function previewPlayground(ctx: Ctx, id: string, raw: z.infer<typeo
     throw badRequest('Choose an available test project belonging to the creator.');
   const canonical = workflowIdentityReferences(identityPolicy, creatorContext.reference_file_ids ?? []);
   const fingerprints: Record<string, string> = {};
-  if (input.taskType === 'IMAGE_GENERATION' || input.taskType === 'IMAGE_REVIEW' || input.taskType === 'VIDEO_REVIEW') {
+  if (
+    input.taskType === 'IMAGE_GENERATION' ||
+    input.taskType === 'IMAGE_REVIEW' ||
+    input.taskType === 'VIDEO_REVIEW'
+  ) {
     if (identityPolicy === 'PRESERVE' && !canonical.length)
       throw badRequest('Add approved canonical identity references in Creator profiles.');
     if (input.taskType === 'VIDEO_REVIEW') styles = [];
-    const extras = input.referenceFileIds.filter((id) => !(creatorContext.reference_file_ids ?? []).includes(id));
+    const extras = input.referenceFileIds.filter(
+      (id) => !(creatorContext.reference_file_ids ?? []).includes(id),
+    );
     const referenceFileIds = [...new Set([...canonical, ...styles.map((a) => a.fileId), ...extras])];
     if (referenceFileIds.length > 8) throw badRequest('Choose at most eight combined references.');
     for (const ref of referenceFileIds) fingerprints[ref] = await imageFingerprint(ctx.db, ctx.orgId, ref);
-    const direction = styles.length ? 'Selected style references are not identity authorities. Use only assigned roles: ' + JSON.stringify(styles) : '';
+    const direction = styles.length
+      ? 'Selected style references are not identity authorities. Use only assigned roles: ' +
+        JSON.stringify(styles)
+      : '';
     input = agentTaskInput.parse({
       ...input,
       referenceFileIds,
       instructions: [direction, input.instructions].filter(Boolean).join('\n\n').slice(0, 20000),
     });
   }
-  const executionContext = { identityPolicy, refs: canonical, styles, fingerprints, sourceBrandId: creatorContext.identitySourceBrandId, selectedVoice, engine };
-  Object.assign(creatorContext, { reference_file_ids: canonical, identityPolicy, selectedStyleReferences: styles, selectedVoice, selectedEngine: engine });
+  const executionContext = {
+    identityPolicy,
+    refs: canonical,
+    styles,
+    fingerprints,
+    sourceBrandId: creatorContext.identitySourceBrandId,
+    selectedVoice,
+    engine,
+  };
+  Object.assign(creatorContext, {
+    reference_file_ids: canonical,
+    identityPolicy,
+    selectedStyleReferences: styles,
+    selectedVoice,
+    selectedEngine: engine,
+  });
   if (!creatorContext.profileConfigured)
     warnings.push('No saved AI profile; using existing creator and channel information.');
   return {
     input,
-    previewHash: createHash('sha256').update(JSON.stringify([input, creatorContext, workflowContext, executionContext])).digest('hex'),
+    previewHash: createHash('sha256')
+      .update(JSON.stringify([input, creatorContext, workflowContext, executionContext]))
+      .digest('hex'),
     executionContext,
     agent: role,
     creatorContext,
@@ -376,7 +402,13 @@ export async function runDuePlayground(db: Db, env: ServiceEnv) {
     };
     await db.transaction(async (tx) => {
       await tx.execute(sql`select id from organizations where id=${ctx.orgId} for update`);
-      const [q] = rows<{ subscription_id: string; input: AgentTaskInput; accept_research: boolean; agent_id: string; test_config: Record<string, unknown> | null }>(
+      const [q] = rows<{
+        subscription_id: string;
+        input: AgentTaskInput;
+        accept_research: boolean;
+        agent_id: string;
+        test_config: Record<string, unknown> | null;
+      }>(
         await tx.execute(
           sql`select subscription_id,input,accept_research,agent_id,test_config from workflow_playground_runs where id=${p.id} and org_id=${p.org_id} and owner_id=${p.owner_id} and state='QUEUED' for update`,
         ),
@@ -386,7 +418,9 @@ export async function runDuePlayground(db: Db, env: ServiceEnv) {
         let verified: Awaited<ReturnType<typeof previewPlayground>> | undefined;
         if (q.test_config?.previewHash) {
           const fixture = playgroundPreviewInput.parse({
-            revision: q.test_config.revision, input: q.test_config.input, workflow: q.test_config.workflow,
+            revision: q.test_config.revision,
+            input: q.test_config.input,
+            workflow: q.test_config.workflow,
           });
           verified = await previewPlayground({ ...ctx, db: tx }, q.agent_id, fixture);
           if (verified.previewHash !== q.test_config.previewHash)

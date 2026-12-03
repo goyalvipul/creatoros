@@ -776,21 +776,32 @@ export function storageRoutes(app: FastifyInstance, deps: AppDeps) {
   app.get('/files/:id/image-preview', async (req, reply) => {
     if (!req.session) throw unauthorized();
     const { id } = idParam.parse(req.params);
-    const ctx = { db, env, orgId: req.session.orgId, userId: req.session.userId,
-      actor: { type: 'user' as const, id: req.session.userId }, now: () => new Date() };
+    const ctx = {
+      db,
+      env,
+      orgId: req.session.orgId,
+      userId: req.session.userId,
+      actor: { type: 'user' as const, id: req.session.userId },
+      now: () => new Date(),
+    };
     const preview = await getImagePreview(ctx, id);
-    return reply.header('content-type', preview.contentType)
-      .header('cache-control', 'private, no-store').send(preview.bytes);
+    return reply
+      .header('content-type', preview.contentType)
+      .header('cache-control', 'private, no-store')
+      .send(preview.bytes);
   });
 
-  route({
-    method: 'GET',
-    url: '/files/:id/reference-check',
-    tag: 'Library',
-    summary: 'Verify original reference bytes using executor media constraints',
-    role: 'OWNER',
-    params: idParam,
-  }, ({ ctx, params }) => verifyReferenceImage(ctx, params.id));
+  route(
+    {
+      method: 'GET',
+      url: '/files/:id/reference-check',
+      tag: 'Library',
+      summary: 'Verify original reference bytes using executor media constraints',
+      role: 'OWNER',
+      params: idParam,
+    },
+    ({ ctx, params }) => verifyReferenceImage(ctx, params.id),
+  );
 
   // ---- streaming: API proxies HTTP range requests to the owning agent (agent never exposes itself to the internet)
   route(
@@ -869,7 +880,13 @@ export function storageRoutes(app: FastifyInstance, deps: AppDeps) {
       const ac = new AbortController();
       reply.raw.on('close', () => ac.abort());
       const upstream = await fetchScannerMedia(urls, {
-        rootId: f.rootId, displayPath: f.displayPath, exp, sig, range, signal: ac.signal, deviceId: f.deviceId,
+        rootId: f.rootId,
+        displayPath: f.displayPath,
+        exp,
+        sig,
+        range,
+        signal: ac.signal,
+        deviceId: f.deviceId,
       });
       for (const h of ['content-type', 'content-length', 'content-range', 'accept-ranges', 'last-modified']) {
         const v = upstream.headers.get(h);

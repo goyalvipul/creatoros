@@ -944,7 +944,16 @@ export function IndependentWorkflows({
   onSaved: () => Promise<unknown>;
   onHistory: (executorId: string, runId?: string) => void;
   initialWorkflowId?: string;
-  runs?: { id: string; agentId: string; slot: string; revision: number; state: string; detail: string | null; createdAt?: string; completedAt?: string | null }[];
+  runs?: {
+    id: string;
+    agentId: string;
+    slot: string;
+    revision: number;
+    state: string;
+    detail: string | null;
+    createdAt?: string;
+    completedAt?: string | null;
+  }[];
   onTestNode?: (workflowId: string, nodeId: string) => void;
 }) {
   const [draft, setDraft] = useState<Definition | null>(null);
@@ -1270,76 +1279,81 @@ export function IndependentWorkflows({
   }
   function workflowActions(w: ComposedWorkflow) {
     return (
-                <details className="relative">
-                  <summary aria-label="Workflow actions" title="Workflow actions" className="cursor-pointer list-none rounded-lg border border-border px-3 py-1.5 text-sm font-semibold">···</summary>
-                  <div className="absolute right-0 top-full z-30 mt-1 flex w-56 flex-col gap-1 rounded-xl border border-border bg-panel p-2 shadow-lg">
-                    <Button size="sm" disabled={busy || canvasDirty || w.enabled} onClick={() => load(w, false)}>Edit workflow</Button>
-                    <Button size="sm" disabled={canvasDirty} onClick={() => load(w, true)}>
-                      Clone workflow
-                    </Button>
-                    <Button
-                      size="sm"
-                      disabled={canvasDirty}
-                      onClick={() => download(w.definition, 'kemokem-workflow.json')}
-                    >
-                      Export workflow JSON
-                    </Button>
-                    <Button
-                      size="sm"
-                      disabled={canvasDirty}
-                      onClick={() => {
-                        const allBindings = [
-                          ...w.definition.bindings.map((b) => ({
-                            ...b,
-                            nodeId: undefined as string | undefined,
-                          })),
-                          ...(w.definition.config.dag ?? []).map((n) => ({
-                            stage: n.stage,
-                            nodeId: n.id,
-                            agentId: n.agentId,
-                            revision: n.revision,
-                          })),
-                        ];
-                        const selected = allBindings.map((binding) => {
-                          const role = roles.find(
-                            (r) => r.id === binding.agentId && r.revision === binding.revision,
-                          );
-                          return { binding, role };
-                        });
-                        if (selected.some((x) => !x.role)) {
-                          setError('A pinned role revision is unavailable.');
-                          return;
-                        }
-                        download(
-                          {
-                            schemaVersion: w.definition.schemaVersion,
-                            kind: 'workflow-bundle',
-                            agents: selected.map(({ binding, role }) => ({
-                              key: binding.nodeId ?? binding.stage,
-                              agent: {
-                                name: role!.name,
-                                stage: role!.stage,
-                                instructions: role!.instructions,
-                              },
-                            })),
-                            workflow: {
-                              config: w.definition.config,
-                              bindings: selected.map(({ binding }) => ({
-                                stage: binding.stage,
-                                nodeId: binding.nodeId,
-                                agentKey: binding.nodeId ?? binding.stage,
-                              })),
-                            },
-                          },
-                          'kemokem-workflow-bundle.json',
-                        );
-                      }}
-                    >
-                      Export bundle
-                    </Button>
-                  </div>
-                </details>
-
+      <details className="relative">
+        <summary
+          aria-label="Workflow actions"
+          title="Workflow actions"
+          className="cursor-pointer list-none rounded-lg border border-border px-3 py-1.5 text-sm font-semibold"
+        >
+          ···
+        </summary>
+        <div className="absolute right-0 top-full z-30 mt-1 flex w-56 flex-col gap-1 rounded-xl border border-border bg-panel p-2 shadow-lg">
+          <Button size="sm" disabled={busy || canvasDirty || w.enabled} onClick={() => load(w, false)}>
+            Edit workflow
+          </Button>
+          <Button size="sm" disabled={canvasDirty} onClick={() => load(w, true)}>
+            Clone workflow
+          </Button>
+          <Button
+            size="sm"
+            disabled={canvasDirty}
+            onClick={() => download(w.definition, 'kemokem-workflow.json')}
+          >
+            Export workflow JSON
+          </Button>
+          <Button
+            size="sm"
+            disabled={canvasDirty}
+            onClick={() => {
+              const allBindings = [
+                ...w.definition.bindings.map((b) => ({
+                  ...b,
+                  nodeId: undefined as string | undefined,
+                })),
+                ...(w.definition.config.dag ?? []).map((n) => ({
+                  stage: n.stage,
+                  nodeId: n.id,
+                  agentId: n.agentId,
+                  revision: n.revision,
+                })),
+              ];
+              const selected = allBindings.map((binding) => {
+                const role = roles.find((r) => r.id === binding.agentId && r.revision === binding.revision);
+                return { binding, role };
+              });
+              if (selected.some((x) => !x.role)) {
+                setError('A pinned role revision is unavailable.');
+                return;
+              }
+              download(
+                {
+                  schemaVersion: w.definition.schemaVersion,
+                  kind: 'workflow-bundle',
+                  agents: selected.map(({ binding, role }) => ({
+                    key: binding.nodeId ?? binding.stage,
+                    agent: {
+                      name: role!.name,
+                      stage: role!.stage,
+                      instructions: role!.instructions,
+                    },
+                  })),
+                  workflow: {
+                    config: w.definition.config,
+                    bindings: selected.map(({ binding }) => ({
+                      stage: binding.stage,
+                      nodeId: binding.nodeId,
+                      agentKey: binding.nodeId ?? binding.stage,
+                    })),
+                  },
+                },
+                'kemokem-workflow-bundle.json',
+              );
+            }}
+          >
+            Export bundle
+          </Button>
+        </div>
+      </details>
     );
   }
   return (
@@ -1350,49 +1364,163 @@ export function IndependentWorkflows({
             <details ref={switcher} className="relative">
               <summary className="flex max-w-[min(420px,80vw)] cursor-pointer list-none items-center gap-2 rounded-lg border border-border px-3 py-2 text-sm font-semibold">
                 <Workflow className="size-4 shrink-0" />
-                <span className="truncate" title={selected?.name}>{selected?.name ?? 'Choose workflow'}</span>
+                <span className="truncate" title={selected?.name}>
+                  {selected?.name ?? 'Choose workflow'}
+                </span>
                 <ChevronRight className="size-4 shrink-0 rotate-90" />
               </summary>
               <div className="absolute left-0 top-full z-30 mt-1 w-[min(390px,85vw)] space-y-2 rounded-xl border border-border bg-panel p-3 shadow-lg">
                 <div className="flex items-center justify-between gap-2">
-                  <div><h2 className="text-sm font-semibold">Workflow library</h2><p className="text-xs text-muted">{workflows.length} workflows · {workflows.filter((w) => w.enabled).length} enabled</p></div>
-                  <Button size="sm" variant="primary" disabled={busy || canvasDirty} onClick={() => newDraft(false, 2, '')}><Plus className="size-4" />New</Button>
+                  <div>
+                    <h2 className="text-sm font-semibold">Workflow library</h2>
+                    <p className="text-xs text-muted">
+                      {workflows.length} workflows · {workflows.filter((w) => w.enabled).length} enabled
+                    </p>
+                  </div>
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    disabled={busy || canvasDirty}
+                    onClick={() => newDraft(false, 2, '')}
+                  >
+                    <Plus className="size-4" />
+                    New
+                  </Button>
                 </div>
-                <input className={field} aria-label="Search workflows" placeholder="Search name or creator" disabled={canvasDirty} value={search} onChange={(e) => setSearch(e.target.value)} />
+                <input
+                  className={field}
+                  aria-label="Search workflows"
+                  placeholder="Search name or creator"
+                  disabled={canvasDirty}
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                />
                 <div className="grid grid-cols-2 gap-2">
-                  <select className={field} aria-label="Creator filter" value={creator} disabled={canvasDirty} onChange={(e) => setCreator(e.target.value)}><option value="">All creators</option>{brands.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}</select>
-                  <select className={field} aria-label="Status filter" value={status} disabled={canvasDirty} onChange={(e) => setStatus(e.target.value)}><option value="ALL">All statuses</option><option value="ENABLED">Enabled</option><option value="DISABLED">Disabled</option></select>
+                  <select
+                    className={field}
+                    aria-label="Creator filter"
+                    value={creator}
+                    disabled={canvasDirty}
+                    onChange={(e) => setCreator(e.target.value)}
+                  >
+                    <option value="">All creators</option>
+                    {brands.map((b) => (
+                      <option key={b.id} value={b.id}>
+                        {b.name}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    className={field}
+                    aria-label="Status filter"
+                    value={status}
+                    disabled={canvasDirty}
+                    onChange={(e) => setStatus(e.target.value)}
+                  >
+                    <option value="ALL">All statuses</option>
+                    <option value="ENABLED">Enabled</option>
+                    <option value="DISABLED">Disabled</option>
+                  </select>
                 </div>
                 <div className="max-h-72 space-y-1 overflow-auto">
                   {visible.map((w) => (
-                    <button key={w.id} type="button" disabled={canvasDirty || busy} aria-pressed={selected?.id === w.id} onClick={() => {
-                      setSelectedId(w.id);
-                      setView('Canvas');
-                      if (switcher.current) switcher.current.open = false;
-                    }} className={'w-full rounded-lg border p-2 text-left ' + (selected?.id === w.id ? 'border-accent bg-panel2' : 'border-border hover:bg-panel2')}>
-                      <div className="flex items-start justify-between gap-2"><span className="min-w-0 break-words text-sm font-medium">{w.name}</span><Badge tone={w.enabled ? 'ok' : 'warn'}>{w.enabled ? 'Enabled' : 'Disabled'}</Badge></div>
-                      <p className="mt-1 text-xs text-muted">{brands.find((b) => b.id === w.definition.config.brandId)?.name ?? 'Unknown creator'} · rev {w.revision} · Schema v{w.definition.schemaVersion}</p>
+                    <button
+                      key={w.id}
+                      type="button"
+                      disabled={canvasDirty || busy}
+                      aria-pressed={selected?.id === w.id}
+                      onClick={() => {
+                        setSelectedId(w.id);
+                        setView('Canvas');
+                        if (switcher.current) switcher.current.open = false;
+                      }}
+                      className={
+                        'w-full rounded-lg border p-2 text-left ' +
+                        (selected?.id === w.id ? 'border-accent bg-panel2' : 'border-border hover:bg-panel2')
+                      }
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <span className="min-w-0 break-words text-sm font-medium">{w.name}</span>
+                        <Badge tone={w.enabled ? 'ok' : 'warn'}>{w.enabled ? 'Enabled' : 'Disabled'}</Badge>
+                      </div>
+                      <p className="mt-1 text-xs text-muted">
+                        {brands.find((b) => b.id === w.definition.config.brandId)?.name ?? 'Unknown creator'}{' '}
+                        · rev {w.revision} · Schema v{w.definition.schemaVersion}
+                      </p>
                     </button>
                   ))}
                   {!visible.length && <p className="p-3 text-xs text-muted">No matching workflows.</p>}
                 </div>
               </div>
             </details>
-            {selected && <><Button size="sm" disabled={busy || canvasDirty || (!selected.enabled && !exclusive)} onClick={() => void action('/workflows/' + selected.id + '/enable', { enabled: !selected.enabled })}>{selected.enabled ? 'Disable schedule' : 'Enable schedule'}</Button><Badge tone={selected.enabled ? 'ok' : 'warn'}>{selected.enabled ? 'Enabled' : 'Disabled'}</Badge><span className="text-xs text-muted">Rev {selected.revision} · Schema v{selected.definition.schemaVersion}</span></>}
+            {selected && (
+              <>
+                <Button
+                  size="sm"
+                  disabled={busy || canvasDirty || (!selected.enabled && !exclusive)}
+                  onClick={() =>
+                    void action('/workflows/' + selected.id + '/enable', { enabled: !selected.enabled })
+                  }
+                >
+                  {selected.enabled ? 'Disable schedule' : 'Enable schedule'}
+                </Button>
+                <Badge tone={selected.enabled ? 'ok' : 'warn'}>
+                  {selected.enabled ? 'Enabled' : 'Disabled'}
+                </Badge>
+                <span className="text-xs text-muted">
+                  Rev {selected.revision} · Schema v{selected.definition.schemaVersion}
+                </span>
+              </>
+            )}
           </div>
-          {selected && <div className="flex flex-wrap items-center gap-1">
-            <div className="flex rounded-lg border border-border bg-panel2 p-0.5">
-              {(['Canvas', 'Configuration', 'Run History'] as const).map((v) => <button key={v} type="button" aria-pressed={view === v} onClick={() => setView(v)} className={'rounded-md px-2.5 py-1.5 text-xs font-medium ' + (view === v ? 'bg-panel text-accent shadow-sm' : 'text-muted')}>{v}</button>)}
+          {selected && (
+            <div className="flex flex-wrap items-center gap-1">
+              <div className="flex rounded-lg border border-border bg-panel2 p-0.5">
+                {(['Canvas', 'Configuration', 'Run History'] as const).map((v) => (
+                  <button
+                    key={v}
+                    type="button"
+                    aria-pressed={view === v}
+                    onClick={() => setView(v)}
+                    className={
+                      'rounded-md px-2.5 py-1.5 text-xs font-medium ' +
+                      (view === v ? 'bg-panel text-accent shadow-sm' : 'text-muted')
+                    }
+                  >
+                    {v}
+                  </button>
+                ))}
+              </div>
+              <Button
+                size="sm"
+                disabled={busy || canvasDirty}
+                onClick={() => void inspectReadiness(selected)}
+              >
+                Check readiness
+              </Button>
+              {workflowActions(selected)}
+              <Button
+                size="sm"
+                variant="primary"
+                disabled={
+                  busy ||
+                  canvasDirty ||
+                  !exclusive ||
+                  !subscriptions.some((s) => s.id === selected.definition.config.subscriptionId)
+                }
+                onClick={() => void runWorkflow(selected)}
+              >
+                Run workflow
+              </Button>
             </div>
-            <Button size="sm" disabled={busy || canvasDirty} onClick={() => void inspectReadiness(selected)}>Check readiness</Button>
-            {workflowActions(selected)}
-            <Button size="sm" variant="primary" disabled={busy || canvasDirty || !exclusive || !subscriptions.some((s) => s.id === selected.definition.config.subscriptionId)} onClick={() => void runWorkflow(selected)}>Run workflow</Button>
-          </div>}
+          )}
         </div>
       )}
       {!draft && !canvasDirty && (
         <details className="rounded-lg border border-border bg-panel px-3 py-2">
-          <summary className="cursor-pointer text-xs font-medium text-muted">Import / Templates · New from legacy</summary>
+          <summary className="cursor-pointer text-xs font-medium text-muted">
+            Import / Templates · New from legacy
+          </summary>
           <div className="mt-3 space-y-3">
             <section className="space-y-3 rounded-lg border border-border p-3">
               <h3 className="font-medium">Smart workflow import</h3>
@@ -2163,7 +2291,11 @@ export function IndependentWorkflows({
           <section aria-label="Workflow inspector" className="min-w-0">
             {(selected ? [selected] : []).map((w) => (
               <article key={w.id} className="min-w-0 space-y-3">
-                {w.lastError && <p role="alert" className="rounded-lg border border-border bg-panel p-2 text-sm text-bad">{w.lastError}</p>}
+                {w.lastError && (
+                  <p role="alert" className="rounded-lg border border-border bg-panel p-2 text-sm text-bad">
+                    {w.lastError}
+                  </p>
+                )}
                 {preflight?.id === w.id && preflight.revision === w.revision && (
                   <section
                     className="rounded-lg border border-border p-3 space-y-2"
@@ -2230,7 +2362,11 @@ export function IndependentWorkflows({
                         required={requiredFor(canvasDefinition.config)}
                         roles={roles}
                         readOnly={w.enabled || busy}
-                        onTestNode={!canvasDirty && !busy && onTestNode ? (nodeId) => onTestNode(w.id, nodeId) : undefined}
+                        onTestNode={
+                          !canvasDirty && !busy && onTestNode
+                            ? (nodeId) => onTestNode(w.id, nodeId)
+                            : undefined
+                        }
                         onChange={(dag) => editCanvas(w, { dag })}
                       />
                     ) : (
@@ -2269,24 +2405,112 @@ export function IndependentWorkflows({
                   </div>
                 ) : view === 'Run History' ? (
                   <section className="mx-auto max-w-5xl space-y-3 rounded-xl border border-border bg-panel p-4">
-                    <div className="flex flex-wrap items-center justify-between gap-2"><div><h3 className="font-semibold">Run history</h3><p className="text-xs text-muted">Saved executions for {w.name}</p></div><Button size="sm" disabled={canvasDirty} onClick={() => onHistory(w.executorId)}>Execution centre</Button></div>
-                    <div className="overflow-auto"><table className="w-full text-left text-sm"><thead className="border-b border-border bg-panel2 text-xs text-muted"><tr><th className="p-3">Run ID</th><th className="p-3">Status</th><th className="p-3">Revision</th><th className="p-3">Slot / time</th><th className="p-3">Action</th></tr></thead><tbody>
-                      {runs.filter((r) => r.agentId === w.executorId).map((r) => <tr key={r.id} className="border-b border-border"><td className="p-3 font-mono text-xs" title={r.id}>{r.id.slice(0,8)}</td><td className="p-3"><Badge tone={r.state === 'COMPLETED' ? 'ok' : ['FAILED','BLOCKED','CANCELLED'].includes(r.state) ? 'bad' : 'warn'}>{r.state}</Badge></td><td className="p-3">{r.revision}</td><td className="p-3 text-xs text-muted">{r.createdAt ? new Date(r.createdAt).toLocaleString() : r.slot}</td><td className="p-3"><Button size="sm" disabled={canvasDirty} onClick={() => onHistory(w.executorId, r.id)}>View logs</Button></td></tr>)}
-                    </tbody></table></div>
-                    {!runs.some((r) => r.agentId === w.executorId) && <p className="p-4 text-sm text-muted">No executions recorded for this workflow.</p>}
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <h3 className="font-semibold">Run history</h3>
+                        <p className="text-xs text-muted">Saved executions for {w.name}</p>
+                      </div>
+                      <Button size="sm" disabled={canvasDirty} onClick={() => onHistory(w.executorId)}>
+                        Execution centre
+                      </Button>
+                    </div>
+                    <div className="overflow-auto">
+                      <table className="w-full text-left text-sm">
+                        <thead className="border-b border-border bg-panel2 text-xs text-muted">
+                          <tr>
+                            <th className="p-3">Run ID</th>
+                            <th className="p-3">Status</th>
+                            <th className="p-3">Revision</th>
+                            <th className="p-3">Slot / time</th>
+                            <th className="p-3">Action</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {runs
+                            .filter((r) => r.agentId === w.executorId)
+                            .map((r) => (
+                              <tr key={r.id} className="border-b border-border">
+                                <td className="p-3 font-mono text-xs" title={r.id}>
+                                  {r.id.slice(0, 8)}
+                                </td>
+                                <td className="p-3">
+                                  <Badge
+                                    tone={
+                                      r.state === 'COMPLETED'
+                                        ? 'ok'
+                                        : ['FAILED', 'BLOCKED', 'CANCELLED'].includes(r.state)
+                                          ? 'bad'
+                                          : 'warn'
+                                    }
+                                  >
+                                    {r.state}
+                                  </Badge>
+                                </td>
+                                <td className="p-3">{r.revision}</td>
+                                <td className="p-3 text-xs text-muted">
+                                  {r.createdAt ? new Date(r.createdAt).toLocaleString() : r.slot}
+                                </td>
+                                <td className="p-3">
+                                  <Button
+                                    size="sm"
+                                    disabled={canvasDirty}
+                                    onClick={() => onHistory(w.executorId, r.id)}
+                                  >
+                                    View logs
+                                  </Button>
+                                </td>
+                              </tr>
+                            ))}
+                        </tbody>
+                      </table>
+                    </div>
+                    {!runs.some((r) => r.agentId === w.executorId) && (
+                      <p className="p-4 text-sm text-muted">No executions recorded for this workflow.</p>
+                    )}
                   </section>
                 ) : (
                   <div className="mx-auto max-w-4xl space-y-3 rounded-xl border border-border bg-panel p-4">
-                    <div className="flex flex-wrap items-center justify-between gap-2"><h4 className="font-semibold">Workflow configuration</h4><Button variant="primary" disabled={w.enabled || busy || canvasDirty} onClick={() => load(w, false)}>Edit configuration</Button></div>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h4 className="font-semibold">Workflow configuration</h4>
+                      <Button
+                        variant="primary"
+                        disabled={w.enabled || busy || canvasDirty}
+                        onClick={() => load(w, false)}
+                      >
+                        Edit configuration
+                      </Button>
+                    </div>
                     <div className="grid gap-3 sm:grid-cols-2">
                       {[
                         ['Production', label(w.definition.config.workflow)],
                         ['Trigger', label(w.definition.config.schedule.kind)],
                         ['Research source', label(w.definition.config.research)],
-                        ['Execution subscription', subscriptions.some((s) => s.id === w.definition.config.subscriptionId) ? 'Connected' : 'Disconnected'],
-                        ['Speech provider', w.definition.config.ttsAudio?.provider === 'VOICESTUDIO' ? 'VoiceStudio' : w.definition.config.ttsAudio ? 'Qwen (legacy)' : 'No generated narration'],
-                        ['Voice profile', w.definition.config.ttsAudio?.provider === 'VOICESTUDIO' ? w.definition.config.ttsAudio.profileId : '—'],
-                      ].map(([key,value]) => <div key={key} className="rounded-lg border border-border p-3"><p className="text-xs text-muted">{key}</p><p className="break-words text-sm font-medium">{value}</p></div>)}
+                        [
+                          'Execution subscription',
+                          subscriptions.some((s) => s.id === w.definition.config.subscriptionId)
+                            ? 'Connected'
+                            : 'Disconnected',
+                        ],
+                        [
+                          'Speech provider',
+                          w.definition.config.ttsAudio?.provider === 'VOICESTUDIO'
+                            ? 'VoiceStudio'
+                            : w.definition.config.ttsAudio
+                              ? 'Qwen (legacy)'
+                              : 'No generated narration',
+                        ],
+                        [
+                          'Voice profile',
+                          w.definition.config.ttsAudio?.provider === 'VOICESTUDIO'
+                            ? w.definition.config.ttsAudio.profileId
+                            : '—',
+                        ],
+                      ].map(([key, value]) => (
+                        <div key={key} className="rounded-lg border border-border p-3">
+                          <p className="text-xs text-muted">{key}</p>
+                          <p className="break-words text-sm font-medium">{value}</p>
+                        </div>
+                      ))}
                     </div>
                     <h4 className="text-sm font-semibold">Saved instructions</h4>
                     <p className="text-xs text-muted">

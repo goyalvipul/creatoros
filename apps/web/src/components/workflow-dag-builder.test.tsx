@@ -8,8 +8,25 @@ const roles = [
   { id: 'script', revision: 2, name: 'Script writer', stage: 'SCRIPT_GENERATION' as const },
 ];
 const initial: DagNode[] = [
-  { id: 'CONTENT_STRATEGY', stage: 'CONTENT_STRATEGY', agentId: 'strategy', revision: 1, join: 'ALL_SETTLED', dependsOn: [], position: { x: 700, y: 400 } },
-  { id: 'SCRIPT_GENERATION', stage: 'SCRIPT_GENERATION', agentId: 'script', revision: 2, join: 'ALL_SETTLED', dependsOn: ['CONTENT_STRATEGY'], instructions: 'Keep the existing script instructions.', position: { x: 20, y: 80 } },
+  {
+    id: 'CONTENT_STRATEGY',
+    stage: 'CONTENT_STRATEGY',
+    agentId: 'strategy',
+    revision: 1,
+    join: 'ALL_SETTLED',
+    dependsOn: [],
+    position: { x: 700, y: 400 },
+  },
+  {
+    id: 'SCRIPT_GENERATION',
+    stage: 'SCRIPT_GENERATION',
+    agentId: 'script',
+    revision: 2,
+    join: 'ALL_SETTLED',
+    dependsOn: ['CONTENT_STRATEGY'],
+    instructions: 'Keep the existing script instructions.',
+    position: { x: 20, y: 80 },
+  },
 ];
 
 describe('Workflow canvas workspace', () => {
@@ -33,7 +50,19 @@ describe('Workflow canvas workspace', () => {
   function show(readOnly = false) {
     function Harness() {
       const [nodes, setNodes] = useState(initial);
-      return <WorkflowDagBuilder nodes={nodes} required={['CONTENT_STRATEGY','SCRIPT_GENERATION']} roles={roles} readOnly={readOnly} onTestNode={testNode} onChange={(next) => { change(next); setNodes(next); }} />;
+      return (
+        <WorkflowDagBuilder
+          nodes={nodes}
+          required={['CONTENT_STRATEGY', 'SCRIPT_GENERATION']}
+          roles={roles}
+          readOnly={readOnly}
+          onTestNode={testNode}
+          onChange={(next) => {
+            change(next);
+            setNodes(next);
+          }}
+        />
+      );
     }
     act(() => root.render(<Harness />));
   }

@@ -360,7 +360,9 @@ export function WorkflowPlayground({
   });
   const initialWorkflow = workflows.find((w) => w.id === initialNode?.workflowId);
   const initialDagNode = initialWorkflow?.definition.config.dag?.find((n) => n.id === initialNode?.nodeId);
-  const initialRole = roles.find((r) => r.id === initialDagNode?.agentId && r.revision === initialDagNode?.revision);
+  const initialRole = roles.find(
+    (r) => r.id === initialDagNode?.agentId && r.revision === initialDagNode?.revision,
+  );
   const [roleKey, setRoleKey] = useState(initialRole ? keyOf(initialRole) : initialRoleKey),
     [brandId, setBrandId] = useState(initialWorkflow?.definition.config.brandId ?? ''),
     [projectId, setProjectId] = useState(''),
@@ -372,11 +374,16 @@ export function WorkflowPlayground({
   const [fixture, setFixture] = useState(() => {
       const role = initialRole ?? roles.find((r) => keyOf(r) === initialRoleKey);
       if (!role) return '{}';
-      const f = defaults(role), c = initialWorkflow?.definition.config;
+      const f = defaults(role),
+        c = initialWorkflow?.definition.config;
       if (c) {
         if ('aspect' in f) f.aspect = c.aspect;
         if ('durationSec' in f) f.durationSec = c.durationSec;
-        if ('query' in f) { f.query = c.researchQuery ?? ''; f.watch = !!c.vidiqWatch; f.reservedCredits = c.vidiqWatch ? 15 : 5; }
+        if ('query' in f) {
+          f.query = c.researchQuery ?? '';
+          f.watch = !!c.vidiqWatch;
+          f.reservedCredits = c.vidiqWatch ? 15 : 5;
+        }
         if ('maxAssets' in f) f.maxAssets = c.maxSceneAssets ?? 1;
       }
       return pretty(f);

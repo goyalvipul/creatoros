@@ -441,7 +441,10 @@ export function AgentStudioCard() {
     if (open && !window.confirm('Discard the unsaved agent configuration?')) return;
     setOpen(false);
     setTab(next);
-    if (next === 'Playground') { setPlaygroundRole(''); setPlaygroundNode(undefined); }
+    if (next === 'Playground') {
+      setPlaygroundRole('');
+      setPlaygroundNode(undefined);
+    }
     setFilter('');
     setFailure('');
     setNotice('');

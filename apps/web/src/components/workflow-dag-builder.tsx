@@ -219,10 +219,16 @@ export function WorkflowDagBuilder({
   const viewport = useRef<HTMLDivElement>(null);
   const didFit = useRef(false);
   const node = nodes.find((n) => n.id === selected) ?? nodes[0];
-  const categoryOf = (stage: Role['stage']) => ['IMAGE_GENERATION', 'THUMBNAIL', 'RENDER', 'AUDIO_PREPARATION', 'REFERENCE_INGESTION'].includes(stage) ? 'Media' : ['VIDEO_REVIEW', 'IMAGE_REVIEW', 'ANALYTICS_REVIEW', 'FINALIZE'].includes(stage) ? 'Review' : 'Strategy';
+  const categoryOf = (stage: Role['stage']) =>
+    ['IMAGE_GENERATION', 'THUMBNAIL', 'RENDER', 'AUDIO_PREPARATION', 'REFERENCE_INGESTION'].includes(stage)
+      ? 'Media'
+      : ['VIDEO_REVIEW', 'IMAGE_REVIEW', 'ANALYTICS_REVIEW', 'FINALIZE'].includes(stage)
+        ? 'Review'
+        : 'Strategy';
   const visibleRoles = roles.filter(
     (r) =>
-      r.stage !== 'IMAGE_REVIEW' && (category === 'All' || categoryOf(r.stage) === category) &&
+      r.stage !== 'IMAGE_REVIEW' &&
+      (category === 'All' || categoryOf(r.stage) === category) &&
       (r.name + ' ' + label(r.stage)).toLowerCase().includes(roleSearch.trim().toLowerCase()),
   );
   const positioned = nodes.map((n, i) => ({
@@ -271,10 +277,15 @@ export function WorkflowDagBuilder({
     const remaining = [...nodes];
     while (remaining.length) {
       const index = remaining.findIndex((n) => n.dependsOn.every((d) => !remaining.some((r) => r.id === d)));
-      if (index < 0) { setMessage('Resolve dependency cycles before arranging nodes.'); return; }
+      if (index < 0) {
+        setMessage('Resolve dependency cycles before arranging nodes.');
+        return;
+      }
       ordered.push(remaining.splice(index, 1)[0]!);
     }
-    const positions = new Map(ordered.map((n, i) => [n.id, { x: 40 + (i % 4) * 260, y: 40 + Math.floor(i / 4) * 150 }]));
+    const positions = new Map(
+      ordered.map((n, i) => [n.id, { x: 40 + (i % 4) * 260, y: 40 + Math.floor(i / 4) * 150 }]),
+    );
     onChange(nodes.map((n) => ({ ...n, position: positions.get(n.id) })));
     viewport.current?.scrollTo(0, 0);
   }
@@ -451,10 +462,16 @@ export function WorkflowDagBuilder({
     <section className="min-w-0 overflow-hidden rounded-xl border border-border bg-panel">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-3 py-2">
         <div className="flex flex-wrap items-center gap-2">
-          <Button size="sm" aria-expanded={paletteOpen} onClick={() => setPaletteOpen(!paletteOpen)}>Agents</Button>
-          <span className="text-xs text-muted">{nodes.length} nodes · {readOnly ? 'Read-only' : 'Drag to arrange · click to inspect'}</span>
+          <Button size="sm" aria-expanded={paletteOpen} onClick={() => setPaletteOpen(!paletteOpen)}>
+            Agents
+          </Button>
+          <span className="text-xs text-muted">
+            {nodes.length} nodes · {readOnly ? 'Read-only' : 'Drag to arrange · click to inspect'}
+          </span>
         </div>
-        <Button size="sm" aria-expanded={inspectorOpen} onClick={() => setInspectorOpen(!inspectorOpen)}>Inspector</Button>
+        <Button size="sm" aria-expanded={inspectorOpen} onClick={() => setInspectorOpen(!inspectorOpen)}>
+          Inspector
+        </Button>
       </div>
       {message && (
         <p role="alert" className="text-sm text-bad">
@@ -471,203 +488,296 @@ export function WorkflowDagBuilder({
           <aside className="min-w-0 shrink-0 space-y-2 border-b border-border p-3 lg:w-56 lg:border-b-0 lg:border-r">
             <div className="flex items-center justify-between gap-1">
               <h4 className="text-sm font-semibold">Reusable agents · {roles.length}</h4>
-              <Button size="sm" onClick={() => setPaletteOpen(false)}>Hide</Button>
+              <Button size="sm" onClick={() => setPaletteOpen(false)}>
+                Hide
+              </Button>
             </div>
-            <input aria-label="Search reusable agents" className={field} type="search" placeholder="Search agent or capability" value={roleSearch} onChange={(e) => setRoleSearch(e.target.value)} />
+            <input
+              aria-label="Search reusable agents"
+              className={field}
+              type="search"
+              placeholder="Search agent or capability"
+              value={roleSearch}
+              onChange={(e) => setRoleSearch(e.target.value)}
+            />
             <div className="flex flex-wrap gap-1">
-              {['All', 'Strategy', 'Media', 'Review'].map((c) => <button key={c} type="button" aria-pressed={category === c} onClick={() => setCategory(c)} className={'rounded-md px-2 py-1 text-xs ' + (category === c ? 'bg-accent text-accentfg' : 'bg-panel2 text-muted')}>{c}</button>)}
+              {['All', 'Strategy', 'Media', 'Review'].map((c) => (
+                <button
+                  key={c}
+                  type="button"
+                  aria-pressed={category === c}
+                  onClick={() => setCategory(c)}
+                  className={
+                    'rounded-md px-2 py-1 text-xs ' +
+                    (category === c ? 'bg-accent text-accentfg' : 'bg-panel2 text-muted')
+                  }
+                >
+                  {c}
+                </button>
+              ))}
             </div>
             <div className="max-h-56 space-y-1.5 overflow-auto lg:max-h-[calc(100dvh-300px)]">
               {visibleRoles.map((r) => (
-                <div key={r.id + ':' + r.revision} draggable={!readOnly} onDragStart={(e) => {
-                  e.dataTransfer.setData('application/x-kemokem-role', r.id + ':' + r.revision);
-                  e.dataTransfer.effectAllowed = 'copy';
-                }} className="flex items-center gap-2 rounded-lg border border-border bg-panel p-2">
+                <div
+                  key={r.id + ':' + r.revision}
+                  draggable={!readOnly}
+                  onDragStart={(e) => {
+                    e.dataTransfer.setData('application/x-kemokem-role', r.id + ':' + r.revision);
+                    e.dataTransfer.effectAllowed = 'copy';
+                  }}
+                  className="flex items-center gap-2 rounded-lg border border-border bg-panel p-2"
+                >
                   <div className="min-w-0 flex-1 cursor-grab">
                     <span className="block break-words text-xs font-medium">{r.name}</span>
-                    <span className="block text-[10px] text-muted">v{r.revision} · {label(r.stage)}</span>
+                    <span className="block text-[10px] text-muted">
+                      v{r.revision} · {label(r.stage)}
+                    </span>
                   </div>
-                  <Button size="sm" disabled={readOnly} onClick={() => {
-                    if (node?.stage === r.stage) bind(node.id, r);
-                    else add(r);
-                  }} aria-label={'Add or bind ' + r.name}>+</Button>
+                  <Button
+                    size="sm"
+                    disabled={readOnly}
+                    onClick={() => {
+                      if (node?.stage === r.stage) bind(node.id, r);
+                      else add(r);
+                    }}
+                    aria-label={'Add or bind ' + r.name}
+                  >
+                    +
+                  </Button>
                 </div>
               ))}
               {!visibleRoles.length && <p className="p-2 text-xs text-muted">No matching agents.</p>}
             </div>
-            <p className="text-xs text-muted">Drag a role onto a matching node, or use + to add or bind it.</p>
+            <p className="text-xs text-muted">
+              Drag a role onto a matching node, or use + to add or bind it.
+            </p>
             <p className="text-xs text-muted">Ctrl/⌘ + scroll to zoom. Drag empty canvas to pan.</p>
           </aside>
         )}
         <div className="relative min-w-0 flex-1">
-
-        <div
-          ref={viewport}
-          aria-label="Scrollable workflow canvas"
-          tabIndex={0}
-          onDragOver={(e) => { if (!readOnly) e.preventDefault(); }}
-          onDrop={(e) => drop(e)}
-          className="w-full min-w-0 cursor-grab overflow-auto bg-panel2 active:cursor-grabbing"
-          style={{ height: 'clamp(460px, calc(100dvh - 245px), 1000px)', backgroundImage: grid ? 'radial-gradient(currentColor 0.55px, transparent 0.55px)' : undefined, backgroundSize: '20px 20px' }}
-          onPointerDown={(e) => {
-            if (e.button !== 0 || (e.target as HTMLElement).closest('[data-workflow-node]')) return;
-            pan.current = { id: e.pointerId, x: e.clientX, y: e.clientY, left: e.currentTarget.scrollLeft, top: e.currentTarget.scrollTop };
-            e.currentTarget.setPointerCapture(e.pointerId);
-          }}
-          onPointerMove={(e) => {
-            const p = pan.current;
-            if (p?.id !== e.pointerId) return;
-            e.currentTarget.scrollLeft = p.left - (e.clientX - p.x);
-            e.currentTarget.scrollTop = p.top - (e.clientY - p.y);
-          }}
-          onPointerUp={() => { pan.current = null; }}
-          onPointerCancel={() => { pan.current = null; }}
-          onLostPointerCapture={() => { pan.current = null; }}
-        >
-          <div style={{ width: width * zoom, height: height * zoom, position: 'relative' }}>
-            <div
-              ref={canvas}
-              onDragOver={(e) => e.preventDefault()}
-              onDrop={(e) => drop(e)}
-              style={{
-                width,
-                height,
-                transform: 'scale(' + zoom + ')',
-                transformOrigin: 'top left',
-                position: 'absolute',
-              }}
-            >
-              <svg
-                width={width}
-                height={height}
-                className="pointer-events-none absolute inset-0 text-muted"
-                aria-hidden="true"
+          <div
+            ref={viewport}
+            aria-label="Scrollable workflow canvas"
+            tabIndex={0}
+            onDragOver={(e) => {
+              if (!readOnly) e.preventDefault();
+            }}
+            onDrop={(e) => drop(e)}
+            className="w-full min-w-0 cursor-grab overflow-auto bg-panel2 active:cursor-grabbing"
+            style={{
+              height: 'clamp(460px, calc(100dvh - 245px), 1000px)',
+              backgroundImage: grid ? 'radial-gradient(currentColor 0.55px, transparent 0.55px)' : undefined,
+              backgroundSize: '20px 20px',
+            }}
+            onPointerDown={(e) => {
+              if (e.button !== 0 || (e.target as HTMLElement).closest('[data-workflow-node]')) return;
+              pan.current = {
+                id: e.pointerId,
+                x: e.clientX,
+                y: e.clientY,
+                left: e.currentTarget.scrollLeft,
+                top: e.currentTarget.scrollTop,
+              };
+              e.currentTarget.setPointerCapture(e.pointerId);
+            }}
+            onPointerMove={(e) => {
+              const p = pan.current;
+              if (p?.id !== e.pointerId) return;
+              e.currentTarget.scrollLeft = p.left - (e.clientX - p.x);
+              e.currentTarget.scrollTop = p.top - (e.clientY - p.y);
+            }}
+            onPointerUp={() => {
+              pan.current = null;
+            }}
+            onPointerCancel={() => {
+              pan.current = null;
+            }}
+            onLostPointerCapture={() => {
+              pan.current = null;
+            }}
+          >
+            <div style={{ width: width * zoom, height: height * zoom, position: 'relative' }}>
+              <div
+                ref={canvas}
+                onDragOver={(e) => e.preventDefault()}
+                onDrop={(e) => drop(e)}
+                style={{
+                  width,
+                  height,
+                  transform: 'scale(' + zoom + ')',
+                  transformOrigin: 'top left',
+                  position: 'absolute',
+                }}
               >
-                <defs>
-                  <marker id={arrowId} markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
-                    <path d="M0 0L8 4L0 8Z" fill="currentColor" />
-                  </marker>
-                </defs>
-                {positioned.flatMap((n) =>
-                  n.dependsOn.map((d) => {
-                    const from = positioned.find((x) => x.id === d);
-                    if (!from) return null;
-                    const x1 = from.position.x + 200,
-                      y1 = from.position.y + 42,
-                      x2 = n.position.x,
-                      y2 = n.position.y + 42,
-                      mid = (x1 + x2) / 2;
-                    return (
-                      <path
-                        key={d + ':' + n.id}
-                        d={
-                          'M' +
-                          x1 +
-                          ',' +
-                          y1 +
-                          ' C' +
-                          mid +
-                          ',' +
-                          y1 +
-                          ' ' +
-                          mid +
-                          ',' +
-                          y2 +
-                          ' ' +
-                          x2 +
-                          ',' +
-                          y2
-                        }
-                        stroke="currentColor"
-                        strokeWidth="1.7"
-                        fill="none"
-                        markerEnd={`url(#${arrowId})`}
-                      />
-                    );
-                  }),
-                )}
-                {preview?.connecting &&
-                  (() => {
-                    const from = positioned.find((n) => n.id === preview.id);
-                    if (!from) return null;
-                    const x = from.position.x + 200;
-                    const y = from.position.y + 42;
-                    return (
-                      <path
-                        d={`M${x},${y} L${preview.position.x},${preview.position.y}`}
-                        stroke="currentColor"
-                        strokeWidth="2"
-                        strokeDasharray="5 4"
-                        fill="none"
-                        markerEnd={`url(#${arrowId})`}
-                      />
-                    );
-                  })()}
-              </svg>
-              {positioned.map((n) => (
-                <button
-                  key={n.id}
-                  type="button"
-                  data-workflow-node={n.id}
-                  draggable={false}
-                  onPointerDown={(e) => beginNode(e, n.id, n.position)}
-                  onPointerMove={moveNode}
-                  onPointerUp={finishNode}
-                  onPointerCancel={cancelNode}
-                  onLostPointerCapture={cancelNode}
-                  onDragOver={(e) => e.preventDefault()}
-                  onDrop={(e) => drop(e, n.id)}
-                  onClick={(e) => {
-                    if (e.detail !== 0 && suppressClick.current) {
-                      suppressClick.current = false;
-                      return;
-                    }
-                    if (!readOnly && connect && connect !== n.id) link(connect, n.id);
-                    setSelected(n.id);
-                    setInspectorOpen(true);
-                  }}
-                  className={
-                    'absolute select-none rounded-lg border p-2 bg-panel text-left shadow-sm ' +
-                    (readOnly ? 'cursor-pointer ' : 'cursor-grab active:cursor-grabbing ') +
-                    (node?.id === n.id || preview?.id === n.id ? 'border-accent' : 'border-border')
-                  }
-                  style={{
-                    left: n.position.x,
-                    top: n.position.y,
-                    width: 200,
-                    minHeight: 84,
-                    touchAction: readOnly ? 'auto' : 'none',
-                    zIndex: preview?.id === n.id ? 2 : 1,
-                  }}
+                <svg
+                  width={width}
+                  height={height}
+                  className="pointer-events-none absolute inset-0 text-muted"
+                  aria-hidden="true"
                 >
-                  <span className="block text-[10px] text-muted">
-                    {label(n.stage)} {required.includes(n.stage) && n.id === n.stage ? '· required' : ''}
-                  </span>
-                  <span className="block truncate text-sm font-medium">
-                    {roles.find((r) => r.id === n.agentId && r.revision === n.revision)?.name ??
-                      (n.agentId
-                        ? 'Pinned role unavailable'
-                        : native.includes(n.stage)
-                          ? 'Native operation'
-                          : 'Bind reusable agent')}
-                  </span>
-                  <span className="block text-[10px] text-muted truncate">
-                    {n.id} · {n.dependsOn.length} inputs {n.revision ? `· v${n.revision}` : ''}
-                  </span>
-                </button>
-              ))}
+                  <defs>
+                    <marker id={arrowId} markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+                      <path d="M0 0L8 4L0 8Z" fill="currentColor" />
+                    </marker>
+                  </defs>
+                  {positioned.flatMap((n) =>
+                    n.dependsOn.map((d) => {
+                      const from = positioned.find((x) => x.id === d);
+                      if (!from) return null;
+                      const x1 = from.position.x + 200,
+                        y1 = from.position.y + 42,
+                        x2 = n.position.x,
+                        y2 = n.position.y + 42,
+                        mid = (x1 + x2) / 2;
+                      return (
+                        <path
+                          key={d + ':' + n.id}
+                          d={
+                            'M' +
+                            x1 +
+                            ',' +
+                            y1 +
+                            ' C' +
+                            mid +
+                            ',' +
+                            y1 +
+                            ' ' +
+                            mid +
+                            ',' +
+                            y2 +
+                            ' ' +
+                            x2 +
+                            ',' +
+                            y2
+                          }
+                          stroke="currentColor"
+                          strokeWidth="1.7"
+                          fill="none"
+                          markerEnd={`url(#${arrowId})`}
+                        />
+                      );
+                    }),
+                  )}
+                  {preview?.connecting &&
+                    (() => {
+                      const from = positioned.find((n) => n.id === preview.id);
+                      if (!from) return null;
+                      const x = from.position.x + 200;
+                      const y = from.position.y + 42;
+                      return (
+                        <path
+                          d={`M${x},${y} L${preview.position.x},${preview.position.y}`}
+                          stroke="currentColor"
+                          strokeWidth="2"
+                          strokeDasharray="5 4"
+                          fill="none"
+                          markerEnd={`url(#${arrowId})`}
+                        />
+                      );
+                    })()}
+                </svg>
+                {positioned.map((n) => (
+                  <button
+                    key={n.id}
+                    type="button"
+                    data-workflow-node={n.id}
+                    draggable={false}
+                    onPointerDown={(e) => beginNode(e, n.id, n.position)}
+                    onPointerMove={moveNode}
+                    onPointerUp={finishNode}
+                    onPointerCancel={cancelNode}
+                    onLostPointerCapture={cancelNode}
+                    onDragOver={(e) => e.preventDefault()}
+                    onDrop={(e) => drop(e, n.id)}
+                    onClick={(e) => {
+                      if (e.detail !== 0 && suppressClick.current) {
+                        suppressClick.current = false;
+                        return;
+                      }
+                      if (!readOnly && connect && connect !== n.id) link(connect, n.id);
+                      setSelected(n.id);
+                      setInspectorOpen(true);
+                    }}
+                    className={
+                      'absolute select-none rounded-lg border p-2 bg-panel text-left shadow-sm ' +
+                      (readOnly ? 'cursor-pointer ' : 'cursor-grab active:cursor-grabbing ') +
+                      (node?.id === n.id || preview?.id === n.id ? 'border-accent' : 'border-border')
+                    }
+                    style={{
+                      left: n.position.x,
+                      top: n.position.y,
+                      width: 200,
+                      minHeight: 84,
+                      touchAction: readOnly ? 'auto' : 'none',
+                      zIndex: preview?.id === n.id ? 2 : 1,
+                    }}
+                  >
+                    <span className="block text-[10px] text-muted">
+                      {label(n.stage)} {required.includes(n.stage) && n.id === n.stage ? '· required' : ''}
+                    </span>
+                    <span className="block truncate text-sm font-medium">
+                      {roles.find((r) => r.id === n.agentId && r.revision === n.revision)?.name ??
+                        (n.agentId
+                          ? 'Pinned role unavailable'
+                          : native.includes(n.stage)
+                            ? 'Native operation'
+                            : 'Bind reusable agent')}
+                    </span>
+                    <span className="block text-[10px] text-muted truncate">
+                      {n.id} · {n.dependsOn.length} inputs {n.revision ? `· v${n.revision}` : ''}
+                    </span>
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
-        </div>
           <div className="sticky bottom-2 mx-auto -mt-12 mb-2 flex w-fit max-w-full flex-wrap items-center justify-center gap-1 rounded-xl border border-border bg-panel p-1.5 shadow-md">
-            <Button size="sm" onClick={() => setZoom((z) => Math.max(0.25, z - 0.1))}>−</Button>
+            <Button size="sm" onClick={() => setZoom((z) => Math.max(0.25, z - 0.1))}>
+              −
+            </Button>
             <span className="px-1 text-xs tabular-nums">{Math.round(zoom * 100)}%</span>
-            <Button size="sm" onClick={() => setZoom((z) => Math.min(1.5, z + 0.1))}>+</Button>
-            <Button size="sm" onClick={fit}>Fit</Button>
-            <Button size="sm" disabled={readOnly} onClick={arrange}>Auto-layout</Button>
-            <Button size="sm" aria-pressed={grid} onClick={() => setGrid(!grid)}>Grid</Button>
-            <Button size="sm" onClick={() => { setZoom(0.85); viewport.current?.scrollTo(0, 0); }}>Reset</Button>
-            <details className="relative"><summary className="cursor-pointer rounded-lg px-2 py-1 text-xs">Pan</summary><div className="absolute bottom-full right-0 z-20 mb-2 grid grid-cols-2 gap-1 rounded-lg border border-border bg-panel p-2 shadow-md">{([{ label: 'Left', left: -250 }, { label: 'Right', left: 250 }, { label: 'Up', top: -200 }, { label: 'Down', top: 200 }] as const).map(({ label, ...offset }) => <Button key={label} size="sm" onClick={() => viewport.current?.scrollBy({ ...offset, behavior: 'smooth' })}>{label}</Button>)}</div></details>
+            <Button size="sm" onClick={() => setZoom((z) => Math.min(1.5, z + 0.1))}>
+              +
+            </Button>
+            <Button size="sm" onClick={fit}>
+              Fit
+            </Button>
+            <Button size="sm" disabled={readOnly} onClick={arrange}>
+              Auto-layout
+            </Button>
+            <Button size="sm" aria-pressed={grid} onClick={() => setGrid(!grid)}>
+              Grid
+            </Button>
+            <Button
+              size="sm"
+              onClick={() => {
+                setZoom(0.85);
+                viewport.current?.scrollTo(0, 0);
+              }}
+            >
+              Reset
+            </Button>
+            <details className="relative">
+              <summary className="cursor-pointer rounded-lg px-2 py-1 text-xs">Pan</summary>
+              <div className="absolute bottom-full right-0 z-20 mb-2 grid grid-cols-2 gap-1 rounded-lg border border-border bg-panel p-2 shadow-md">
+                {(
+                  [
+                    { label: 'Left', left: -250 },
+                    { label: 'Right', left: 250 },
+                    { label: 'Up', top: -200 },
+                    { label: 'Down', top: 200 },
+                  ] as const
+                ).map(({ label, ...offset }) => (
+                  <Button
+                    key={label}
+                    size="sm"
+                    onClick={() => viewport.current?.scrollBy({ ...offset, behavior: 'smooth' })}
+                  >
+                    {label}
+                  </Button>
+                ))}
+              </div>
+            </details>
           </div>
         </div>
         {node && inspectorOpen && (
@@ -677,14 +787,23 @@ export function WorkflowDagBuilder({
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="min-w-0">
-                <p className="text-xs uppercase tracking-wide text-muted">Node inspector · {readOnly ? 'Read-only' : 'Draft'}</p>
-                <h5 className="break-words font-semibold capitalize">{roles.find((r) => r.id === node.agentId && r.revision === node.revision)?.name ?? label(node.stage)}</h5>
+                <p className="text-xs uppercase tracking-wide text-muted">
+                  Node inspector · {readOnly ? 'Read-only' : 'Draft'}
+                </p>
+                <h5 className="break-words font-semibold capitalize">
+                  {roles.find((r) => r.id === node.agentId && r.revision === node.revision)?.name ??
+                    label(node.stage)}
+                </h5>
                 <p className="break-all text-xs text-muted">{node.id}</p>
               </div>
               <Button size="sm" onClick={() => setConnect(connect === node.id ? '' : node.id)}>
                 {connect === node.id ? 'Cancel connection' : 'Connect from this node'}
               </Button>
-              {onTestNode && node.agentId && !native.includes(node.stage) && <Button size="sm" onClick={() => onTestNode(node.id)}>Test node</Button>}
+              {onTestNode && node.agentId && !native.includes(node.stage) && (
+                <Button size="sm" onClick={() => onTestNode(node.id)}>
+                  Test node
+                </Button>
+              )}
             </div>
             <label className="block text-sm">
               Selected reusable agent revision
@@ -720,9 +839,20 @@ export function WorkflowDagBuilder({
               </label>
             )}
             <h5 className="font-medium text-sm">Dependencies · {node.dependsOn.length} active</h5>
-            <input aria-label="Filter dependencies" type="search" className={field} value={depSearch} onChange={(e) => setDepSearch(e.target.value)} placeholder="Filter dependencies" />
+            <input
+              aria-label="Filter dependencies"
+              type="search"
+              className={field}
+              value={depSearch}
+              onChange={(e) => setDepSearch(e.target.value)}
+              placeholder="Filter dependencies"
+            />
             {nodes
-              .filter((n) => n.id !== node.id && (n.id + " " + label(n.stage)).toLowerCase().includes(depSearch.toLowerCase()))
+              .filter(
+                (n) =>
+                  n.id !== node.id &&
+                  (n.id + ' ' + label(n.stage)).toLowerCase().includes(depSearch.toLowerCase()),
+              )
               .map((n) => (
                 <label key={n.id} className="flex gap-2 rounded-lg border border-border p-2 text-xs">
                   <input

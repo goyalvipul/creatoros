@@ -31,6 +31,9 @@ export function WorkflowConfigurationFields({
   projects,
   workers = [],
   sourceAgents,
+  section,
+  audioPending = false,
+  onAudioPendingChange,
 }: {
   config: Config;
   update: (v: Partial<Config>) => void;
@@ -38,6 +41,9 @@ export function WorkflowConfigurationFields({
   projects: Project[];
   workers?: { id: string; name: string }[];
   sourceAgents: { id: string; name: string; config: Config }[];
+  section?: 'production' | 'schedule' | 'audio' | 'knowledge';
+  audioPending?: boolean;
+  onAudioPendingChange?: (pending: boolean) => void;
 }) {
   const [mediaPath, setMediaPath] = useState('');
   const [rights, setRights] = useState(false);
@@ -116,12 +122,19 @@ export function WorkflowConfigurationFields({
     );
   }
   const graphReset = { graph: undefined, parallelCreative: false, skipOptionalAnalytics: false };
+  // Draft voice controls must not clear the approved narration or its DAG while editing.
+  function changeVoice() {
+    onAudioPendingChange?.(true);
+  }
+  function approveVoice() {
+    onAudioPendingChange?.(false);
+  }
   const ltx = c.ltx ?? { audioStartSec: 0, loraName: '', loraStrength: 0.75 };
   const h3Audio = c.h3Audio ?? { audioFileId: '', audioStartSec: 0, rightsConfirmed: true as const };
   const reference = c.referenceAudio ?? { videoFileId: '', startSec: 0, rightsConfirmed: true as const };
   return (
     <div className="space-y-4">
-      <section className="rounded-lg border border-border p-3 space-y-2">
+      <section hidden={!!section && section !== 'production'} className="rounded-lg border border-border p-3 space-y-2">
         <h4 className="font-medium">Production and budgets</h4>
         {(video || c.workflow === 'IMAGE') && (
           <label className="block text-sm">
@@ -346,7 +359,7 @@ export function WorkflowConfigurationFields({
           </>
         )}
       </section>
-      <section className="rounded-lg border border-border p-3 space-y-2">
+      <section hidden={!!section && section !== 'schedule'} className="rounded-lg border border-border p-3 space-y-2">
         <h4 className="font-medium">Schedule details</h4>
         {c.schedule.kind === 'WEEKLY' && (
           <div className="flex flex-wrap gap-2">
@@ -398,7 +411,7 @@ export function WorkflowConfigurationFields({
         </p>
       </section>
       {video && (
-        <section className="rounded-lg border border-border p-3 space-y-2">
+        <section hidden={!!section && section !== 'audio'} className="rounded-lg border border-border p-3 space-y-2">
           <h4 className="font-medium">Audio and reference media</h4>
           {c.workflow === 'LTX_SHORT' && (
             <>
@@ -486,7 +499,12 @@ export function WorkflowConfigurationFields({
                 onChange={(e) => {
                   const mode = e.target.value as typeof audioMode;
                   setAudioMode(mode);
-                  if (c.workflow === 'LTX_SHORT' && mode === 'TTS') setTtsProvider('VOICESTUDIO');
+                  if (mode === 'TTS') {
+                    if (!c.ttsAudio || c.workflow === 'LTX_SHORT') setTtsProvider('VOICESTUDIO');
+                    changeVoice();
+                    return;
+                  }
+                  approveVoice();
                   update({
                     ...graphReset,
                     h3Audio: undefined,
@@ -526,8 +544,9 @@ export function WorkflowConfigurationFields({
                   <Button size="sm" variant={c.inheritCreatorVoice ? 'primary' : 'secondary'} onClick={() => {
                     setTtsProvider('VOICESTUDIO'); setVoiceWorker(defaultVoice.workerId); setVoiceId(defaultVoice.profileId);
                     setVoiceSpeed(defaultVoice.speed); setVoiceAuto(defaultVoice.workerMode === 'AUTO');
+                    approveVoice();
                     update({ ...graphReset, inheritCreatorVoice: true, ttsAudio: { ...defaultVoice, creatorId: c.brandId },
-                      durationMode: c.durationMode ?? 'NARRATION', h3Audio: undefined, referenceAudio: undefined, referenceFromResearch: undefined,
+                      durationMode: c.durationMode ?? (c.ttsAudio ? 'FIXED' : 'NARRATION'), h3Audio: undefined, referenceAudio: undefined, referenceFromResearch: undefined,
                       ...(c.workflow === 'LTX_SHORT' ? { ltx: { ...ltx, audioFileId: undefined, audioStartSec: 0 } } : {}) });
                   }}>{c.inheritCreatorVoice ? 'Using creator default' : 'Use creator default'}</Button>
                   <p className="text-xs text-muted">New runs resolve the current approved profile. Selecting an explicit voice below overrides it.</p>
@@ -539,7 +558,7 @@ export function WorkflowConfigurationFields({
                     value={ttsProvider}
                     onChange={(e) => {
                       setTtsProvider(e.target.value as typeof ttsProvider);
-                      update({ ttsAudio: undefined, inheritCreatorVoice: false, durationMode: undefined, ...graphReset });
+                      changeVoice();
                     }}
                   >
                     <option value="VOICESTUDIO">VoiceStudio — preferred</option>
@@ -557,7 +576,7 @@ export function WorkflowConfigurationFields({
                           onChange={(e) => {
                             setVoiceWorker(e.target.value);
                             setVoiceId('');
-                            update({ ttsAudio: undefined, inheritCreatorVoice: false, durationMode: undefined, ...graphReset });
+                            changeVoice();
                           }}
                         >
                           <option value="">Select a paired Windows PC</option>
@@ -578,7 +597,7 @@ export function WorkflowConfigurationFields({
                         onClick={() => {
                           setVoiceWorker(capableVoiceWorkers[0]!.id);
                           setVoiceId('');
-                          update({ ttsAudio: undefined, inheritCreatorVoice: false, durationMode: undefined, ...graphReset });
+                          changeVoice();
                         }}
                       >
                         Use detected machine
@@ -590,7 +609,7 @@ export function WorkflowConfigurationFields({
                         checked={voiceAuto}
                         onChange={(e) => {
                           setVoiceAuto(e.target.checked);
-                          update({ ttsAudio: undefined, inheritCreatorVoice: false, durationMode: undefined, ...graphReset });
+                          changeVoice();
                         }}
                       />
                       Auto narration GPU — prefer RTX 3090, only when the exact approved voice is present and
@@ -603,7 +622,7 @@ export function WorkflowConfigurationFields({
                         value={voiceId}
                         onChange={(e) => {
                           setVoiceId(e.target.value);
-                          update({ ttsAudio: undefined, inheritCreatorVoice: false, durationMode: undefined, ...graphReset });
+                          changeVoice();
                         }}
                       >
                         <option value="">Select saved voice</option>
@@ -626,12 +645,15 @@ export function WorkflowConfigurationFields({
                         value={voiceSpeed}
                         onChange={(e) => {
                           setVoiceSpeed(Number(e.target.value));
-                          update({ ttsAudio: undefined, inheritCreatorVoice: false, durationMode: undefined, ...graphReset });
+                          changeVoice();
                         }}
                       />
                     </label>
                     {voiceWorkers.error ? (
-                      <p className="text-xs text-bad">{voiceWorkers.error.message}</p>
+                      <div role="alert" className="flex flex-wrap items-center gap-2 text-xs text-bad">
+                        <span>Voice catalogue unavailable: {voiceWorkers.error.message}. Your approved configuration is retained.</span>
+                        <Button size="sm" onClick={() => void voiceWorkers.mutate()}>Retry catalogue</Button>
+                      </div>
                     ) : null}
                     {!capableVoiceWorkers.length ? (
                       <div className="text-xs text-muted">
@@ -653,15 +675,18 @@ export function WorkflowConfigurationFields({
                     ) : null}
                   </>
                 ) : (
-                  <p className="text-xs text-muted">Qwen preset: MehakNatural.wav</p>
+                  <p className="text-xs text-muted">Legacy Qwen preset: MehakNatural.wav. Select and approve VoiceStudio for a creator-specific voice. There is no automatic fallback.</p>
                 )}
                 <label className="flex items-start gap-2 text-sm">
                   <input
                     type="checkbox"
                     checked={
-                      ttsProvider === 'VOICESTUDIO'
-                        ? !!vs && vs.creatorId === c.brandId && vs.profileRevision === approvedVoice?.revision
-                        : !!c.ttsAudio && c.ttsAudio.provider !== 'VOICESTUDIO'
+                      !audioPending && (ttsProvider === 'VOICESTUDIO'
+                        ? !!vs && vs.creatorId === c.brandId && vs.profileId === voiceId &&
+                          vs.workerId === voiceWorkerId && vs.speed === voiceSpeed &&
+                          (vs.workerMode === 'AUTO') === voiceAuto &&
+                          (!approvedVoice || vs.profileRevision === approvedVoice.revision)
+                        : c.ttsAudio?.provider === 'QWEN')
                     }
                     disabled={
                       ttsProvider === 'VOICESTUDIO' &&
@@ -672,9 +697,17 @@ export function WorkflowConfigurationFields({
                         voiceSpeed < 0.75 ||
                         voiceSpeed > 1.25)
                     }
-                    onChange={(e) =>
+                    onChange={(e) => {
+                      if (!e.target.checked) {
+                        changeVoice();
+                        return;
+                      }
+                      approveVoice();
                       update({
                         inheritCreatorVoice: false,
+                        h3Audio: undefined,
+                        referenceAudio: undefined,
+                        referenceFromResearch: undefined,
                         ttsAudio: !e.target.checked
                           ? undefined
                           : ttsProvider === 'QWEN'
@@ -691,17 +724,18 @@ export function WorkflowConfigurationFields({
                                   rightsConfirmed: true,
                                 }
                               : undefined,
-                        durationMode: e.target.checked ? (c.durationMode ?? 'NARRATION') : undefined,
+                        durationMode: c.durationMode ?? (c.ttsAudio ? 'FIXED' : 'NARRATION'),
                         ...(c.workflow === 'LTX_SHORT'
                           ? { ltx: { ...ltx, audioFileId: undefined, audioStartSec: 0 } }
                           : {}),
                         ...graphReset,
-                      })
-                    }
+                      });
+                    }}
                   />
                   I approve this voice for this creator and have permission to synthesize original speech.
                 </label>
-                {c.ttsAudio && (
+                {audioPending && <p role="status" className="rounded border border-border p-2 text-sm text-warn">Approve the selected voice before saving. Existing audio settings and workflow nodes are retained until approval.</p>}
+                {c.ttsAudio && !audioPending && (
                   <label className="block text-sm">
                     Video timing
                     <select
@@ -884,6 +918,7 @@ export function WorkflowConfigurationFields({
           </>
         </section>
       )}
+      <div hidden={!!section && section !== 'knowledge'} className="space-y-3">
       <AgentContextFields
         brandId={c.brandId}
         skills={skills}
@@ -967,6 +1002,7 @@ export function WorkflowConfigurationFields({
           Add memory
         </Button>
       </section>
+      </div>
     </div>
   );
 }

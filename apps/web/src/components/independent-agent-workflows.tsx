@@ -1252,6 +1252,7 @@ export function IndependentWorkflows({
     setConfigEpoch((n) => n + 1);
     setError('');
     setNotice('');
+    if (switcher.current) switcher.current.open = false;
   }
   function load(w: ComposedWorkflow, clone: boolean) {
     const definition = structuredClone(w.definition);
@@ -1266,6 +1267,80 @@ export function IndependentWorkflows({
     setConfigEpoch((n) => n + 1);
     setError('');
     setNotice('');
+  }
+  function workflowActions(w: ComposedWorkflow) {
+    return (
+                <details className="relative">
+                  <summary aria-label="Workflow actions" title="Workflow actions" className="cursor-pointer list-none rounded-lg border border-border px-3 py-1.5 text-sm font-semibold">···</summary>
+                  <div className="absolute right-0 top-full z-30 mt-1 flex w-56 flex-col gap-1 rounded-xl border border-border bg-panel p-2 shadow-lg">
+                    <Button size="sm" disabled={busy || canvasDirty || w.enabled} onClick={() => load(w, false)}>Edit workflow</Button>
+                    <Button size="sm" disabled={canvasDirty} onClick={() => load(w, true)}>
+                      Clone workflow
+                    </Button>
+                    <Button
+                      size="sm"
+                      disabled={canvasDirty}
+                      onClick={() => download(w.definition, 'kemokem-workflow.json')}
+                    >
+                      Export workflow JSON
+                    </Button>
+                    <Button
+                      size="sm"
+                      disabled={canvasDirty}
+                      onClick={() => {
+                        const allBindings = [
+                          ...w.definition.bindings.map((b) => ({
+                            ...b,
+                            nodeId: undefined as string | undefined,
+                          })),
+                          ...(w.definition.config.dag ?? []).map((n) => ({
+                            stage: n.stage,
+                            nodeId: n.id,
+                            agentId: n.agentId,
+                            revision: n.revision,
+                          })),
+                        ];
+                        const selected = allBindings.map((binding) => {
+                          const role = roles.find(
+                            (r) => r.id === binding.agentId && r.revision === binding.revision,
+                          );
+                          return { binding, role };
+                        });
+                        if (selected.some((x) => !x.role)) {
+                          setError('A pinned role revision is unavailable.');
+                          return;
+                        }
+                        download(
+                          {
+                            schemaVersion: w.definition.schemaVersion,
+                            kind: 'workflow-bundle',
+                            agents: selected.map(({ binding, role }) => ({
+                              key: binding.nodeId ?? binding.stage,
+                              agent: {
+                                name: role!.name,
+                                stage: role!.stage,
+                                instructions: role!.instructions,
+                              },
+                            })),
+                            workflow: {
+                              config: w.definition.config,
+                              bindings: selected.map(({ binding }) => ({
+                                stage: binding.stage,
+                                nodeId: binding.nodeId,
+                                agentKey: binding.nodeId ?? binding.stage,
+                              })),
+                            },
+                          },
+                          'kemokem-workflow-bundle.json',
+                        );
+                      }}
+                    >
+                      Export bundle
+                    </Button>
+                  </div>
+                </details>
+
+    );
   }
   return (
     <section className="min-w-0 space-y-3">
@@ -1310,6 +1385,7 @@ export function IndependentWorkflows({
               {(['Canvas', 'Configuration', 'Run History'] as const).map((v) => <button key={v} type="button" aria-pressed={view === v} onClick={() => setView(v)} className={'rounded-md px-2.5 py-1.5 text-xs font-medium ' + (view === v ? 'bg-panel text-accent shadow-sm' : 'text-muted')}>{v}</button>)}
             </div>
             <Button size="sm" disabled={busy || canvasDirty} onClick={() => void inspectReadiness(selected)}>Check readiness</Button>
+            {workflowActions(selected)}
             <Button size="sm" variant="primary" disabled={busy || canvasDirty || !exclusive || !subscriptions.some((s) => s.id === selected.definition.config.subscriptionId)} onClick={() => void runWorkflow(selected)}>Run workflow</Button>
           </div>}
         </div>
@@ -1445,6 +1521,9 @@ export function IndependentWorkflows({
                     setId(null);
                     setAdoptId(null);
                     setAdvanced(false);
+                    setAudioPending(false);
+                    setEditTab('canvas');
+                    setConfigEpoch((n) => n + 1);
                     setNotice('Workflow validated. Save to create a disabled workflow.');
                   } catch (err) {
                     setError(err instanceof Error ? err.message : 'Invalid workflow JSON.');
@@ -2118,75 +2197,6 @@ export function IndependentWorkflows({
                     ))}
                   </section>
                 )}
-                <details className="rounded-lg border border-border bg-panel px-3 py-2">
-                  <summary className="cursor-pointer text-xs font-medium text-muted">Workflow actions · Clone / Export</summary>
-                  <div className="mt-3 flex flex-wrap gap-2">
-                    <Button size="sm" disabled={busy || canvasDirty || w.enabled} onClick={() => load(w, false)}>Edit workflow</Button>
-                    <Button size="sm" disabled={canvasDirty} onClick={() => load(w, true)}>
-                      Clone workflow
-                    </Button>
-                    <Button
-                      size="sm"
-                      disabled={canvasDirty}
-                      onClick={() => download(w.definition, 'kemokem-workflow.json')}
-                    >
-                      Export workflow JSON
-                    </Button>
-                    <Button
-                      size="sm"
-                      disabled={canvasDirty}
-                      onClick={() => {
-                        const allBindings = [
-                          ...w.definition.bindings.map((b) => ({
-                            ...b,
-                            nodeId: undefined as string | undefined,
-                          })),
-                          ...(w.definition.config.dag ?? []).map((n) => ({
-                            stage: n.stage,
-                            nodeId: n.id,
-                            agentId: n.agentId,
-                            revision: n.revision,
-                          })),
-                        ];
-                        const selected = allBindings.map((binding) => {
-                          const role = roles.find(
-                            (r) => r.id === binding.agentId && r.revision === binding.revision,
-                          );
-                          return { binding, role };
-                        });
-                        if (selected.some((x) => !x.role)) {
-                          setError('A pinned role revision is unavailable.');
-                          return;
-                        }
-                        download(
-                          {
-                            schemaVersion: w.definition.schemaVersion,
-                            kind: 'workflow-bundle',
-                            agents: selected.map(({ binding, role }) => ({
-                              key: binding.nodeId ?? binding.stage,
-                              agent: {
-                                name: role!.name,
-                                stage: role!.stage,
-                                instructions: role!.instructions,
-                              },
-                            })),
-                            workflow: {
-                              config: w.definition.config,
-                              bindings: selected.map(({ binding }) => ({
-                                stage: binding.stage,
-                                nodeId: binding.nodeId,
-                                agentKey: binding.nodeId ?? binding.stage,
-                              })),
-                            },
-                          },
-                          'kemokem-workflow-bundle.json',
-                        );
-                      }}
-                    >
-                      Export bundle
-                    </Button>
-                  </div>
-                </details>
                 {w.enabled && <p className="text-xs text-muted">Disable the schedule before editing.</p>}
                 {(!exclusive || !subscriptions.some((s) => s.id === w.definition.config.subscriptionId)) && (
                   <p className="text-xs text-muted">
@@ -2259,7 +2269,7 @@ export function IndependentWorkflows({
                   </div>
                 ) : view === 'Run History' ? (
                   <section className="mx-auto max-w-5xl space-y-3 rounded-xl border border-border bg-panel p-4">
-                    <div className="flex flex-wrap items-center justify-between gap-2"><div><h3 className="font-semibold">Run history</h3><p className="text-xs text-muted">Saved executions for {w.name}</p></div><Button size="sm" onClick={() => onHistory(w.executorId)}>Execution centre</Button></div>
+                    <div className="flex flex-wrap items-center justify-between gap-2"><div><h3 className="font-semibold">Run history</h3><p className="text-xs text-muted">Saved executions for {w.name}</p></div><Button size="sm" disabled={canvasDirty} onClick={() => onHistory(w.executorId)}>Execution centre</Button></div>
                     <div className="overflow-auto"><table className="w-full text-left text-sm"><thead className="border-b border-border bg-panel2 text-xs text-muted"><tr><th className="p-3">Run ID</th><th className="p-3">Status</th><th className="p-3">Revision</th><th className="p-3">Slot / time</th><th className="p-3">Action</th></tr></thead><tbody>
                       {runs.filter((r) => r.agentId === w.executorId).map((r) => <tr key={r.id} className="border-b border-border"><td className="p-3 font-mono text-xs" title={r.id}>{r.id.slice(0,8)}</td><td className="p-3"><Badge tone={r.state === 'COMPLETED' ? 'ok' : ['FAILED','BLOCKED','CANCELLED'].includes(r.state) ? 'bad' : 'warn'}>{r.state}</Badge></td><td className="p-3">{r.revision}</td><td className="p-3 text-xs text-muted">{r.createdAt ? new Date(r.createdAt).toLocaleString() : r.slot}</td><td className="p-3"><Button size="sm" disabled={canvasDirty} onClick={() => onHistory(w.executorId, r.id)}>View logs</Button></td></tr>)}
                     </tbody></table></div>

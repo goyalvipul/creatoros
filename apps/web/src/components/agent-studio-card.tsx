@@ -1932,13 +1932,15 @@ function GeneratedScenePreview({ result, brandId }: { result: unknown; brandId: 
   )
     return null;
   return (
-    <div className="mt-2 space-y-2 rounded-lg border border-border p-2">
+    <div className="mt-2 grid gap-3 rounded-lg border border-border p-3 sm:grid-cols-[minmax(0,148px)_minmax(0,1fr)]">
       <div className="max-w-48 overflow-hidden rounded-md">
         <ImageThumb fileId={fileId} />
       </div>
-      <p className="text-xs text-muted">
-        Generated project asset. It is not automatically a canonical identity reference.
-      </p>
+      <div className="min-w-0 space-y-2">
+      <h5 className="text-sm font-medium">Generated scene image</h5>
+      <p className="text-xs text-muted">Generated project asset. It is not automatically a canonical identity reference.</p>
+      {typeof row.description === 'string' && <p className="break-words text-sm">{row.description}</p>}
+      <a className="text-xs underline" href={'/api/v1/files/' + fileId + '/stream'} target="_blank" rel="noreferrer">Open original image</a>
       {brandId && (
         <details>
           <summary className="cursor-pointer text-xs font-medium">Approve for future reuse</summary>
@@ -1997,6 +1999,7 @@ function GeneratedScenePreview({ result, brandId }: { result: unknown; brandId: 
           </div>
         </details>
       )}
+      </div>
     </div>
   );
 }

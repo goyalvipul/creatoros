@@ -626,6 +626,9 @@ export function WorkflowConfigurationFields({
                         }}
                       >
                         <option value="">Select saved voice</option>
+                        {voiceId && !availableVoices.some((p) => p.id === voiceId) && (
+                          <option value={voiceId}>Saved profile {voiceId} (catalogue unavailable)</option>
+                        )}
                         {availableVoices.map((p) => (
                           <option key={p.id} value={p.id}>
                             {p.name}
@@ -734,7 +737,19 @@ export function WorkflowConfigurationFields({
                   />
                   I approve this voice for this creator and have permission to synthesize original speech.
                 </label>
-                {audioPending && <p role="status" className="rounded border border-border p-2 text-sm text-warn">Approve the selected voice before saving. Existing audio settings and workflow nodes are retained until approval.</p>}
+                {audioPending && (
+                  <div role="status" className="space-y-2 rounded border border-border p-2 text-sm text-warn">
+                    <p>Approve the selected voice before saving. Existing audio settings and workflow nodes are retained until approval.</p>
+                    {c.ttsAudio && <Button size="sm" onClick={() => {
+                      setTtsProvider(vs ? 'VOICESTUDIO' : 'QWEN');
+                      setVoiceWorker(vs?.workerId ?? '');
+                      setVoiceId(vs?.profileId ?? '');
+                      setVoiceSpeed(vs?.speed ?? 1);
+                      setVoiceAuto(vs ? vs.workerMode === 'AUTO' : true);
+                      approveVoice();
+                    }}>Restore approved voice</Button>}
+                  </div>
+                )}
                 {c.ttsAudio && !audioPending && (
                   <label className="block text-sm">
                     Video timing

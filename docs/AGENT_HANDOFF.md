@@ -529,3 +529,10 @@ See [Creator Profiles](CREATOR_PROFILES.md). Identity sharing is owner-configure
 - Configuration summary distinguishes execution subscription from speech provider. The full tabbed editor from PR 38 remains the editing path, including VoiceStudio approval, budgets, scheduling, skills/memory and advanced JSON.
 
 - Focused validation: the changed source files passed pinned Prettier, web TypeScript typecheck and all four canvas regression tests. Standard repository CI remains the merge gate.
+
+### Execution centre workspace
+
+- Runs uses a collapsible searchable run rail, real state filters/counts, recorded stage progress, a selected-run header, Outputs & Review, Compute & GPU, and Execution Timeline. Run History deep links continue using the original agent/run selection. The board remains the same owner-scoped live data source; no fake status or percentages.
+- Stage ordering uses the immutable execution snapshot DAG IDs and actual per-video node records. Older executions without node records show only observed task stages; clearing stage focus exposes all recorded tasks, including retries. Counts reflect the bounded board response, not an exhaustive archive.
+- Existing pause, resume, stop confirmation, task recovery confirmation, project links, original output links, LTX starting-image preview, VoiceStudio profile details, task evidence, reservations and technical identifiers remain available. Scene image approval still means approved creator-asset reuse, not an invented final-render gate. No new dispatch, publishing or budget behavior.
+- Run time labels measure creation to latest recorded update, not an inferred GPU duration. The compact compute and latest-event panels link to full detail tabs.

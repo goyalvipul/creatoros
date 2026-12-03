@@ -104,6 +104,7 @@ export async function agentCreatorContext(ctx: Ctx, brandId: string, includeAppr
   );
   if (!brand) throw notFound('Active creator');
   const [localProfile] = rows<{
+    name: string | null;
     reference_file_ids: string[];
     character_name: string;
     character_notes: string;

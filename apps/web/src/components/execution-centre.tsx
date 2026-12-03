@@ -1,0 +1,624 @@
+'use client';
+import { useState } from 'react';
+import Link from 'next/link';
+import { Activity, CheckCircle2, ChevronRight, Clock3, Cpu, ImageIcon, Search } from 'lucide-react';
+import { Badge, Button } from '@/components/ui';
+import { ImageThumb, VideoThumb } from '@/components/video-thumb';
+import type { Board, Run } from './agent-studio-card';
+import { runTone, runMatches, stageRows, taskMatchesStage, runTrigger } from './execution-centre-model';
+
+const pretty = (v: string) =>
+  v
+    .replaceAll('_', ' ')
+    .toLowerCase()
+    .replace(/^./, (c) => c.toUpperCase());
+const field = 'w-full min-w-0 rounded-lg border border-border bg-panel px-2.5 py-2 text-xs';
+
+export function ExecutionCentre({
+  data,
+  selectedWorkflow,
+  setSelectedWorkflow,
+  selectedRun,
+  setSelectedRun,
+  busy,
+  perform,
+  onAgents,
+  ScenePreview,
+}: {
+  data: Board;
+  selectedWorkflow: string;
+  setSelectedWorkflow: (id: string) => void;
+  selectedRun: string;
+  setSelectedRun: (id: string) => void;
+  busy: boolean;
+  perform: (path: string, body?: unknown) => Promise<boolean>;
+  onAgents: () => void;
+  ScenePreview: React.ComponentType<{ result: unknown; brandId: string | null }>;
+}) {
+  const [search, setSearch] = useState('');
+  const [status, setStatus] = useState('All');
+  const [listOpen, setListOpen] = useState(true);
+  const name = (r: Run) => data.agents.find((a) => a.id === r.agentId)?.name ?? 'Agent run';
+  const scoped = data.runs.filter((r) => !selectedWorkflow || r.agentId === selectedWorkflow);
+  const searched = scoped.filter((r) => runMatches(r, name(r), search, 'All'));
+  const visible = searched.filter((r) => runMatches(r, name(r), '', status));
+  const run = visible.find((r) => r.id === selectedRun) ?? visible[0];
+  return (
+    <section
+      aria-label="Execution centre"
+      className="min-w-0 overflow-hidden rounded-xl border border-border bg-panel lg:flex lg:items-start"
+    >
+      <aside
+        className={
+          'min-w-0 shrink-0 border-b border-border lg:border-b-0 lg:border-r ' +
+          (listOpen ? 'lg:w-[268px]' : 'lg:w-12')
+        }
+      >
+        <div className="flex items-center justify-between gap-2 border-b border-border p-3">
+          {listOpen && (
+            <div>
+              <h2 className="text-sm font-semibold">Execution centre</h2>
+              <p className="text-xs text-muted">
+                {scoped.filter((r) => r.state === 'ACTIVE').length} active · {scoped.length} recent runs
+              </p>
+            </div>
+          )}
+          <Button
+            size="sm"
+            variant="ghost"
+            aria-label={listOpen ? 'Collapse run list' : 'Expand run list'}
+            aria-expanded={listOpen}
+            onClick={() => setListOpen(!listOpen)}
+          >
+            {listOpen ? '‹' : '›'}
+          </Button>
+        </div>
+        {listOpen && (
+          <>
+            <div className="space-y-2 border-b border-border p-3">
+              <select
+                aria-label="Filter runs by agent"
+                className={field}
+                value={selectedWorkflow}
+                onChange={(e) => {
+                  setSelectedWorkflow(e.target.value);
+                  setSelectedRun('');
+                }}
+              >
+                <option value="">All agents</option>
+                {data.agents.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.name}
+                  </option>
+                ))}
+              </select>
+              <div className="relative">
+                <Search className="absolute left-2.5 top-2.5 size-3.5 text-muted" />
+                <input
+                  aria-label="Search runs"
+                  className={field + ' pl-8'}
+                  placeholder="Search run ID or workflow..."
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                />
+              </div>
+              <div className="flex flex-wrap gap-1">
+                {['All', 'Active', 'Queued', 'Blocked', 'Paused', 'Completed', 'Stopped', 'Failed'].map(
+                  (v) => (
+                    <button
+                      type="button"
+                      key={v}
+                      aria-pressed={status === v}
+                      onClick={() => setStatus(v)}
+                      className={
+                        'rounded-md px-2 py-1 text-[11px] font-medium ' +
+                        (status === v ? 'bg-accent text-accentfg' : 'bg-panel2 text-muted')
+                      }
+                    >
+                      {v} ({searched.filter((r) => runMatches(r, name(r), '', v)).length})
+                    </button>
+                  ),
+                )}
+              </div>
+            </div>
+            <div className="max-h-[42vh] space-y-2 overflow-auto p-2 lg:max-h-[calc(100dvh-280px)]">
+              {visible.map((r) => {
+                const stages = stageRows(r, data.nodeRuns, data.tasks);
+                const done = stages.filter((n) => ['COMPLETED', 'SKIPPED'].includes(n.state)).length;
+                return (
+                  <button
+                    key={r.id}
+                    type="button"
+                    aria-pressed={run?.id === r.id}
+                    onClick={() => setSelectedRun(r.id)}
+                    className={
+                      'w-full rounded-lg border p-3 text-left ' +
+                      (run?.id === r.id ? 'border-accent bg-panel2' : 'border-border hover:bg-panel2')
+                    }
+                  >
+                    <div className="flex items-start justify-between gap-1">
+                      <strong className="min-w-0 break-words text-xs">{name(r)}</strong>
+                      <Badge tone={runTone(r.state)}>{pretty(r.state)}</Badge>
+                    </div>
+                    <p className="mt-1 break-words text-[11px] text-muted">
+                      {r.id.slice(0, 8)} · rev {r.revision} · {runTrigger(r)} · {r.slot.slice(0, 10)}
+                    </p>
+                    {!!stages.length && (
+                      <div
+                        className="mt-2 flex gap-0.5"
+                        aria-label={done + ' of ' + stages.length + ' recorded stages settled'}
+                      >
+                        {stages.map((n) => (
+                          <span
+                            key={n.key}
+                            title={pretty(n.label) + ': ' + pretty(n.state)}
+                            className={
+                              'h-1.5 min-w-0 flex-1 rounded-full ' +
+                              (runTone(n.state) === 'ok'
+                                ? 'bg-ok'
+                                : runTone(n.state) === 'bad'
+                                  ? 'bg-bad'
+                                  : [
+                                        'ACTIVE',
+                                        'RUNNING',
+                                        'WAITING',
+                                        'CLAIMED',
+                                        'DISPATCHED',
+                                        'DELIVERED',
+                                      ].includes(n.state)
+                                    ? 'bg-warn'
+                                    : 'bg-border')
+                            }
+                          />
+                        ))}
+                      </div>
+                    )}
+                    <p className="mt-1 line-clamp-2 break-words text-[11px] text-muted">
+                      {stages.length ? done + '/' + stages.length + ' recorded · ' : ''}
+                      {r.detail ?? pretty(r.state)}
+                    </p>
+                  </button>
+                );
+              })}
+              {!visible.length && (
+                <p className="p-3 text-xs text-muted">
+                  No matching runs. Change filters or start a workflow.
+                </p>
+              )}
+            </div>
+          </>
+        )}
+      </aside>
+      <main className="min-w-0 flex-1 bg-panel2/40">
+        {run ? (
+          <RunDetail
+            key={run.id}
+            run={run}
+            data={data}
+            busy={busy}
+            perform={perform}
+            ScenePreview={ScenePreview}
+          />
+        ) : (
+          <div className="space-y-3 p-8 text-center">
+            <h3 className="font-medium">No runs to inspect</h3>
+            <p className="text-sm text-muted">Select another filter or start a controlled workflow.</p>
+            <Button onClick={onAgents}>Go to agents</Button>
+          </div>
+        )}
+      </main>
+    </section>
+  );
+}
+
+function RunDetail({
+  run,
+  data,
+  busy,
+  perform,
+  ScenePreview,
+}: {
+  run: Run;
+  data: Board;
+  busy: boolean;
+  perform: (path: string, body?: unknown) => Promise<boolean>;
+  ScenePreview: React.ComponentType<{ result: unknown; brandId: string | null }>;
+}) {
+  const [tab, setTab] = useState<'Outputs & Review' | 'Compute & GPU' | 'Execution Timeline'>(
+    'Outputs & Review',
+  );
+  const [selectedStage, setSelectedStage] = useState('');
+  const stages = stageRows(run, data.nodeRuns, data.tasks);
+  const stage = stages.find((n) => n.key === selectedStage);
+  const runTasks = data.tasks.filter((t) => t.runId === run.id);
+  const filteredTasks = stage ? runTasks.filter((t) => taskMatchesStage(t.stageKey, stage)) : runTasks;
+  const runEvents = data.events.filter((e) => e.runId === run.id);
+  const nativeCount = (data.nativeRuns ?? []).filter((n) => n.runId === run.id).length;
+  const gpuCount = (data.runGpuJobs ?? []).filter((n) => n.runId === run.id).length;
+  const elapsed =
+    run.createdAt && run.updatedAt
+      ? Math.max(0, Math.round((Date.parse(run.updatedAt) - Date.parse(run.createdAt)) / 1000))
+      : null;
+  return (
+    <div className="min-w-0">
+      <header className="space-y-2 border-b border-border bg-panel p-3 sm:p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            <h3 className="break-words text-base font-semibold">
+              {data.agents.find((a) => a.id === run.agentId)?.name ?? 'Agent run'}
+            </h3>
+            <Badge tone={runTone(run.state)}>{pretty(run.state)}</Badge>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {run.state === 'ACTIVE' && (
+              <Button
+                disabled={busy}
+                onClick={() => void perform('/runs/' + run.id + '/control', { action: 'pause' })}
+              >
+                Pause
+              </Button>
+            )}
+            {['PAUSED', 'BLOCKED'].includes(run.state) && (
+              <Button
+                disabled={busy}
+                onClick={() => void perform('/runs/' + run.id + '/control', { action: 'resume' })}
+              >
+                Resume
+              </Button>
+            )}
+            {['QUEUED', 'ACTIVE', 'PAUSED', 'BLOCKED', 'FAILED'].includes(run.state) && (
+              <Button
+                variant="danger"
+                disabled={busy}
+                onClick={() => {
+                  if (
+                    window.confirm(
+                      'Stop this run? Already dispatched work may finish, but late results will not advance it.',
+                    )
+                  )
+                    void perform('/runs/' + run.id + '/control', { action: 'stop' });
+                }}
+              >
+                Stop
+              </Button>
+            )}
+            {run.projectId && (
+              <Link
+                className="rounded-lg border border-border px-3 py-2 text-sm"
+                href={'/production/' + run.projectId}
+              >
+                Open project
+              </Link>
+            )}
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted">
+          <span>
+            Run:{' '}
+            <span className="font-mono" title={run.id}>
+              {run.id.slice(0, 8)}
+            </span>
+          </span>
+          <span>Rev {run.revision}</span>
+          <span>Trigger: {runTrigger(run)}</span>
+          <span>{run.createdAt ? new Date(run.createdAt).toLocaleString() : run.slot.slice(0, 10)}</span>
+          {elapsed !== null && Number.isFinite(elapsed) && (
+            <span
+              className="inline-flex items-center gap-1"
+              title="Time between creation and latest recorded update"
+            >
+              <Clock3 className="size-3.5" />
+              {Math.floor(elapsed / 60)}m {elapsed % 60}s recorded
+            </span>
+          )}
+        </div>
+        <p className={'break-words text-sm ' + (runTone(run.state) === 'bad' ? 'text-bad' : 'text-muted')}>
+          {run.detail ?? pretty(run.state)}
+        </p>
+        {data.reservations
+          .filter((b) => b.runId === run.id)
+          .map((b) => (
+            <p key={b.runId} className="rounded bg-panel2 p-2 text-xs">
+              Held for {b.localDay}: {b.tasksLeft} tasks · {b.imagesLeft} images · {b.rendersLeft} renders ·{' '}
+              {b.creditsLeft} credits
+            </p>
+          ))}
+      </header>
+      <section className="border-b border-border bg-panel p-3" aria-label="Workflow stage progress">
+        <div className="mb-2 flex items-center justify-between gap-2">
+          <h4 className="text-xs font-semibold">Workflow stages</h4>
+          <span className="text-xs text-muted">
+            {stages.length} recorded · Stage {run.stage + 1}
+          </span>
+        </div>
+        <div className="flex gap-2 overflow-x-auto pb-2">
+          {stages.map((n) => (
+            <button
+              key={n.key}
+              type="button"
+              aria-pressed={selectedStage === n.key}
+              onClick={() => {
+                setSelectedStage(n.key);
+                setTab('Outputs & Review');
+              }}
+              className={
+                'min-w-[145px] shrink-0 rounded-lg border px-3 py-2 text-left ' +
+                (selectedStage === n.key ? 'border-accent bg-panel2' : 'border-border bg-panel')
+              }
+            >
+              <div className="flex items-center gap-1.5">
+                {runTone(n.state) === 'ok' ? (
+                  <CheckCircle2 className="size-4 shrink-0 text-ok" />
+                ) : (
+                  <span
+                    className={
+                      'size-2 shrink-0 rounded-full ' + (runTone(n.state) === 'bad' ? 'bg-bad' : 'bg-muted')
+                    }
+                  />
+                )}
+                <span className="text-xs font-medium">{pretty(n.label)}</span>
+              </div>
+              <div className="mt-1 flex flex-wrap items-center justify-between gap-1">
+                <Badge tone={runTone(n.state)}>{pretty(n.state)}</Badge>
+                <span className="text-[10px] text-muted">Video {n.videoIndex}</span>
+              </div>
+            </button>
+          ))}
+          {!stages.length && (
+            <p className="py-2 text-xs text-muted">
+              No stage records yet. Execution history will appear as work is recorded.
+            </p>
+          )}
+        </div>
+        {stage && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2">
+            <div className="min-w-0 text-xs">
+              <span className="text-muted">Selected stage · </span>
+              <strong>{pretty(stage.label)}</strong> · {pretty(stage.state)}
+              <p className="break-words text-muted">{stage.detail ?? stage.nodeId}</p>
+            </div>
+            <Button size="sm" variant="ghost" onClick={() => setSelectedStage('')}>
+              Clear selection
+            </Button>
+          </div>
+        )}
+      </section>
+      <nav
+        aria-label="Run detail sections"
+        className="flex gap-1 overflow-x-auto border-b border-border bg-panel px-3"
+      >
+        {(['Outputs & Review', 'Compute & GPU', 'Execution Timeline'] as const).map((v) => (
+          <button
+            key={v}
+            type="button"
+            aria-pressed={tab === v}
+            onClick={() => setTab(v)}
+            className={
+              'flex shrink-0 items-center gap-1.5 border-b-2 px-3 py-3 text-xs font-medium ' +
+              (tab === v ? 'border-accent text-text' : 'border-transparent text-muted')
+            }
+          >
+            {v}
+            <span className="rounded bg-panel2 px-1 text-[10px]">
+              {v === 'Outputs & Review'
+                ? runTasks.length
+                : v === 'Compute & GPU'
+                  ? gpuCount + nativeCount
+                  : runEvents.length}
+            </span>
+          </button>
+        ))}
+      </nav>
+      <div className="grid min-w-0 gap-3 p-3 xl:grid-cols-[minmax(0,1fr)_240px]">
+        <div className="min-w-0 space-y-3">
+          {tab === 'Outputs & Review' && (
+            <>
+              {run.fileId && (
+                <section className="space-y-2 rounded-xl border border-border bg-panel p-3">
+                  <h4 className="flex items-center gap-2 text-sm font-semibold">
+                    <ImageIcon className="size-4" />
+                    Run output
+                  </h4>
+                  {run.fileId && (
+                    <div className="max-w-xs">
+                      {run.jobId ? (
+                        <VideoThumb key={run.fileId} fileId={run.fileId} interactive={false} />
+                      ) : (
+                        <ImageThumb key={run.fileId} fileId={run.fileId} />
+                      )}
+                      <a
+                        className="text-xs underline"
+                        href={'/api/v1/files/' + run.fileId + '/stream'}
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        Open original output
+                      </a>
+                    </div>
+                  )}
+                </section>
+              )}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h4 className="text-sm font-semibold">
+                  {stage ? 'Selected stage outputs & tasks' : 'Outputs & task evidence'}
+                </h4>
+                {stage && (
+                  <Button size="sm" onClick={() => setSelectedStage('')}>
+                    Show all tasks
+                  </Button>
+                )}
+              </div>
+              {!filteredTasks.length && (
+                <p className="rounded-lg border border-border bg-panel p-3 text-sm text-muted">
+                  No matching task records. Native stages may have output in Compute & GPU.
+                </p>
+              )}
+              {filteredTasks
+                .slice()
+                .reverse()
+                .map((t) => (
+                  <div key={t.id} className="rounded-xl border border-border bg-panel p-3 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <strong className="min-w-0 break-words text-sm">{pretty(t.stageKey)}</strong>
+                      <Badge tone={runTone(t.state)}>{pretty(t.state)}</Badge>
+                    </div>
+                    <p className="text-xs text-muted break-words">{t.progress ?? t.errorCode ?? ''}</p>
+                    {run.state === 'BLOCKED' &&
+                      ['FAILED', 'TIMED_OUT', 'CANCELLED', 'BLOCKED'].includes(t.state) && (
+                        <Button
+                          size="sm"
+                          disabled={busy}
+                          onClick={() => {
+                            if (
+                              window.confirm(
+                                'Reconcile the original upload or spend one reserved retry slot on this task? Uncertain writes and paid research will not be replayed.',
+                              )
+                            )
+                              void perform('/runs/' + run.id + '/recover', { taskId: t.id });
+                          }}
+                        >
+                          Recover this task
+                        </Button>
+                      )}
+                    {t.state === 'COMPLETED' && (
+                      <ScenePreview
+                        result={t.result}
+                        brandId={data.agents.find((a) => a.id === run.agentId)?.config.brandId ?? null}
+                      />
+                    )}
+                    {t.result != null && (
+                      <details className="mt-2 text-xs">
+                        <summary className="cursor-pointer text-muted">View result and evidence</summary>
+                        <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-all rounded bg-panel2 p-2">
+                          {JSON.stringify(t.result, null, 2)}
+                        </pre>
+                      </details>
+                    )}
+                  </div>
+                ))}
+            </>
+          )}
+          {tab === 'Compute & GPU' && (
+            <>
+              <h4 className="text-sm font-semibold">Native and GPU execution</h4>
+              {!nativeCount && !gpuCount && (
+                <p className="text-sm text-muted">No native or GPU job records.</p>
+              )}
+              {(data.nativeRuns ?? [])
+                .filter((n) => n.runId === run.id)
+                .map((n) => (
+                  <div key={n.id} className="rounded-lg border border-border bg-panel p-3 text-sm">
+                    <div className="flex justify-between gap-2">
+                      <strong>{pretty(n.kind)}</strong>
+                      <Badge tone={runTone(n.state)}>{pretty(n.state)}</Badge>
+                    </div>
+                    <p className="break-words text-xs text-muted">{n.detail}</p>
+                  </div>
+                ))}
+              {(data.runGpuJobs ?? [])
+                .filter((n) => n.runId === run.id)
+                .map((n) => (
+                  <div key={n.id} className="rounded-lg border border-border bg-panel p-3 text-sm">
+                    <div className="flex justify-between gap-2">
+                      <strong>{n.provider}</strong>
+                      <Badge tone={runTone(n.status)}>{pretty(n.status)}</Badge>
+                    </div>
+                    <p className="break-all text-xs text-muted">{n.id}</p>
+                    {n.voiceProfileId && (
+                      <p className="text-xs text-muted">VoiceStudio profile: {n.voiceProfileId}</p>
+                    )}
+                    {n.startingImageFileId && (
+                      <div className="mt-2 max-w-48 overflow-hidden rounded-lg border border-border">
+                        <p className="p-2 text-xs font-medium">Actual LTX starting image</p>
+                        <ImageThumb fileId={n.startingImageFileId} />
+                      </div>
+                    )}
+                    {n.error && <p className="text-xs text-bad break-words">{n.error}</p>}
+                  </div>
+                ))}
+            </>
+          )}
+          {tab === 'Execution Timeline' && (
+            <section className="space-y-3 rounded-xl border border-border bg-panel p-3">
+              <h4 className="text-sm font-semibold">Execution history</h4>
+              {!runEvents.length && <p className="text-sm text-muted">No recorded execution events.</p>}
+              {runEvents
+                .slice()
+                .reverse()
+                .map((e) => (
+                  <div className="border-l border-border pl-3 text-sm" key={e.id}>
+                    <p className="text-xs text-muted">
+                      {new Date(e.createdAt).toLocaleString()} · {pretty(e.state)}
+                    </p>
+                    <p className="break-words">{e.detail}</p>
+                  </div>
+                ))}
+            </section>
+          )}
+          <section className="rounded-lg border border-border bg-panel p-3">
+            <details className="text-xs text-muted">
+              <summary>Technical identifiers</summary>
+              <p className="break-all">Run: {run.id}</p>
+              {run.triggerRunId && <p className="break-all">Source run: {run.triggerRunId}</p>}
+              {run.jobId && <p className="break-all">Render: {run.jobId}</p>}
+              {run.fileId && <p className="break-all">Media: {run.fileId}</p>}
+            </details>
+          </section>
+        </div>
+        <aside className="min-w-0 space-y-3">
+          <section className="rounded-xl border border-border bg-panel p-3 space-y-2">
+            <div className="flex items-center justify-between gap-1">
+              <h4 className="flex items-center gap-1.5 text-xs font-semibold">
+                <Cpu className="size-4" />
+                Motion & GPU
+              </h4>
+              <Button size="sm" variant="ghost" onClick={() => setTab('Compute & GPU')}>
+                Details <ChevronRight className="size-3" />
+              </Button>
+            </div>
+            {(data.runGpuJobs ?? [])
+              .filter((n) => n.runId === run.id)
+              .map((n) => (
+                <div key={n.id} className="space-y-1 rounded-lg border border-border p-2">
+                  <p className="break-all text-xs font-medium">{n.provider}</p>
+                  <Badge tone={runTone(n.status)}>{pretty(n.status)}</Badge>
+                  <p className="break-all font-mono text-[10px] text-muted">{n.id}</p>
+                  {n.error && <p className="break-words text-[11px] text-bad">{n.error}</p>}
+                </div>
+              ))}
+            {(data.nativeRuns ?? [])
+              .filter((n) => n.runId === run.id)
+              .map((n) => (
+                <div key={n.id} className="space-y-1 rounded-lg border border-border p-2">
+                  <p className="break-words text-xs font-medium">{pretty(n.kind)}</p>
+                  <Badge tone={runTone(n.state)}>{pretty(n.state)}</Badge>
+                  <p className="break-words text-[11px] text-muted">{n.detail}</p>
+                </div>
+              ))}
+            {!nativeCount && !gpuCount && <p className="text-xs text-muted">No jobs recorded.</p>}
+          </section>
+          <section className="rounded-xl border border-border bg-panel p-3 space-y-2">
+            <div className="flex items-center justify-between gap-1">
+              <h4 className="flex items-center gap-1.5 text-xs font-semibold">
+                <Activity className="size-4" />
+                Latest events
+              </h4>
+              <Button size="sm" variant="ghost" onClick={() => setTab('Execution Timeline')}>
+                All
+              </Button>
+            </div>
+            {runEvents.slice(0, 5).map((e) => (
+              <div key={e.id} className="border-l-2 border-border pl-2">
+                <p className="break-words text-xs">{e.detail}</p>
+                <p className="text-[10px] text-muted">
+                  {new Date(e.createdAt).toLocaleString()} · {pretty(e.state)}
+                </p>
+              </div>
+            ))}
+            {!runEvents.length && <p className="text-xs text-muted">No events recorded.</p>}
+          </section>
+        </aside>
+      </div>
+    </div>
+  );
+}

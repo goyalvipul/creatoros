@@ -278,7 +278,7 @@ export async function previewAgentDefinition(ctx: Ctx, raw: unknown) {
     c.schedule.sourceAgentId &&
     !rows(
       await ctx.db.execute(
-        sql`select id from agent_definitions where id=${c.schedule.sourceAgentId} and org_id=${ctx.orgId} and owner_id=${ctx.userId} and brand_id=${c.brandId}`,
+        sql`select id from agent_definitions where id=${c.schedule.sourceAgentId} and org_id=${ctx.orgId} and owner_id=${ctx.userId} and brand_id=${c.brandId} and archived_at is null`,
       ),
     ).length
   )
@@ -308,7 +308,7 @@ export async function saveAgentDefinition(ctx: Ctx, raw: AgentConfig, id?: strin
       if (
         !rows(
           await tx.execute(
-            sql`select id from agent_definitions where id=${c.schedule.sourceAgentId} and org_id=${ctx.orgId} and owner_id=${ctx.userId} and brand_id=${c.brandId}`,
+            sql`select id from agent_definitions where id=${c.schedule.sourceAgentId} and org_id=${ctx.orgId} and owner_id=${ctx.userId} and brand_id=${c.brandId} and archived_at is null`,
           ),
         ).length
       )
@@ -332,7 +332,7 @@ export async function saveAgentDefinition(ctx: Ctx, raw: AgentConfig, id?: strin
     if (id) {
       const [old] = rows<Definition>(
         await tx.execute(
-          sql`select * from agent_definitions where id=${id} and org_id=${ctx.orgId} and owner_id=${ctx.userId} for update`,
+          sql`select * from agent_definitions where id=${id} and org_id=${ctx.orgId} and owner_id=${ctx.userId} and archived_at is null for update`,
         ),
       );
       if (!old) throw notFound('Agent');
@@ -366,7 +366,7 @@ export async function enableAgentDefinition(ctx: Ctx, id: string, enabled: boole
     await lockOrg(scoped);
     const [a] = rows<Definition>(
       await tx.execute(
-        sql`select * from agent_definitions where id=${id} and org_id=${ctx.orgId} and owner_id=${ctx.userId} for update`,
+        sql`select * from agent_definitions where id=${id} and org_id=${ctx.orgId} and owner_id=${ctx.userId} and archived_at is null for update`,
       ),
     );
     if (!a) throw notFound('Agent');
@@ -410,7 +410,7 @@ export async function enableAgentDefinition(ctx: Ctx, id: string, enabled: boole
 export async function preflightAgentRun(ctx: Ctx, id: string) {
   const [definition] = rows<Definition>(
     await ctx.db.execute(sql`
-    select * from agent_definitions where id=${id} and org_id=${ctx.orgId} and owner_id=${ctx.userId}
+    select * from agent_definitions where id=${id} and org_id=${ctx.orgId} and owner_id=${ctx.userId} and archived_at is null
   `),
   );
   if (!definition) throw notFound('Workflow');
@@ -655,7 +655,7 @@ export async function startAgentRun(ctx: Ctx, id: string, scheduled = false) {
     await lockOrg(scoped);
     const [a] = rows<Definition>(
       await tx.execute(
-        sql`select * from agent_definitions where id=${id} and org_id=${ctx.orgId} and owner_id=${ctx.userId} for update`,
+        sql`select * from agent_definitions where id=${id} and org_id=${ctx.orgId} and owner_id=${ctx.userId} and archived_at is null for update`,
       ),
     );
     if (!a) throw notFound('Agent');
@@ -2455,7 +2455,7 @@ export async function controlAgentRun(ctx: Ctx, id: string, action: 'pause' | 'r
     await lockOrg(scoped);
     const [r] = rows<Run>(
       await tx.execute(
-        sql`select * from agent_runs where id=${id} and org_id=${ctx.orgId} and owner_id=${ctx.userId} for update`,
+        sql`select * from agent_runs where id=${id} and org_id=${ctx.orgId} and owner_id=${ctx.userId} and archived_at is null for update`,
       ),
     );
     if (!r) throw notFound('Agent run');
@@ -2466,6 +2466,7 @@ export async function controlAgentRun(ctx: Ctx, id: string, action: 'pause' | 'r
     )
       throw conflict('Invalid run transition.');
     if (action === 'resume') {
+      if (!rows(await tx.execute(sql`select id from agent_definitions where id=${r.agent_id} and archived_at is null`)).length) throw conflict('Workflow is deleted.');
       if (!(await isolated(scoped, r.snapshot.config.subscriptionId)))
         throw conflict('Reconnect isolated execution first.');
       await renewAgentReservation(scoped, r.id);
@@ -2532,6 +2533,7 @@ export async function retryAgentStage(ctx: Ctx, runId: string, taskId: string) {
     );
     if (!r) throw notFound('Agent run');
     if (r.state !== 'BLOCKED') throw conflict('Only a blocked run can recover a task.');
+    if (!rows(await tx.execute(sql`select id from agent_definitions where id=${r.agent_id} and archived_at is null`)).length) throw conflict('Workflow is deleted.');
     if (
       rows(
         await tx.execute(sql`select id from agent_runs where org_id=${ctx.orgId} and id<>${r.id}

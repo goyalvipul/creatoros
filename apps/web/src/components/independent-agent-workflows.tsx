@@ -2451,14 +2451,28 @@ export function IndependentWorkflows({
                                 </td>
                                 <td className="p-3">{r.revision}</td>
                                 <td className="p-3 text-xs">
-                                  {r.triggerRunId ? 'Workflow event' : r.slot.includes(':') ? 'Manual' : 'Scheduled'}
+                                  {r.triggerRunId
+                                    ? 'Workflow event'
+                                    : r.slot.includes(':')
+                                      ? 'Manual'
+                                      : 'Scheduled'}
                                 </td>
                                 <td className="p-3 text-xs text-muted">
                                   {r.createdAt ? new Date(r.createdAt).toLocaleString() : r.slot}
                                 </td>
-                                <td className="p-3 text-xs text-muted" title="Wall-clock elapsed time, including queue waits">
-                                  {r.createdAt && r.updatedAt && ['COMPLETED', 'FAILED', 'CANCELLED'].includes(r.state)
-                                    ? Math.max(0, Math.round((Date.parse(r.updatedAt) - Date.parse(r.createdAt)) / 1000)) + 's'
+                                <td
+                                  className="p-3 text-xs text-muted"
+                                  title="Wall-clock elapsed time, including queue waits"
+                                >
+                                  {r.createdAt &&
+                                  r.updatedAt &&
+                                  ['COMPLETED', 'FAILED', 'CANCELLED'].includes(r.state)
+                                    ? Math.max(
+                                        0,
+                                        Math.round(
+                                          (Date.parse(r.updatedAt) - Date.parse(r.createdAt)) / 1000,
+                                        ),
+                                      ) + 's'
                                     : '—'}
                                 </td>
                                 <td className="p-3">

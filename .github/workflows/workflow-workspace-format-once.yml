@@ -1,0 +1,34 @@
+name: Format workflow workspace once
+on:
+  push:
+    branches:
+      - feat/workflow-studio-workspace
+    paths:
+      - '.github/workflows/workflow-workspace-format-once.yml'
+permissions:
+  contents: write
+jobs:
+  format:
+    if: github.ref == 'refs/heads/feat/workflow-studio-workspace'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: feat/workflow-studio-workspace
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Format changed components and remove helper
+        run: |
+          pnpm exec prettier --write apps/web/src/components/independent-agent-workflows.tsx apps/web/src/components/workflow-dag-builder.tsx apps/web/src/components/workflow-dag-builder.test.tsx apps/web/src/components/agent-studio-card.tsx apps/web/src/components/workflow-playground-panel.tsx
+          pnpm exec prettier --check apps/web/src/components/independent-agent-workflows.tsx apps/web/src/components/workflow-dag-builder.tsx apps/web/src/components/workflow-dag-builder.test.tsx apps/web/src/components/agent-studio-card.tsx apps/web/src/components/workflow-playground-panel.tsx
+          git rm .github/workflows/workflow-workspace-format-once.yml
+          git add -u
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'Format workflow workspace with pinned Prettier and remove one-time helper'
+          git push origin HEAD:refs/heads/feat/workflow-studio-workspace

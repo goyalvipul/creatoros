@@ -13,7 +13,10 @@ export type StageRow = {
 export function runTone(state: string): 'ok' | 'bad' | 'warn' | undefined {
   if (['COMPLETED', 'SUCCEEDED', 'SKIPPED', 'PASS', 'READY'].includes(state)) return 'ok';
   if (['BLOCKED', 'FAILED', 'CANCELLED', 'TIMED_OUT', 'STOPPED', 'FAIL'].includes(state)) return 'bad';
-  if (['ACTIVE', 'RUNNING', 'WAITING', 'QUEUED', 'PAUSED', 'CLAIMED', 'DELIVERED', 'DISPATCHED'].includes(state)) return 'warn';
+  if (
+    ['ACTIVE', 'RUNNING', 'WAITING', 'QUEUED', 'PAUSED', 'CLAIMED', 'DELIVERED', 'DISPATCHED'].includes(state)
+  )
+    return 'warn';
   return undefined;
 }
 export function runTrigger(run: Pick<Run, 'triggerRunId' | 'slot'>) {
@@ -28,7 +31,10 @@ export function runMatches(run: Run, name: string, search: string, status: strin
 }
 function taskAddress(key: string) {
   const video = /^video:(\d+):/.exec(key);
-  return { videoIndex: video ? Number(video[1]) : 1, key: key.slice(video?.[0].length ?? 0).split(':retry:')[0]! };
+  return {
+    videoIndex: video ? Number(video[1]) : 1,
+    key: key.slice(video?.[0].length ?? 0).split(':retry:')[0]!,
+  };
 }
 export function taskMatchesStage(stageKey: string, stage: StageRow) {
   const address = taskAddress(stageKey);
@@ -43,12 +49,22 @@ export function stageRows(run: Run, nodes: Board['nodeRuns'], tasks: Board['task
   const order = new Map((run.stageOrder ?? []).map((id, i) => [id, i]));
   const recorded = (nodes ?? []).filter((n) => n.runId === run.id);
   if (recorded.length) {
-    return recorded.map((n) => ({
-      key: n.videoIndex + ':' + n.nodeId, nodeId: n.nodeId, label: n.capability,
-      videoIndex: n.videoIndex, state: n.state, detail: n.detail,
-    })).sort((a, b) => a.videoIndex - b.videoIndex ||
-      (order.get(a.nodeId) ?? Number.MAX_SAFE_INTEGER) - (order.get(b.nodeId) ?? Number.MAX_SAFE_INTEGER) ||
-      a.nodeId.localeCompare(b.nodeId));
+    return recorded
+      .map((n) => ({
+        key: n.videoIndex + ':' + n.nodeId,
+        nodeId: n.nodeId,
+        label: n.capability,
+        videoIndex: n.videoIndex,
+        state: n.state,
+        detail: n.detail,
+      }))
+      .sort(
+        (a, b) =>
+          a.videoIndex - b.videoIndex ||
+          (order.get(a.nodeId) ?? Number.MAX_SAFE_INTEGER) -
+            (order.get(b.nodeId) ?? Number.MAX_SAFE_INTEGER) ||
+          a.nodeId.localeCompare(b.nodeId),
+      );
   }
   // Legacy runs show observed task records, not stages invented from the current workflow.
   const rows = new Map<string, StageRow>();
@@ -56,8 +72,15 @@ export function stageRows(run: Run, nodes: Board['nodeRuns'], tasks: Board['task
     const address = taskAddress(task.stageKey);
     const key = address.videoIndex + ':' + address.key;
     if (rows.has(key)) continue;
-    rows.set(key, { key, nodeId: address.key, label: address.key, videoIndex: address.videoIndex,
-      state: task.state, detail: task.progress ?? task.errorCode, legacy: true });
+    rows.set(key, {
+      key,
+      nodeId: address.key,
+      label: address.key,
+      videoIndex: address.videoIndex,
+      state: task.state,
+      detail: task.progress ?? task.errorCode,
+      legacy: true,
+    });
   }
-  return [...rows.values()].reverse().sort((a,b) => a.videoIndex - b.videoIndex);
+  return [...rows.values()].reverse().sort((a, b) => a.videoIndex - b.videoIndex);
 }

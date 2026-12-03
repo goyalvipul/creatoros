@@ -3,20 +3,72 @@ import type { Board, Run } from './agent-studio-card';
 import { runMatches, runTone, runTrigger, stageRows, taskMatchesStage } from './execution-centre-model';
 
 const run: Run = {
-  id: 'run-a', agentId: 'ananya', slot: '2026-12-02:request', revision: 3,
-  state: 'BLOCKED', stage: 1, detail: 'Image unavailable', projectId: null, jobId: null, fileId: null,
+  id: 'run-a',
+  agentId: 'ananya',
+  slot: '2026-12-02:request',
+  revision: 3,
+  state: 'BLOCKED',
+  stage: 1,
+  detail: 'Image unavailable',
+  projectId: null,
+  jobId: null,
+  fileId: null,
   stageOrder: ['CONTENT_STRATEGY', 'IMAGE_GENERATION', 'custom'],
 };
 const nodes: Board['nodeRuns'] = [
-  { runId: run.id, videoIndex: 2, nodeId: 'IMAGE_GENERATION', capability: 'IMAGE_GENERATION', state: 'PENDING', detail: null },
-  { runId: run.id, videoIndex: 1, nodeId: 'custom', capability: 'CONTENT_STRATEGY', state: 'PENDING', detail: null },
-  { runId: run.id, videoIndex: 1, nodeId: 'IMAGE_GENERATION', capability: 'IMAGE_GENERATION', state: 'BLOCKED', detail: 'Missing reference' },
-  { runId: run.id, videoIndex: 1, nodeId: 'CONTENT_STRATEGY', capability: 'CONTENT_STRATEGY', state: 'COMPLETED', detail: null },
+  {
+    runId: run.id,
+    videoIndex: 2,
+    nodeId: 'IMAGE_GENERATION',
+    capability: 'IMAGE_GENERATION',
+    state: 'PENDING',
+    detail: null,
+  },
+  {
+    runId: run.id,
+    videoIndex: 1,
+    nodeId: 'custom',
+    capability: 'CONTENT_STRATEGY',
+    state: 'PENDING',
+    detail: null,
+  },
+  {
+    runId: run.id,
+    videoIndex: 1,
+    nodeId: 'IMAGE_GENERATION',
+    capability: 'IMAGE_GENERATION',
+    state: 'BLOCKED',
+    detail: 'Missing reference',
+  },
+  {
+    runId: run.id,
+    videoIndex: 1,
+    nodeId: 'CONTENT_STRATEGY',
+    capability: 'CONTENT_STRATEGY',
+    state: 'COMPLETED',
+    detail: null,
+  },
   { runId: 'other', videoIndex: 1, nodeId: 'RENDER', capability: 'RENDER', state: 'COMPLETED', detail: null },
 ];
 const tasks: Board['tasks'] = [
-  { id: 'retry', runId: run.id, stageKey: 'SCRIPT_GENERATION:retry:123', state: 'COMPLETED', progress: null, errorCode: null, result: {} },
-  { id: 'old', runId: run.id, stageKey: 'SCRIPT_GENERATION', state: 'FAILED', progress: null, errorCode: 'FAILED', result: null },
+  {
+    id: 'retry',
+    runId: run.id,
+    stageKey: 'SCRIPT_GENERATION:retry:123',
+    state: 'COMPLETED',
+    progress: null,
+    errorCode: null,
+    result: {},
+  },
+  {
+    id: 'old',
+    runId: run.id,
+    stageKey: 'SCRIPT_GENERATION',
+    state: 'FAILED',
+    progress: null,
+    errorCode: 'FAILED',
+    result: null,
+  },
 ];
 describe('execution centre model', () => {
   it('filters by real status, workflow and run ID', () => {
@@ -27,7 +79,12 @@ describe('execution centre model', () => {
   });
   it('keeps saved DAG order and video boundaries, not the current workflow revision', () => {
     const stages = stageRows(run, nodes, []);
-    expect(stages.map((n) => n.key)).toEqual(['1:CONTENT_STRATEGY', '1:IMAGE_GENERATION', '1:custom', '2:IMAGE_GENERATION']);
+    expect(stages.map((n) => n.key)).toEqual([
+      '1:CONTENT_STRATEGY',
+      '1:IMAGE_GENERATION',
+      '1:custom',
+      '2:IMAGE_GENERATION',
+    ]);
     expect(stages[1]?.state).toBe('BLOCKED');
   });
   it('matches scene and retry outputs only to the correct node and video', () => {

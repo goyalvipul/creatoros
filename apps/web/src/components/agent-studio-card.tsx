@@ -1800,7 +1800,17 @@ export function AgentStudioCard() {
             />
           )}
           {tab === 'Runs' && (
-            <ExecutionCentre data={data} selectedWorkflow={selectedWorkflow} setSelectedWorkflow={setSelectedWorkflow} selectedRun={selectedRun} setSelectedRun={setSelectedRun} busy={busy} perform={perform} onAgents={() => navigate('Agents')} ScenePreview={GeneratedScenePreview} />
+            <ExecutionCentre
+              data={data}
+              selectedWorkflow={selectedWorkflow}
+              setSelectedWorkflow={setSelectedWorkflow}
+              selectedRun={selectedRun}
+              setSelectedRun={setSelectedRun}
+              busy={busy}
+              perform={perform}
+              onAgents={() => navigate('Agents')}
+              ScenePreview={GeneratedScenePreview}
+            />
           )}
           {tab === 'Analytics' && (
             <AgentAnalytics
@@ -1937,68 +1947,77 @@ function GeneratedScenePreview({ result, brandId }: { result: unknown; brandId: 
         <ImageThumb fileId={fileId} />
       </div>
       <div className="min-w-0 space-y-2">
-      <h5 className="text-sm font-medium">Generated scene image</h5>
-      <p className="text-xs text-muted">Generated project asset. It is not automatically a canonical identity reference.</p>
-      {typeof row.description === 'string' && <p className="break-words text-sm">{row.description}</p>}
-      <a className="text-xs underline" href={'/api/v1/files/' + fileId + '/stream'} target="_blank" rel="noreferrer">Open original image</a>
-      {brandId && (
-        <details>
-          <summary className="cursor-pointer text-xs font-medium">Approve for future reuse</summary>
-          <div className="space-y-2 pt-2">
-            <select
-              className="w-full rounded-lg border border-border bg-panel p-2 text-sm"
-              value={category}
-              onChange={(e) => setCategory(e.target.value)}
-              disabled={busy}
-            >
-              {['SCENE', 'WARDROBE', 'LOCATION', 'EQUIPMENT', 'UNCATEGORIZED'].map((v) => (
-                <option key={v} value={v}>
-                  {v}
-                </option>
-              ))}
-            </select>
-            <input
-              className="w-full rounded-lg border border-border bg-panel p-2 text-sm"
-              aria-label="Asset reuse description"
-              placeholder="Describe the approved asset"
-              maxLength={1000}
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              disabled={busy}
-            />
-            <Button
-              size="sm"
-              disabled={busy || !description.trim()}
-              onClick={async () => {
-                if (
-                  !window.confirm(
-                    'Approve this image for future reuse after reviewing it? This does not replace canonical identity.',
+        <h5 className="text-sm font-medium">Generated scene image</h5>
+        <p className="text-xs text-muted">
+          Generated project asset. It is not automatically a canonical identity reference.
+        </p>
+        {typeof row.description === 'string' && <p className="break-words text-sm">{row.description}</p>}
+        <a
+          className="text-xs underline"
+          href={'/api/v1/files/' + fileId + '/stream'}
+          target="_blank"
+          rel="noreferrer"
+        >
+          Open original image
+        </a>
+        {brandId && (
+          <details>
+            <summary className="cursor-pointer text-xs font-medium">Approve for future reuse</summary>
+            <div className="space-y-2 pt-2">
+              <select
+                className="w-full rounded-lg border border-border bg-panel p-2 text-sm"
+                value={category}
+                onChange={(e) => setCategory(e.target.value)}
+                disabled={busy}
+              >
+                {['SCENE', 'WARDROBE', 'LOCATION', 'EQUIPMENT', 'UNCATEGORIZED'].map((v) => (
+                  <option key={v} value={v}>
+                    {v}
+                  </option>
+                ))}
+              </select>
+              <input
+                className="w-full rounded-lg border border-border bg-panel p-2 text-sm"
+                aria-label="Asset reuse description"
+                placeholder="Describe the approved asset"
+                maxLength={1000}
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                disabled={busy}
+              />
+              <Button
+                size="sm"
+                disabled={busy || !description.trim()}
+                onClick={async () => {
+                  if (
+                    !window.confirm(
+                      'Approve this image for future reuse after reviewing it? This does not replace canonical identity.',
+                    )
                   )
-                )
-                  return;
-                setBusy(true);
-                setMessage('');
-                try {
-                  await post(path + '/assets/' + brandId, {
-                    fileId,
-                    category,
-                    description: description.trim(),
-                    approved: true,
-                  });
-                  setMessage('Approved in the creator asset catalogue.');
-                } catch (e) {
-                  setMessage(e instanceof Error ? e.message : 'Approval failed.');
-                } finally {
-                  setBusy(false);
-                }
-              }}
-            >
-              Approve asset
-            </Button>
-            {message && <p className="text-xs text-muted">{message}</p>}
-          </div>
-        </details>
-      )}
+                    return;
+                  setBusy(true);
+                  setMessage('');
+                  try {
+                    await post(path + '/assets/' + brandId, {
+                      fileId,
+                      category,
+                      description: description.trim(),
+                      approved: true,
+                    });
+                    setMessage('Approved in the creator asset catalogue.');
+                  } catch (e) {
+                    setMessage(e instanceof Error ? e.message : 'Approval failed.');
+                  } finally {
+                    setBusy(false);
+                  }
+                }}
+              >
+                Approve asset
+              </Button>
+              {message && <p className="text-xs text-muted">{message}</p>}
+            </div>
+          </details>
+        )}
       </div>
     </div>
   );

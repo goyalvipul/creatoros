@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { Button } from '@/components/ui';
 import type { WorkflowStage } from '@/components/agent-workflow-builder';
 
@@ -194,6 +194,7 @@ export function WorkflowDagBuilder({
   readOnly?: boolean;
   onTestNode?: (nodeId: string) => void;
 }) {
+  const arrowId = useId();
   const [selected, setSelected] = useState('');
   const [connect, setConnect] = useState('');
   const [zoom, setZoom] = useState(0.85);
@@ -216,6 +217,7 @@ export function WorkflowDagBuilder({
   }, []);
   const canvas = useRef<HTMLDivElement>(null);
   const viewport = useRef<HTMLDivElement>(null);
+  const didFit = useRef(false);
   const node = nodes.find((n) => n.id === selected) ?? nodes[0];
   const categoryOf = (stage: Role['stage']) => ['IMAGE_GENERATION', 'THUMBNAIL', 'RENDER', 'AUDIO_PREPARATION', 'REFERENCE_INGESTION'].includes(stage) ? 'Media' : ['VIDEO_REVIEW', 'IMAGE_REVIEW', 'ANALYTICS_REVIEW', 'FINALIZE'].includes(stage) ? 'Review' : 'Strategy';
   const visibleRoles = roles.filter(
@@ -232,6 +234,31 @@ export function WorkflowDagBuilder({
   }));
   const width = Math.max(1050, ...positioned.map((n) => n.position.x + 250));
   const height = Math.max(500, ...positioned.map((n) => n.position.y + 150));
+  useEffect(() => {
+    const el = viewport.current;
+    if (!el) return;
+    const wheel = (e: WheelEvent) => {
+      if (!e.ctrlKey && !e.metaKey) return;
+      e.preventDefault();
+      setZoom((z) => Math.max(0.25, Math.min(1.5, z + (e.deltaY > 0 ? -0.05 : 0.05))));
+    };
+    el.addEventListener('wheel', wheel, { passive: false });
+    return () => el.removeEventListener('wheel', wheel);
+  }, []);
+  useEffect(() => {
+    const el = viewport.current;
+    if (!el || didFit.current) return;
+    const initialFit = () => {
+      if (didFit.current || !el.clientWidth || !el.clientHeight) return;
+      didFit.current = true;
+      setZoom(Math.max(0.25, Math.min(1, (el.clientWidth - 20) / width, (el.clientHeight - 70) / height)));
+    };
+    initialFit();
+    if (typeof ResizeObserver === 'undefined' || didFit.current) return;
+    const observer = new ResizeObserver(initialFit);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [width, height]);
   function fit() {
     const el = viewport.current;
     if (!el) return;
@@ -448,7 +475,7 @@ export function WorkflowDagBuilder({
             </div>
             <input aria-label="Search reusable agents" className={field} type="search" placeholder="Search agent or capability" value={roleSearch} onChange={(e) => setRoleSearch(e.target.value)} />
             <div className="flex flex-wrap gap-1">
-              {['All', 'Strategy', 'Media', 'Review'].map((c) => <button key={c} type="button" aria-pressed={category === c} onClick={() => setCategory(c)} className={'rounded-md px-2 py-1 text-xs ' + (category === c ? 'bg-accent text-white' : 'bg-panel2 text-muted')}>{c}</button>)}
+              {['All', 'Strategy', 'Media', 'Review'].map((c) => <button key={c} type="button" aria-pressed={category === c} onClick={() => setCategory(c)} className={'rounded-md px-2 py-1 text-xs ' + (category === c ? 'bg-accent text-accentfg' : 'bg-panel2 text-muted')}>{c}</button>)}
             </div>
             <div className="max-h-56 space-y-1.5 overflow-auto lg:max-h-[calc(100dvh-300px)]">
               {visibleRoles.map((r) => (
@@ -469,6 +496,7 @@ export function WorkflowDagBuilder({
               {!visibleRoles.length && <p className="p-2 text-xs text-muted">No matching agents.</p>}
             </div>
             <p className="text-xs text-muted">Drag a role onto a matching node, or use + to add or bind it.</p>
+            <p className="text-xs text-muted">Ctrl/⌘ + scroll to zoom. Drag empty canvas to pan.</p>
           </aside>
         )}
         <div className="relative min-w-0 flex-1">
@@ -476,7 +504,10 @@ export function WorkflowDagBuilder({
         <div
           ref={viewport}
           aria-label="Scrollable workflow canvas"
-          className="w-full min-w-0 overflow-auto bg-panel2"
+          tabIndex={0}
+          onDragOver={(e) => { if (!readOnly) e.preventDefault(); }}
+          onDrop={(e) => drop(e)}
+          className="w-full min-w-0 cursor-grab overflow-auto bg-panel2 active:cursor-grabbing"
           style={{ height: 'clamp(460px, calc(100dvh - 245px), 1000px)', backgroundImage: grid ? 'radial-gradient(currentColor 0.55px, transparent 0.55px)' : undefined, backgroundSize: '20px 20px' }}
           onPointerDown={(e) => {
             if (e.button !== 0 || (e.target as HTMLElement).closest('[data-workflow-node]')) return;
@@ -513,7 +544,7 @@ export function WorkflowDagBuilder({
                 aria-hidden="true"
               >
                 <defs>
-                  <marker id="dag-arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+                  <marker id={arrowId} markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
                     <path d="M0 0L8 4L0 8Z" fill="currentColor" />
                   </marker>
                 </defs>
@@ -550,7 +581,7 @@ export function WorkflowDagBuilder({
                         stroke="currentColor"
                         strokeWidth="1.7"
                         fill="none"
-                        markerEnd="url(#dag-arrow)"
+                        markerEnd={`url(#${arrowId})`}
                       />
                     );
                   }),
@@ -568,7 +599,7 @@ export function WorkflowDagBuilder({
                         strokeWidth="2"
                         strokeDasharray="5 4"
                         fill="none"
-                        markerEnd="url(#dag-arrow)"
+                        markerEnd={`url(#${arrowId})`}
                       />
                     );
                   })()}
@@ -636,6 +667,7 @@ export function WorkflowDagBuilder({
             <Button size="sm" disabled={readOnly} onClick={arrange}>Auto-layout</Button>
             <Button size="sm" aria-pressed={grid} onClick={() => setGrid(!grid)}>Grid</Button>
             <Button size="sm" onClick={() => { setZoom(0.85); viewport.current?.scrollTo(0, 0); }}>Reset</Button>
+            <details className="relative"><summary className="cursor-pointer rounded-lg px-2 py-1 text-xs">Pan</summary><div className="absolute bottom-full right-0 z-20 mb-2 grid grid-cols-2 gap-1 rounded-lg border border-border bg-panel p-2 shadow-md">{([{ label: 'Left', left: -250 }, { label: 'Right', left: 250 }, { label: 'Up', top: -200 }, { label: 'Down', top: 200 }] as const).map(({ label, ...offset }) => <Button key={label} size="sm" onClick={() => viewport.current?.scrollBy({ ...offset, behavior: 'smooth' })}>{label}</Button>)}</div></details>
           </div>
         </div>
         {node && inspectorOpen && (
@@ -645,7 +677,7 @@ export function WorkflowDagBuilder({
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="min-w-0">
-                <p className="text-xs uppercase tracking-wide text-muted">Node inspector · Draft</p>
+                <p className="text-xs uppercase tracking-wide text-muted">Node inspector · {readOnly ? 'Read-only' : 'Draft'}</p>
                 <h5 className="break-words font-semibold capitalize">{roles.find((r) => r.id === node.agentId && r.revision === node.revision)?.name ?? label(node.stage)}</h5>
                 <p className="break-all text-xs text-muted">{node.id}</p>
               </div>

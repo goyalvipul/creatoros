@@ -519,3 +519,11 @@ See [Creator Profiles](CREATOR_PROFILES.md). Identity sharing is owner-configure
 - A VoiceStudio catalogue error retains the previously approved voice and offers a retry. Runtime provider availability is still checked by the server. No implicit VoiceStudio-to-Qwen fallback is introduced.
 
 - Repository-wide formatting was applied with the pinned Prettier version; CI checks remain unchanged.
+
+### Workflow workspace (three-pane studio)
+
+- Workflow selection, real schedule status and revision, Canvas/Configuration/Run History, readiness and run admission share a compact context bar. Workflow switcher retains creator/status filters and search. Clone, workflow JSON export and portable bundle export are in the context actions; smart import, import previews, templates, conversion and legacy tools remain available.
+- The existing DAG model and validation remain authoritative. The reusable agent list supports category/search filtering, drag/drop and add/bind. Independent pane toggles, initial fit, pan, zoom, grid and topological auto-layout do not alter edges, pinned revisions, conditions or mappings. Auto-layout changes positions only and requires an explicit canvas revision save. Read-only enabled workflows cannot be edited.
+- Node inspector retains dependency, condition, join, mapping, revision, instructions and optional-node controls. Test node opens the real Playground with the saved workflow and node selected; it does not dispatch a task, reserve credits or run a native operation. Save/discard a dirty canvas before leaving for tests or execution history.
+- Run History filters real board executions by executor ID, reports stored state/revision and timestamp or slot, and opens the existing execution detail view. No simulated jobs, hardcoded agents or fabricated provider status from the visual prototype are used.
+- Configuration summary distinguishes execution subscription from speech provider. The full tabbed editor from PR 38 remains the editing path, including VoiceStudio approval, budgets, scheduling, skills/memory and advanced JSON.

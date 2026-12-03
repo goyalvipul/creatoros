@@ -1299,6 +1299,7 @@ export function IndependentWorkflows({
           <Button size="sm" disabled={canvasDirty} onClick={() => load(w, true)}>
             Clone workflow
           </Button>
+          <Button size="sm" disabled={busy || canvasDirty || w.enabled} onClick={() => { if (window.confirm('Delete this workflow? Past runs, assets and shared agents are preserved. Stop unresolved runs first.')) void action('/workflows/' + w.id + '/delete', {}); }}>Delete workflow</Button>
           <Button
             size="sm"
             disabled={canvasDirty}

@@ -36,7 +36,7 @@ export function automaticProbeAllowed(base: string, loopback?: string): boolean 
   if (url.port !== '7755') return false;
   const host = url.hostname;
   if (loopback && host === loopback) return true;
-  if (isTailnetIp(host)) return true;
+  if (isTailnetIp(host as string | null)) return true;
   const pieces = host.split('.');
   if (pieces.length !== 4 || pieces.some((p) => !/^\d{1,3}$/.test(p) || Number(p) > 255)) return false;
   const [a, b] = pieces.map(Number);

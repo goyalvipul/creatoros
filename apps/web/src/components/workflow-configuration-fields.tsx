@@ -62,7 +62,7 @@ export function WorkflowConfigurationFields({
             : 'NONE',
   );
   const [ttsProvider, setTtsProvider] = useState<'VOICESTUDIO' | 'QWEN'>(
-    c.ttsAudio && c.ttsAudio.provider !== 'VOICESTUDIO' ? 'QWEN' : 'VOICESTUDIO',
+    c.workflow !== 'LTX_SHORT' && c.ttsAudio && c.ttsAudio.provider !== 'VOICESTUDIO' ? 'QWEN' : 'VOICESTUDIO',
   );
   const vs = c.ttsAudio?.provider === 'VOICESTUDIO' ? c.ttsAudio : undefined;
   const [voiceWorker, setVoiceWorker] = useState(vs?.workerId ?? '');
@@ -843,7 +843,7 @@ export function WorkflowConfigurationFields({
                       Approve the selected voice before saving. Existing audio settings and workflow nodes are
                       retained until approval.
                     </p>
-                    {c.ttsAudio && (
+                    {c.ttsAudio && (c.workflow !== 'LTX_SHORT' || vs) && (
                       <Button
                         size="sm"
                         onClick={() => {

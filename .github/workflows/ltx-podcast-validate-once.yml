@@ -1,0 +1,44 @@
+name: Validate LTX podcast workflow once
+on:
+  push:
+    branches:
+      - fix/ltx-podcast-workflow
+    paths:
+      - '.github/workflows/ltx-podcast-validate-once.yml'
+permissions:
+  contents: write
+jobs:
+  validate:
+    if: github.ref == 'refs/heads/fix/ltx-podcast-workflow'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: fix/ltx-podcast-workflow
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Format changed code with pinned Prettier
+        run: |
+          pnpm exec prettier --write packages/db/drizzle/meta/_journal.json packages/services/src/agent-studio-contract.ts packages/services/src/agent-studio-contract.test.ts packages/services/src/agent-studio.ts packages/services/src/composed-agent-workflows.ts apps/api/src/routes/agent-studio.ts apps/web/src/components/agent-studio-card.tsx apps/web/src/components/independent-agent-workflows.tsx apps/web/src/components/workflow-configuration-fields.tsx
+          pnpm exec prettier --check packages/db/drizzle/meta/_journal.json packages/services/src/agent-studio-contract.ts packages/services/src/agent-studio-contract.test.ts packages/services/src/agent-studio.ts packages/services/src/composed-agent-workflows.ts apps/api/src/routes/agent-studio.ts apps/web/src/components/agent-studio-card.tsx apps/web/src/components/independent-agent-workflows.tsx apps/web/src/components/workflow-configuration-fields.tsx
+          git rm .github/workflows/ltx-podcast-validate-once.yml
+          git add -u
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'Format LTX podcast changes and remove one-time helper'
+          git push origin HEAD:refs/heads/fix/ltx-podcast-workflow
+      - name: Service and web typecheck
+        run: |
+          pnpm --filter @creatoros/services typecheck
+          pnpm --filter @creatoros/api typecheck
+          pnpm --filter @creatoros/web typecheck
+      - name: Workflow contract and editor regression tests
+        if: always()
+        run: |
+          pnpm --filter @creatoros/services exec vitest run src/agent-studio-contract.test.ts
+          pnpm --filter @creatoros/web exec vitest run src/components/workflow-configuration-fields.test.tsx

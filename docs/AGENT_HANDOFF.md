@@ -536,3 +536,5 @@ See [Creator Profiles](CREATOR_PROFILES.md). Identity sharing is owner-configure
 - Stage ordering uses the immutable execution snapshot DAG IDs and actual per-video node records. Older executions without node records show only observed task stages; clearing stage focus exposes all recorded tasks, including retries. Counts reflect the bounded board response, not an exhaustive archive.
 - Existing pause, resume, stop confirmation, task recovery confirmation, project links, original output links, LTX starting-image preview, VoiceStudio profile details, task evidence, reservations and technical identifiers remain available. Scene image approval still means approved creator-asset reuse, not an invented final-render gate. No new dispatch, publishing or budget behavior.
 - Run time labels measure creation to latest recorded update, not an inferred GPU duration. The compact compute and latest-event panels link to full detail tabs.
+
+- Focused execution centre validation passed pinned Prettier, web TypeScript and the model/UI regression suite. Full repository CI remains the merge gate.

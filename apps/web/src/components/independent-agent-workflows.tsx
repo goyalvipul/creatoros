@@ -934,6 +934,9 @@ export function IndependentWorkflows({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [editTab, setEditTab] = useState<'canvas' | 'general' | 'production' | 'audio' | 'schedule' | 'knowledge' | 'advanced'>('canvas');
+  const [audioPending, setAudioPending] = useState(false);
+  const [configEpoch, setConfigEpoch] = useState(0);
   const [advanced, setAdvanced] = useState(false);
   const [advancedJson, setAdvancedJson] = useState('');
   type ImportPreview = {
@@ -1163,6 +1166,10 @@ export function IndependentWorkflows({
     setDraft({ schemaVersion: version, kind: 'workflow', config, bindings: [] });
     setId(null);
     setAdvanced(false);
+    setAudioPending(false);
+    setEditTab('canvas');
+    setConfigEpoch((n) => n + 1);
+    setError('');
     setNotice('');
   }
   function load(w: ComposedWorkflow, clone: boolean) {
@@ -1173,6 +1180,10 @@ export function IndependentWorkflows({
     setId(clone ? null : w.id);
     setAdoptId(null);
     setAdvanced(false);
+    setAudioPending(false);
+    setEditTab('canvas');
+    setConfigEpoch((n) => n + 1);
+    setError('');
     setNotice('');
   }
   return (
@@ -1425,7 +1436,7 @@ export function IndependentWorkflows({
         </p>
       )}
       {draft && (
-        <div className="rounded-lg border border-border p-3 space-y-3">
+        <div className="min-w-0 rounded-xl border border-border bg-panel p-3 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h3 className="font-medium">
@@ -1435,12 +1446,35 @@ export function IndependentWorkflows({
                     ? 'Convert existing agent to workflow'
                     : 'Create workflow'}
               </h3>
-              <p className="text-xs text-muted">Changes are saved only when you select Save workflow.</p>
+              <p className="text-sm text-muted">{draft.config.name || 'Untitled workflow'} · Draft changes stay local until saved.</p>
             </div>
             <Button disabled={busy} onClick={() => setDraft(null)}>
               Back to workflows
             </Button>
           </div>
+          <nav aria-label="Workflow editor sections" className="flex flex-wrap gap-1 rounded-lg border border-border bg-panel2 p-1">
+            {([
+              ['canvas', 'Canvas'],
+              ['general', 'General'],
+              ['production', 'Production & budgets'],
+              ['audio', 'Audio & voice'],
+              ['schedule', 'Schedule'],
+              ['knowledge', 'Skills & memory'],
+              ['advanced', 'Advanced JSON'],
+            ] as const).map(([tab, title]) => (
+              <button key={tab} type="button" aria-pressed={editTab === tab}
+                className={'rounded-md px-3 py-2 text-sm font-medium ' + (editTab === tab ? 'bg-panel text-accent shadow-sm' : 'text-muted hover:text-foreground')}
+                onClick={() => setEditTab(tab)}>
+                {title}{tab === 'audio' && audioPending ? ' •' : ''}
+              </button>
+            ))}
+          </nav>
+          <div className="flex flex-wrap gap-2 text-xs text-muted">
+            <span className="rounded border border-border px-2 py-1">{draft.config.dag?.length ?? graph.length} nodes</span>
+            <span className="rounded border border-border px-2 py-1">Source: {draft.config.research === 'BACKLOG' ? 'Content Backlog' : draft.config.research}</span>
+            <span className="rounded border border-border px-2 py-1">Approved draft voice: {draft.config.ttsAudio?.provider === 'VOICESTUDIO' ? 'VoiceStudio · ' + draft.config.ttsAudio.profileId + ' · ' + draft.config.ttsAudio.speed + 'x' : draft.config.ttsAudio ? 'Legacy Qwen' : 'No generated narration'}</span>
+          </div>
+          <div hidden={editTab !== 'canvas'} className="space-y-3">
           {draft.schemaVersion === 2 ? (
             <WorkflowDagBuilder
               nodes={draft.config.dag ?? []}
@@ -1494,6 +1528,8 @@ export function IndependentWorkflows({
               </label>
             </>
           )}
+          </div>
+          <div hidden={editTab !== 'general'} className="space-y-3">
           <label className="block text-sm">
             Workflow name
             <input
@@ -1540,6 +1576,7 @@ export function IndependentWorkflows({
                 className={field}
                 value={draft.config.workflow}
                 onChange={(e) => {
+                  setAudioPending(false);
                   const workflow = e.target.value as Config['workflow'];
                   const video = ['H3_SHORT', 'LTX_SHORT'].includes(workflow);
                   const wasVideo = ['H3_SHORT', 'LTX_SHORT'].includes(draft.config.workflow);
@@ -1671,8 +1708,13 @@ export function IndependentWorkflows({
               onChange={(e) => updateConfig({ instructions: e.target.value })}
             />
           </label>
+          </div>
+          <div hidden={!(['production', 'audio', 'schedule', 'knowledge'] as string[]).includes(editTab)}>
           <WorkflowConfigurationFields
-            key={(id ?? adoptId ?? draft.config.brandId) + ':' + draft.config.workflow}
+            key={(id ?? adoptId ?? draft.config.brandId) + ':' + draft.config.workflow + ':' + configEpoch}
+            section={editTab === 'production' || editTab === 'audio' || editTab === 'schedule' || editTab === 'knowledge' ? editTab : undefined}
+            audioPending={audioPending}
+            onAudioPendingChange={setAudioPending}
             config={draft.config}
             update={updateConfig}
             skills={skills}
@@ -1683,6 +1725,8 @@ export function IndependentWorkflows({
               ...workflows.map((w) => ({ id: w.executorId, name: w.name, config: w.definition.config })),
             ]}
           />
+          </div>
+          <div hidden={editTab !== 'canvas'} className="space-y-3">
           {bindingStages.length > 0 && (
             <h4 className="font-medium text-sm">
               {draft.schemaVersion === 2
@@ -1690,6 +1734,7 @@ export function IndependentWorkflows({
                 : 'Bind reusable agents to stages'}
             </h4>
           )}
+          {bindingStages.length > 0 && <>
           <p className="text-xs text-muted">
             Drag a role from the palette to a matching stage, or use the revision selector.
           </p>
@@ -1773,6 +1818,9 @@ export function IndependentWorkflows({
               </select>
             </label>
           ))}
+          </>}
+          </div>
+          <div hidden={editTab !== 'advanced'} className="space-y-3">
           <Button
             onClick={() => {
               setAdvancedJson(JSON.stringify(draft.config, null, 2));
@@ -1805,7 +1853,11 @@ export function IndependentWorkflows({
                       config: raw,
                     });
                     setDraft({ ...draft, config });
+                    setConfigEpoch((n) => n + 1);
+                    setAudioPending(false);
                     setAdvanced(false);
+                    setEditTab('audio');
+                    setNotice('JSON applied to draft. Review the voice and save the workflow.');
                     setError('');
                   } catch (err) {
                     setError(err instanceof Error ? err.message : 'Invalid JSON.');
@@ -1818,10 +1870,19 @@ export function IndependentWorkflows({
               </Button>
             </div>
           )}
-          <div className="flex flex-wrap gap-2">
+          </div>
+          <div className="sticky bottom-0 z-10 space-y-2 rounded-lg border border-border bg-panel p-3 shadow-sm">
+            {error && <p role="alert" className="break-words text-sm text-bad">{error}</p>}
+            {audioPending && <p role="status" className="text-sm text-warn">Approve the new voice in Audio & voice before saving. The previous configuration is still intact.</p>}
+            {advanced && <p className="text-sm text-warn">Apply or close the advanced JSON editor before saving.</p>}
+            {draft.config.ttsAudio && !draft.config.ttsAudio.provider && <p className="text-sm text-warn">This draft uses an implicit legacy Qwen preset. Explicitly approve a speech provider in Audio & voice before saving.</p>}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs text-muted">Save creates a new workflow revision.</span>
+            <div className="flex flex-wrap gap-2">
             <Button
               variant="primary"
               busy={busy}
+              disabled={audioPending || advanced || (!!draft.config.ttsAudio && !draft.config.ttsAudio.provider)}
               onClick={() =>
                 void action(
                   '/workflows' + (id ? '/' + id : adoptId ? '/adopt/' + adoptId : ''),
@@ -1835,7 +1896,9 @@ export function IndependentWorkflows({
             >
               Save workflow
             </Button>
-            <Button onClick={() => setDraft(null)}>Cancel</Button>
+            <Button disabled={busy} onClick={() => setDraft(null)}>Cancel</Button>
+            </div>
+            </div>
           </div>
         </div>
       )}

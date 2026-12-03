@@ -952,7 +952,8 @@ export function IndependentWorkflows({
     state: string;
     detail: string | null;
     createdAt?: string;
-    completedAt?: string | null;
+    updatedAt?: string;
+    triggerRunId?: string | null;
   }[];
   onTestNode?: (workflowId: string, nodeId: string) => void;
 }) {
@@ -2421,7 +2422,9 @@ export function IndependentWorkflows({
                             <th className="p-3">Run ID</th>
                             <th className="p-3">Status</th>
                             <th className="p-3">Revision</th>
-                            <th className="p-3">Slot / time</th>
+                            <th className="p-3">Trigger</th>
+                            <th className="p-3">Created</th>
+                            <th className="p-3">Elapsed</th>
                             <th className="p-3">Action</th>
                           </tr>
                         </thead>
@@ -2447,8 +2450,16 @@ export function IndependentWorkflows({
                                   </Badge>
                                 </td>
                                 <td className="p-3">{r.revision}</td>
+                                <td className="p-3 text-xs">
+                                  {r.triggerRunId ? 'Workflow event' : r.slot.includes(':') ? 'Manual' : 'Scheduled'}
+                                </td>
                                 <td className="p-3 text-xs text-muted">
                                   {r.createdAt ? new Date(r.createdAt).toLocaleString() : r.slot}
+                                </td>
+                                <td className="p-3 text-xs text-muted" title="Wall-clock elapsed time, including queue waits">
+                                  {r.createdAt && r.updatedAt && ['COMPLETED', 'FAILED', 'CANCELLED'].includes(r.state)
+                                    ? Math.max(0, Math.round((Date.parse(r.updatedAt) - Date.parse(r.createdAt)) / 1000)) + 's'
+                                    : '—'}
                                 </td>
                                 <td className="p-3">
                                   <Button

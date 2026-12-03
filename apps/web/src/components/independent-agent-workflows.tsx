@@ -1054,11 +1054,15 @@ export function IndependentWorkflows({
     const kept = existing.filter((n) => !(n.id === n.stage && removed.has(n.stage)));
     const canonical = required.map((stage, i) => {
       const n = kept.find((n) => n.id === stage);
+      const candidates = roles.filter((r) => r.stage === stage);
+      const unique = new Set(candidates.map((r) => r.id)).size === 1 ? candidates.reduce((best, r) => r.revision > best.revision ? r : best) : undefined;
       return {
         ...n,
         id: stage,
         stage,
         join: n?.join ?? 'ALL_SETTLED',
+        agentId: n?.agentId ?? unique?.id,
+        revision: n?.revision ?? unique?.revision,
         dependsOn: [
           ...new Set([
             ...(n?.dependsOn ?? []).filter(
@@ -1942,7 +1946,7 @@ export function IndependentWorkflows({
                       graph: undefined,
                       parallelCreative: false,
                       skipOptionalAnalytics: false,
-                      assetQuality: video && wasVideo ? draft.config.assetQuality : false,
+                      assetQuality: workflow === 'LTX_SHORT' || (video && wasVideo ? !!draft.config.assetQuality : false),
                       maxSceneAssets: workflow === 'LTX_SHORT' ? 1 : draft.config.maxSceneAssets,
                       imageReviewInstructions:
                         video && wasVideo ? draft.config.imageReviewInstructions : undefined,
@@ -1961,9 +1965,13 @@ export function IndependentWorkflows({
                       projectId: null,
                       ltx:
                         workflow === 'LTX_SHORT'
-                          ? { audioStartSec: 0, loraName: '', loraStrength: 0.75 }
+                          ? draft.config.ltx ?? { audioStartSec: 0, loraName: '', loraStrength: 0.75 }
                           : undefined,
                     });
+                    if (workflow === 'LTX_SHORT') {
+                      setEditTab('audio');
+                      setNotice('Select an installed LTX LoRA and approve VoiceStudio or a library audio source before saving.');
+                    }
                   }}
                 >
                   {['STRATEGY', 'SCRIPT', 'IMAGE', 'H3_SHORT', 'LTX_SHORT', 'ANALYTICS'].map((w) => (
@@ -2242,6 +2250,7 @@ export function IndependentWorkflows({
                 {error}
               </p>
             )}
+            {draft.config.workflow === 'LTX_SHORT' && (!draft.config.ltx?.loraName || (!draft.config.ttsAudio && !draft.config.ltx?.audioFileId)) && <p role="alert" className="text-sm text-bad">LTX needs an installed LoRA and one approved audio source. Open Audio &amp; voice to complete these fields.</p>}
             {audioPending && (
               <p role="status" className="text-sm text-warn">
                 Approve the new voice in Audio & voice before saving. The previous configuration is still

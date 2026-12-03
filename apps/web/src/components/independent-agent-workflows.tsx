@@ -35,6 +35,34 @@ type RoleInput = { name: string; stage: RoleStage; instructions: string };
 export type ReusableRole = RoleInput & { id: string; revision: number };
 type Binding = { stage: RoleStage; agentId: string; revision: number };
 type Definition = { schemaVersion: 1 | 2; kind: 'workflow'; config: Config; bindings: Binding[] };
+
+function voiceSignature(config: Config) {
+  const voice = config.ttsAudio;
+  return JSON.stringify([
+    config.inheritCreatorVoice === true,
+    voice?.provider ?? (voice ? 'QWEN_LEGACY' : null),
+    voice?.provider === 'VOICESTUDIO'
+      ? [voice.workerId, voice.workerMode ?? 'PINNED', voice.profileId, voice.profileRevision,
+          voice.creatorId, voice.speed, voice.rightsConfirmed]
+      : voice ? [voice.voice, voice.rightsConfirmed] : null,
+  ]);
+}
+
+function workflowSaveError(error: unknown) {
+  if (error instanceof ApiError) {
+    if (error.status === 502 || error.status === 504 || error.status === 0)
+      return error.message + ' — save outcome may be uncertain. Verify the saved workflow revision before retrying.';
+    const details = error.details;
+    const issues = Array.isArray(details) ? details : details && typeof details === 'object' && 'issues' in details && Array.isArray(details.issues) ? details.issues : [];
+    const messages = issues.slice(0, 8).map((issue: unknown) => {
+      if (!issue || typeof issue !== 'object' || !('message' in issue) || typeof issue.message !== 'string') return '';
+      const path = 'path' in issue && Array.isArray(issue.path) ? issue.path.join('.') : '';
+      return (path ? path + ': ' : '') + issue.message;
+    }).filter(Boolean);
+    return [error.message, ...messages].join(' · ');
+  }
+  return error instanceof Error ? error.message : 'Workflow request failed.';
+}
 export type ComposedWorkflow = {
   id: string;
   executorId: string;
@@ -1096,8 +1124,19 @@ export function IndependentWorkflows({
     setError('');
     setNotice('');
     try {
-      await post(base + path, body);
-      await onSaved();
+      const response = await post<{ id: string; revision: number; definition?: Definition }>(base + path, body);
+      const submitted = body as Partial<Definition> | null;
+      const isDefinition = submitted?.kind === 'workflow' && !!submitted.config;
+      if (isDefinition && (!response?.definition || !response.revision ||
+        voiceSignature(response.definition.config) !== voiceSignature(submitted.config!))) {
+        throw new Error('Server did not confirm the requested voice configuration. Verify the saved revision before retrying.');
+      }
+      let refreshed = true;
+      try {
+        await onSaved();
+      } catch {
+        refreshed = false;
+      }
       if (close) {
         if (!id) {
           setSearch(draft?.config.name ?? '');
@@ -1109,10 +1148,11 @@ export function IndependentWorkflows({
         setId(null);
         setAdoptId(null);
       }
-      setNotice('Changes saved.');
+      setNotice((isDefinition ? 'Saved workflow revision ' + response.revision + ' with confirmed voice configuration.' : 'Changes saved.') +
+        (refreshed ? '' : ' List refresh failed; reload before starting another execution.'));
       return true;
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Workflow request failed.');
+      setError(workflowSaveError(e));
       return false;
     } finally {
       setBusy(false);
@@ -1464,6 +1504,7 @@ export function IndependentWorkflows({
             ] as const).map(([tab, title]) => (
               <button key={tab} type="button" aria-pressed={editTab === tab}
                 className={'rounded-md px-3 py-2 text-sm font-medium ' + (editTab === tab ? 'bg-panel text-accent shadow-sm' : 'text-muted hover:text-foreground')}
+                disabled={advanced && tab !== 'advanced'}
                 onClick={() => setEditTab(tab)}>
                 {title}{tab === 'audio' && audioPending ? ' •' : ''}
               </button>
@@ -1827,7 +1868,7 @@ export function IndependentWorkflows({
               setAdvanced(!advanced);
             }}
           >
-            {advanced ? 'Hide' : 'Edit'} advanced configuration JSON
+            {advanced ? 'Discard unapplied' : 'Edit'} advanced configuration JSON
           </Button>
           {advanced && (
             <div className="space-y-2">

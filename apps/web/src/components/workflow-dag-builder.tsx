@@ -195,7 +195,12 @@ export function WorkflowDagBuilder({
   const [selected, setSelected] = useState('');
   const [connect, setConnect] = useState('');
   const [zoom, setZoom] = useState(0.85);
-  const [palette, setPalette] = useState('');
+  const [paletteOpen, setPaletteOpen] = useState(true);
+  const [inspectorOpen, setInspectorOpen] = useState(true);
+  const [category, setCategory] = useState('All');
+  const [depSearch, setDepSearch] = useState('');
+  const [grid, setGrid] = useState(true);
+  const pan = useRef<{ id: number; x: number; y: number; left: number; top: number } | null>(null);
   const [roleSearch, setRoleSearch] = useState('');
   const [message, setMessage] = useState('');
   const [preview, setPreview] = useState<NodePreview | null>(null);
@@ -210,9 +215,10 @@ export function WorkflowDagBuilder({
   const canvas = useRef<HTMLDivElement>(null);
   const viewport = useRef<HTMLDivElement>(null);
   const node = nodes.find((n) => n.id === selected) ?? nodes[0];
+  const categoryOf = (stage: Role['stage']) => ['IMAGE_GENERATION', 'THUMBNAIL', 'RENDER', 'AUDIO_PREPARATION', 'REFERENCE_INGESTION'].includes(stage) ? 'Media' : ['VIDEO_REVIEW', 'IMAGE_REVIEW', 'ANALYTICS_REVIEW', 'FINALIZE'].includes(stage) ? 'Review' : 'Strategy';
   const visibleRoles = roles.filter(
     (r) =>
-      r.stage !== 'IMAGE_REVIEW' &&
+      r.stage !== 'IMAGE_REVIEW' && (category === 'All' || categoryOf(r.stage) === category) &&
       (r.name + ' ' + label(r.stage)).toLowerCase().includes(roleSearch.trim().toLowerCase()),
   );
   const positioned = nodes.map((n, i) => ({
@@ -224,6 +230,25 @@ export function WorkflowDagBuilder({
   }));
   const width = Math.max(1050, ...positioned.map((n) => n.position.x + 250));
   const height = Math.max(500, ...positioned.map((n) => n.position.y + 150));
+  function fit() {
+    const el = viewport.current;
+    if (!el) return;
+    setZoom(Math.max(0.25, Math.min(1.5, (el.clientWidth - 20) / width, (el.clientHeight - 70) / height)));
+    el.scrollTo(0, 0);
+  }
+  function arrange() {
+    if (readOnly) return;
+    const ordered: DagNode[] = [];
+    const remaining = [...nodes];
+    while (remaining.length) {
+      const index = remaining.findIndex((n) => n.dependsOn.every((d) => !remaining.some((r) => r.id === d)));
+      if (index < 0) { setMessage('Resolve dependency cycles before arranging nodes.'); return; }
+      ordered.push(remaining.splice(index, 1)[0]!);
+    }
+    const positions = new Map(ordered.map((n, i) => [n.id, { x: 40 + (i % 4) * 260, y: 40 + Math.floor(i / 4) * 150 }]));
+    onChange(nodes.map((n) => ({ ...n, position: positions.get(n.id) })));
+    viewport.current?.scrollTo(0, 0);
+  }
   function update(id: string, patch: Partial<DagNode>) {
     if (readOnly) return;
     onChange(nodes.map((n) => (n.id === id ? { ...n, ...patch } : n)));
@@ -394,100 +419,13 @@ export function WorkflowDagBuilder({
     }
   }
   return (
-    <section className="rounded-xl border border-border p-3 space-y-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h4 className="font-semibold">Workflow canvas</h4>
-        <p className="text-xs text-muted">
-          Drag agents onto nodes to bind them. Drag nodes to arrange the flow; select a node to edit its
-          settings.
-        </p>
-      </div>
-      {!readOnly && (
-        <div className="space-y-2 rounded-lg border border-border bg-panel2 p-3">
-          <label className="block text-xs font-medium">
-            Find a reusable agent
-            <input
-              className={field}
-              type="search"
-              value={roleSearch}
-              placeholder="Search agent name or capability"
-              onChange={(e) => setRoleSearch(e.target.value)}
-            />
-          </label>
-          <div className="flex flex-wrap items-end gap-2">
-            <label className="block text-xs grow min-w-0">
-              Reusable agent palette
-              <select className={field} value={palette} onChange={(e) => setPalette(e.target.value)}>
-                <option value="">Choose a role to add</option>
-                {visibleRoles.map((r) => (
-                  <option key={r.id + ':' + r.revision} value={r.id + ':' + r.revision}>
-                    {r.name} · v{r.revision}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <Button
-              disabled={!palette}
-              onClick={() => {
-                const r = roles.find((x) => x.id + ':' + x.revision === palette);
-                if (r) add(r);
-              }}
-            >
-              Add or bind agent
-            </Button>
-          </div>
-          <div className="flex flex-wrap gap-2 max-h-36 overflow-auto">
-            {visibleRoles.map((r) => (
-              <div
-                key={r.id + ':' + r.revision}
-                draggable
-                onDragStart={(e) => {
-                  e.dataTransfer.setData('application/x-kemokem-role', r.id + ':' + r.revision);
-                  e.dataTransfer.effectAllowed = 'copy';
-                }}
-                className="cursor-grab rounded-md border border-border bg-panel px-2 py-1.5 text-xs active:cursor-grabbing"
-              >
-                <span className="block font-medium">
-                  {r.name} · v{r.revision}
-                </span>
-                <span className="block text-[10px] text-muted">{label(r.stage)}</span>
-              </div>
-            ))}
-          </div>
+    <section className="min-w-0 overflow-hidden rounded-xl border border-border bg-panel">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-3 py-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <Button size="sm" aria-expanded={paletteOpen} onClick={() => setPaletteOpen(!paletteOpen)}>Agents</Button>
+          <span className="text-xs text-muted">{nodes.length} nodes · {readOnly ? 'Read-only' : 'Drag to arrange · click to inspect'}</span>
         </div>
-      )}
-      {readOnly && (
-        <p className="text-xs text-muted">Read-only canvas. Disable the workflow schedule before editing.</p>
-      )}
-      <div className="flex flex-wrap items-center gap-2 text-xs">
-        <Button size="sm" onClick={() => setZoom((z) => Math.max(0.4, z - 0.1))}>
-          Zoom out
-        </Button>
-        <span>{Math.round(zoom * 100)}%</span>
-        <Button size="sm" onClick={() => setZoom((z) => Math.min(1.5, z + 0.1))}>
-          Zoom in
-        </Button>
-        <Button
-          size="sm"
-          onClick={() => {
-            setZoom(0.85);
-            viewport.current?.scrollTo(0, 0);
-          }}
-        >
-          Reset view
-        </Button>
-        <Button size="sm" onClick={() => viewport.current?.scrollBy({ left: 250, behavior: 'smooth' })}>
-          Pan right
-        </Button>
-        <Button size="sm" onClick={() => viewport.current?.scrollBy({ left: -250, behavior: 'smooth' })}>
-          Pan left
-        </Button>
-        <Button size="sm" onClick={() => viewport.current?.scrollBy({ top: 200, behavior: 'smooth' })}>
-          Pan down
-        </Button>
-        <Button size="sm" onClick={() => viewport.current?.scrollBy({ top: -200, behavior: 'smooth' })}>
-          Pan up
-        </Button>
+        <Button size="sm" aria-expanded={inspectorOpen} onClick={() => setInspectorOpen(!inspectorOpen)}>Inspector</Button>
       </div>
       {message && (
         <p role="alert" className="text-sm text-bad">
@@ -499,12 +437,59 @@ export function WorkflowDagBuilder({
           Connect {connect} to its dependent node. Click the destination or drag from the source.
         </p>
       )}
-      <div className="grid min-w-0 items-start gap-3 xl:grid-cols-[minmax(0,1fr)_320px]">
+      <div className="flex min-w-0 flex-col lg:flex-row">
+        {paletteOpen && (
+          <aside className="min-w-0 shrink-0 space-y-2 border-b border-border p-3 lg:w-56 lg:border-b-0 lg:border-r">
+            <div className="flex items-center justify-between gap-1">
+              <h4 className="text-sm font-semibold">Reusable agents · {roles.length}</h4>
+              <Button size="sm" onClick={() => setPaletteOpen(false)}>Hide</Button>
+            </div>
+            <input aria-label="Search reusable agents" className={field} type="search" placeholder="Search agent or capability" value={roleSearch} onChange={(e) => setRoleSearch(e.target.value)} />
+            <div className="flex flex-wrap gap-1">
+              {['All', 'Strategy', 'Media', 'Review'].map((c) => <button key={c} type="button" aria-pressed={category === c} onClick={() => setCategory(c)} className={'rounded-md px-2 py-1 text-xs ' + (category === c ? 'bg-accent text-white' : 'bg-panel2 text-muted')}>{c}</button>)}
+            </div>
+            <div className="max-h-56 space-y-1.5 overflow-auto lg:max-h-[calc(100dvh-300px)]">
+              {visibleRoles.map((r) => (
+                <div key={r.id + ':' + r.revision} draggable={!readOnly} onDragStart={(e) => {
+                  e.dataTransfer.setData('application/x-kemokem-role', r.id + ':' + r.revision);
+                  e.dataTransfer.effectAllowed = 'copy';
+                }} className="flex items-center gap-2 rounded-lg border border-border bg-panel p-2">
+                  <div className="min-w-0 flex-1 cursor-grab">
+                    <span className="block break-words text-xs font-medium">{r.name}</span>
+                    <span className="block text-[10px] text-muted">v{r.revision} · {label(r.stage)}</span>
+                  </div>
+                  <Button size="sm" disabled={readOnly} onClick={() => {
+                    if (node?.stage === r.stage) bind(node.id, r);
+                    else add(r);
+                  }} aria-label={'Add or bind ' + r.name}>+</Button>
+                </div>
+              ))}
+              {!visibleRoles.length && <p className="p-2 text-xs text-muted">No matching agents.</p>}
+            </div>
+            <p className="text-xs text-muted">Drag a role onto a matching node, or use + to add or bind it.</p>
+          </aside>
+        )}
+        <div className="relative min-w-0 flex-1">
+
         <div
           ref={viewport}
           aria-label="Scrollable workflow canvas"
-          className="w-full min-w-0 overflow-auto rounded-lg border border-border bg-panel2"
-          style={{ height: 560 }}
+          className="w-full min-w-0 overflow-auto bg-panel2"
+          style={{ height: 'clamp(460px, calc(100dvh - 245px), 1000px)', backgroundImage: grid ? 'radial-gradient(currentColor 0.55px, transparent 0.55px)' : undefined, backgroundSize: '20px 20px' }}
+          onPointerDown={(e) => {
+            if (e.button !== 0 || (e.target as HTMLElement).closest('[data-workflow-node]')) return;
+            pan.current = { id: e.pointerId, x: e.clientX, y: e.clientY, left: e.currentTarget.scrollLeft, top: e.currentTarget.scrollTop };
+            e.currentTarget.setPointerCapture(e.pointerId);
+          }}
+          onPointerMove={(e) => {
+            const p = pan.current;
+            if (p?.id !== e.pointerId) return;
+            e.currentTarget.scrollLeft = p.left - (e.clientX - p.x);
+            e.currentTarget.scrollTop = p.top - (e.clientY - p.y);
+          }}
+          onPointerUp={() => { pan.current = null; }}
+          onPointerCancel={() => { pan.current = null; }}
+          onLostPointerCapture={() => { pan.current = null; }}
         >
           <div style={{ width: width * zoom, height: height * zoom, position: 'relative' }}>
             <div
@@ -606,6 +591,7 @@ export function WorkflowDagBuilder({
                     }
                     if (!readOnly && connect && connect !== n.id) link(connect, n.id);
                     setSelected(n.id);
+                    setInspectorOpen(true);
                   }}
                   className={
                     'absolute select-none rounded-lg border p-2 bg-panel text-left shadow-sm ' +
@@ -640,15 +626,25 @@ export function WorkflowDagBuilder({
             </div>
           </div>
         </div>
-        {node && (
+          <div className="sticky bottom-2 mx-auto -mt-12 mb-2 flex w-fit max-w-full flex-wrap items-center justify-center gap-1 rounded-xl border border-border bg-panel p-1.5 shadow-md">
+            <Button size="sm" onClick={() => setZoom((z) => Math.max(0.25, z - 0.1))}>−</Button>
+            <span className="px-1 text-xs tabular-nums">{Math.round(zoom * 100)}%</span>
+            <Button size="sm" onClick={() => setZoom((z) => Math.min(1.5, z + 0.1))}>+</Button>
+            <Button size="sm" onClick={fit}>Fit</Button>
+            <Button size="sm" disabled={readOnly} onClick={arrange}>Auto-layout</Button>
+            <Button size="sm" aria-pressed={grid} onClick={() => setGrid(!grid)}>Grid</Button>
+            <Button size="sm" onClick={() => { setZoom(0.85); viewport.current?.scrollTo(0, 0); }}>Reset</Button>
+          </div>
+        </div>
+        {node && inspectorOpen && (
           <fieldset
             disabled={readOnly}
-            className="min-w-0 space-y-3 rounded-lg border border-border p-3 xl:max-h-[560px] xl:overflow-auto"
+            className="min-w-0 shrink-0 space-y-3 border-t border-border p-3 lg:w-72 lg:border-l lg:border-t-0 lg:max-h-[calc(100dvh-210px)] lg:overflow-auto"
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="min-w-0">
-                <p className="text-xs text-muted">Node inspector</p>
-                <h5 className="break-words font-semibold capitalize">{label(node.stage)}</h5>
+                <p className="text-xs uppercase tracking-wide text-muted">Node inspector · Draft</p>
+                <h5 className="break-words font-semibold capitalize">{roles.find((r) => r.id === node.agentId && r.revision === node.revision)?.name ?? label(node.stage)}</h5>
                 <p className="break-all text-xs text-muted">{node.id}</p>
               </div>
               <Button size="sm" onClick={() => setConnect(connect === node.id ? '' : node.id)}>
@@ -688,11 +684,12 @@ export function WorkflowDagBuilder({
                 />
               </label>
             )}
-            <h5 className="font-medium text-sm">Dependencies</h5>
+            <h5 className="font-medium text-sm">Dependencies · {node.dependsOn.length} active</h5>
+            <input aria-label="Filter dependencies" type="search" className={field} value={depSearch} onChange={(e) => setDepSearch(e.target.value)} placeholder="Filter dependencies" />
             {nodes
-              .filter((n) => n.id !== node.id)
+              .filter((n) => n.id !== node.id && (n.id + " " + label(n.stage)).toLowerCase().includes(depSearch.toLowerCase()))
               .map((n) => (
-                <label key={n.id} className="flex gap-2 text-xs">
+                <label key={n.id} className="flex gap-2 rounded-lg border border-border p-2 text-xs">
                   <input
                     type="checkbox"
                     checked={node.dependsOn.includes(n.id)}

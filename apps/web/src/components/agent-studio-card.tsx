@@ -19,8 +19,9 @@ import {
   Upload,
   Download,
 } from 'lucide-react';
+import { ExecutionCentre } from '@/components/execution-centre';
 import { AgentTasksCard } from '@/components/agent-tasks-card';
-import { ImageThumb, VideoThumb } from '@/components/video-thumb';
+import { ImageThumb } from '@/components/video-thumb';
 import { AgentAnalytics } from '@/components/agent-analytics';
 import { AgentAudioPicker } from '@/components/agent-audio-picker';
 import { Badge, Button } from '@/components/ui';
@@ -113,7 +114,7 @@ type Agent = {
   config: Config;
   lastError?: string | null;
 };
-type Run = {
+export type Run = {
   id: string;
   agentId: string;
   slot: string;
@@ -123,12 +124,13 @@ type Run = {
   detail: string | null;
   projectId: string | null;
   triggerRunId?: string | null;
+  stageOrder?: string[];
   createdAt?: string;
   updatedAt?: string;
   jobId: string | null;
   fileId: string | null;
 };
-type Board = {
+export type Board = {
   nodeRuns: {
     runId: string;
     videoIndex: number;
@@ -487,8 +489,6 @@ export function AgentStudioCard() {
       .toLowerCase()
       .includes(filter.toLowerCase()),
   );
-  const visibleRuns = data.runs.filter((r) => !selectedWorkflow || r.agentId === selectedWorkflow);
-  const run = visibleRuns.find((r) => r.id === selectedRun) ?? visibleRuns[0];
   const flowAgent = legacyAgents.find((a) => a.id === selectedWorkflow) ?? legacyAgents[0];
   const live = (a: Agent) => data.subscriptions.some((s) => s.id === a.config.subscriptionId);
   const cards = (agents: Agent[]) =>
@@ -1800,256 +1800,7 @@ export function AgentStudioCard() {
             />
           )}
           {tab === 'Runs' && (
-            <>
-              <div className="flex flex-wrap items-center gap-3">
-                <h2 className="grow text-lg font-semibold">Execution centre</h2>
-                <select
-                  aria-label="Filter runs by agent"
-                  className="rounded-lg border border-border bg-panel p-2 text-sm"
-                  value={selectedWorkflow}
-                  onChange={(e) => {
-                    setSelectedWorkflow(e.target.value);
-                    setSelectedRun('');
-                  }}
-                >
-                  <option value="">All agents</option>
-                  {data.agents.map((a) => (
-                    <option key={a.id} value={a.id}>
-                      {a.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              {!run ? (
-                <Empty
-                  title="No runs to inspect"
-                  description="Start a controlled test from Agents after connecting the provider."
-                  action={<Button onClick={() => navigate('Agents')}>Go to agents</Button>}
-                />
-              ) : (
-                <div className="grid gap-4 lg:grid-cols-[minmax(180px,1fr)_minmax(0,2.5fr)]">
-                  <div className="space-y-2 max-h-[75vh] overflow-y-auto">
-                    {visibleRuns.map((r) => (
-                      <button
-                        key={r.id}
-                        onClick={() => setSelectedRun(r.id)}
-                        aria-pressed={run.id === r.id}
-                        className={
-                          'w-full rounded-lg border border-border p-3 text-left ' +
-                          (run.id === r.id ? 'bg-panel2' : 'bg-panel')
-                        }
-                      >
-                        <strong className="block text-sm">
-                          {data.agents.find((a) => a.id === r.agentId)?.name ?? 'Agent'}
-                        </strong>
-                        <span className="block text-xs text-muted">
-                          {r.slot.slice(0, 10)} · {r.slot.length > 10 ? 'Manual' : 'Daily'} · revision{' '}
-                          {r.revision}
-                        </span>
-                        <span className="mt-2 block text-xs">{pretty(r.state)}</span>
-                      </button>
-                    ))}
-                  </div>
-                  <div className="rounded-xl border border-border bg-panel p-4 sm:p-5 min-w-0 space-y-4">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <h3 className="font-semibold">
-                        {data.agents.find((a) => a.id === run.agentId)?.name ?? 'Agent run'}
-                      </h3>
-                      <Badge>{pretty(run.state)}</Badge>
-                    </div>
-                    <p className="text-sm">{run.detail ?? 'Queued'}</p>
-                    <p className="text-xs text-muted">
-                      Stage {run.stage + 1} · {run.slot.slice(0, 10)} ·{' '}
-                      {run.slot.length > 10 ? 'Manual' : 'Daily'}
-                    </p>
-                    <div className="flex flex-wrap gap-2">
-                      {run.state === 'ACTIVE' && (
-                        <Button
-                          disabled={busy}
-                          onClick={() => void perform('/runs/' + run.id + '/control', { action: 'pause' })}
-                        >
-                          Pause
-                        </Button>
-                      )}
-                      {['PAUSED', 'BLOCKED'].includes(run.state) && (
-                        <Button
-                          disabled={busy}
-                          onClick={() => void perform('/runs/' + run.id + '/control', { action: 'resume' })}
-                        >
-                          Resume
-                        </Button>
-                      )}
-                      {['QUEUED', 'ACTIVE', 'PAUSED', 'BLOCKED', 'FAILED'].includes(run.state) && (
-                        <Button
-                          variant="danger"
-                          disabled={busy}
-                          onClick={() => {
-                            if (
-                              window.confirm(
-                                'Stop this run? Already dispatched work may finish, but late results will not advance it.',
-                              )
-                            )
-                              void perform('/runs/' + run.id + '/control', { action: 'stop' });
-                          }}
-                        >
-                          Stop
-                        </Button>
-                      )}
-                      {run.projectId && (
-                        <Link
-                          className="rounded-lg border border-border px-3 py-2 text-sm"
-                          href={'/production/' + run.projectId}
-                        >
-                          Open project
-                        </Link>
-                      )}
-                    </div>
-                    {data.reservations
-                      .filter((b) => b.runId === run.id)
-                      .map((b) => (
-                        <p key={b.runId} className="rounded bg-panel2 p-2 text-xs">
-                          Held for {b.localDay}: {b.tasksLeft} tasks · {b.imagesLeft} images · {b.rendersLeft}{' '}
-                          renders · {b.creditsLeft} credits
-                        </p>
-                      ))}
-                    {run.fileId && (
-                      <div className="max-w-xs">
-                        {run.jobId ? (
-                          <VideoThumb key={run.fileId} fileId={run.fileId} interactive={false} />
-                        ) : (
-                          <ImageThumb key={run.fileId} fileId={run.fileId} />
-                        )}
-                        <a
-                          className="text-xs underline"
-                          href={'/api/v1/files/' + run.fileId + '/stream'}
-                          target="_blank"
-                          rel="noreferrer"
-                        >
-                          Open original output
-                        </a>
-                      </div>
-                    )}
-                    <h4 className="font-semibold text-sm">Workflow stage progress</h4>
-                    {(data.nodeRuns ?? [])
-                      .filter((n) => n.runId === run.id)
-                      .map((n) => (
-                        <div
-                          key={n.videoIndex + ':' + n.nodeId}
-                          className="rounded border border-border p-2 text-sm"
-                        >
-                          <div className="flex items-center justify-between gap-2">
-                            <strong>
-                              {pretty(n.capability)} · Video {n.videoIndex}
-                            </strong>
-                            <Badge>{pretty(n.state)}</Badge>
-                          </div>
-                          <p className="break-words text-xs text-muted">{n.detail}</p>
-                        </div>
-                      ))}
-                    <h4 className="font-semibold text-sm">Native and GPU execution</h4>
-                    {(data.nativeRuns ?? [])
-                      .filter((n) => n.runId === run.id)
-                      .map((n) => (
-                        <div key={n.id} className="rounded border border-border p-2 text-sm">
-                          <div className="flex justify-between gap-2">
-                            <strong>{pretty(n.kind)}</strong>
-                            <Badge>{pretty(n.state)}</Badge>
-                          </div>
-                          <p className="break-words text-xs text-muted">{n.detail}</p>
-                        </div>
-                      ))}
-                    {(data.runGpuJobs ?? [])
-                      .filter((n) => n.runId === run.id)
-                      .map((n) => (
-                        <div key={n.id} className="rounded border border-border p-2 text-sm">
-                          <div className="flex justify-between gap-2">
-                            <strong>{n.provider}</strong>
-                            <Badge>{pretty(n.status)}</Badge>
-                          </div>
-                          <p className="break-all text-xs text-muted">{n.id}</p>
-                          {n.voiceProfileId && (
-                            <p className="text-xs text-muted">VoiceStudio profile: {n.voiceProfileId}</p>
-                          )}
-                          {n.startingImageFileId && (
-                            <div className="mt-2 max-w-48 overflow-hidden rounded-lg border border-border">
-                              <p className="p-2 text-xs font-medium">Actual LTX starting image</p>
-                              <ImageThumb fileId={n.startingImageFileId} />
-                            </div>
-                          )}
-                          {n.error && <p className="text-xs text-bad break-words">{n.error}</p>}
-                        </div>
-                      ))}
-                    <h4 className="font-semibold text-sm">Task timeline</h4>
-                    {data.tasks
-                      .filter((t) => t.runId === run.id)
-                      .slice()
-                      .reverse()
-                      .map((t) => (
-                        <div key={t.id} className="border-l-2 border-border pl-3 py-2">
-                          <div className="flex items-center justify-between gap-2">
-                            <strong className="text-sm break-all">{pretty(t.stageKey)}</strong>
-                            <Badge>{pretty(t.state)}</Badge>
-                          </div>
-                          <p className="text-xs text-muted break-words">{t.progress ?? t.errorCode ?? ''}</p>
-                          {run.state === 'BLOCKED' &&
-                            ['FAILED', 'TIMED_OUT', 'CANCELLED', 'BLOCKED'].includes(t.state) && (
-                              <Button
-                                size="sm"
-                                disabled={busy}
-                                onClick={() => {
-                                  if (
-                                    window.confirm(
-                                      'Reconcile the original upload or spend one reserved retry slot on this task? Uncertain writes and paid research will not be replayed.',
-                                    )
-                                  )
-                                    void perform('/runs/' + run.id + '/recover', { taskId: t.id });
-                                }}
-                              >
-                                Recover this task
-                              </Button>
-                            )}
-                          {t.state === 'COMPLETED' && (
-                            <GeneratedScenePreview
-                              result={t.result}
-                              brandId={data.agents.find((a) => a.id === run.agentId)?.config.brandId ?? null}
-                            />
-                          )}
-                          {t.result != null && (
-                            <details className="mt-2 text-xs">
-                              <summary className="cursor-pointer text-muted">
-                                View result and evidence
-                              </summary>
-                              <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-all rounded bg-panel2 p-2">
-                                {JSON.stringify(t.result, null, 2)}
-                              </pre>
-                            </details>
-                          )}
-                        </div>
-                      ))}
-                    <h4 className="font-semibold text-sm">Execution history</h4>
-                    {data.events
-                      .filter((e) => e.runId === run.id)
-                      .slice()
-                      .reverse()
-                      .map((e) => (
-                        <div className="border-l border-border pl-3 text-sm" key={e.id}>
-                          <p className="text-xs text-muted">
-                            {new Date(e.createdAt).toLocaleString()} · {pretty(e.state)}
-                          </p>
-                          <p className="break-words">{e.detail}</p>
-                        </div>
-                      ))}
-                    <details className="text-xs text-muted">
-                      <summary>Technical identifiers</summary>
-                      <p className="break-all">Run: {run.id}</p>
-                      {run.triggerRunId && <p className="break-all">Source run: {run.triggerRunId}</p>}
-                      {run.jobId && <p className="break-all">Render: {run.jobId}</p>}
-                      {run.fileId && <p className="break-all">Media: {run.fileId}</p>}
-                    </details>
-                  </div>
-                </div>
-              )}
-            </>
+            <ExecutionCentre data={data} selectedWorkflow={selectedWorkflow} setSelectedWorkflow={setSelectedWorkflow} selectedRun={selectedRun} setSelectedRun={setSelectedRun} busy={busy} perform={perform} onAgents={() => navigate('Agents')} ScenePreview={GeneratedScenePreview} />
           )}
           {tab === 'Analytics' && (
             <AgentAnalytics

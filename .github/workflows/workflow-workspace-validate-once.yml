@@ -1,0 +1,39 @@
+name: Validate workflow workspace once
+on:
+  push:
+    branches:
+      - feat/workflow-studio-workspace
+    paths:
+      - '.github/workflows/workflow-workspace-validate-once.yml'
+permissions:
+  contents: write
+jobs:
+  validate:
+    if: github.ref == 'refs/heads/feat/workflow-studio-workspace'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: feat/workflow-studio-workspace
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Format final history metadata changes and remove helper
+        run: |
+          pnpm exec prettier --write apps/api/src/routes/agent-studio.ts apps/web/src/components/independent-agent-workflows.tsx apps/web/src/components/agent-studio-card.tsx
+          pnpm exec prettier --check apps/api/src/routes/agent-studio.ts apps/web/src/components/independent-agent-workflows.tsx apps/web/src/components/agent-studio-card.tsx apps/web/src/components/workflow-dag-builder.tsx apps/web/src/components/workflow-dag-builder.test.tsx apps/web/src/components/workflow-playground-panel.tsx
+          git rm .github/workflows/workflow-workspace-validate-once.yml
+          git add -u
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'Format final workflow history changes and remove validation helper'
+          git push origin HEAD:refs/heads/feat/workflow-studio-workspace
+      - name: Web typecheck
+        run: pnpm --filter @creatoros/web typecheck
+      - name: Workflow canvas regression tests
+        if: always()
+        run: pnpm --filter @creatoros/web exec vitest run src/components/workflow-dag-builder.test.tsx

@@ -513,6 +513,13 @@ export function WorkflowConfigurationFields({
                 </label>
               )}
               <label className="block text-sm">
+                LTX motion prompt (sent verbatim to the renderer)
+                <textarea className={field} rows={5} value={ltx.motionPrompt ?? ''} onChange={(e) => update({ ltx: { ...ltx, motionPrompt: e.target.value || undefined } })} />
+              </label>
+              <Button size="sm" onClick={() => update({ assetQuality: true, assetMode: 'GENERATE_NEW', identityPolicy: 'PRESERVE', maxSceneAssets: 1, aspect: '9:16', ltx: { ...ltx, scenePreset: 'PODCAST', motionPrompt: "young woman speaking passionately into a microphone, looking towards across mic as if someone is sitting in front of her, holding mic and singing, heavy girl voice, mouth open and moving with the music, jaw and lip sync precise and realistic, head moving slightly with the rhythm, eyes expressive and alive, professional recording studio background, warm stage lighting, smooth natural motion, static locked camera, sharp focus on face and lips throughout." } })}>Use podcast scene and default motion prompt</Button>
+              {ltx.scenePreset === 'PODCAST' && <p className="text-xs text-muted">Podcast mode: generate and review a new seated three-quarter studio still with visible microphone. Only that image animates in LTX. VoiceStudio narration is required.</p>}
+              {ltx.scenePreset === 'PODCAST' && <Button size="sm" onClick={() => update({ ltx: { ...ltx, scenePreset: undefined } })}>Remove podcast preset</Button>}
+              <label className="block text-sm">
                 Worker LoRA
                 <select
                   className={field}
@@ -532,7 +539,7 @@ export function WorkflowConfigurationFields({
                 </p>
               )}
               <label className="block text-sm">
-                LoRA strength
+                LoRA strength (0 disables its influence; choose an installed file)
                 <input
                   className={field}
                   type="number"

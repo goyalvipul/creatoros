@@ -1156,7 +1156,7 @@ async function sceneAssets(ctx: Ctx, r: Run, prepare: boolean): Promise<Prepared
           referenceFileIds: refs,
           role: asset.role,
           faceless: c.identityPolicy === 'FACELESS',
-          requirements: asset.requirement,
+          requirements: c.ltx?.scenePreset === 'PODCAST' ? (podcastSceneDirection + '\n' + asset.requirement).slice(0, 2000) : asset.requirement,
           requiredChecks: asset.requiredChecks,
           instructions: [
             c.research === 'BACKLOG' && backlogDirection,
@@ -2048,7 +2048,7 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
         !!c.referenceAudio ||
         !!c.referenceFromResearch ||
         !!c.ttsAudio,
-      requireLipSync: false,
+      requireLipSync: c.ltx?.scenePreset === 'PODCAST',
       requirePhysicalAccuracy: true,
     });
     if (!quality.eligible) {
@@ -2455,7 +2455,7 @@ export async function controlAgentRun(ctx: Ctx, id: string, action: 'pause' | 'r
     await lockOrg(scoped);
     const [r] = rows<Run>(
       await tx.execute(
-        sql`select * from agent_runs where id=${id} and org_id=${ctx.orgId} and owner_id=${ctx.userId} and archived_at is null for update`,
+        sql`select * from agent_runs where id=${id} and org_id=${ctx.orgId} and owner_id=${ctx.userId} for update`,
       ),
     );
     if (!r) throw notFound('Agent run');

@@ -4,7 +4,7 @@ import { mkdir, readFile, writeFile, stat, rename, rm } from 'node:fs/promises';
 import { createReadStream, createWriteStream } from 'node:fs';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { join } from 'node:path';
+import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { generationJobs, gpuWorkers, sql, type Db } from '@creatoros/db';
 import { readAgentFileBytes } from './agent-file';
 import { listGpuWorkers, readComfyInputCopy } from './comfy';
@@ -26,10 +26,15 @@ import { badRequest, conflict, notFound, type Ctx, type ServiceEnv } from './typ
 const rows = <T>(r: unknown): T[] => (r as { rows: T[] }).rows;
 const MAX_BYTES = 250 * 1024 * 1024;
 const hash = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
-const idOk = (id: string) => /^[0-9a-f-]{36}$/i.test(id);
+const idOk = (id: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
 function folder(env: ServiceEnv, org: string, id: string) {
   if (!idOk(org) || !idOk(id)) throw badRequest('Invalid refinement ID.');
-  return join(env.attachmentsDir, 'face-refinement', org, id);
+  const root = resolve(env.attachmentsDir, 'face-refinement');
+  const dir = resolve(root, org, id);
+  const rel = relative(root, dir);
+  if (!rel || isAbsolute(rel) || rel === '..' || rel.startsWith('..' + sep))
+    throw badRequest('Invalid refinement path.');
+  return dir;
 }
 function command(bin: 'ffmpeg' | 'ffprobe', args: string[], timeout = 120_000) {
   return new Promise<{ stdout: string; stderr: string }>((resolve, reject) => {
@@ -435,8 +440,8 @@ export async function bypassFaceChunk(db: Db, env: ServiceEnv, job: Job, origin:
 }
 
 export async function saveFaceToLibrary(ctx: Ctx, id: string, destination: LibraryDestination) {
-  const [job] = rows<{ settings: Job['settings'] }>(await ctx.db.execute(sql`
-    select settings from generation_jobs where id=${id} and org_id=${ctx.orgId}
+  const [job] = rows<{ id: string; orgId: string; settings: Job['settings'] }>(await ctx.db.execute(sql`
+    select id,org_id as "orgId",settings from generation_jobs where id=${id} and org_id=${ctx.orgId}
       and status='SUCCEEDED' and settings ? 'faceRefine'`));
   const state = job?.settings.faceRefine;
   if (!state) throw notFound('Completed refinement');
@@ -447,7 +452,7 @@ export async function saveFaceToLibrary(ctx: Ctx, id: string, destination: Libra
       and coalesce(settings->'faceRefine'->>'libraryStatus','PENDING') not in ('SAVING','SAVED')
       returning id`));
   if (!locked.length) throw conflict('Library save is already in progress or completed.');
-  const file = join(folder(ctx.env, ctx.orgId, id), 'final.mp4');
+  const file = join(folder(ctx.env, job!.orgId, job!.id), 'final.mp4');
   try {
     if ((await stat(file)).size > 50 * 1024 * 1024)
       throw badRequest('This Library import supports up to 50 MB. Download the original-quality result instead.');
@@ -468,11 +473,11 @@ async function dbFaceLibraryStatus(ctx: Ctx, id: string, state: FaceState) {
 }
 export async function cleanupFaceIntermediates(ctx: Ctx, id: string) {
   return ctx.db.transaction(async (tx) => {
-    const [job] = rows<{ status: string }>(await tx.execute(sql`select status from generation_jobs
+    const [job] = rows<{ id: string; orgId: string; status: string }>(await tx.execute(sql`select id,org_id as "orgId",status from generation_jobs
       where id=${id} and org_id=${ctx.orgId} and settings ? 'faceRefine' for update`));
     if (!job) throw notFound('Refinement job');
     if (!['FAILED','CANCELLED','SUCCEEDED'].includes(job.status)) throw conflict('Stop the job before cleanup.');
-    const dir = folder(ctx.env, ctx.orgId, id);
+    const dir = folder(ctx.env, job.orgId, job.id);
     // Keep original, identity and completed core parts required for retry.
     for (const name of ['chunk-input.mp4','chunk-output.mp4','final.tmp.mp4','parts.txt'])
       await rm(join(dir, name), { force: true });
@@ -501,13 +506,14 @@ export async function faceControl(ctx: Ctx, id: string, action: 'retry' | 'cance
   return { accepted: true };
 }
 export async function openFaceVideo(ctx: Ctx, id: string, original: boolean, range?: string) {
-  const [job] = rows<{ status: string; settings: Job['settings'] }>(await ctx.db.execute(sql`
-    select status,settings from generation_jobs where id=${id} and org_id=${ctx.orgId}
+  const [job] = rows<{ id: string; orgId: string; status: string; settings: Job['settings'] }>(await ctx.db.execute(sql`
+    select id,org_id as "orgId",status,settings from generation_jobs where id=${id} and org_id=${ctx.orgId}
       and provider='comfyui-h3' and settings ? 'faceRefine'`));
   if (!job?.settings.faceRefine || (!original && job.status !== 'SUCCEEDED')) throw notFound('Refinement video');
-  const file = join(folder(ctx.env, ctx.orgId, id), original ? 'source' : 'final.mp4');
+  // Use only database-returned identifiers after the organization-scoped lookup, never request path text.
+  const file = join(folder(ctx.env, job.orgId, job.id), original ? 'source' : 'final.mp4');
   const size = (await stat(file)).size;
-  const name = original ? job.settings.faceRefine.sourceName : `refined-${id.slice(0,8)}.mp4`;
+  const name = original ? job.settings.faceRefine.sourceName : `refined-${job.id.slice(0,8)}.mp4`;
   const type = original && /\.webm$/i.test(name) ? 'video/webm' : original && /\.mov$/i.test(name)
     ? 'video/quicktime' : original && /\.mkv$/i.test(name) ? 'video/x-matroska' : 'video/mp4';
   let start = 0, end = size - 1;

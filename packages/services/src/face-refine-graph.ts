@@ -38,6 +38,24 @@ export function faceChunks(frames: number, maxFrames: number, cuts: number[] = [
   }
   return chunks;
 }
+export type ContextChunk = { start: number; count: number; contextStart?: number; contextCount?: number };
+export function faceContextChunks(frames: number, maxFrames: number, cuts: number[], overlap = 12) {
+  const bounds = [...new Set([0, ...cuts.filter((n) => n > 0 && n < frames), frames])].sort(
+    (a, b) => a - b,
+  );
+  return faceChunks(frames, maxFrames, cuts).map((chunk) => {
+    const left = bounds.filter((n) => n <= chunk.start).at(-1) ?? 0;
+    const right = bounds.find((n) => n > chunk.start) ?? frames;
+    const contextStart = Math.max(left, chunk.start - overlap);
+    const contextEnd = Math.min(right, chunk.start + chunk.count + overlap);
+    return { ...chunk, contextStart, contextCount: contextEnd - contextStart };
+  });
+}
+
+export function isNoFaceError(node: string | undefined, message: string | undefined) {
+  return node === '163' && /^No face detected in any frame\./i.test(message ?? '');
+}
+
 export function buildFaceRefineGraph(input: {
   video: string;
   reference: string | null;
@@ -200,7 +218,7 @@ export function buildFaceRefineGraph(input: {
       feather: 24,
       colour_match: 1,
       blend: o.blend,
-      undetected_frames: 'fade_out',
+      undetected_frames: 'skip',
       feather_scales_with_crop: false,
       base_images: frames,
       refined_crops: crops,
@@ -225,4 +243,25 @@ export function buildFaceRefineGraph(input: {
     images: frames,
   });
   return graph;
+}
+
+type NodeInfo = { input?: { required?: Record<string, unknown>; optional?: Record<string, unknown> } };
+export function faceDependencyIssues(graph: FaceGraph, info: Record<string, NodeInfo>) {
+  const issues = new Set<string>();
+  for (const node of Object.values(graph)) {
+    const schema = info[node.class_type];
+    if (!schema) {
+      issues.add('Missing node: ' + node.class_type);
+      continue;
+    }
+    const inputs = { ...schema.input?.required, ...schema.input?.optional };
+    for (const key of ['unet_name', 'vae_name', 'clip_name', 'lora_name', 'ckpt_name', 'detector', 'model']) {
+      const value = node.inputs[key];
+      if (typeof value !== 'string') continue;
+      const spec = inputs[key];
+      const choices = Array.isArray(spec) && Array.isArray(spec[0]) ? spec[0] : null;
+      if (choices && !choices.includes(value)) issues.add(node.class_type + ': missing ' + value);
+    }
+  }
+  return [...issues];
 }

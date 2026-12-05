@@ -26,7 +26,8 @@ import {
   type H3SamplingMode,
 } from '@creatoros/domain';
 import { readAgentFileBytes } from './agent-file';
-import { finishFaceChunk, prepareFaceChunk, type FaceState } from './face-refine';
+import { bypassFaceChunk, finishFaceChunk, prepareFaceChunk, type FaceState } from './face-refine';
+import { isNoFaceError } from './face-refine-graph';
 import { audit } from './audit';
 import {
   fileForWorker,
@@ -1337,7 +1338,7 @@ type HistoryEntry = {
 function videosFromHistory(entry: HistoryEntry) {
   const message = (entry.status?.messages ?? []).find(
     (m) => Array.isArray(m) && m[0] === 'execution_error',
-  ) as [string, { exception_message?: string }] | undefined;
+  ) as [string, { exception_message?: string; node_id?: string }] | undefined;
   const outputs: NonNullable<H3Job['settings']['outputs']> = [];
   for (const [node, out] of Object.entries(entry.outputs ?? {})) {
     for (const value of Object.values(out ?? {})) {
@@ -1357,7 +1358,7 @@ function videosFromHistory(entry: HistoryEntry) {
   const status = entry.status?.status_str;
   const completed =
     entry.status?.completed === true || status === 'success' || (outputs.length > 0 && status !== 'error');
-  return { outputs, error: message?.[1]?.exception_message, status, completed };
+  return { outputs, error: message?.[1]?.exception_message, errorNode: message?.[1]?.node_id, status, completed };
 }
 
 async function loadHistory(baseUrl: string, promptId: string) {
@@ -1460,7 +1461,13 @@ export async function pollRunningH3(db: Db, env: ServiceEnv) {
         await db.execute(
           sql`update generation_jobs set status='CANCELLED',error='Owner interrupted render.',finished_at=now(),updated_at=now() where id=${job.id} and status='RUNNING'`,
         );
-      else await failJob(db, job.id, entry.error || 'ComfyUI stopped this video.');
+      else if (job.settings.faceRefine && isNoFaceError(entry.errorNode, entry.error)) {
+        try {
+          await bypassFaceChunk(db, env, job, worker.baseUrl);
+        } catch (err) {
+          await failJob(db, job.id, err instanceof Error ? err.message : 'No-face bypass failed.');
+        }
+      } else await failJob(db, job.id, entry.error || 'ComfyUI stopped this video.');
       updated += 1;
       continue;
     }

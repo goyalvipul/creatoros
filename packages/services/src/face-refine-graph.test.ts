@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildFaceRefineGraph, FACE_DEFAULTS, faceChunks, faceOutputSize, h3PaddedFrames } from './face-refine-graph';
+import { buildFaceRefineGraph, FACE_DEFAULTS, faceChunks, faceOutputSize, h3PaddedFrames, faceContextChunks, isNoFaceError, faceDependencyIssues } from './face-refine-graph';
 
 describe('standalone face refinement', () => {
   const input = { video: 'source.mp4', reference: 'identity.png', prefix: 'face-test', seed: 7, options: FACE_DEFAULTS };
@@ -33,5 +33,29 @@ describe('standalone face refinement', () => {
     expect(chunks).toEqual([{ start: 0, count: 100 }, { start: 100, count: 192 }, { start: 292, count: 58 }, { start: 350, count: 50 }]);
     expect(h3PaddedFrames(192)).toBe(192);
     expect(h3PaddedFrames(193)).toBe(209);
+  });
+});
+
+describe('refinement safeguards', () => {
+  it('uses context only within a shot and retains each source frame exactly once', () => {
+    expect(faceContextChunks(300, 100, [150], 12)).toEqual([
+      { start: 0, count: 100, contextStart: 0, contextCount: 112 },
+      { start: 100, count: 50, contextStart: 88, contextCount: 62 },
+      { start: 150, count: 100, contextStart: 150, contextCount: 112 },
+      { start: 250, count: 50, contextStart: 238, contextCount: 62 },
+    ]);
+  });
+  it('bypasses only a confirmed tracker no-face error', () => {
+    expect(isNoFaceError('163', 'No face detected in any frame. Lower confidence.')).toBe(true);
+    expect(isNoFaceError('163', 'CUDA out of memory')).toBe(false);
+    expect(isNoFaceError('174', 'No face detected in any frame.')).toBe(false);
+  });
+  it('reports absent nodes and missing advertised weights', () => {
+    expect(faceDependencyIssues({
+      a: { class_type: 'UNETLoader', inputs: { unet_name: 'wanted.safetensors' } },
+      b: { class_type: 'H3FaceTrackCrop', inputs: {} },
+    }, { UNETLoader: { input: { required: { unet_name: [['other.safetensors']] } } } })).toEqual([
+      'UNETLoader: missing wanted.safetensors', 'Missing node: H3FaceTrackCrop',
+    ]);
   });
 });

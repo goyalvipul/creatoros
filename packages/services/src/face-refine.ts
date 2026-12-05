@@ -10,7 +10,9 @@ import { readAgentFileBytes } from './agent-file';
 import { listGpuWorkers, readComfyInputCopy } from './comfy';
 import {
   buildFaceRefineGraph,
-  faceChunks,
+  faceContextChunks,
+  faceDependencyIssues,
+  type ContextChunk,
   faceOutputSize,
   h3PaddedFrames,
   type FaceOptions,
@@ -53,7 +55,11 @@ export type FaceState = {
   referenceHash: string | null;
   source: Probe;
   options: FaceOptions;
-  chunks: { start: number; count: number }[];
+  chunks: ContextChunk[];
+  noFaceChunks?: number[];
+  upscaleFallback?: boolean;
+  phase?: string;
+  createdMs?: number;
   index: number;
   seed: number;
 };
@@ -126,6 +132,22 @@ async function media(ctx: Ctx, item: Media, kind: 'video' | 'image') {
   if (!bytes) throw badRequest('The original upload is unavailable. Upload it again.');
   return { bytes, name: item.uploadName };
 }
+export async function facePreflight(ctx: Ctx, workerId: string, options: FaceOptions) {
+  const [worker] = await ctx.db.select().from(gpuWorkers)
+    .where(sql`${gpuWorkers.id}=${workerId} and ${gpuWorkers.orgId}=${ctx.orgId}`).limit(1);
+  if (!worker?.enabled) throw badRequest('Choose an enabled GPU.');
+  const response = await fetch(new URL('/object_info', worker.baseUrl), {
+    redirect: 'error', signal: AbortSignal.timeout(20_000),
+  }).catch(() => null);
+  if (!response?.ok) throw badRequest('Cannot inspect ComfyUI dependencies on this GPU.');
+  const info = await response.json() as Parameters<typeof faceDependencyIssues>[1];
+  const graph = buildFaceRefineGraph({
+    video: 'check.mp4', reference: 'check.png', prefix: 'check', seed: 1, options,
+  });
+  const issues = faceDependencyIssues(graph, info);
+  return { ready: issues.length === 0, issues };
+}
+
 export async function faceStudio(ctx: Ctx) {
   const workers = (await listGpuWorkers(ctx)).filter((w) => w.enabled).map((w) => ({
     id: w.id, label: w.label, vram: w.reportedVramGb ?? w.expectedVramGb,
@@ -147,6 +169,8 @@ export async function queueFaceRefine(ctx: Ctx, input: {
   if (!worker?.enabled) throw badRequest('Choose an enabled GPU.');
   if ((worker.reportedVramGb ?? worker.expectedVramGb ?? 24) < 24)
     throw badRequest('Use a 24 GB GPU for this initial release.');
+  const preflight = await facePreflight(ctx, worker.id, input.options);
+  if (!preflight.ready) throw badRequest(preflight.issues.join('; '));
   const source = await media(ctx, input.source, 'video');
   if (source.bytes.length > MAX_BYTES) throw badRequest('The source exceeds the 250 MB limit.');
   if (!/\.(mp4|mov|webm|mkv)$/i.test(source.name)) throw badRequest('Choose a video file.');
@@ -167,11 +191,13 @@ export async function queueFaceRefine(ctx: Ctx, input: {
       '-hide_banner', '-i', original, '-an', '-vf', "select='gt(scene,0.35)',showinfo", '-f', 'null', '-',
     ]);
     const cuts = [...detect.stderr.matchAll(/pts_time:([0-9.]+)/g)].map((m) => Math.round(Number(m[1]) * info.rate));
-    const chunks = faceChunks(info.frames, input.options.mode === 'face' ? 192 : 56, cuts);
+    const chunks = faceContextChunks(info.frames, input.options.mode === 'face' ? 168 : 32, cuts,
+      input.options.mode === 'upscale' ? 0 : 12);
     const face: FaceState = {
       sourceName: source.name, sourceHash: hash(source.bytes), referenceHash: ref ? hash(ref.bytes) : null,
       source: info, options: input.options, chunks, index: 0,
       seed: Math.floor(Math.random() * 2 ** 32),
+      noFaceChunks: [], phase: 'Waiting for GPU', createdMs: Date.now(),
     };
     await ctx.db.insert(generationJobs).values({
       id, orgId: ctx.orgId, provider: 'comfyui-h3', status: 'QUEUED',
@@ -212,14 +238,17 @@ export async function prepareFaceChunk(env: ServiceEnv, job: Job, origin: string
   if (!chunk) throw badRequest('No refinement chunk remains.');
   const original = join(dir, 'source');
   const input = join(dir, 'chunk-input.mp4');
-  const padded = state.options.mode === 'upscale' ? chunk.count : h3PaddedFrames(chunk.count);
-  const start = chunk.start / state.source.rate;
+  const contextStart = chunk.contextStart ?? chunk.start;
+  const contextCount = chunk.contextCount ?? chunk.count;
+  const options: FaceOptions = state.upscaleFallback ? { ...state.options, mode: 'upscale' } : state.options;
+  const padded = options.mode === 'upscale' ? contextCount : h3PaddedFrames(contextCount);
+  const start = contextStart / state.source.rate;
   const duration = padded / 24;
   // Frame-index selection avoids keyframe seek rounding. Retiming is temporary and reversed at assembly.
-  const videoFilter = `trim=start_frame=${chunk.start}:end_frame=${chunk.start + chunk.count},setpts=N/(24*TB),fps=24,tpad=stop_mode=clone:stop=${padded - chunk.count}`;
-  const audio = state.source.audio && state.options.mode !== 'upscale'
+  const videoFilter = `trim=start_frame=${contextStart}:end_frame=${contextStart + contextCount},setpts=N/(24*TB),fps=24,tpad=stop_mode=clone:stop=${padded - contextCount}`;
+  const audio = state.source.audio && options.mode !== 'upscale'
     ? ['-ss', String(start), '-i', original, '-map', '1:a:0', '-af',
-        `atrim=duration=${chunk.count / state.source.rate},asetpts=PTS-STARTPTS,atempo=${24 / state.source.rate},apad,atrim=duration=${duration}`]
+        `atrim=duration=${contextCount / state.source.rate},asetpts=PTS-STARTPTS,atempo=${24 / state.source.rate},apad,atrim=duration=${duration}`]
     : ['-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo', '-map', '1:a:0'];
   // atempo supports 0.5–100 on modern FFmpeg; lower ratios are outside the initial supported FPS.
   if (state.source.rate > 48 && state.options.mode !== 'upscale')
@@ -236,7 +265,7 @@ export async function prepareFaceChunk(env: ServiceEnv, job: Job, origin: string
     throw badRequest('Chunk preparation changed source dimensions or lost frames.');
   const video = await verifiedUpload(origin, upload, await readFile(input),
     `face_${job.id}_${state.index}.mp4`, 'video/mp4');
-  const reference = state.referenceHash
+  const reference = options.mode !== 'upscale' && state.referenceHash
     ? await (async () => {
         const bytes = await readFile(join(dir, 'identity'));
         if (hash(bytes) !== state.referenceHash) throw badRequest('Identity reference checksum changed.');
@@ -247,7 +276,7 @@ export async function prepareFaceChunk(env: ServiceEnv, job: Job, origin: string
       })()
     : null;
   return buildFaceRefineGraph({
-    video, reference, options: state.options, seed: state.seed,
+    video, reference, options, seed: state.seed,
     prefix: `face-refine/${job.id}_${state.index}`,
   });
 }
@@ -268,12 +297,12 @@ async function downloadChunk(origin: string, output: Output, file: string) {
     },
   }), createWriteStream(file));
 }
-export async function finishFaceChunk(db: Db, env: ServiceEnv, job: Job, origin: string, outputs: Output[]) {
+export async function finishFaceChunk(db: Db, env: ServiceEnv, job: Job, origin: string, outputs: Output[], bypass = false) {
   const state = job.settings.faceRefine!;
   const chunk = state.chunks[state.index];
   if (!chunk || !job.promptId) throw badRequest('Missing refinement chunk state.');
   const output = outputs.find((o) => o.node === '192' && o.type === 'output' && /\.mp4$/i.test(o.filename));
-  if (!output) throw badRequest('The refinement graph did not save its final output.');
+  if (!output && !bypass) throw badRequest('The refinement graph did not save its final output.');
   // Prevent concurrent pollers from finalizing the same chunk. Stale leases can be retried.
   const lease = rows<{ id: string }>(await db.execute(sql`update generation_jobs
     set settings=settings||${JSON.stringify({ faceFinalizeAt: Date.now() })}::jsonb,updated_at=now()
@@ -282,11 +311,14 @@ export async function finishFaceChunk(db: Db, env: ServiceEnv, job: Job, origin:
     returning id`));
   if (!lease.length) return;
   const dir = folder(env, job.orgId, job.id);
-  const raw = join(dir, 'chunk-output.mp4');
-  await downloadChunk(origin, output, raw);
+  const raw = join(dir, bypass ? 'chunk-input.mp4' : 'chunk-output.mp4');
+  if (output && !bypass) await downloadChunk(origin, output, raw);
   const actual = await probe(raw);
   const scale = state.options.mode === 'face' ? 1 : 2;
-  const expectedFrames = state.options.mode === 'upscale' ? chunk.count : h3PaddedFrames(chunk.count);
+  const contextCount = chunk.contextCount ?? chunk.count;
+  const trimStart = chunk.start - (chunk.contextStart ?? chunk.start);
+  const expectedFrames = state.options.mode === 'upscale' || state.upscaleFallback
+    ? contextCount : h3PaddedFrames(contextCount);
   if (actual.frames !== expectedFrames || actual.width !== state.source.width * scale ||
       actual.height !== state.source.height * scale)
     throw badRequest('Refinement changed dimensions unexpectedly or dropped source frames.');
@@ -294,14 +326,16 @@ export async function finishFaceChunk(db: Db, env: ServiceEnv, job: Job, origin:
   const part = join(dir, `part-${state.index}.mp4`);
   await command('ffmpeg', [
     '-v','error','-y','-i',raw,'-an','-vf',
-    `trim=end_frame=${chunk.count},setpts=N/((${state.source.fps})*TB),scale=${target.width}:${target.height}:flags=lanczos,setsar=1`,
+    `trim=start_frame=${trimStart}:end_frame=${trimStart + chunk.count},settb=expr=1/(${state.source.fps}),setpts=N,scale=${target.width}:${target.height}:flags=lanczos,setsar=1`,
     '-r',state.source.fps,'-frames:v',String(chunk.count),'-c:v','libx264','-preset','ultrafast',
     '-crf','0','-pix_fmt','yuv420p',...colorArgs(state.source),part,
   ]);
   const checked = await probe(part);
   if (checked.frames !== chunk.count || checked.width !== target.width || checked.height !== target.height)
     throw badRequest('Refined chunk failed frame/dimension verification.');
-  const next = { ...state, index: state.index + 1 };
+  const next: FaceState = { ...state, index: state.index + 1, upscaleFallback: false,
+    noFaceChunks: bypass ? [...new Set([...(state.noFaceChunks ?? []), state.index])] : state.noFaceChunks,
+    phase: 'Waiting for next chunk' };
   if (next.index < state.chunks.length) {
     await db.execute(sql`update generation_jobs set status=case when settings->>'cancelRequested'='true'
       then 'CANCELLED'::generation_status else 'QUEUED'::generation_status end,
@@ -310,6 +344,7 @@ export async function finishFaceChunk(db: Db, env: ServiceEnv, job: Job, origin:
       where id=${job.id} and org_id=${job.orgId} and prompt_id=${job.promptId} and status='RUNNING'`);
     return;
   }
+  next.phase = 'Complete';
   const manifest = join(dir, 'parts.txt');
   await writeFile(manifest, state.chunks.map((_, i) => `file 'part-${i}.mp4'`).join('\n') + '\n');
   const original = join(dir, 'source');
@@ -344,6 +379,22 @@ export async function finishFaceChunk(db: Db, env: ServiceEnv, job: Job, origin:
   await rm(raw, { force: true });
   await rm(join(dir, 'chunk-input.mp4'), { force: true });
 }
+export async function bypassFaceChunk(db: Db, env: ServiceEnv, job: Job, origin: string) {
+  const state = job.settings.faceRefine!;
+  if (state.options.mode === 'both' && !state.upscaleFallback) {
+    const next = { ...state, upscaleFallback: true,
+      noFaceChunks: [...new Set([...(state.noFaceChunks ?? []), state.index])],
+      phase: 'No face detected; upscale only' };
+    await db.execute(sql`update generation_jobs set status=case when settings->>'cancelRequested'='true'
+      then 'CANCELLED'::generation_status else 'QUEUED'::generation_status end,prompt_id=null,external_job_id=null,
+      started_at=null,updated_at=now(),settings=(settings-'faceFinalizeAt')||${JSON.stringify({ faceRefine: next })}::jsonb
+      where id=${job.id} and org_id=${job.orgId} and prompt_id=${job.promptId} and status='RUNNING'`);
+    return;
+  }
+  if (state.options.mode !== 'face') throw badRequest('Unexpected no-face error in upscale-only graph.');
+  await finishFaceChunk(db, env, job, origin, [], true);
+}
+
 export async function faceControl(ctx: Ctx, id: string, action: 'retry' | 'cancel') {
   const [job] = rows<{ status: string; promptId: string | null; settings: Job['settings'] }>(
     await ctx.db.execute(sql`select status,prompt_id as "promptId",settings from generation_jobs

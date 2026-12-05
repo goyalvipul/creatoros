@@ -262,8 +262,7 @@ function RenderFields({
           ? 'SelfLift samples from a reduced canvas to the selected target resolution. Test one short segment first.'
           : value.samplingMode === 'dual'
             ? 'Dual pass increases GPU memory and render time. Test one short segment first.'
-            : ''}
-        {' '}
+            : ''}{' '}
         These settings apply to every new segment in the project.
       </p>
     </div>
@@ -299,7 +298,9 @@ function ProjectRenderSettings({
       <CardTitle>Project render settings</CardTitle>
       <RenderFields value={draft} onChange={setDraft} disabled={disabled || busy} />
       {disabled ? (
-        <p className="text-xs text-muted">Pause the batch and wait for active scenes to finish before editing.</p>
+        <p className="text-xs text-muted">
+          Pause the batch and wait for active scenes to finish before editing.
+        </p>
       ) : null}
       {error ? <Notice tone="bad">{error}</Notice> : null}
       <div className="flex flex-wrap items-center gap-2">
@@ -806,7 +807,10 @@ function Editor({ id, active, onBack }: { id: string; active: boolean; onBack: (
         <ProjectRenderSettings
           key={JSON.stringify([project.id, renderDraft(project)])}
           project={project}
-          disabled={project.batchState === 'run' || scenes.some((s) => s.status === 'QUEUED' || s.status === 'RUNNING')}
+          disabled={
+            project.batchState === 'run' ||
+            scenes.some((s) => s.status === 'QUEUED' || s.status === 'RUNNING')
+          }
           onSaved={() => refresh(`/long-videos/${id}`)}
         />
       </Card>
@@ -1603,9 +1607,14 @@ function SceneCard({
             size="sm"
             variant="ghost"
             onClick={() => {
-              sessionStorage.setItem('cos-face-source', JSON.stringify({
-                longVideoId: projectId, sceneId: scene.id, label: `Scene ${scene.position} — current take`,
-              }));
+              sessionStorage.setItem(
+                'cos-face-source',
+                JSON.stringify({
+                  longVideoId: projectId,
+                  sceneId: scene.id,
+                  label: `Scene ${scene.position} — current take`,
+                }),
+              );
               window.location.hash = 'face';
             }}
           >

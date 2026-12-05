@@ -1248,22 +1248,24 @@ export async function submitH3Job(db: Db, env: ServiceEnv, jobId: string) {
     const named = typeof settings.projectName === 'string' ? settings.projectName.trim() : '';
     const projectName = named || `cos${claimed.id.replace(/-/g, '').slice(0, 12)}`;
     const seed = Math.floor(Math.random() * 1_000_000_000_000_000);
-    const prompt = facePrompt ?? buildH3Prompt(workflow!.graph, {
-      projectName,
-      segments: built,
-      seed,
-      aspectRatio: settings.aspectRatio || '9:16 (Portrait Widescreen)',
-      megapixels: settings.megapixels ?? 1,
-      resolution: settings.resolution,
-      upscaleBy: settings.upscaleBy,
-      samplingMode: settings.samplingMode,
-      transitionRatio: settings.transitionRatio,
-      lowresScale: settings.lowresScale,
-      highresTiling: settings.highresTiling,
-      tileCount: settings.tileCount,
-      audioLocked: settings.audioLocked !== false,
-      videoLocked: settings.videoLocked === true,
-    });
+    const prompt =
+      facePrompt ??
+      buildH3Prompt(workflow!.graph, {
+        projectName,
+        segments: built,
+        seed,
+        aspectRatio: settings.aspectRatio || '9:16 (Portrait Widescreen)',
+        megapixels: settings.megapixels ?? 1,
+        resolution: settings.resolution,
+        upscaleBy: settings.upscaleBy,
+        samplingMode: settings.samplingMode,
+        transitionRatio: settings.transitionRatio,
+        lowresScale: settings.lowresScale,
+        highresTiling: settings.highresTiling,
+        tileCount: settings.tileCount,
+        audioLocked: settings.audioLocked !== false,
+        videoLocked: settings.videoLocked === true,
+      });
     const live = rowsOf<{ status: string }>(
       await db.execute(sql`select status from generation_jobs where id = ${claimed.id}`),
     )[0];
@@ -1358,7 +1360,13 @@ function videosFromHistory(entry: HistoryEntry) {
   const status = entry.status?.status_str;
   const completed =
     entry.status?.completed === true || status === 'success' || (outputs.length > 0 && status !== 'error');
-  return { outputs, error: message?.[1]?.exception_message, errorNode: message?.[1]?.node_id, status, completed };
+  return {
+    outputs,
+    error: message?.[1]?.exception_message,
+    errorNode: message?.[1]?.node_id,
+    status,
+    completed,
+  };
 }
 
 async function loadHistory(baseUrl: string, promptId: string) {

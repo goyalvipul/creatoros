@@ -99,41 +99,64 @@ export async function comfyRoutes(app: FastifyInstance, deps: AppDeps): Promise<
   await app.register(multipart, { limits: { fileSize: 250 * 1024 * 1024, files: 41 } });
   const route = makeRouter(app, deps);
   const idParam = z.object({ id: uuid });
-  const faceMedia = z.object({
-    fileId: uuid.optional(),
-    uploadName: z.string().max(300).optional(),
-    uploadWorkerId: uuid.optional(),
-    longVideoId: uuid.optional(),
-    sceneId: uuid.optional(),
-  }).strict();
+  const faceMedia = z
+    .object({
+      fileId: uuid.optional(),
+      uploadName: z.string().max(300).optional(),
+      uploadWorkerId: uuid.optional(),
+      longVideoId: uuid.optional(),
+      sceneId: uuid.optional(),
+    })
+    .strict();
   route(
-    { method: 'GET', url: '/comfy/face-refinement', tag: 'ComfyUI', summary: 'Face refinement history', role: 'OWNER' },
+    {
+      method: 'GET',
+      url: '/comfy/face-refinement',
+      tag: 'ComfyUI',
+      summary: 'Face refinement history',
+      role: 'OWNER',
+    },
     ({ ctx }) => faceStudio(ctx),
   );
   route(
     {
-      method: 'POST', url: '/comfy/face-refinement', tag: 'ComfyUI', summary: 'Queue independent face refinement', role: 'OWNER',
-      body: z.object({
-        workerId: uuid, source: faceMedia, reference: faceMedia.optional(),
-        creatorId: uuid.optional(),
-        library: z.object({ rootId: uuid, brandId: uuid }).strict().optional(),
-        options: z.object({
-          mode: z.enum(['face', 'both', 'upscale']),
-          denoise: z.number().min(0.1).max(0.65),
-          blend: z.number().min(0.3).max(1),
-          crop: z.union([z.literal(512), z.literal(768)]),
-          vosr: z.boolean(),
-          scale: z.union([z.literal(1.25), z.literal(1.5), z.literal(2)]),
-          crf: z.union([z.literal(14), z.literal(16), z.literal(18), z.literal(20)]),
-        }).strict(),
-      }).strict(),
+      method: 'POST',
+      url: '/comfy/face-refinement',
+      tag: 'ComfyUI',
+      summary: 'Queue independent face refinement',
+      role: 'OWNER',
+      body: z
+        .object({
+          workerId: uuid,
+          source: faceMedia,
+          reference: faceMedia.optional(),
+          creatorId: uuid.optional(),
+          library: z.object({ rootId: uuid, brandId: uuid }).strict().optional(),
+          options: z
+            .object({
+              mode: z.enum(['face', 'both', 'upscale']),
+              denoise: z.number().min(0.1).max(0.65),
+              blend: z.number().min(0.3).max(1),
+              crop: z.union([z.literal(512), z.literal(768)]),
+              vosr: z.boolean(),
+              scale: z.union([z.literal(1.25), z.literal(1.5), z.literal(2)]),
+              crf: z.union([z.literal(14), z.literal(16), z.literal(18), z.literal(20)]),
+            })
+            .strict(),
+        })
+        .strict(),
     },
     ({ ctx, body }) => queueFaceRefine(ctx, body),
   );
   route(
     {
-      method: 'POST', url: '/comfy/face-refinement/:id/control', tag: 'ComfyUI', summary: 'Cancel after the current chunk or retry', role: 'OWNER',
-      params: idParam, body: z.object({ action: z.enum(['retry', 'cancel']) }).strict(),
+      method: 'POST',
+      url: '/comfy/face-refinement/:id/control',
+      tag: 'ComfyUI',
+      summary: 'Cancel after the current chunk or retry',
+      role: 'OWNER',
+      params: idParam,
+      body: z.object({ action: z.enum(['retry', 'cancel']) }).strict(),
     },
     ({ ctx, params, body }) => faceControl(ctx, params.id, body.action),
   );

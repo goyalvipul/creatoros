@@ -40,9 +40,7 @@ export function faceChunks(frames: number, maxFrames: number, cuts: number[] = [
 }
 export type ContextChunk = { start: number; count: number; contextStart?: number; contextCount?: number };
 export function faceContextChunks(frames: number, maxFrames: number, cuts: number[], overlap = 12) {
-  const bounds = [...new Set([0, ...cuts.filter((n) => n > 0 && n < frames), frames])].sort(
-    (a, b) => a - b,
-  );
+  const bounds = [...new Set([0, ...cuts.filter((n) => n > 0 && n < frames), frames])].sort((a, b) => a - b);
   return faceChunks(frames, maxFrames, cuts).map((chunk) => {
     const left = bounds.filter((n) => n <= chunk.start).at(-1) ?? 0;
     const right = bounds.find((n) => n > chunk.start) ?? frames;
@@ -53,7 +51,12 @@ export function faceContextChunks(frames: number, maxFrames: number, cuts: numbe
 }
 
 export function isNoFaceError(node: string | undefined, message: string | undefined) {
-  return String(node) === '163' && /^(?:No face detected in any frame\.|Every shot is marked as not containing the subject,)/i.test(message ?? '');
+  return (
+    String(node) === '163' &&
+    /^(?:No face detected in any frame\.|Every shot is marked as not containing the subject,)/i.test(
+      message ?? '',
+    )
+  );
 }
 
 export function buildFaceRefineGraph(input: {

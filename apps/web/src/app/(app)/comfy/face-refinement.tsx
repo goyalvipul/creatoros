@@ -6,7 +6,14 @@ import { useBrands, useRoots } from '@/lib/options';
 import { LibraryImage } from '@/components/library-image';
 import { Button, Card, CardTitle, Field, Input, Notice, Select } from '@/components/ui';
 
-type Media = { fileId?: string; uploadName?: string; uploadWorkerId?: string; longVideoId?: string; sceneId?: string; label: string };
+type Media = {
+  fileId?: string;
+  uploadName?: string;
+  uploadWorkerId?: string;
+  longVideoId?: string;
+  sceneId?: string;
+  label: string;
+};
 type Mode = 'face' | 'both' | 'upscale';
 type Job = {
   id: string;
@@ -29,7 +36,13 @@ type Job = {
 };
 type Studio = { workers: { id: string; label: string; vram: number | null }[]; jobs: Job[] };
 const endpoint = '/comfy/face-refinement';
-function MediaPicker({ kind, worker, value, onChange, disabled }: {
+function MediaPicker({
+  kind,
+  worker,
+  value,
+  onChange,
+  disabled,
+}: {
   kind: 'video' | 'image';
   worker: string;
   value: Media | null;
@@ -49,9 +62,14 @@ function MediaPicker({ kind, worker, value, onChange, disabled }: {
       const body = new FormData();
       body.append('file', file);
       const response = await fetch(`/api/v1/comfy/workers/${worker}/upload?kind=${kind}`, {
-        method: 'POST', body, headers: { 'x-requested-with': 'creatoros' },
+        method: 'POST',
+        body,
+        headers: { 'x-requested-with': 'creatoros' },
       });
-      const result = await response.json() as { data?: { name: string; workerId: string }; error?: { message?: string } };
+      const result = (await response.json()) as {
+        data?: { name: string; workerId: string };
+        error?: { message?: string };
+      };
       if (!response.ok || !result.data) throw new Error(result.error?.message || 'Upload failed.');
       onChange({ uploadName: result.data.name, uploadWorkerId: result.data.workerId, label: file.name });
     } catch (err) {
@@ -63,15 +81,35 @@ function MediaPicker({ kind, worker, value, onChange, disabled }: {
   return (
     <div className="space-y-2 rounded-md border p-3">
       <p className="font-medium">{kind === 'video' ? 'Source video' : 'Canonical identity reference'}</p>
-      <Input type="file" accept={kind === 'video' ? 'video/mp4,video/quicktime,video/webm' : 'image/png,image/jpeg,image/webp'}
-        disabled={disabled || busy || !worker} onChange={(e) => { const file = e.target.files?.[0]; if (file) void upload(file); }} />
+      <Input
+        type="file"
+        accept={kind === 'video' ? 'video/mp4,video/quicktime,video/webm' : 'image/png,image/jpeg,image/webp'}
+        disabled={disabled || busy || !worker}
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          if (file) void upload(file);
+        }}
+      />
       {busy ? <p className="text-sm text-muted">Uploading original bytes…</p> : null}
-      <Input placeholder="Search media Library" value={query} onChange={(e) => setQuery(e.target.value)} disabled={disabled || busy} />
+      <Input
+        placeholder="Search media Library"
+        value={query}
+        onChange={(e) => setQuery(e.target.value)}
+        disabled={disabled || busy}
+      />
       {query.trim() ? (
         <div className="max-h-36 space-y-1 overflow-auto">
           {(library.data?.items ?? []).map((item) => (
-            <Button key={item.id} size="sm" variant="ghost" disabled={disabled || busy}
-              onClick={() => { onChange({ fileId: item.id, label: item.fileName }); setQuery(''); }}>
+            <Button
+              key={item.id}
+              size="sm"
+              variant="ghost"
+              disabled={disabled || busy}
+              onClick={() => {
+                onChange({ fileId: item.id, label: item.fileName });
+                setQuery('');
+              }}
+            >
               {item.fileName}
             </Button>
           ))}
@@ -91,7 +129,10 @@ export function FaceRefinement() {
   const [rootId, setRootId] = useState('');
   const brands = useBrands().filter((b) => b.active !== false);
   const roots = (useRoots().data ?? []).filter((r) => r.state === 'ACTIVE' && r.deviceState === 'ONLINE');
-  const profile = useApi<{ referenceFileIds: string[]; sourceName: string }>(creatorId ? '/ai/profile/effective' : null, { query: { brandId: creatorId }, keepPreviousData: false });
+  const profile = useApi<{ referenceFileIds: string[]; sourceName: string }>(
+    creatorId ? '/ai/profile/effective' : null,
+    { query: { brandId: creatorId }, keepPreviousData: false },
+  );
   useEffect(() => {
     try {
       const raw = sessionStorage.getItem('cos-face-source');
@@ -99,7 +140,9 @@ export function FaceRefinement() {
       sessionStorage.removeItem('cos-face-source');
       const item = JSON.parse(raw) as Media;
       if (item.longVideoId && item.sceneId) setSource(item);
-    } catch { /* private browsing or invalid handoff */ }
+    } catch {
+      /* private browsing or invalid handoff */
+    }
   }, []);
   const [mode, setMode] = useState<Mode>('face');
   const [denoise, setDenoise] = useState('0.35');
@@ -122,19 +165,40 @@ export function FaceRefinement() {
   }, [studio.data, worker]);
   const jobs = studio.data?.jobs ?? [];
   const job = jobs.find((j) => j.id === selected) ?? jobs[0];
-  const cleanMedia = (m: Media) => m.longVideoId && m.sceneId ? { longVideoId: m.longVideoId, sceneId: m.sceneId } : m.fileId ? { fileId: m.fileId } : {
-    uploadName: m.uploadName, uploadWorkerId: m.uploadWorkerId,
-  };
+  const cleanMedia = (m: Media) =>
+    m.longVideoId && m.sceneId
+      ? { longVideoId: m.longVideoId, sceneId: m.sceneId }
+      : m.fileId
+        ? { fileId: m.fileId }
+        : {
+            uploadName: m.uploadName,
+            uploadWorkerId: m.uploadWorkerId,
+          };
   async function start() {
-    if (!source || !worker || (mode !== 'upscale' && (creatorId ? !profile.data?.referenceFileIds.length : !reference))) return;
+    if (
+      !source ||
+      !worker ||
+      (mode !== 'upscale' && (creatorId ? !profile.data?.referenceFileIds.length : !reference))
+    )
+      return;
     setBusy(true);
     setError(null);
     try {
       const result = await post<{ id: string }>(endpoint, {
-        workerId: worker, source: cleanMedia(source), reference: mode !== 'upscale' && !creatorId && reference ? cleanMedia(reference) : undefined,
+        workerId: worker,
+        source: cleanMedia(source),
+        reference: mode !== 'upscale' && !creatorId && reference ? cleanMedia(reference) : undefined,
         creatorId: creatorId || undefined,
         library: rootId && creatorId ? { rootId, brandId: creatorId } : undefined,
-        options: { mode, denoise: Number(denoise), blend: Number(blend), crop: Number(crop), vosr, scale: Number(scale), crf: Number(crf) },
+        options: {
+          mode,
+          denoise: Number(denoise),
+          blend: Number(blend),
+          crop: Number(crop),
+          vosr,
+          scale: Number(scale),
+          crf: Number(crf),
+        },
       });
       setSelected(result.id);
       refresh(endpoint);
@@ -178,7 +242,10 @@ export function FaceRefinement() {
       <Card>
         <div className="space-y-4">
           <CardTitle>Face Refinement</CardTitle>
-          <p className="text-sm text-muted">Improve a finished video without regenerating its motion. Original files stay unchanged. Supports constant-FPS, 8-bit SDR footage up to 180 seconds and 250 MB.</p>
+          <p className="text-sm text-muted">
+            Improve a finished video without regenerating its motion. Original files stay unchanged. Supports
+            constant-FPS, 8-bit SDR footage up to 180 seconds and 250 MB.
+          </p>
           <div className="grid gap-3 sm:grid-cols-2">
             <Field label="Processing mode">
               <Select value={mode} onChange={(e) => setMode(e.target.value as Mode)} disabled={busy}>
@@ -190,51 +257,106 @@ export function FaceRefinement() {
             <Field label="GPU machine">
               <Select value={worker} onChange={(e) => setWorker(e.target.value)} disabled={busy}>
                 <option value="">Choose a 24 GB GPU</option>
-                {workers.map((w) => <option key={w.id} value={w.id} disabled={w.vram !== null && w.vram < 24}>{w.label}{w.vram ? ` — ${w.vram} GB` : ''}</option>)}
+                {workers.map((w) => (
+                  <option key={w.id} value={w.id} disabled={w.vram !== null && w.vram < 24}>
+                    {w.label}
+                    {w.vram ? ` — ${w.vram} GB` : ''}
+                  </option>
+                ))}
               </Select>
             </Field>
           </div>
           <div className="grid gap-3 sm:grid-cols-2">
             <Field label="Creator">
-              <Select value={creatorId} onChange={(e) => { setCreatorId(e.target.value); setRootId(''); }} disabled={busy}>
+              <Select
+                value={creatorId}
+                onChange={(e) => {
+                  setCreatorId(e.target.value);
+                  setRootId('');
+                }}
+                disabled={busy}
+              >
                 <option value="">Custom reference / no creator</option>
-                {brands.map((brand) => <option key={brand.id} value={brand.id}>{brand.name}</option>)}
+                {brands.map((brand) => (
+                  <option key={brand.id} value={brand.id}>
+                    {brand.name}
+                  </option>
+                ))}
               </Select>
             </Field>
             <Field label="Save final output to Library">
-              <Select value={rootId} onChange={(e) => setRootId(e.target.value)} disabled={busy || !creatorId}>
+              <Select
+                value={rootId}
+                onChange={(e) => setRootId(e.target.value)}
+                disabled={busy || !creatorId}
+              >
                 <option value="">Keep in refinement history only</option>
-                {roots.map((root) => <option key={root.id} value={root.id}>{root.label || root.displayPath}</option>)}
+                {roots.map((root) => (
+                  <option key={root.id} value={root.id}>
+                    {root.label || root.displayPath}
+                  </option>
+                ))}
               </Select>
             </Field>
           </div>
           {creatorId && mode !== 'upscale' ? (
             profile.data?.referenceFileIds[0] ? (
               <div className="flex items-center gap-3 text-sm">
-                <LibraryImage fileId={profile.data.referenceFileIds[0]} alt="Primary canonical reference" className="h-16 w-16 rounded" contain />
+                <LibraryImage
+                  fileId={profile.data.referenceFileIds[0]}
+                  alt="Primary canonical reference"
+                  className="h-16 w-16 rounded"
+                  contain
+                />
                 Primary identity from {profile.data.sourceName}
               </div>
-            ) : <Notice>Loading identity, or no canonical image configured in Creator Profiles.</Notice>
+            ) : (
+              <Notice>Loading identity, or no canonical image configured in Creator Profiles.</Notice>
+            )
           ) : null}
           <div className="grid gap-3 md:grid-cols-2">
             <MediaPicker kind="video" worker={worker} value={source} onChange={setSource} disabled={busy} />
-            {mode !== 'upscale' && !creatorId ? <MediaPicker kind="image" worker={worker} value={reference} onChange={setReference} disabled={busy} /> : null}
+            {mode !== 'upscale' && !creatorId ? (
+              <MediaPicker
+                kind="image"
+                worker={worker}
+                value={reference}
+                onChange={setReference}
+                disabled={busy}
+              />
+            ) : null}
           </div>
           {mode !== 'upscale' ? (
             <div className="grid gap-3 sm:grid-cols-2">
               <Field label="Refinement strength (denoise)">
-                <Input type="number" min="0.1" max="0.65" step="0.05" value={denoise} onChange={(e) => setDenoise(e.target.value)} />
+                <Input
+                  type="number"
+                  min="0.1"
+                  max="0.65"
+                  step="0.05"
+                  value={denoise}
+                  onChange={(e) => setDenoise(e.target.value)}
+                />
               </Field>
               <Field label="Face blend">
-                <Input type="number" min="0.3" max="1" step="0.05" value={blend} onChange={(e) => setBlend(e.target.value)} />
+                <Input
+                  type="number"
+                  min="0.3"
+                  max="1"
+                  step="0.05"
+                  value={blend}
+                  onChange={(e) => setBlend(e.target.value)}
+                />
               </Field>
               <Field label="Face crop">
                 <Select value={crop} onChange={(e) => setCrop(e.target.value)}>
-                  <option value="512">512 × 512</option><option value="768">768 × 768</option>
+                  <option value="512">512 × 512</option>
+                  <option value="768">768 × 768</option>
                 </Select>
               </Field>
               <label className="flex items-center gap-2 text-sm">
-                <input type="checkbox" checked={vosr} onChange={(e) => setVosr(e.target.checked)} /> VOSR2 facial detail enhancement
+                <input type="checkbox" checked={vosr} onChange={(e) => setVosr(e.target.checked)} /> VOSR2
+                facial detail enhancement
               </label>
             </div>
           ) : null}
@@ -242,20 +364,36 @@ export function FaceRefinement() {
             {mode !== 'face' ? (
               <Field label="Full-frame upscale">
                 <Select value={scale} onChange={(e) => setScale(e.target.value)}>
-                  <option value="1.25">1.25×</option><option value="1.5">1.5×</option><option value="2">2×</option>
+                  <option value="1.25">1.25×</option>
+                  <option value="1.5">1.5×</option>
+                  <option value="2">2×</option>
                 </Select>
               </Field>
             ) : null}
             <Field label="Output quality">
               <Select value={crf} onChange={(e) => setCrf(e.target.value)}>
-                <option value="14">Master — CRF 14</option><option value="16">Premium — CRF 16</option>
-                <option value="18">High — CRF 18</option><option value="20">Standard — CRF 20</option>
+                <option value="14">Master — CRF 14</option>
+                <option value="16">Premium — CRF 16</option>
+                <option value="18">High — CRF 18</option>
+                <option value="20">Standard — CRF 20</option>
               </Select>
             </Field>
           </div>
-          <p className="text-xs text-muted">Face only retains dimensions. Optional upscale uses VOSR2 2× and resizes to your selected factor. Original FPS and audio streams are verified before completion. Start with a short clip; this workflow is experimental.</p>
+          <p className="text-xs text-muted">
+            Face only retains dimensions. Optional upscale uses VOSR2 2× and resizes to your selected factor.
+            Original FPS and audio streams are verified before completion. Start with a short clip; this
+            workflow is experimental.
+          </p>
           {error ? <Notice tone="bad">{error}</Notice> : null}
-          <Button disabled={busy || !worker || !source || (mode !== 'upscale' && (creatorId ? !profile.data?.referenceFileIds.length : !reference))} onClick={() => void start()}>
+          <Button
+            disabled={
+              busy ||
+              !worker ||
+              !source ||
+              (mode !== 'upscale' && (creatorId ? !profile.data?.referenceFileIds.length : !reference))
+            }
+            onClick={() => void start()}
+          >
             {busy ? 'Preparing source…' : 'Queue refinement'}
           </Button>
         </div>
@@ -266,17 +404,53 @@ export function FaceRefinement() {
           {jobs.length === 0 ? <p className="text-sm text-muted">No refinement jobs yet.</p> : null}
           {jobs.map((item) => (
             <div key={item.id} className="flex flex-wrap items-center gap-2 rounded-md border p-2">
-              <Button size="sm" variant="ghost" onClick={() => setSelected(item.id)}>{item.face.sourceName}</Button>
-              <span className="text-sm">{item.status} · {item.face.index}/{item.face.chunks.length} chunks</span>
-              {['QUEUED','RUNNING'].includes(item.status) ? <Button size="sm" variant="ghost" onClick={() => void control(item.id, 'cancel')}>Stop after chunk</Button> : null}
-              {['FAILED','CANCELLED'].includes(item.status) ? <Button size="sm" onClick={() => void control(item.id, 'retry')}>Retry remaining</Button> : null}
-              <p className="w-full text-xs text-muted">{item.status === 'SUCCEEDED' ? 'Complete' : item.progress?.detail || item.face.phase} · {item.face.noFaceChunks?.length ?? 0} face-free chunks</p>
+              <Button size="sm" variant="ghost" onClick={() => setSelected(item.id)}>
+                {item.face.sourceName}
+              </Button>
+              <span className="text-sm">
+                {item.status} · {item.face.index}/{item.face.chunks.length} chunks
+              </span>
+              {['QUEUED', 'RUNNING'].includes(item.status) ? (
+                <Button size="sm" variant="ghost" onClick={() => void control(item.id, 'cancel')}>
+                  Stop after chunk
+                </Button>
+              ) : null}
+              {['FAILED', 'CANCELLED'].includes(item.status) ? (
+                <Button size="sm" onClick={() => void control(item.id, 'retry')}>
+                  Retry remaining
+                </Button>
+              ) : null}
+              <p className="w-full text-xs text-muted">
+                {item.status === 'SUCCEEDED' ? 'Complete' : item.progress?.detail || item.face.phase} ·{' '}
+                {item.face.noFaceChunks?.length ?? 0} face-free chunks
+              </p>
               <progress className="w-full" max={item.face.chunks.length} value={item.face.index} />
-              {item.face.libraryFileId ? <a className="text-sm text-accent" href={`/library?file=${item.face.libraryFileId}`}>Open Library file</a> : null}
-              {item.face.libraryStatus && !item.face.libraryFileId ? <span className="text-xs">Library: {item.face.libraryStatus}</span> : null}
-              {item.face.libraryError ? <p className="w-full text-sm text-muted">{item.face.libraryError}</p> : null}
-              {item.status === 'SUCCEEDED' && !item.face.libraryFileId ? <Button size="sm" variant="ghost" disabled={!rootId || !creatorId || item.face.libraryStatus === 'SAVING'} onClick={() => void saveLibrary(item.id)}>Save to selected Library folder</Button> : null}
-              {['FAILED','CANCELLED','SUCCEEDED'].includes(item.status) ? <Button size="sm" variant="ghost" onClick={() => void cleanup(item.id)}>Clean scratch files</Button> : null}
+              {item.face.libraryFileId ? (
+                <a className="text-sm text-accent" href={`/library?file=${item.face.libraryFileId}`}>
+                  Open Library file
+                </a>
+              ) : null}
+              {item.face.libraryStatus && !item.face.libraryFileId ? (
+                <span className="text-xs">Library: {item.face.libraryStatus}</span>
+              ) : null}
+              {item.face.libraryError ? (
+                <p className="w-full text-sm text-muted">{item.face.libraryError}</p>
+              ) : null}
+              {item.status === 'SUCCEEDED' && !item.face.libraryFileId ? (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={!rootId || !creatorId || item.face.libraryStatus === 'SAVING'}
+                  onClick={() => void saveLibrary(item.id)}
+                >
+                  Save to selected Library folder
+                </Button>
+              ) : null}
+              {['FAILED', 'CANCELLED', 'SUCCEEDED'].includes(item.status) ? (
+                <Button size="sm" variant="ghost" onClick={() => void cleanup(item.id)}>
+                  Clean scratch files
+                </Button>
+              ) : null}
               {item.error ? <p className="w-full text-sm text-muted">{item.error}</p> : null}
             </div>
           ))}
@@ -286,21 +460,63 @@ export function FaceRefinement() {
         <Card>
           <div className="space-y-3">
             <CardTitle>Before / after</CardTitle>
-            <p className="text-sm text-muted">{job.face.source.width} × {job.face.source.height} · {job.face.source.fps} FPS · {job.face.source.duration.toFixed(2)}s</p>
+            <p className="text-sm text-muted">
+              {job.face.source.width} × {job.face.source.height} · {job.face.source.fps} FPS ·{' '}
+              {job.face.source.duration.toFixed(2)}s
+            </p>
             <div className="grid gap-3 md:grid-cols-2">
               <div>
                 <p className="mb-2 text-sm font-medium">Original</p>
-                <video key={job.id} ref={original} controls playsInline preload="metadata" className="w-full" src={`/api/v1${endpoint}/${job.id}/video?original=1`} />
+                <video
+                  key={job.id}
+                  ref={original}
+                  controls
+                  playsInline
+                  preload="metadata"
+                  className="w-full"
+                  src={`/api/v1${endpoint}/${job.id}/video?original=1`}
+                />
               </div>
-              {job.status === 'SUCCEEDED' ? <div>
-                <p className="mb-2 text-sm font-medium">Refined</p>
-                <video key={job.id} ref={refined} controls playsInline preload="metadata" className="w-full" src={`/api/v1${endpoint}/${job.id}/video`} />
-              </div> : <p className="text-sm text-muted">Final output appears after all chunks are verified.</p>}
+              {job.status === 'SUCCEEDED' ? (
+                <div>
+                  <p className="mb-2 text-sm font-medium">Refined</p>
+                  <video
+                    key={job.id}
+                    ref={refined}
+                    controls
+                    playsInline
+                    preload="metadata"
+                    className="w-full"
+                    src={`/api/v1${endpoint}/${job.id}/video`}
+                  />
+                </div>
+              ) : (
+                <p className="text-sm text-muted">Final output appears after all chunks are verified.</p>
+              )}
             </div>
-            {job.status === 'SUCCEEDED' ? <div className="flex flex-wrap gap-3">
-              <Button size="sm" onClick={() => { if (original.current && refined.current) { refined.current.currentTime = original.current.currentTime; refined.current.muted = true; void original.current.play(); void refined.current.play(); } }}>Play both from same time</Button>
-              <a className="text-sm text-accent underline" href={`/api/v1${endpoint}/${job.id}/video?download=1`}>Download final MP4</a>
-            </div> : null}
+            {job.status === 'SUCCEEDED' ? (
+              <div className="flex flex-wrap gap-3">
+                <Button
+                  size="sm"
+                  onClick={() => {
+                    if (original.current && refined.current) {
+                      refined.current.currentTime = original.current.currentTime;
+                      refined.current.muted = true;
+                      void original.current.play();
+                      void refined.current.play();
+                    }
+                  }}
+                >
+                  Play both from same time
+                </Button>
+                <a
+                  className="text-sm text-accent underline"
+                  href={`/api/v1${endpoint}/${job.id}/video?download=1`}
+                >
+                  Download final MP4
+                </a>
+              </div>
+            ) : null}
           </div>
         </Card>
       ) : null}

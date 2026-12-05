@@ -87,18 +87,41 @@ type Job = {
   id: string;
   orgId: string;
   promptId: string | null;
-  settings: { workerId?: string; faceRefine?: FaceState; cancelRequested?: boolean; progress?: { phase: string; detail: string } };
+  settings: {
+    workerId?: string;
+    faceRefine?: FaceState;
+    cancelRequested?: boolean;
+    progress?: { phase: string; detail: string };
+  };
 };
 async function probe(file: string, checkCfr = false): Promise<Probe> {
   const { stdout } = await command('ffprobe', [
-    '-v', 'error', '-protocol_whitelist', 'file,pipe', '-count_frames', '-show_streams', '-show_format', '-of', 'json', file,
+    '-v',
+    'error',
+    '-protocol_whitelist',
+    'file,pipe',
+    '-count_frames',
+    '-show_streams',
+    '-show_format',
+    '-of',
+    'json',
+    file,
   ]);
   const data = JSON.parse(stdout) as {
     streams: {
-      codec_type: string; width?: number; height?: number; avg_frame_rate?: string;
-      nb_read_frames?: string; pix_fmt?: string; sample_aspect_ratio?: string;
-      color_space?: string; color_range?: string; color_primaries?: string; color_transfer?: string;
-      side_data_list?: { rotation?: number }[]; start_time?: string;
+      codec_type: string;
+      width?: number;
+      height?: number;
+      avg_frame_rate?: string;
+      nb_read_frames?: string;
+      pix_fmt?: string;
+      sample_aspect_ratio?: string;
+      color_space?: string;
+      color_range?: string;
+      color_primaries?: string;
+      color_transfer?: string;
+      side_data_list?: { rotation?: number }[];
+      start_time?: string;
     }[];
   };
   const video = data.streams.find((s) => s.codec_type === 'video');
@@ -109,36 +132,72 @@ async function probe(file: string, checkCfr = false): Promise<Probe> {
   if (!Number.isFinite(rate) || rate < 1 || rate > 60 || !Number.isSafeInteger(frames) || frames < 1)
     throw badRequest('Unsupported frame rate or frame count.');
   if (checkCfr) {
-    if (video.width % 2 || video.height % 2 || video.width > 4096 || video.height > 4096 ||
-        video.pix_fmt !== 'yuv420p' || (video.sample_aspect_ratio && !['1:1', 'N/A'].includes(video.sample_aspect_ratio)) ||
-        video.side_data_list?.some((s) => s.rotation) || ['smpte2084', 'arib-std-b67'].includes(video.color_transfer ?? ''))
-      throw badRequest('Use an unrotated, square-pixel, 8-bit SDR yuv420p video with even dimensions, up to 4096 pixels per side.');
+    if (
+      video.width % 2 ||
+      video.height % 2 ||
+      video.width > 4096 ||
+      video.height > 4096 ||
+      video.pix_fmt !== 'yuv420p' ||
+      (video.sample_aspect_ratio && !['1:1', 'N/A'].includes(video.sample_aspect_ratio)) ||
+      video.side_data_list?.some((s) => s.rotation) ||
+      ['smpte2084', 'arib-std-b67'].includes(video.color_transfer ?? '')
+    )
+      throw badRequest(
+        'Use an unrotated, square-pixel, 8-bit SDR yuv420p video with even dimensions, up to 4096 pixels per side.',
+      );
     if (frames / rate > 180) throw badRequest('This release supports videos up to 180 seconds.');
     const timing = await command('ffprobe', [
-      '-v', 'error', '-protocol_whitelist', 'file,pipe', '-select_streams', 'v:0', '-show_frames',
-      '-show_entries', 'frame=best_effort_timestamp_time', '-of', 'json', file,
+      '-v',
+      'error',
+      '-protocol_whitelist',
+      'file,pipe',
+      '-select_streams',
+      'v:0',
+      '-show_frames',
+      '-show_entries',
+      'frame=best_effort_timestamp_time',
+      '-of',
+      'json',
+      file,
     ]);
-    const times = (JSON.parse(timing.stdout) as {
-      frames: { best_effort_timestamp_time?: string }[];
-    }).frames.map((frame) => Number(frame.best_effort_timestamp_time));
-    if (times.length !== frames || times.some((t, i) => !Number.isFinite(t) ||
-        Math.abs(t - times[0]! - i / rate) > Math.max(0.002, 0.1 / rate)))
-      throw badRequest('Variable-frame-rate input is not supported yet. Convert explicitly to constant FPS first.');
+    const times = (
+      JSON.parse(timing.stdout) as {
+        frames: { best_effort_timestamp_time?: string }[];
+      }
+    ).frames.map((frame) => Number(frame.best_effort_timestamp_time));
+    if (
+      times.length !== frames ||
+      times.some(
+        (t, i) => !Number.isFinite(t) || Math.abs(t - times[0]! - i / rate) > Math.max(0.002, 0.1 / rate),
+      )
+    )
+      throw badRequest(
+        'Variable-frame-rate input is not supported yet. Convert explicitly to constant FPS first.',
+      );
     if (Math.abs(times[0] ?? 0) > 0.002)
       throw badRequest('Video timestamps must start at zero to preserve original audio sync.');
   }
   return {
-    width: video.width, height: video.height, fps: video.avg_frame_rate, rate, frames,
-    duration: frames / rate, audio: data.streams.filter((s) => s.codec_type === 'audio').length,
-    colorSpace: video.color_space, colorRange: video.color_range,
-    colorPrimaries: video.color_primaries, colorTransfer: video.color_transfer,
+    width: video.width,
+    height: video.height,
+    fps: video.avg_frame_rate,
+    rate,
+    frames,
+    duration: frames / rate,
+    audio: data.streams.filter((s) => s.codec_type === 'audio').length,
+    colorSpace: video.color_space,
+    colorRange: video.color_range,
+    colorPrimaries: video.color_primaries,
+    colorTransfer: video.color_transfer,
   };
 }
 function colorArgs(source: Probe) {
   const flags: string[] = [];
   for (const [key, value] of [
-    ['-colorspace', source.colorSpace], ['-color_range', source.colorRange],
-    ['-color_primaries', source.colorPrimaries], ['-color_trc', source.colorTransfer],
+    ['-colorspace', source.colorSpace],
+    ['-color_range', source.colorRange],
+    ['-color_primaries', source.colorPrimaries],
+    ['-color_trc', source.colorTransfer],
   ] as const) {
     if (value && value !== 'unknown' && value !== 'unspecified') flags.push(key, value);
   }
@@ -151,47 +210,86 @@ async function media(ctx: Ctx, item: Media, kind: 'video' | 'image') {
     return { bytes: await readFile(source.abs), name: source.name };
   }
   if (item.fileId) return readAgentFileBytes(ctx.db, ctx.env, ctx.orgId, item.fileId, MAX_BYTES);
-  if (!item.uploadName || !item.uploadWorkerId || !/^[A-Za-z0-9._-]+$/.test(item.uploadName) ||
-      item.uploadName.includes('..')) throw badRequest(`Choose a ${kind}.`);
-  const bytes = await readComfyInputCopy(ctx.env.attachmentsDir, ctx.orgId, item.uploadWorkerId, item.uploadName);
+  if (
+    !item.uploadName ||
+    !item.uploadWorkerId ||
+    !/^[A-Za-z0-9._-]+$/.test(item.uploadName) ||
+    item.uploadName.includes('..')
+  )
+    throw badRequest(`Choose a ${kind}.`);
+  const bytes = await readComfyInputCopy(
+    ctx.env.attachmentsDir,
+    ctx.orgId,
+    item.uploadWorkerId,
+    item.uploadName,
+  );
   if (!bytes) throw badRequest('The original upload is unavailable. Upload it again.');
   return { bytes, name: item.uploadName };
 }
 export async function facePreflight(ctx: Ctx, workerId: string, options: FaceOptions) {
-  const [worker] = await ctx.db.select().from(gpuWorkers)
-    .where(sql`${gpuWorkers.id}=${workerId} and ${gpuWorkers.orgId}=${ctx.orgId}`).limit(1);
+  const [worker] = await ctx.db
+    .select()
+    .from(gpuWorkers)
+    .where(sql`${gpuWorkers.id}=${workerId} and ${gpuWorkers.orgId}=${ctx.orgId}`)
+    .limit(1);
   if (!worker?.enabled) throw badRequest('Choose an enabled GPU.');
   const response = await fetch(new URL('/object_info', worker.baseUrl), {
-    redirect: 'error', signal: AbortSignal.timeout(20_000),
+    redirect: 'error',
+    signal: AbortSignal.timeout(20_000),
   }).catch(() => null);
   if (!response?.ok) throw badRequest('Cannot inspect ComfyUI dependencies on this GPU.');
-  const info = await response.json() as Parameters<typeof faceDependencyIssues>[1];
+  const info = (await response.json()) as Parameters<typeof faceDependencyIssues>[1];
   const graph = buildFaceRefineGraph({
-    video: 'check.mp4', reference: 'check.png', prefix: 'check', seed: 1, options,
+    video: 'check.mp4',
+    reference: 'check.png',
+    prefix: 'check',
+    seed: 1,
+    options,
   });
   const issues = faceDependencyIssues(graph, info);
   return { ready: issues.length === 0, issues };
 }
 
 export async function faceStudio(ctx: Ctx) {
-  const workers = (await listGpuWorkers(ctx)).filter((w) => w.enabled).map((w) => ({
-    id: w.id, label: w.label, vram: w.reportedVramGb ?? w.expectedVramGb,
-  }));
+  const workers = (await listGpuWorkers(ctx))
+    .filter((w) => w.enabled)
+    .map((w) => ({
+      id: w.id,
+      label: w.label,
+      vram: w.reportedVramGb ?? w.expectedVramGb,
+    }));
   const jobs = rows<{ id: string; status: string; error: string | null; settings: Job['settings'] }>(
     await ctx.db.execute(sql`select id,status,error,settings from generation_jobs
       where org_id=${ctx.orgId} and provider='comfyui-h3' and settings ? 'faceRefine'
       order by created_at desc limit 40`),
   );
-  return { workers, jobs: jobs.map((j) => ({
-    id: j.id, status: j.status, error: j.error, face: j.settings.faceRefine, progress: j.settings.progress,
-  })) };
+  return {
+    workers,
+    jobs: jobs.map((j) => ({
+      id: j.id,
+      status: j.status,
+      error: j.error,
+      face: j.settings.faceRefine,
+      progress: j.settings.progress,
+    })),
+  };
 }
-export async function queueFaceRefine(ctx: Ctx, input: {
-  workerId: string; source: Media; reference?: Media; options: FaceOptions;
-  creatorId?: string; library?: LibraryDestination;
-}) {
-  const [worker] = await ctx.db.select().from(gpuWorkers)
-    .where(sql`${gpuWorkers.id}=${input.workerId} and ${gpuWorkers.orgId}=${ctx.orgId}`).limit(1);
+export async function queueFaceRefine(
+  ctx: Ctx,
+  input: {
+    workerId: string;
+    source: Media;
+    reference?: Media;
+    options: FaceOptions;
+    creatorId?: string;
+    library?: LibraryDestination;
+  },
+) {
+  const [worker] = await ctx.db
+    .select()
+    .from(gpuWorkers)
+    .where(sql`${gpuWorkers.id}=${input.workerId} and ${gpuWorkers.orgId}=${ctx.orgId}`)
+    .limit(1);
   if (!worker?.enabled) throw badRequest('Choose an enabled GPU.');
   if ((worker.reportedVramGb ?? worker.expectedVramGb ?? 24) < 24)
     throw badRequest('Use a 24 GB GPU for this initial release.');
@@ -202,9 +300,13 @@ export async function queueFaceRefine(ctx: Ctx, input: {
     if (input.creatorId && input.library.brandId !== input.creatorId)
       throw badRequest('Library creator must match the selected creator.');
     await effectiveCreatorProduction(ctx, input.library.brandId);
-    if (!rows(await ctx.db.execute(sql`select r.id from storage_roots r join devices d
+    if (
+      !rows(
+        await ctx.db.execute(sql`select r.id from storage_roots r join devices d
       on d.id=r.device_id and d.org_id=r.org_id where r.id=${input.library.rootId}
-      and r.org_id=${ctx.orgId} and r.state='ACTIVE' and r.retired_at is null and d.state='ONLINE'`)).length)
+      and r.org_id=${ctx.orgId} and r.state='ACTIVE' and r.retired_at is null and d.state='ONLINE'`),
+      ).length
+    )
       throw badRequest('Choose an active Library folder on an online scanner.');
   }
   const source = await media(ctx, input.source, 'video');
@@ -213,11 +315,13 @@ export async function queueFaceRefine(ctx: Ctx, input: {
   const primary = profile?.referenceFileIds[0];
   if (input.creatorId && input.options.mode !== 'upscale' && !primary)
     throw badRequest('This creator has no canonical identity image. Configure Creator Profiles first.');
-  const ref = input.options.mode === 'upscale'
-    ? null
-    : await media(ctx, primary ? { fileId: primary } : input.reference ?? {}, 'image');
+  const ref =
+    input.options.mode === 'upscale'
+      ? null
+      : await media(ctx, primary ? { fileId: primary } : (input.reference ?? {}), 'image');
   if (ref && ref.bytes.length > 20 * 1024 * 1024) throw badRequest('Identity image exceeds 20 MB.');
-  if (ref && !/\.(png|jpe?g|webp)$/i.test(ref.name)) throw badRequest('Choose a PNG, JPEG or WebP identity image.');
+  if (ref && !/\.(png|jpe?g|webp)$/i.test(ref.name))
+    throw badRequest('Choose a PNG, JPEG or WebP identity image.');
   const id = randomUUID();
   const dir = folder(ctx.env, ctx.orgId, id);
   await mkdir(dir, { recursive: true });
@@ -229,20 +333,47 @@ export async function queueFaceRefine(ctx: Ctx, input: {
     if (info.rate > 48 && input.options.mode !== 'upscale')
       throw badRequest('Face refinement currently supports up to 48 FPS.');
     const detect = await command('ffmpeg', [
-      '-hide_banner', '-protocol_whitelist', 'file,pipe', '-i', original, '-an', '-vf', "select='gt(scene,0.35)',showinfo", '-f', 'null', '-',
+      '-hide_banner',
+      '-protocol_whitelist',
+      'file,pipe',
+      '-i',
+      original,
+      '-an',
+      '-vf',
+      "select='gt(scene,0.35)',showinfo",
+      '-f',
+      'null',
+      '-',
     ]);
-    const cuts = [...detect.stderr.matchAll(/pts_time:([0-9.]+)/g)].map((m) => Math.round(Number(m[1]) * info.rate));
-    const chunks = faceContextChunks(info.frames, input.options.mode === 'face' ? 168 : 32, cuts,
-      input.options.mode === 'upscale' ? 0 : 12);
+    const cuts = [...detect.stderr.matchAll(/pts_time:([0-9.]+)/g)].map((m) =>
+      Math.round(Number(m[1]) * info.rate),
+    );
+    const chunks = faceContextChunks(
+      info.frames,
+      input.options.mode === 'face' ? 168 : 32,
+      cuts,
+      input.options.mode === 'upscale' ? 0 : 12,
+    );
     const face: FaceState = {
-      sourceName: source.name, sourceHash: hash(source.bytes), referenceHash: ref ? hash(ref.bytes) : null,
-      source: info, options: input.options, chunks, index: 0,
+      sourceName: source.name,
+      sourceHash: hash(source.bytes),
+      referenceHash: ref ? hash(ref.bytes) : null,
+      source: info,
+      options: input.options,
+      chunks,
+      index: 0,
       seed: Math.floor(Math.random() * 2 ** 32),
-      noFaceChunks: [], phase: 'Waiting for GPU', createdMs: Date.now(),
-      library: input.library, libraryStatus: input.library ? 'PENDING' : undefined,
+      noFaceChunks: [],
+      phase: 'Waiting for GPU',
+      createdMs: Date.now(),
+      library: input.library,
+      libraryStatus: input.library ? 'PENDING' : undefined,
     };
     await ctx.db.insert(generationJobs).values({
-      id, orgId: ctx.orgId, provider: 'comfyui-h3', status: 'QUEUED',
+      id,
+      orgId: ctx.orgId,
+      provider: 'comfyui-h3',
+      status: 'QUEUED',
       settings: { workerId: worker.id, workerLabel: worker.label, faceRefine: face },
       workflow: { format: 'api', source: 'H3 Face Refinement standalone v1' },
     });
@@ -270,7 +401,8 @@ async function verifiedUpload(origin: string, upload: Upload, bytes: Buffer, nam
     if (size > bytes.length) throw badRequest('GPU input size mismatch.');
     digest.update(bytesPart);
   }
-  if (size !== bytes.length || digest.digest('hex') !== hash(bytes)) throw badRequest('GPU input checksum mismatch.');
+  if (size !== bytes.length || digest.digest('hex') !== hash(bytes))
+    throw badRequest('GPU input checksum mismatch.');
   return stored;
 }
 export async function prepareFaceChunk(env: ServiceEnv, job: Job, origin: string, upload: Upload) {
@@ -288,37 +420,99 @@ export async function prepareFaceChunk(env: ServiceEnv, job: Job, origin: string
   const duration = padded / 24;
   // Frame-index selection avoids keyframe seek rounding. Retiming is temporary and reversed at assembly.
   const videoFilter = `trim=start_frame=${contextStart}:end_frame=${contextStart + contextCount},setpts=N/(24*TB),fps=24,tpad=stop_mode=clone:stop=${padded - contextCount}`;
-  const audio = state.source.audio && options.mode !== 'upscale'
-    ? ['-ss', String(start), '-protocol_whitelist', 'file,pipe', '-i', original, '-map', '1:a:0', '-af',
-        `atrim=duration=${contextCount / state.source.rate},asetpts=PTS-STARTPTS,atempo=${24 / state.source.rate},apad,atrim=duration=${duration}`]
-    : ['-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo', '-map', '1:a:0'];
+  const audio =
+    state.source.audio && options.mode !== 'upscale'
+      ? [
+          '-ss',
+          String(start),
+          '-protocol_whitelist',
+          'file,pipe',
+          '-i',
+          original,
+          '-map',
+          '1:a:0',
+          '-af',
+          `atrim=duration=${contextCount / state.source.rate},asetpts=PTS-STARTPTS,atempo=${24 / state.source.rate},apad,atrim=duration=${duration}`,
+        ]
+      : ['-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo', '-map', '1:a:0'];
   // atempo supports 0.5–100 on modern FFmpeg; lower ratios are outside the initial supported FPS.
   if (state.source.rate > 48 && state.options.mode !== 'upscale')
     throw badRequest('Face refinement currently supports up to 48 FPS.');
   await command('ffmpeg', [
-    '-v', 'error', '-y', '-protocol_whitelist', 'file,pipe', '-i', original, ...audio.slice(0, audio.indexOf('-map')),
-    '-map', '0:v:0', ...audio.slice(audio.indexOf('-map')), '-vf', videoFilter,
-    '-r', '24', '-frames:v', String(padded), '-t', String(duration), '-c:v', 'libx264',
-    '-preset', 'ultrafast', '-crf', '0', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '192k',
-    ...colorArgs(state.source), input,
+    '-v',
+    'error',
+    '-y',
+    '-protocol_whitelist',
+    'file,pipe',
+    '-i',
+    original,
+    ...audio.slice(0, audio.indexOf('-map')),
+    '-map',
+    '0:v:0',
+    ...audio.slice(audio.indexOf('-map')),
+    '-vf',
+    videoFilter,
+    '-r',
+    '24',
+    '-frames:v',
+    String(padded),
+    '-t',
+    String(duration),
+    '-c:v',
+    'libx264',
+    '-preset',
+    'ultrafast',
+    '-crf',
+    '0',
+    '-pix_fmt',
+    'yuv420p',
+    '-c:a',
+    'aac',
+    '-b:a',
+    '192k',
+    ...colorArgs(state.source),
+    input,
   ]);
   const actual = await probe(input);
-  if (actual.frames !== padded || actual.width !== state.source.width || actual.height !== state.source.height)
+  if (
+    actual.frames !== padded ||
+    actual.width !== state.source.width ||
+    actual.height !== state.source.height
+  )
     throw badRequest('Chunk preparation changed source dimensions or lost frames.');
-  const video = await verifiedUpload(origin, upload, await readFile(input),
-    `face_${job.id}_${state.index}.mp4`, 'video/mp4');
-  const reference = options.mode !== 'upscale' && state.referenceHash
-    ? await (async () => {
-        const bytes = await readFile(join(dir, 'identity'));
-        if (hash(bytes) !== state.referenceHash) throw badRequest('Identity reference checksum changed.');
-        // Detect the original image format without trusting user-controlled extensions.
-        const ext = bytes[0] === 0xff && bytes[1] === 0xd8 ? 'jpg' :
-          bytes.toString('ascii', 0, 4) === 'RIFF' ? 'webp' : 'png';
-        return verifiedUpload(origin, upload, bytes, `face_${job.id}_identity.${ext}`, 'application/octet-stream');
-      })()
-    : null;
+  const video = await verifiedUpload(
+    origin,
+    upload,
+    await readFile(input),
+    `face_${job.id}_${state.index}.mp4`,
+    'video/mp4',
+  );
+  const reference =
+    options.mode !== 'upscale' && state.referenceHash
+      ? await (async () => {
+          const bytes = await readFile(join(dir, 'identity'));
+          if (hash(bytes) !== state.referenceHash) throw badRequest('Identity reference checksum changed.');
+          // Detect the original image format without trusting user-controlled extensions.
+          const ext =
+            bytes[0] === 0xff && bytes[1] === 0xd8
+              ? 'jpg'
+              : bytes.toString('ascii', 0, 4) === 'RIFF'
+                ? 'webp'
+                : 'png';
+          return verifiedUpload(
+            origin,
+            upload,
+            bytes,
+            `face_${job.id}_identity.${ext}`,
+            'application/octet-stream',
+          );
+        })()
+      : null;
   return buildFaceRefineGraph({
-    video, reference, options, seed: state.seed,
+    video,
+    reference,
+    options,
+    seed: state.seed,
     prefix: `face-refine/${job.id}_${state.index}`,
   });
 }
@@ -331,26 +525,39 @@ async function downloadChunk(origin: string, output: Output, file: string) {
   const res = await fetch(url, { signal: AbortSignal.timeout(180_000), redirect: 'error' });
   if (!res.ok || !res.body) throw badRequest('Refined chunk could not be retrieved.');
   let size = 0;
-  await pipeline(Readable.fromWeb(res.body as import('stream/web').ReadableStream), new Transform({
-    transform(data: Buffer, _encoding, done) {
-      size += data.length;
-      if (size > 2 * 1024 ** 3) done(badRequest('Refined chunk exceeded the 2 GB limit.'));
-      else done(null, data);
-    },
-  }), createWriteStream(file));
+  await pipeline(
+    Readable.fromWeb(res.body as import('stream/web').ReadableStream),
+    new Transform({
+      transform(data: Buffer, _encoding, done) {
+        size += data.length;
+        if (size > 2 * 1024 ** 3) done(badRequest('Refined chunk exceeded the 2 GB limit.'));
+        else done(null, data);
+      },
+    }),
+    createWriteStream(file),
+  );
 }
-export async function finishFaceChunk(db: Db, env: ServiceEnv, job: Job, origin: string, outputs: Output[], bypass = false) {
+export async function finishFaceChunk(
+  db: Db,
+  env: ServiceEnv,
+  job: Job,
+  origin: string,
+  outputs: Output[],
+  bypass = false,
+) {
   const state = job.settings.faceRefine!;
   const chunk = state.chunks[state.index];
   if (!chunk || !job.promptId) throw badRequest('Missing refinement chunk state.');
   const output = outputs.find((o) => o.node === '192' && o.type === 'output' && /\.mp4$/i.test(o.filename));
   if (!output && !bypass) throw badRequest('The refinement graph did not save its final output.');
   // Prevent concurrent pollers from finalizing the same chunk. Stale leases can be retried.
-  const lease = rows<{ id: string }>(await db.execute(sql`update generation_jobs
+  const lease = rows<{ id: string }>(
+    await db.execute(sql`update generation_jobs
     set settings=settings||${JSON.stringify({ faceFinalizeAt: Date.now() })}::jsonb,updated_at=now()
     where id=${job.id} and org_id=${job.orgId} and status='RUNNING' and prompt_id=${job.promptId}
-    and coalesce((settings->>'faceFinalizeAt')::float8,0)<${Date.now()-600_000}
-    returning id`));
+    and coalesce((settings->>'faceFinalizeAt')::float8,0)<${Date.now() - 600_000}
+    returning id`),
+  );
   if (!lease.length) return;
   const dir = folder(env, job.orgId, job.id);
   const raw = join(dir, bypass ? 'chunk-input.mp4' : 'chunk-output.mp4');
@@ -359,25 +566,50 @@ export async function finishFaceChunk(db: Db, env: ServiceEnv, job: Job, origin:
   const scale = state.options.mode === 'face' ? 1 : 2;
   const contextCount = chunk.contextCount ?? chunk.count;
   const trimStart = chunk.start - (chunk.contextStart ?? chunk.start);
-  const expectedFrames = state.options.mode === 'upscale' || state.upscaleFallback
-    ? contextCount : h3PaddedFrames(contextCount);
-  if (actual.frames !== expectedFrames || actual.width !== state.source.width * scale ||
-      actual.height !== state.source.height * scale)
+  const expectedFrames =
+    state.options.mode === 'upscale' || state.upscaleFallback ? contextCount : h3PaddedFrames(contextCount);
+  if (
+    actual.frames !== expectedFrames ||
+    actual.width !== state.source.width * scale ||
+    actual.height !== state.source.height * scale
+  )
     throw badRequest('Refinement changed dimensions unexpectedly or dropped source frames.');
   const target = faceOutputSize(state.source.width, state.source.height, state.options);
   const part = join(dir, `part-${state.index}.mp4`);
   await command('ffmpeg', [
-    '-v','error','-y','-i',raw,'-an','-vf',
+    '-v',
+    'error',
+    '-y',
+    '-i',
+    raw,
+    '-an',
+    '-vf',
     `trim=start_frame=${trimStart}:end_frame=${trimStart + chunk.count},settb=expr=1/(${state.source.fps}),setpts=N,scale=${target.width}:${target.height}:flags=lanczos,setsar=1`,
-    '-r',state.source.fps,'-frames:v',String(chunk.count),'-c:v','libx264','-preset','ultrafast',
-    '-crf','0','-pix_fmt','yuv420p',...colorArgs(state.source),part,
+    '-r',
+    state.source.fps,
+    '-frames:v',
+    String(chunk.count),
+    '-c:v',
+    'libx264',
+    '-preset',
+    'ultrafast',
+    '-crf',
+    '0',
+    '-pix_fmt',
+    'yuv420p',
+    ...colorArgs(state.source),
+    part,
   ]);
   const checked = await probe(part);
   if (checked.frames !== chunk.count || checked.width !== target.width || checked.height !== target.height)
     throw badRequest('Refined chunk failed frame/dimension verification.');
-  const next: FaceState = { ...state, index: state.index + 1, upscaleFallback: false,
+  const next: FaceState = {
+    ...state,
+    index: state.index + 1,
+    upscaleFallback: false,
     noFaceChunks: bypass ? [...new Set([...(state.noFaceChunks ?? []), state.index])] : state.noFaceChunks,
-    phase: 'Waiting for next chunk' };
+    phase: 'Waiting for next chunk',
+  };
   if (next.index < state.chunks.length) {
     await db.execute(sql`update generation_jobs set status=case when settings->>'cancelRequested'='true'
       then 'CANCELLED'::generation_status else 'QUEUED'::generation_status end,
@@ -390,25 +622,85 @@ export async function finishFaceChunk(db: Db, env: ServiceEnv, job: Job, origin:
   const manifest = join(dir, 'parts.txt');
   await writeFile(manifest, state.chunks.map((_, i) => `file 'part-${i}.mp4'`).join('\n') + '\n');
   const original = join(dir, 'source');
-  if (hash(await readFile(original)) !== state.sourceHash) throw badRequest('Original source checksum changed.');
+  if (hash(await readFile(original)) !== state.sourceHash)
+    throw badRequest('Original source checksum changed.');
   const temporary = join(dir, 'final.tmp.mp4');
-  await command('ffmpeg', [
-    '-v','error','-y','-protocol_whitelist','file,pipe','-f','concat','-safe','1','-i',manifest,'-protocol_whitelist','file,pipe','-i',original,
-    '-map','0:v:0','-map','1:a?','-vf',`settb=expr=1/(${state.source.fps}),setpts=N`,
-    '-r',state.source.fps,'-c:v','libx264','-preset','medium','-crf',String(state.options.crf),
-    '-pix_fmt','yuv420p','-c:a','copy','-movflags','+faststart',...colorArgs(state.source),temporary,
-  ], 600_000);
+  await command(
+    'ffmpeg',
+    [
+      '-v',
+      'error',
+      '-y',
+      '-protocol_whitelist',
+      'file,pipe',
+      '-f',
+      'concat',
+      '-safe',
+      '1',
+      '-i',
+      manifest,
+      '-protocol_whitelist',
+      'file,pipe',
+      '-i',
+      original,
+      '-map',
+      '0:v:0',
+      '-map',
+      '1:a?',
+      '-vf',
+      `settb=expr=1/(${state.source.fps}),setpts=N`,
+      '-r',
+      state.source.fps,
+      '-c:v',
+      'libx264',
+      '-preset',
+      'medium',
+      '-crf',
+      String(state.options.crf),
+      '-pix_fmt',
+      'yuv420p',
+      '-c:a',
+      'copy',
+      '-movflags',
+      '+faststart',
+      ...colorArgs(state.source),
+      temporary,
+    ],
+    600_000,
+  );
   const final = await probe(temporary);
-  if (final.frames !== state.source.frames || final.width !== target.width || final.height !== target.height ||
-      Math.abs(final.rate - state.source.rate) > 0.0001 || final.audio !== state.source.audio ||
-      Math.abs(final.duration - state.source.duration) > 1 / state.source.rate)
-    throw badRequest('Final output did not preserve the requested resolution, frame count, FPS or audio streams.');
+  if (
+    final.frames !== state.source.frames ||
+    final.width !== target.width ||
+    final.height !== target.height ||
+    Math.abs(final.rate - state.source.rate) > 0.0001 ||
+    final.audio !== state.source.audio ||
+    Math.abs(final.duration - state.source.duration) > 1 / state.source.rate
+  )
+    throw badRequest(
+      'Final output did not preserve the requested resolution, frame count, FPS or audio streams.',
+    );
   if (state.source.audio) {
     const fingerprint = async (file: string) =>
-      (await command('ffmpeg', [
-        '-v', 'error', '-protocol_whitelist', 'file,pipe', '-i', file, '-map', '0:a', '-c:a', 'copy',
-        '-f', 'streamhash', '-hash', 'sha256', '-',
-      ])).stdout.trim();
+      (
+        await command('ffmpeg', [
+          '-v',
+          'error',
+          '-protocol_whitelist',
+          'file,pipe',
+          '-i',
+          file,
+          '-map',
+          '0:a',
+          '-c:a',
+          'copy',
+          '-f',
+          'streamhash',
+          '-hash',
+          'sha256',
+          '-',
+        ])
+      ).stdout.trim();
     if ((await fingerprint(original)) !== (await fingerprint(temporary)))
       throw badRequest('The final audio stream differs from the original.');
   }
@@ -421,14 +713,18 @@ export async function finishFaceChunk(db: Db, env: ServiceEnv, job: Job, origin:
   await rm(raw, { force: true });
   await rm(join(dir, 'chunk-input.mp4'), { force: true });
   await rm(manifest, { force: true });
-  if (next.library) await saveFaceToLibrary(systemCtx({ db, env }, job.orgId), job.id, next.library).catch(() => undefined);
+  if (next.library)
+    await saveFaceToLibrary(systemCtx({ db, env }, job.orgId), job.id, next.library).catch(() => undefined);
 }
 export async function bypassFaceChunk(db: Db, env: ServiceEnv, job: Job, origin: string) {
   const state = job.settings.faceRefine!;
   if (state.options.mode === 'both' && !state.upscaleFallback) {
-    const next = { ...state, upscaleFallback: true,
+    const next = {
+      ...state,
+      upscaleFallback: true,
       noFaceChunks: [...new Set([...(state.noFaceChunks ?? []), state.index])],
-      phase: 'No face detected; upscale only' };
+      phase: 'No face detected; upscale only',
+    };
     await db.execute(sql`update generation_jobs set status=case when settings->>'cancelRequested'='true'
       then 'CANCELLED'::generation_status else 'QUEUED'::generation_status end,prompt_id=null,external_job_id=null,
       started_at=null,updated_at=now(),settings=(settings-'faceFinalizeAt')||${JSON.stringify({ faceRefine: next })}::jsonb
@@ -440,46 +736,72 @@ export async function bypassFaceChunk(db: Db, env: ServiceEnv, job: Job, origin:
 }
 
 export async function saveFaceToLibrary(ctx: Ctx, id: string, destination: LibraryDestination) {
-  const [job] = rows<{ id: string; orgId: string; settings: Job['settings'] }>(await ctx.db.execute(sql`
+  const [job] = rows<{ id: string; orgId: string; settings: Job['settings'] }>(
+    await ctx.db.execute(sql`
     select id,org_id as "orgId",settings from generation_jobs where id=${id} and org_id=${ctx.orgId}
-      and status='SUCCEEDED' and settings ? 'faceRefine'`));
+      and status='SUCCEEDED' and settings ? 'faceRefine'`),
+  );
   const state = job?.settings.faceRefine;
   if (!state) throw notFound('Completed refinement');
   if (state.libraryFileId) return { fileId: state.libraryFileId };
-  const locked = rows(await ctx.db.execute(sql`update generation_jobs
+  const locked = rows(
+    await ctx.db.execute(sql`update generation_jobs
     set settings=jsonb_set(settings,'{faceRefine,libraryStatus}','"SAVING"'::jsonb),updated_at=now()
     where id=${id} and org_id=${ctx.orgId} and status='SUCCEEDED'
       and coalesce(settings->'faceRefine'->>'libraryStatus','PENDING') not in ('SAVING','SAVED')
-      returning id`));
+      returning id`),
+  );
   if (!locked.length) throw conflict('Library save is already in progress or completed.');
   const file = join(folder(ctx.env, job!.orgId, job!.id), 'final.mp4');
   try {
     if ((await stat(file)).size > 50 * 1024 * 1024)
-      throw badRequest('This Library import supports up to 50 MB. Download the original-quality result instead.');
-    const saved = await importReferenceVideo(ctx, {
-      ...destination, fileName: 'refined-' + id.slice(0, 8) + '.mp4', mime: 'video/mp4',
-    }, id, await readFile(file));
-    await dbFaceLibraryStatus(ctx, id, { ...state, library: destination, libraryStatus: 'SAVED', libraryFileId: saved.fileId });
+      throw badRequest(
+        'This Library import supports up to 50 MB. Download the original-quality result instead.',
+      );
+    const saved = await importReferenceVideo(
+      ctx,
+      {
+        ...destination,
+        fileName: 'refined-' + id.slice(0, 8) + '.mp4',
+        mime: 'video/mp4',
+      },
+      id,
+      await readFile(file),
+    );
+    await dbFaceLibraryStatus(ctx, id, {
+      ...state,
+      library: destination,
+      libraryStatus: 'SAVED',
+      libraryFileId: saved.fileId,
+    });
     return { fileId: saved.fileId };
   } catch (err) {
-    await dbFaceLibraryStatus(ctx, id, { ...state, library: destination, libraryStatus: 'FAILED',
-      libraryError: err instanceof Error ? err.message : 'Library import failed.' });
+    await dbFaceLibraryStatus(ctx, id, {
+      ...state,
+      library: destination,
+      libraryStatus: 'FAILED',
+      libraryError: err instanceof Error ? err.message : 'Library import failed.',
+    });
     throw err;
   }
 }
 async function dbFaceLibraryStatus(ctx: Ctx, id: string, state: FaceState) {
-  await ctx.db.execute(sql`update generation_jobs set settings=settings||${JSON.stringify({ faceRefine: state })}::jsonb,
+  await ctx.db
+    .execute(sql`update generation_jobs set settings=settings||${JSON.stringify({ faceRefine: state })}::jsonb,
     updated_at=now() where id=${id} and org_id=${ctx.orgId} and status='SUCCEEDED'`);
 }
 export async function cleanupFaceIntermediates(ctx: Ctx, id: string) {
   return ctx.db.transaction(async (tx) => {
-    const [job] = rows<{ id: string; orgId: string; status: string }>(await tx.execute(sql`select id,org_id as "orgId",status from generation_jobs
-      where id=${id} and org_id=${ctx.orgId} and settings ? 'faceRefine' for update`));
+    const [job] = rows<{ id: string; orgId: string; status: string }>(
+      await tx.execute(sql`select id,org_id as "orgId",status from generation_jobs
+      where id=${id} and org_id=${ctx.orgId} and settings ? 'faceRefine' for update`),
+    );
     if (!job) throw notFound('Refinement job');
-    if (!['FAILED','CANCELLED','SUCCEEDED'].includes(job.status)) throw conflict('Stop the job before cleanup.');
+    if (!['FAILED', 'CANCELLED', 'SUCCEEDED'].includes(job.status))
+      throw conflict('Stop the job before cleanup.');
     const dir = folder(ctx.env, job.orgId, job.id);
     // Keep original, identity and completed core parts required for retry.
-    for (const name of ['chunk-input.mp4','chunk-output.mp4','final.tmp.mp4','parts.txt'])
+    for (const name of ['chunk-input.mp4', 'chunk-output.mp4', 'final.tmp.mp4', 'parts.txt'])
       await rm(join(dir, name), { force: true });
     return { accepted: true };
   });
@@ -492,38 +814,62 @@ export async function faceControl(ctx: Ctx, id: string, action: 'retry' | 'cance
   );
   if (!job) throw notFound('Refinement job');
   if (action === 'retry') {
-    if (!['FAILED','CANCELLED'].includes(job.status)) throw conflict('Only a failed or cancelled job can be retried.');
-    await ctx.db.execute(sql`update generation_jobs set status='QUEUED',error=null,prompt_id=null,external_job_id=null,
+    if (!['FAILED', 'CANCELLED'].includes(job.status))
+      throw conflict('Only a failed or cancelled job can be retried.');
+    await ctx.db
+      .execute(sql`update generation_jobs set status='QUEUED',error=null,prompt_id=null,external_job_id=null,
       started_at=null,finished_at=null,updated_at=now(),settings=settings-'faceFinalizeAt'-'cancelRequested'
       where id=${id} and org_id=${ctx.orgId} and status in ('FAILED','CANCELLED')`);
   } else {
     // Do not interrupt an unrelated ComfyUI prompt. A running chunk finishes, then the job stops.
     await ctx.db.execute(sql`update generation_jobs set status='CANCELLED',finished_at=now(),updated_at=now()
       where id=${id} and org_id=${ctx.orgId} and status='QUEUED'`);
-    await ctx.db.execute(sql`update generation_jobs set settings=settings||'{"cancelRequested":true}'::jsonb,updated_at=now()
+    await ctx.db
+      .execute(sql`update generation_jobs set settings=settings||'{"cancelRequested":true}'::jsonb,updated_at=now()
       where id=${id} and org_id=${ctx.orgId} and status='RUNNING'`);
   }
   return { accepted: true };
 }
 export async function openFaceVideo(ctx: Ctx, id: string, original: boolean, range?: string) {
-  const [job] = rows<{ id: string; orgId: string; status: string; settings: Job['settings'] }>(await ctx.db.execute(sql`
+  const [job] = rows<{ id: string; orgId: string; status: string; settings: Job['settings'] }>(
+    await ctx.db.execute(sql`
     select id,org_id as "orgId",status,settings from generation_jobs where id=${id} and org_id=${ctx.orgId}
-      and provider='comfyui-h3' and settings ? 'faceRefine'`));
-  if (!job?.settings.faceRefine || (!original && job.status !== 'SUCCEEDED')) throw notFound('Refinement video');
+      and provider='comfyui-h3' and settings ? 'faceRefine'`),
+  );
+  if (!job?.settings.faceRefine || (!original && job.status !== 'SUCCEEDED'))
+    throw notFound('Refinement video');
   // Use only database-returned identifiers after the organization-scoped lookup, never request path text.
   const file = join(folder(ctx.env, job.orgId, job.id), original ? 'source' : 'final.mp4');
   const size = (await stat(file)).size;
-  const name = original ? job.settings.faceRefine.sourceName : `refined-${job.id.slice(0,8)}.mp4`;
-  const type = original && /\.webm$/i.test(name) ? 'video/webm' : original && /\.mov$/i.test(name)
-    ? 'video/quicktime' : original && /\.mkv$/i.test(name) ? 'video/x-matroska' : 'video/mp4';
-  let start = 0, end = size - 1;
+  const name = original ? job.settings.faceRefine.sourceName : `refined-${job.id.slice(0, 8)}.mp4`;
+  const type =
+    original && /\.webm$/i.test(name)
+      ? 'video/webm'
+      : original && /\.mov$/i.test(name)
+        ? 'video/quicktime'
+        : original && /\.mkv$/i.test(name)
+          ? 'video/x-matroska'
+          : 'video/mp4';
+  let start = 0,
+    end = size - 1;
   if (range) {
     const m = /^bytes=(\d*)-(\d*)$/.exec(range);
     if (!m || (!m[1] && !m[2])) throw badRequest('Invalid byte range.');
     if (!m[1]) start = Math.max(0, size - Number(m[2]));
-    else { start = Number(m[1]); if (m[2]) end = Math.min(end, Number(m[2])); }
+    else {
+      start = Number(m[1]);
+      if (m[2]) end = Math.min(end, Number(m[2]));
+    }
     if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || start > end)
       throw badRequest('Invalid byte range.');
   }
-  return { stream: createReadStream(file, { start, end }), size, start, end, name, type, partial: Boolean(range) };
+  return {
+    stream: createReadStream(file, { start, end }),
+    size,
+    start,
+    end,
+    name,
+    type,
+    partial: Boolean(range),
+  };
 }

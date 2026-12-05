@@ -120,3 +120,4 @@ export * from './creator-profile-bundle';
 export * from './scanner-endpoints';
 
 export * from './scanner-control';
+export * from './face-refine';

@@ -422,7 +422,10 @@ describe('project render settings', () => {
     expect(prompt['29']?.inputs?.['resolution.aspect_ratio']).toBe('16:9 (Widescreen)');
     expect(prompt['15']?.inputs?.upscale_by).toBe(1.25);
     expect(prompt['15']?.inputs?.sampling_mode).toBe('dual');
-    expect(JSON.parse(String(prompt['17']?.inputs?.project_data))).toMatchObject({ width: 1888, height: 1024 });
+    expect(JSON.parse(String(prompt['17']?.inputs?.project_data))).toMatchObject({
+      width: 1888,
+      height: 1024,
+    });
   });
   it('passes the fixed portrait preset without inactive megapixel widgets', () => {
     const prompt = buildH3Prompt(graph, {
@@ -439,7 +442,10 @@ describe('project render settings', () => {
     expect(prompt['29']?.inputs?.resolution).toBe('864 x 1536 (9:16)');
     expect(prompt['29']?.inputs?.['resolution.megapixels']).toBeUndefined();
     expect(prompt['15']?.inputs?.upscale_by).toBe(1.1);
-    expect(JSON.parse(String(prompt['17']?.inputs?.project_data))).toMatchObject({ width: 864, height: 1536 });
+    expect(JSON.parse(String(prompt['17']?.inputs?.project_data))).toMatchObject({
+      width: 864,
+      height: 1536,
+    });
     expect(graph['15']?.inputs?.upscale_by).toBe(1.5);
   });
 });
@@ -481,7 +487,9 @@ describe('SelfLift and Passthrough project modes', () => {
     expect(single['15']?.inputs?.['enabled_tiling.tile_count']).toBeUndefined();
   });
   it('requires footage and accepts a video-only passthrough segment', () => {
-    expect(() => buildH3Prompt(graph, { ...base, segments: [segment], samplingMode: 'passthrough' })).toThrow();
+    expect(() =>
+      buildH3Prompt(graph, { ...base, segments: [segment], samplingMode: 'passthrough' }),
+    ).toThrow();
     const prompt = buildH3Prompt(graph, {
       ...base,
       segments: [{ ...segment, videoName: 'existing.mp4' }],

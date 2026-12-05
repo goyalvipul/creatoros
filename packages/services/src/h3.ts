@@ -26,6 +26,8 @@ import {
   type H3SamplingMode,
 } from '@creatoros/domain';
 import { readAgentFileBytes } from './agent-file';
+import { bypassFaceChunk, finishFaceChunk, prepareFaceChunk, type FaceState } from './face-refine';
+import { isNoFaceError } from './face-refine-graph';
 import { audit } from './audit';
 import {
   fileForWorker,
@@ -446,7 +448,7 @@ async function listH3Jobs(db: Db, orgId: string) {
              coalesce(p.title, j.settings->>'projectTitle') as "projectTitle", j.settings
       from generation_jobs j
       left join creative_projects p on p.id = j.project_id and p.org_id = j.org_id and p.deleted_at is null
-      where j.org_id = ${orgId} and j.provider = ${PROVIDER}
+      where j.org_id = ${orgId} and j.provider = ${PROVIDER} and not (j.settings ? 'faceRefine')
       order by j.created_at desc
       limit 20`),
   );
@@ -993,6 +995,7 @@ interface H3Job {
     workerId?: string;
     productionRunId?: string;
     cancelRequested?: boolean;
+    faceRefine?: FaceState;
     imageFileId?: string | null;
     imageUploadName?: string | null;
     prompt?: string;
@@ -1104,14 +1107,17 @@ export async function submitH3Job(db: Db, env: ServiceEnv, jobId: string) {
       claimed.id,
     );
     const workflow = h3Workflow();
-    if (!workflow) throw badRequest(MISSING);
     const settings = claimed.settings ?? {};
+    if (!settings.faceRefine && !workflow) throw badRequest(MISSING);
     const [worker] = await db
       .select()
       .from(gpuWorkers)
       .where(sql`${gpuWorkers.id} = ${settings.workerId ?? null} and ${gpuWorkers.orgId} = ${claimed.orgId}`)
       .limit(1);
     if (!worker?.enabled) throw badRequest('The PC for this job is no longer in the list.');
+    const facePrompt = settings.faceRefine
+      ? await prepareFaceChunk(env, claimed, worker.baseUrl, uploadBytes)
+      : null;
     const segments = settings.segments ?? [];
     const names = new Map<string, string>();
     const place = async (
@@ -1242,22 +1248,24 @@ export async function submitH3Job(db: Db, env: ServiceEnv, jobId: string) {
     const named = typeof settings.projectName === 'string' ? settings.projectName.trim() : '';
     const projectName = named || `cos${claimed.id.replace(/-/g, '').slice(0, 12)}`;
     const seed = Math.floor(Math.random() * 1_000_000_000_000_000);
-    const prompt = buildH3Prompt(workflow.graph, {
-      projectName,
-      segments: built,
-      seed,
-      aspectRatio: settings.aspectRatio || '9:16 (Portrait Widescreen)',
-      megapixels: settings.megapixels ?? 1,
-      resolution: settings.resolution,
-      upscaleBy: settings.upscaleBy,
-      samplingMode: settings.samplingMode,
-      transitionRatio: settings.transitionRatio,
-      lowresScale: settings.lowresScale,
-      highresTiling: settings.highresTiling,
-      tileCount: settings.tileCount,
-      audioLocked: settings.audioLocked !== false,
-      videoLocked: settings.videoLocked === true,
-    });
+    const prompt =
+      facePrompt ??
+      buildH3Prompt(workflow!.graph, {
+        projectName,
+        segments: built,
+        seed,
+        aspectRatio: settings.aspectRatio || '9:16 (Portrait Widescreen)',
+        megapixels: settings.megapixels ?? 1,
+        resolution: settings.resolution,
+        upscaleBy: settings.upscaleBy,
+        samplingMode: settings.samplingMode,
+        transitionRatio: settings.transitionRatio,
+        lowresScale: settings.lowresScale,
+        highresTiling: settings.highresTiling,
+        tileCount: settings.tileCount,
+        audioLocked: settings.audioLocked !== false,
+        videoLocked: settings.videoLocked === true,
+      });
     const live = rowsOf<{ status: string }>(
       await db.execute(sql`select status from generation_jobs where id = ${claimed.id}`),
     )[0];
@@ -1332,7 +1340,7 @@ type HistoryEntry = {
 function videosFromHistory(entry: HistoryEntry) {
   const message = (entry.status?.messages ?? []).find(
     (m) => Array.isArray(m) && m[0] === 'execution_error',
-  ) as [string, { exception_message?: string }] | undefined;
+  ) as [string, { exception_message?: string; node_id?: string }] | undefined;
   const outputs: NonNullable<H3Job['settings']['outputs']> = [];
   for (const [node, out] of Object.entries(entry.outputs ?? {})) {
     for (const value of Object.values(out ?? {})) {
@@ -1352,7 +1360,13 @@ function videosFromHistory(entry: HistoryEntry) {
   const status = entry.status?.status_str;
   const completed =
     entry.status?.completed === true || status === 'success' || (outputs.length > 0 && status !== 'error');
-  return { outputs, error: message?.[1]?.exception_message, status, completed };
+  return {
+    outputs,
+    error: message?.[1]?.exception_message,
+    errorNode: message?.[1]?.node_id,
+    status,
+    completed,
+  };
 }
 
 async function loadHistory(baseUrl: string, promptId: string) {
@@ -1405,7 +1419,8 @@ export async function pollRunningH3(db: Db, env: ServiceEnv) {
   for (const job of running) {
     const age = Date.now() - new Date(job.startedAt ?? 0).getTime();
     if (!job.promptId) {
-      if (age > 3 * 60_000) await failJob(db, job.id, 'The video did not start. Press Generate again.');
+      if (age > (job.settings.faceRefine ? 15 : 3) * 60_000)
+        await failJob(db, job.id, 'The video did not start. Press Generate again.');
       else
         await db.execute(sql`
           update generation_jobs
@@ -1454,7 +1469,13 @@ export async function pollRunningH3(db: Db, env: ServiceEnv) {
         await db.execute(
           sql`update generation_jobs set status='CANCELLED',error='Owner interrupted render.',finished_at=now(),updated_at=now() where id=${job.id} and status='RUNNING'`,
         );
-      else await failJob(db, job.id, entry.error || 'ComfyUI stopped this video.');
+      else if (job.settings.faceRefine && isNoFaceError(entry.errorNode, entry.error)) {
+        try {
+          await bypassFaceChunk(db, env, job, worker.baseUrl);
+        } catch (err) {
+          await failJob(db, job.id, err instanceof Error ? err.message : 'No-face bypass failed.');
+        }
+      } else await failJob(db, job.id, entry.error || 'ComfyUI stopped this video.');
       updated += 1;
       continue;
     }
@@ -1464,6 +1485,15 @@ export async function pollRunningH3(db: Db, env: ServiceEnv) {
       continue;
     }
     if (!entry.completed || !entry.outputs.length) continue;
+    if (job.settings.faceRefine) {
+      try {
+        await finishFaceChunk(db, env, job, worker.baseUrl, entry.outputs);
+      } catch (error) {
+        await failJob(db, job.id, error instanceof Error ? error.message : 'Refinement assembly failed.');
+      }
+      updated += 1;
+      continue;
+    }
     const completed = await db.transaction(async (tx) => {
       const saved = rowsOf<{ id: string }>(
         await tx.execute(sql`

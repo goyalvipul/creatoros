@@ -71,9 +71,9 @@ export function faceContextChunks(frames: number, maxFrames: number, cuts: numbe
 /** Budget is in decoded frames at the H3 processing cadence (24 FPS), not source seconds. */
 export function faceFrameBudget(options: FaceOptions, width: number, height: number) {
   const requested = options.singlePassFrames ?? 243;
-  if (options.mode === 'face') return Math.min(requested, 243);
-  // Full-frame VOSR2 is substantially more memory intensive; initial limits are conservative.
   const referencePixels = 1664 * 928;
+  if (options.mode === 'face') return Math.max(5, Math.min(requested, Math.floor(243 * Math.min(1, referencePixels / (width * height)))));
+  // Full-frame VOSR2 is substantially more memory intensive; initial limits are conservative.
   return Math.max(5, Math.min(requested, Math.floor(56 * Math.min(1, referencePixels / (width * height)))));
 }
 

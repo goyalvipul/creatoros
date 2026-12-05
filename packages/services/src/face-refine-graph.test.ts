@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
   buildFaceRefineGraph,
@@ -11,6 +12,7 @@ import {
   planFaceChunks,
   isGpuMemoryError,
   splitFaceChunkForOom,
+  type FaceGraph,
 } from './face-refine-graph';
 
 describe('standalone face refinement', () => {
@@ -140,4 +142,20 @@ describe('adaptive face processing', () => {
     expect(graph['163']?.inputs.identity_reference).toEqual(['259', 0]);
     expect(graph['163']?.inputs.absent_shots).toBe('by_identity');
   });
+});
+
+it('matches the extracted machine-tested refinement branch except explicit standalone I/O and runtime seeds', () => {
+  const expected = JSON.parse(readFileSync(new URL('./fixtures/h3-fixed-3-refinement.json', import.meta.url), 'utf8')) as FaceGraph;
+  expected['163']!.inputs.images = ['260', 0];
+  expected['191']!.inputs.base_images = ['260', 0];
+  expected['250']!.inputs.audio = ['260', 2];
+  expected['257']!.inputs.image = 'identity.png';
+  expected['165']!.inputs.noise_seed = 7;
+  expected['187']!.inputs.seed = 7;
+  expected['192']!.inputs.filename_prefix = 'face-test';
+  expected['192']!.inputs.crf = 0;
+  expected['192']!.inputs.save_metadata = false;
+  delete expected['192']!.inputs.audio;
+  expected['260'] = { class_type: 'VHS_LoadVideo', inputs: { video: 'source.mp4', force_rate: 0, custom_width: 0, custom_height: 0, frame_load_cap: 0, skip_first_frames: 0, select_every_nth: 1, format: 'None' } };
+  expect(buildFaceRefineGraph({ video: 'source.mp4', reference: 'identity.png', prefix: 'face-test', seed: 7, options: FACE_DEFAULTS })).toEqual(expected);
 });

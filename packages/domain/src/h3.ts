@@ -35,11 +35,11 @@ export type H3SamplingMode = (typeof H3_SAMPLING_MODES)[number];
 export const LONG_VIDEO_H3_DEFAULTS = {
   aspect: '16:9 (Widescreen)',
   resolution: H3_MEGAPIXEL_MODE,
-  megapixels: 1,
+  megapixels: 1.5,
   upscaleBy: 1.5,
-  samplingMode: 'single',
-  transitionRatio: 0.6,
-  lowresScale: 0.6,
+  samplingMode: 'selflift',
+  transitionRatio: 0.5,
+  lowresScale: 0.65,
   highresTiling: false,
   tileCount: 2,
 } as const;

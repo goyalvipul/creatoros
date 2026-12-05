@@ -1,8 +1,27 @@
 import { describe, expect, it } from 'vitest';
 import { h3Canvas, longVideoH3Settings, LONG_VIDEO_H3_DEFAULTS, longVideoH3Resolutions } from './h3';
 describe('Long Videos H3 settings', () => {
-  it('keeps legacy defaults and preserves user selections', () => {
-    expect(longVideoH3Settings({ resolution: '1' })).toEqual(LONG_VIDEO_H3_DEFAULTS);
+  it('uses the approved SelfLift defaults for new projects', () => {
+    expect(longVideoH3Settings({})).toEqual({
+      aspect: '16:9 (Widescreen)',
+      resolution: 'width x height (megapixels)',
+      megapixels: 1.5,
+      upscaleBy: 1.5,
+      samplingMode: 'selflift',
+      transitionRatio: 0.5,
+      lowresScale: 0.65,
+      highresTiling: false,
+      tileCount: 2,
+    });
+    expect(longVideoH3Settings({})).toEqual(LONG_VIDEO_H3_DEFAULTS);
+  });
+
+  it('preserves explicitly selected settings and normalizes legacy resolution mode', () => {
+    expect(longVideoH3Settings({ resolution: '1', megapixels: 1, samplingMode: 'single' })).toMatchObject({
+      resolution: 'width x height (megapixels)',
+      megapixels: 1,
+      samplingMode: 'single',
+    });
     expect(
       longVideoH3Settings({ aspect: '9:16', megapixels: 1.2, upscaleBy: 1.35, samplingMode: 'dual' }),
     ).toMatchObject({

@@ -481,9 +481,7 @@ describe('SelfLift and Passthrough project modes', () => {
     expect(single['15']?.inputs?.['enabled_tiling.tile_count']).toBeUndefined();
   });
   it('requires footage and accepts a video-only passthrough segment', () => {
-    expect(() =>
-      buildH3Prompt(graph, { ...base, segments: [segment], samplingMode: 'passthrough' }),
-    ).toThrow();
+    expect(() => buildH3Prompt(graph, { ...base, segments: [segment], samplingMode: 'passthrough' })).toThrow();
     const prompt = buildH3Prompt(graph, {
       ...base,
       segments: [{ ...segment, videoName: 'existing.mp4' }],

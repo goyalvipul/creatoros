@@ -17,7 +17,14 @@ import {
   type H3SegmentDraft,
   type H3TaskMode,
 } from '@creatoros/db';
-import { h3AspectRatio } from '@creatoros/domain';
+import {
+  H3_MEGAPIXEL_MODE,
+  LONG_VIDEO_H3_DEFAULTS,
+  h3AspectRatio,
+  h3Canvas,
+  h3ScaledCanvas,
+  type H3SamplingMode,
+} from '@creatoros/domain';
 import { readAgentFileBytes } from './agent-file';
 import { audit } from './audit';
 import {
@@ -135,10 +142,19 @@ export function buildH3Prompt(
     seed: number;
     aspectRatio: string;
     megapixels: number;
+    resolution?: string;
+    upscaleBy?: number;
+    samplingMode?: H3SamplingMode;
+    transitionRatio?: number;
+    lowresScale?: number;
+    highresTiling?: boolean;
+    tileCount?: number;
     audioLocked: boolean;
     videoLocked?: boolean;
   },
 ) {
+  if (input.samplingMode === 'passthrough' && input.segments.some((segment) => !segment.videoName))
+    throw badRequest('Passthrough requires a reference video for every segment.');
   const copy = structuredClone(graph) as Graph;
   delete copy['37'];
   delete copy['38'];
@@ -267,10 +283,18 @@ export function buildH3Prompt(
       audio_locked: false,
     });
   }
+  const resolution =
+    input.resolution === '1' || input.resolution == null ? H3_MEGAPIXEL_MODE : input.resolution;
+  const canvas = h3Canvas(input.aspectRatio, input.megapixels, resolution);
   if (editor?.inputs) {
-    editor.inputs.resolution = 'width x height (megapixels)';
-    editor.inputs['resolution.aspect_ratio'] = h3AspectRatio(input.aspectRatio) ?? input.aspectRatio;
-    editor.inputs['resolution.megapixels'] = input.megapixels;
+    editor.inputs.resolution = resolution;
+    if (resolution === H3_MEGAPIXEL_MODE) {
+      editor.inputs['resolution.aspect_ratio'] = h3AspectRatio(input.aspectRatio) ?? input.aspectRatio;
+      editor.inputs['resolution.megapixels'] = input.megapixels;
+    } else {
+      delete editor.inputs['resolution.aspect_ratio'];
+      delete editor.inputs['resolution.megapixels'];
+    }
     editor.inputs.format = 'MiniMax';
     editor.inputs.track_data = JSON.stringify({
       ...previous,
@@ -283,13 +307,31 @@ export function buildH3Prompt(
   if (project?.inputs) {
     project.inputs.project_name = input.projectName;
     project.inputs.seed = input.seed;
+    if (input.upscaleBy !== undefined) project.inputs.upscale_by = input.upscaleBy;
+    if (input.samplingMode !== undefined) project.inputs.sampling_mode = input.samplingMode;
+    delete project.inputs['sampling_mode.transition_ratio'];
+    delete project.inputs['sampling_mode.lowres_scale'];
+    if (input.samplingMode === 'selflift') {
+      project.inputs['sampling_mode.transition_ratio'] =
+        input.transitionRatio ?? LONG_VIDEO_H3_DEFAULTS.transitionRatio;
+      project.inputs['sampling_mode.lowres_scale'] = input.lowresScale ?? LONG_VIDEO_H3_DEFAULTS.lowresScale;
+    }
+    if (input.highresTiling !== undefined) {
+      const tiling =
+        input.highresTiling && (input.samplingMode === 'dual' || input.samplingMode === 'selflift');
+      project.inputs.enabled_tiling = tiling ? 'true' : 'false';
+      delete project.inputs['enabled_tiling.tile_count'];
+      if (tiling)
+        project.inputs['enabled_tiling.tile_count'] = input.tileCount ?? LONG_VIDEO_H3_DEFAULTS.tileCount;
+    }
   }
   const combine = copy['17'];
   if (combine?.inputs) {
     combine.inputs.project_data = JSON.stringify({
       project_name: input.projectName,
-      width: 768,
-      height: 1376,
+      ...(input.samplingMode === 'dual'
+        ? h3ScaledCanvas(canvas, input.upscaleBy ?? LONG_VIDEO_H3_DEFAULTS.upscaleBy)
+        : canvas),
       frame_rate: FPS,
       clips: [],
       auto_combine: true,
@@ -956,6 +998,13 @@ interface H3Job {
     prompt?: string;
     aspectRatio?: string;
     megapixels?: number;
+    resolution?: string;
+    upscaleBy?: number;
+    samplingMode?: H3SamplingMode;
+    transitionRatio?: number;
+    lowresScale?: number;
+    highresTiling?: boolean;
+    tileCount?: number;
     audioLocked?: boolean;
     videoLocked?: boolean;
     segments?: H3SegmentDraft[];
@@ -1114,7 +1163,8 @@ export async function submitH3Job(db: Db, env: ServiceEnv, jobId: string) {
         );
         if (name) imageNames.push({ name, shared: image.shared === true });
       }
-      if (!imageNames.length) throw badRequest(`Segment ${i + 1} has no picture.`);
+      if (!imageNames.length && settings.samplingMode !== 'passthrough')
+        throw badRequest(`Segment ${i + 1} has no picture.`);
       let audioName: string | null = null;
       let audioSpanSec: number | null = null;
       if (segment.audioTrim && (segment.audioFileId || segment.audioUploadName)) {
@@ -1171,6 +1221,8 @@ export async function submitH3Job(db: Db, env: ServiceEnv, jobId: string) {
       const durationSec = await durationOf(db, claimed.orgId, segment.audioFileId, segment.durationSec);
       if (durationSec == null)
         throw badRequest(`Enter how many seconds segment ${i + 1} is. Its length was not scanned.`);
+      if (settings.samplingMode === 'passthrough' && !videoName)
+        throw badRequest(`Segment ${i + 1} needs a reference video for Passthrough.`);
       if (durationSec > MAX_SECONDS)
         throw badRequest(`Segment ${i + 1} is longer than ${MAX_SECONDS} seconds.`);
       built.push({
@@ -1195,7 +1247,14 @@ export async function submitH3Job(db: Db, env: ServiceEnv, jobId: string) {
       segments: built,
       seed,
       aspectRatio: settings.aspectRatio || '9:16 (Portrait Widescreen)',
-      megapixels: settings.megapixels || 1,
+      megapixels: settings.megapixels ?? 1,
+      resolution: settings.resolution,
+      upscaleBy: settings.upscaleBy,
+      samplingMode: settings.samplingMode,
+      transitionRatio: settings.transitionRatio,
+      lowresScale: settings.lowresScale,
+      highresTiling: settings.highresTiling,
+      tileCount: settings.tileCount,
       audioLocked: settings.audioLocked !== false,
       videoLocked: settings.videoLocked === true,
     });

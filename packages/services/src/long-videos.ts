@@ -22,6 +22,8 @@ import {
   clipTitle,
   clipVideoFit,
   h3AspectRatio,
+  H3_MEGAPIXEL_MODE,
+  longVideoH3Settings,
   h3RequestSeconds,
   imageFileKey,
   isDefaultClipTitle,
@@ -181,7 +183,7 @@ export async function listLongVideos(ctx: Ctx) {
 
 export async function createLongVideo(
   ctx: Ctx,
-  input: { title: string; brandId?: string | null; aspect?: string },
+  input: { title: string; brandId?: string | null } & Parameters<typeof longVideoH3Settings>[0],
 ) {
   const title = input.title.trim();
   if (!title) throw badRequest('Name the project.');
@@ -191,7 +193,7 @@ export async function createLongVideo(
       orgId: ctx.orgId,
       brandId: input.brandId ?? null,
       title: title.slice(0, 160),
-      aspect: h3Aspect(input.aspect || '16:9'),
+      ...checkedRenderSettings(input),
     })
     .returning();
   await ensureStudioProject(ctx, row!);
@@ -237,8 +239,12 @@ export async function getLongVideo(ctx: Ctx, id: string) {
   return { project, scenes, refs, workers };
 }
 
-function h3Aspect(stored: string) {
-  return h3AspectRatio(stored) ?? '16:9 (Widescreen)';
+function checkedRenderSettings(input: Parameters<typeof longVideoH3Settings>[0]) {
+  try {
+    return longVideoH3Settings(input);
+  } catch (err) {
+    throw badRequest(err instanceof Error ? err.message : 'Invalid H3 render settings.');
+  }
 }
 
 export async function updateLongVideo(
@@ -248,6 +254,13 @@ export async function updateLongVideo(
     title?: string;
     aspect?: string;
     megapixels?: number;
+    resolution?: string;
+    upscaleBy?: number;
+    samplingMode?: string;
+    transitionRatio?: number;
+    lowresScale?: number;
+    highresTiling?: boolean;
+    tileCount?: number;
     taskMode?: string;
     continuity?: string;
     refSize?: string;
@@ -256,15 +269,59 @@ export async function updateLongVideo(
     targetSceneMs?: number;
   },
 ) {
-  await owned(ctx, id);
+  const current = await owned(ctx, id);
+  const renderPatch =
+    patch.aspect !== undefined ||
+    patch.resolution !== undefined ||
+    patch.megapixels !== undefined ||
+    patch.upscaleBy !== undefined ||
+    patch.samplingMode !== undefined ||
+    patch.transitionRatio !== undefined ||
+    patch.lowresScale !== undefined ||
+    patch.highresTiling !== undefined ||
+    patch.tileCount !== undefined;
+  const render = renderPatch
+    ? checkedRenderSettings({
+        aspect: patch.aspect ?? current.aspect,
+        resolution:
+          patch.resolution ??
+          (patch.aspect && h3AspectRatio(patch.aspect) !== h3AspectRatio(current.aspect)
+            ? H3_MEGAPIXEL_MODE
+            : current.resolution),
+        megapixels: patch.megapixels ?? current.megapixels,
+        upscaleBy: patch.upscaleBy ?? current.upscaleBy,
+        samplingMode: patch.samplingMode ?? current.samplingMode,
+        transitionRatio: patch.transitionRatio ?? current.transitionRatio,
+        lowresScale: patch.lowresScale ?? current.lowresScale,
+        highresTiling: patch.highresTiling ?? current.highresTiling,
+        tileCount: patch.tileCount ?? current.tileCount,
+      })
+    : null;
+  const changed =
+    render &&
+    (render.aspect !== h3AspectRatio(current.aspect) ||
+      render.resolution !== current.resolution ||
+      render.megapixels !== current.megapixels ||
+      render.upscaleBy !== current.upscaleBy ||
+      render.samplingMode !== current.samplingMode ||
+      render.transitionRatio !== current.transitionRatio ||
+      render.lowresScale !== current.lowresScale ||
+      render.highresTiling !== current.highresTiling ||
+      render.tileCount !== current.tileCount);
+  if (changed) {
+    const active = await ctx.db
+      .select({ id: longVideoScenes.id })
+      .from(longVideoScenes)
+      .where(and(eq(longVideoScenes.projectId, id), sql`${longVideoScenes.status} in ('QUEUED', 'RUNNING')`))
+      .limit(1);
+    if (active.length || current.batchState === 'run')
+      throw badRequest('Pause generation and wait for active scenes before changing render settings.');
+  }
   const [row] = await ctx.db
     .update(longVideoProjects)
     .set({
       ...(patch.title != null ? { title: patch.title.trim().slice(0, 160) } : {}),
-      ...(patch.aspect && h3AspectRatio(patch.aspect) ? { aspect: h3AspectRatio(patch.aspect)! } : {}),
-      ...(patch.megapixels === 0.5 || patch.megapixels === 1 || patch.megapixels === 1.5
-        ? { megapixels: patch.megapixels }
-        : {}),
+      ...(render ?? {}),
       ...(patch.taskMode === 'i2v' ||
       patch.taskMode === 'ref' ||
       patch.taskMode === 'v2v' ||
@@ -284,6 +341,11 @@ export async function updateLongVideo(
     })
     .where(eq(longVideoProjects.id, id))
     .returning();
+  if (changed)
+    await ctx.db
+      .update(longVideoScenes)
+      .set({ outdated: true, updatedAt: new Date() })
+      .where(and(eq(longVideoScenes.projectId, id), sql`${longVideoScenes.takePath} is not null`));
   if (patch.title != null && row?.creativeProjectId)
     await syncStudioTitle(ctx, row.creativeProjectId, row.title);
   return row!;
@@ -809,6 +871,7 @@ async function syncQueuedSong(ctx: Ctx, projectId: string) {
     if (!job) continue;
     const settings = job.settings as {
       longVideoSceneIds?: string[];
+      samplingMode?: string;
       segments?: { audioStartSec?: number; audioUseSec?: number; durationSec?: number }[];
     };
     let changed = false;
@@ -818,7 +881,10 @@ async function syncQueuedSong(ctx: Ctx, projectId: string) {
       if (!scene || !segment) continue;
       segment.audioStartSec = scene.startMs / 1000;
       segment.audioUseSec = (scene.endMs - scene.startMs) / 1000;
-      segment.durationSec = h3RequestSeconds(scene.endMs - scene.startMs, scene.renderMs).renderSec;
+      segment.durationSec =
+        settings.samplingMode === 'passthrough'
+          ? segment.audioUseSec
+          : h3RequestSeconds(scene.endMs - scene.startMs, scene.renderMs).renderSec;
       changed = true;
     }
     if (!changed) continue;
@@ -1519,6 +1585,35 @@ async function queueLongVideoGroup(
     .from(longVideoRefs)
     .where(eq(longVideoRefs.projectId, projectId))
     .orderBy(longVideoRefs.createdAt, longVideoRefs.id);
+  const passthrough = project.samplingMode === 'passthrough';
+  if (passthrough) {
+    for (const scene of chosen) {
+      const direct = scene.videoStartMs != null && scene.videoEndMs != null && scene.videoName;
+      const track = project.motionPlan?.tracks.find((item) => item.id === scene.motionTrackId);
+      const source = project.motionPlan?.sources.find((item) => item.id === track?.sourceId);
+      const ref = matchMotionFile(
+        refs.filter((item) => item.kind === 'motion'),
+        direct ? scene.videoName : (source?.filename ?? null),
+      );
+      const range = direct
+        ? {
+            status: clipVideoFit(scene.videoStartMs!, scene.videoEndMs!, ref),
+            videoStartMs: scene.videoStartMs!,
+            videoEndMs: scene.videoEndMs!,
+          }
+        : track && ref
+          ? motionVideoRange(track, scene.startMs, scene.endMs, ref.durationMs)
+          : null;
+      if (!range || range.status !== 'ready' || !ref)
+        throw badRequest(
+          `Scene ${scene.position}: Passthrough needs a valid reference video covering the song section.`,
+        );
+      if (range.videoEndMs - range.videoStartMs < scene.endMs - scene.startMs)
+        throw badRequest(
+          `Scene ${scene.position}: Passthrough reference video is shorter than the song section.`,
+        );
+    }
+  }
   let audioName = project.comfyAudioName;
   if (!audioName || project.comfyAudioWorkerId !== worker.id) {
     audioName = await uploadToWorker(worker.baseUrl, {
@@ -1539,7 +1634,9 @@ async function queueLongVideoGroup(
   const segments = [];
   for (const [index, scene] of chosen.entries()) {
     const slice = scene.endMs - scene.startMs;
-    const asked = h3RequestSeconds(slice, scene.renderMs);
+    const asked = passthrough
+      ? { audioSec: slice / 1000, renderSec: slice / 1000, note: null }
+      : h3RequestSeconds(slice, scene.renderMs);
     if (asked.note && (slice > 15_000 || (scene.renderMs ?? 0) > 15_000))
       throw badRequest(`Scene ${scene.position}: ${asked.note}`);
     if (scene.videoStartMs != null && scene.videoEndMs != null) {
@@ -1563,12 +1660,12 @@ async function queueLongVideoGroup(
       (ref) => ref.kind !== 'motion' && (ref.sceneId === scene.id || ref.sceneId == null),
     );
     const pictures = orderByPlanName(pool, scene.imageOrder ?? []).slice(0, 8);
-    if (!pictures.length)
+    if (!pictures.length && !passthrough)
       throw badRequest(
         `Add a reference picture to scene ${scene.position}, or one shared picture for the project.`,
       );
     const images = [];
-    for (const picture of pictures) {
+    for (const picture of passthrough ? [] : pictures) {
       const imageName = await uploadToWorker(worker.baseUrl, {
         bytes: await readFile(safeFile(ctx.env.attachmentsDir, picture.path)),
         name: `lv_${picture.id.slice(0, 8)}.png`,
@@ -1588,7 +1685,7 @@ async function queueLongVideoGroup(
     segmentSeconds.push(asked.renderSec);
     segments.push({
       continuity: index === 0 ? 'shot' : 'context',
-      taskMode,
+      taskMode: passthrough ? 'ref' : taskMode,
       refImageSize: project.refSize === 'match' ? 'match' : 'max',
       prompt: scene.prompt.trim(),
       audioFileId: null,
@@ -1623,8 +1720,15 @@ async function queueLongVideoGroup(
         variantId: studio.variantId,
         assetId: studio.assetId,
         assetVersionId: studio.assetVersionId,
-        aspectRatio: h3Aspect(project.aspect),
-        megapixels: project.megapixels === 0.5 || project.megapixels === 1.5 ? project.megapixels : 1,
+        aspectRatio: project.aspect,
+        resolution: project.resolution,
+        megapixels: project.megapixels,
+        upscaleBy: project.upscaleBy,
+        samplingMode: project.samplingMode,
+        transitionRatio: project.transitionRatio,
+        lowresScale: project.lowresScale,
+        highresTiling: project.highresTiling,
+        tileCount: project.tileCount,
         audioLocked: true,
         videoLocked: true,
         prompt: segments

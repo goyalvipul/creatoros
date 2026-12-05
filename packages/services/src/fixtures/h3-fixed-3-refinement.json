@@ -31,10 +31,7 @@
     "inputs": {
       "lora_name": "pika_h3_flex_turbo_8step_hd_ref2va.safetensors",
       "strength_model": 1,
-      "model": [
-        "147",
-        0
-      ]
+      "model": ["147", 0]
     }
   },
   "147": {
@@ -49,10 +46,7 @@
       "extra_tokens": 256,
       "sink_conditioning": "exact_kv_and_rows",
       "verbose": false,
-      "model": [
-        "30",
-        0
-      ]
+      "model": ["30", 0]
     }
   },
   "163": {
@@ -81,45 +75,21 @@
       "X": 0,
       "Y": 0,
       "frame_index": 0,
-      "images": [
-        "131",
-        0
-      ]
+      "images": ["131", 0]
     }
   },
   "164": {
     "class_type": "MiniMaxH3ReferenceToVideo",
     "inputs": {
       "prompt": "",
-      "width": [
-        "163",
-        4
-      ],
-      "height": [
-        "163",
-        5
-      ],
-      "length": [
-        "163",
-        6
-      ],
+      "width": ["163", 4],
+      "height": ["163", 5],
+      "length": ["163", 6],
       "ref_image_size": "match",
-      "clip": [
-        "15",
-        0
-      ],
-      "vae": [
-        "3",
-        0
-      ],
-      "audio_vae": [
-        "4",
-        0
-      ],
-      "ref_images.ref_image_0": [
-        "259",
-        0
-      ]
+      "clip": ["15", 0],
+      "vae": ["3", 0],
+      "audio_vae": ["4", 0],
+      "ref_images.ref_image_0": ["259", 0]
     }
   },
   "165": {
@@ -131,14 +101,8 @@
   "171": {
     "class_type": "BasicGuider",
     "inputs": {
-      "model": [
-        "254",
-        0
-      ],
-      "conditioning": [
-        "164",
-        0
-      ]
+      "model": ["254", 0],
+      "conditioning": ["164", 0]
     }
   },
   "172": {
@@ -150,26 +114,11 @@
   "174": {
     "class_type": "SamplerCustomAdvanced",
     "inputs": {
-      "noise": [
-        "165",
-        0
-      ],
-      "guider": [
-        "171",
-        0
-      ],
-      "sampler": [
-        "172",
-        0
-      ],
-      "sigmas": [
-        "175",
-        0
-      ],
-      "latent_image": [
-        "247",
-        0
-      ]
+      "noise": ["165", 0],
+      "guider": ["171", 0],
+      "sampler": ["172", 0],
+      "sigmas": ["175", 0],
+      "latent_image": ["247", 0]
     }
   },
   "175": {
@@ -178,23 +127,14 @@
       "scheduler": "beta",
       "steps": 8,
       "denoise": 0.5,
-      "model": [
-        "121",
-        0
-      ]
+      "model": ["121", 0]
     }
   },
   "183": {
     "class_type": "VAEDecode",
     "inputs": {
-      "samples": [
-        "174",
-        0
-      ],
-      "vae": [
-        "3",
-        0
-      ]
+      "samples": ["174", 0],
+      "vae": ["3", 0]
     }
   },
   "187": {
@@ -207,14 +147,8 @@
       "tile_overlap": 32,
       "vae_tile_size": 1024,
       "vae_tile_overlap": 32,
-      "model": [
-        "188",
-        0
-      ],
-      "image": [
-        "183",
-        0
-      ]
+      "model": ["188", 0],
+      "image": ["183", 0]
     }
   },
   "188": {
@@ -234,22 +168,10 @@
       "blend": 1,
       "undetected_frames": "fade_out",
       "feather_scales_with_crop": false,
-      "base_images": [
-        "131",
-        0
-      ],
-      "refined_crops": [
-        "187",
-        0
-      ],
-      "transform": [
-        "163",
-        1
-      ],
-      "masks": [
-        "236",
-        0
-      ]
+      "base_images": ["131", 0],
+      "refined_crops": ["187", 0],
+      "transform": ["163", 1],
+      "masks": ["236", 0]
     }
   },
   "192": {
@@ -265,14 +187,8 @@
       "trim_to_audio": false,
       "pingpong": false,
       "save_output": true,
-      "images": [
-        "191",
-        0
-      ],
-      "audio": [
-        "133",
-        0
-      ]
+      "images": ["191", 0],
+      "audio": ["133", 0]
     }
   },
   "233": {
@@ -285,10 +201,7 @@
     "class_type": "CLIPTextEncode",
     "inputs": {
       "text": "face",
-      "clip": [
-        "233",
-        1
-      ]
+      "clip": ["233", 1]
     }
   },
   "235": {
@@ -297,28 +210,16 @@
       "detection_threshold": 0.5,
       "max_objects": 1,
       "detect_interval": 1,
-      "images": [
-        "163",
-        0
-      ],
-      "model": [
-        "233",
-        0
-      ],
-      "conditioning": [
-        "234",
-        0
-      ]
+      "images": ["163", 0],
+      "model": ["233", 0],
+      "conditioning": ["234", 0]
     }
   },
   "236": {
     "class_type": "SAM3_TrackToMask",
     "inputs": {
       "object_indices": "0",
-      "track_data": [
-        "235",
-        0
-      ]
+      "track_data": ["235", 0]
     }
   },
   "240": {
@@ -329,10 +230,7 @@
       "method.shrink": 12,
       "method.min_frames": 4,
       "edge_grow": 16,
-      "masks": [
-        "236",
-        0
-      ]
+      "masks": ["236", 0]
     }
   },
   "241": {
@@ -344,66 +242,36 @@
       "grow_spatial": 36,
       "grow_temporal": 1,
       "grow_temp_mode": "both",
-      "masks": [
-        "240",
-        0
-      ],
-      "vae": [
-        "3",
-        0
-      ]
+      "masks": ["240", 0],
+      "vae": ["3", 0]
     }
   },
   "242": {
     "class_type": "SetLatentNoiseMask",
     "inputs": {
-      "samples": [
-        "244",
-        0
-      ],
-      "mask": [
-        "241",
-        0
-      ]
+      "samples": ["244", 0],
+      "mask": ["241", 0]
     }
   },
   "244": {
     "class_type": "VAEEncode",
     "inputs": {
-      "pixels": [
-        "163",
-        0
-      ],
-      "vae": [
-        "3",
-        0
-      ]
+      "pixels": ["163", 0],
+      "vae": ["3", 0]
     }
   },
   "247": {
     "class_type": "LTXVConcatAVLatent",
     "inputs": {
-      "video_latent": [
-        "242",
-        0
-      ],
-      "audio_latent": [
-        "252",
-        0
-      ]
+      "video_latent": ["242", 0],
+      "audio_latent": ["252", 0]
     }
   },
   "250": {
     "class_type": "VAEEncodeAudio",
     "inputs": {
-      "audio": [
-        "133",
-        0
-      ],
-      "vae": [
-        "4",
-        0
-      ]
+      "audio": ["133", 0],
+      "vae": ["4", 0]
     }
   },
   "251": {
@@ -417,24 +285,15 @@
   "252": {
     "class_type": "SetLatentNoiseMask",
     "inputs": {
-      "samples": [
-        "250",
-        0
-      ],
-      "mask": [
-        "251",
-        0
-      ]
+      "samples": ["250", 0],
+      "mask": ["251", 0]
     }
   },
   "254": {
     "class_type": "DifferentialDiffusion",
     "inputs": {
       "strength": 1,
-      "model": [
-        "121",
-        0
-      ]
+      "model": ["121", 0]
     }
   },
   "257": {
@@ -449,10 +308,7 @@
       "resize_type": "scale total pixels",
       "resize_type.megapixels": 2,
       "scale_method": "area",
-      "input": [
-        "257",
-        0
-      ]
+      "input": ["257", 0]
     }
   },
   "259": {
@@ -461,10 +317,7 @@
       "resize_type": "scale to multiple",
       "resize_type.multiple": 32,
       "scale_method": "area",
-      "input": [
-        "258",
-        0
-      ]
+      "input": ["258", 0]
     }
   }
 }

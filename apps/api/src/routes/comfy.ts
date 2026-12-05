@@ -197,10 +197,18 @@ export async function comfyRoutes(app: FastifyInstance, deps: AppDeps): Promise<
     if (!req.session) throw unauthorized();
     if (req.session.role !== 'OWNER') throw forbidden();
     const { id } = idParam.parse(req.params);
-    const query = z.object({ attempt: z.coerce.number().int().min(0).max(10000).optional() }).parse(req.query);
+    const query = z
+      .object({ attempt: z.coerce.number().int().min(0).max(10000).optional() })
+      .parse(req.query);
     const data = await getFaceExecution(ctxFor(deps, req), id, query.attempt);
-    for (const [key, value] of Object.entries(attachmentHeaders(query.attempt === undefined ? 'refinement-execution.json' : 'refinement-graph.json'))) reply.header(key, value);
-    return reply.header('content-type', 'application/json').header('cache-control', 'private, no-store').send(data);
+    for (const [key, value] of Object.entries(
+      attachmentHeaders(query.attempt === undefined ? 'refinement-execution.json' : 'refinement-graph.json'),
+    ))
+      reply.header(key, value);
+    return reply
+      .header('content-type', 'application/json')
+      .header('cache-control', 'private, no-store')
+      .send(data);
   });
   app.get('/comfy/face-refinement/:id/video', async (req, reply) => {
     if (!req.session) throw unauthorized();

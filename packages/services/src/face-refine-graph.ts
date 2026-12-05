@@ -72,18 +72,29 @@ export function faceContextChunks(frames: number, maxFrames: number, cuts: numbe
 export function faceFrameBudget(options: FaceOptions, width: number, height: number) {
   const requested = options.singlePassFrames ?? 243;
   const referencePixels = 1664 * 928;
-  if (options.mode === 'face') return Math.max(5, Math.min(requested, Math.floor(243 * Math.min(1, referencePixels / (width * height)))));
+  if (options.mode === 'face')
+    return Math.max(
+      5,
+      Math.min(requested, Math.floor(243 * Math.min(1, referencePixels / (width * height)))),
+    );
   // Full-frame VOSR2 is substantially more memory intensive; initial limits are conservative.
   return Math.max(5, Math.min(requested, Math.floor(56 * Math.min(1, referencePixels / (width * height)))));
 }
 
-export function planFaceChunks(frames: number, cuts: number[], options: FaceOptions, width: number, height: number) {
+export function planFaceChunks(
+  frames: number,
+  cuts: number[],
+  options: FaceOptions,
+  width: number,
+  height: number,
+) {
   const budget = faceFrameBudget(options, width, height);
   const strategy = options.strategy ?? 'auto';
-  const overlap = options.mode === 'upscale' ? 0 : options.overlapFrames ?? 12;
-  const maxInput = (count: number) => options.mode === 'upscale' ? count : h3PaddedFrames(count);
+  const overlap = options.mode === 'upscale' ? 0 : (options.overlapFrames ?? 12);
+  const maxInput = (count: number) => (options.mode === 'upscale' ? count : h3PaddedFrames(count));
   if (strategy === 'single') {
-    if (maxInput(frames) > budget) throw new Error('Single pass exceeds the initial frame budget for this mode. Choose Adaptive.');
+    if (maxInput(frames) > budget)
+      throw new Error('Single pass exceeds the initial frame budget for this mode. Choose Adaptive.');
     return [{ start: 0, count: frames, contextStart: 0, contextCount: frames }];
   }
   const bounds = [...new Set([0, ...cuts.filter((n) => n > 0 && n < frames), frames])].sort((a, b) => a - b);
@@ -101,15 +112,21 @@ export function planFaceChunks(frames: number, cuts: number[], options: FaceOpti
     const context = Math.min(overlap, Math.max(0, Math.floor((alignedBudget - 5) / 4)));
     const core = Math.max(1, alignedBudget - 2 * context);
     for (const part of faceContextChunks(count, core, [], context)) {
-      chunks.push({ start: start + part.start, count: part.count,
-        contextStart: start + part.contextStart!, contextCount: part.contextCount });
+      chunks.push({
+        start: start + part.start,
+        count: part.count,
+        contextStart: start + part.contextStart!,
+        contextCount: part.contextCount,
+      });
     }
   }
   return chunks;
 }
 
 export function isGpuMemoryError(message: string | undefined) {
-  return /(?:CUDA out of memory|CUDA error: out of memory|torch\.OutOfMemoryError|allocation on device|HIP out of memory)/i.test(message ?? '');
+  return /(?:CUDA out of memory|CUDA error: out of memory|torch\.OutOfMemoryError|allocation on device|HIP out of memory)/i.test(
+    message ?? '',
+  );
 }
 
 /** Split only the failing core; preserve completed indices and never expand across its original context. */
@@ -118,13 +135,24 @@ export function splitFaceChunkForOom(chunk: ContextChunk, options: FaceOptions):
   const left = chunk.contextStart ?? chunk.start;
   const right = left + (chunk.contextCount ?? chunk.count);
   const first = Math.floor(chunk.count / 2);
-  const overlap = options.mode === 'upscale' || first < 5 ? 0 : Math.min(options.overlapFrames ?? 12, Math.floor(first / 4));
-  const parts = [ { start: chunk.start, count: first }, { start: chunk.start + first, count: chunk.count - first } ].map((part) => {
+  const overlap =
+    options.mode === 'upscale' || first < 5
+      ? 0
+      : Math.min(options.overlapFrames ?? 12, Math.floor(first / 4));
+  const parts = [
+    { start: chunk.start, count: first },
+    { start: chunk.start + first, count: chunk.count - first },
+  ].map((part) => {
     const contextStart = Math.max(left, part.start - overlap);
-    return { ...part, contextStart, contextCount: Math.min(right, part.start + part.count + overlap) - contextStart };
+    return {
+      ...part,
+      contextStart,
+      contextCount: Math.min(right, part.start + part.count + overlap) - contextStart,
+    };
   });
-  const padded = (n: number) => options.mode === 'upscale' ? n : h3PaddedFrames(n);
-  if (parts.some((part) => padded(part.contextCount) >= padded(chunk.contextCount ?? chunk.count))) return null;
+  const padded = (n: number) => (options.mode === 'upscale' ? n : h3PaddedFrames(n));
+  if (parts.some((part) => padded(part.contextCount) >= padded(chunk.contextCount ?? chunk.count)))
+    return null;
   return parts;
 }
 
@@ -354,7 +382,18 @@ export function faceDependencyIssues(graph: FaceGraph, info: Record<string, Node
     const inputs = { ...schema.input?.required, ...schema.input?.optional };
     if (node.class_type === 'H3FaceTrackCrop' && node.inputs.identity_reference && !inputs.identity_reference)
       issues.add('H3FaceTrackCrop: update to a version supporting identity_reference.');
-    for (const key of ['unet_name', 'vae_name', 'clip_name', 'lora_name', 'ckpt_name', 'detector', 'model', 'selection', 'undetected_frames', 'absent_shots']) {
+    for (const key of [
+      'unet_name',
+      'vae_name',
+      'clip_name',
+      'lora_name',
+      'ckpt_name',
+      'detector',
+      'model',
+      'selection',
+      'undetected_frames',
+      'absent_shots',
+    ]) {
       const value = node.inputs[key];
       if (typeof value !== 'string') continue;
       const spec = inputs[key];

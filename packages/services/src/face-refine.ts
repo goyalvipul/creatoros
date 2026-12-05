@@ -726,20 +726,41 @@ export async function finishFaceChunk(
 }
 export async function retryFaceChunkAfterOom(db: Db, job: Job) {
   const state = job.settings.faceRefine;
-  if (!state || !job.promptId || !state.options.retryOnOom || state.options.strategy === 'single' || (state.oomRetries ?? 0) >= 24) return false;
+  if (
+    !state ||
+    !job.promptId ||
+    !state.options.retryOnOom ||
+    state.options.strategy === 'single' ||
+    (state.oomRetries ?? 0) >= 24
+  )
+    return false;
   const chunk = state.chunks[state.index];
   const options: FaceOptions = state.upscaleFallback ? { ...state.options, mode: 'upscale' } : state.options;
   const replacement = chunk ? splitFaceChunkForOom(chunk, options) : null;
   if (!replacement) return false;
-  const next = { ...state, chunks: [...state.chunks.slice(0, state.index), ...replacement, ...state.chunks.slice(state.index + 1)], oomRetries: (state.oomRetries ?? 0) + 1, phase: 'GPU memory limit: retrying smaller chunks' };
-  const changed = rows(await db.execute(sql`update generation_jobs set status='QUEUED',prompt_id=null,external_job_id=null,started_at=null,error=null,updated_at=now(),settings=(settings-'faceFinalizeAt')||${JSON.stringify({ faceRefine: next, progress: { phase: 'queued', detail: next.phase } })}::jsonb
-    where id=${job.id} and org_id=${job.orgId} and prompt_id=${job.promptId} and status='RUNNING' and coalesce(settings->>'cancelRequested','false')<>'true' returning id`));
+  const next = {
+    ...state,
+    chunks: [...state.chunks.slice(0, state.index), ...replacement, ...state.chunks.slice(state.index + 1)],
+    oomRetries: (state.oomRetries ?? 0) + 1,
+    phase: 'GPU memory limit: retrying smaller chunks',
+  };
+  const changed = rows(
+    await db.execute(sql`update generation_jobs set status='QUEUED',prompt_id=null,external_job_id=null,started_at=null,error=null,updated_at=now(),settings=(settings-'faceFinalizeAt')||${JSON.stringify({ faceRefine: next, progress: { phase: 'queued', detail: next.phase } })}::jsonb
+    where id=${job.id} and org_id=${job.orgId} and prompt_id=${job.promptId} and status='RUNNING' and coalesce(settings->>'cancelRequested','false')<>'true' returning id`),
+  );
   return changed.length > 0;
 }
 
 /** The exact submitted graph is exported from an organization-owned job, not from a filesystem path. */
 export async function getFaceExecution(ctx: Ctx, id: string, attempt?: number) {
-  const [job] = rows<{ settings: Job['settings']; workflow: { source?: string; executions?: { graph: FaceGraph; promptId: string }[] } }>(await ctx.db.execute(sql`select settings,workflow from generation_jobs where id=${id} and org_id=${ctx.orgId} and provider='comfyui-h3' and settings ? 'faceRefine'`));
+  const [job] = rows<{
+    settings: Job['settings'];
+    workflow: { source?: string; executions?: { graph: FaceGraph; promptId: string }[] };
+  }>(
+    await ctx.db.execute(
+      sql`select settings,workflow from generation_jobs where id=${id} and org_id=${ctx.orgId} and provider='comfyui-h3' and settings ? 'faceRefine'`,
+    ),
+  );
   if (!job?.settings.faceRefine) throw notFound('Refinement job');
   const executions = job.workflow?.executions ?? [];
   if (attempt !== undefined) {
@@ -748,7 +769,16 @@ export async function getFaceExecution(ctx: Ctx, id: string, attempt?: number) {
     return execution.graph;
   }
   const state = job.settings.faceRefine;
-  return { graphVersion: state.graphVersion ?? job.workflow?.source, sourceHash: state.sourceHash, referenceHash: state.referenceHash, source: state.source, options: state.options, seed: state.seed, chunks: state.chunks, executions };
+  return {
+    graphVersion: state.graphVersion ?? job.workflow?.source,
+    sourceHash: state.sourceHash,
+    referenceHash: state.referenceHash,
+    source: state.source,
+    options: state.options,
+    seed: state.seed,
+    chunks: state.chunks,
+    executions,
+  };
 }
 
 export async function bypassFaceChunk(db: Db, env: ServiceEnv, job: Job, origin: string) {

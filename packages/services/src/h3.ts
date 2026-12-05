@@ -26,7 +26,13 @@ import {
   type H3SamplingMode,
 } from '@creatoros/domain';
 import { readAgentFileBytes } from './agent-file';
-import { bypassFaceChunk, finishFaceChunk, prepareFaceChunk, retryFaceChunkAfterOom, type FaceState } from './face-refine';
+import {
+  bypassFaceChunk,
+  finishFaceChunk,
+  prepareFaceChunk,
+  retryFaceChunkAfterOom,
+  type FaceState,
+} from './face-refine';
 import { isNoFaceError, isGpuMemoryError } from './face-refine-graph';
 import { audit } from './audit';
 import {
@@ -1476,7 +1482,11 @@ export async function pollRunningH3(db: Db, env: ServiceEnv) {
         } catch (err) {
           await failJob(db, job.id, err instanceof Error ? err.message : 'No-face bypass failed.');
         }
-      } else if (job.settings.faceRefine && isGpuMemoryError(entry.error) && await retryFaceChunkAfterOom(db, job)) {
+      } else if (
+        job.settings.faceRefine &&
+        isGpuMemoryError(entry.error) &&
+        (await retryFaceChunkAfterOom(db, job))
+      ) {
         // Preserve all earlier parts and only re-plan the failing core. No quality parameters are changed.
       } else await failJob(db, job.id, entry.error || 'ComfyUI stopped this video.');
       updated += 1;

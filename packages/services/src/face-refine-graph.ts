@@ -53,7 +53,7 @@ export function faceContextChunks(frames: number, maxFrames: number, cuts: numbe
 }
 
 export function isNoFaceError(node: string | undefined, message: string | undefined) {
-  return node === '163' && /^No face detected in any frame\./i.test(message ?? '');
+  return String(node) === '163' && /^(?:No face detected in any frame\.|Every shot is marked as not containing the subject,)/i.test(message ?? '');
 }
 
 export function buildFaceRefineGraph(input: {
@@ -138,6 +138,7 @@ export function buildFaceRefineGraph(input: {
       smooth_method: 'gaussian',
       size_mode: 'per_frame',
       identity_track: true,
+      identity_reference: link('259'),
       identity_threshold: 0.28,
       select: 'largest_face',
       fallback_detector: 'none',
@@ -146,7 +147,7 @@ export function buildFaceRefineGraph(input: {
       identity_model: 'insightface',
       cut_detection: 'none',
       cut_threshold: 3,
-      absent_shots: 'off',
+      absent_shots: 'by_identity',
       X: 0,
       Y: 0,
       frame_index: 0,
@@ -255,6 +256,8 @@ export function faceDependencyIssues(graph: FaceGraph, info: Record<string, Node
       continue;
     }
     const inputs = { ...schema.input?.required, ...schema.input?.optional };
+    if (node.class_type === 'H3FaceTrackCrop' && !inputs.identity_reference)
+      issues.add('H3FaceTrackCrop: update to a version supporting identity_reference.');
     for (const key of ['unet_name', 'vae_name', 'clip_name', 'lora_name', 'ckpt_name', 'detector', 'model']) {
       const value = node.inputs[key];
       if (typeof value !== 'string') continue;

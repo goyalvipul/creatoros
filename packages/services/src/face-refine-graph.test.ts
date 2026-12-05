@@ -6,6 +6,8 @@ describe('standalone face refinement', () => {
   it('uses uploaded frames and reference rather than generating a new video', () => {
     const graph = buildFaceRefineGraph(input);
     expect(graph['163']?.inputs.images).toEqual(['260', 0]);
+    expect(graph['163']?.inputs.identity_reference).toEqual(['259', 0]);
+    expect(graph['163']?.inputs.absent_shots).toBe('by_identity');
     expect(graph['191']?.inputs.base_images).toEqual(['260', 0]);
     expect(graph['257']?.inputs.image).toBe('identity.png');
     expect(graph['175']?.inputs.denoise).toBe(0.35);

@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { post, refresh, useApi } from '@/lib/api';
 import { useBrands, useRoots } from '@/lib/options';
+import { LibraryImage } from '@/components/library-image';
 import { Button, Card, CardTitle, Field, Input, Notice, Select } from '@/components/ui';
 
 type Media = { fileId?: string; uploadName?: string; uploadWorkerId?: string; longVideoId?: string; sceneId?: string; label: string };
@@ -210,7 +211,7 @@ export function FaceRefinement() {
           {creatorId && mode !== 'upscale' ? (
             profile.data?.referenceFileIds[0] ? (
               <div className="flex items-center gap-3 text-sm">
-                <img className="h-16 w-16 rounded object-contain" src={`/api/v1/files/${profile.data.referenceFileIds[0]}/stream`} alt="Primary canonical reference" />
+                <LibraryImage fileId={profile.data.referenceFileIds[0]} alt="Primary canonical reference" className="h-16 w-16 rounded" contain />
                 Primary identity from {profile.data.sourceName}
               </div>
             ) : <Notice>Loading identity, or no canonical image configured in Creator Profiles.</Notice>
@@ -269,7 +270,7 @@ export function FaceRefinement() {
               <span className="text-sm">{item.status} · {item.face.index}/{item.face.chunks.length} chunks</span>
               {['QUEUED','RUNNING'].includes(item.status) ? <Button size="sm" variant="ghost" onClick={() => void control(item.id, 'cancel')}>Stop after chunk</Button> : null}
               {['FAILED','CANCELLED'].includes(item.status) ? <Button size="sm" onClick={() => void control(item.id, 'retry')}>Retry remaining</Button> : null}
-              <p className="w-full text-xs text-muted">{item.progress?.detail || item.face.phase} · {item.face.noFaceChunks?.length ?? 0} face-free chunks</p>
+              <p className="w-full text-xs text-muted">{item.status === 'SUCCEEDED' ? 'Complete' : item.progress?.detail || item.face.phase} · {item.face.noFaceChunks?.length ?? 0} face-free chunks</p>
               <progress className="w-full" max={item.face.chunks.length} value={item.face.index} />
               {item.face.libraryFileId ? <a className="text-sm text-accent" href={`/library?file=${item.face.libraryFileId}`}>Open Library file</a> : null}
               {item.face.libraryStatus && !item.face.libraryFileId ? <span className="text-xs">Library: {item.face.libraryStatus}</span> : null}

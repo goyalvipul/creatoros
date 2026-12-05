@@ -86,7 +86,7 @@ type Job = {
 };
 async function probe(file: string, checkCfr = false): Promise<Probe> {
   const { stdout } = await command('ffprobe', [
-    '-v', 'error', '-count_frames', '-show_streams', '-show_format', '-of', 'json', file,
+    '-v', 'error', '-protocol_whitelist', 'file,pipe', '-count_frames', '-show_streams', '-show_format', '-of', 'json', file,
   ]);
   const data = JSON.parse(stdout) as {
     streams: {
@@ -110,7 +110,7 @@ async function probe(file: string, checkCfr = false): Promise<Probe> {
       throw badRequest('Use an unrotated, square-pixel, 8-bit SDR yuv420p video with even dimensions, up to 4096 pixels per side.');
     if (frames / rate > 180) throw badRequest('This release supports videos up to 180 seconds.');
     const timing = await command('ffprobe', [
-      '-v', 'error', '-select_streams', 'v:0', '-show_frames',
+      '-v', 'error', '-protocol_whitelist', 'file,pipe', '-select_streams', 'v:0', '-show_frames',
       '-show_entries', 'frame=best_effort_timestamp_time', '-of', 'json', file,
     ]);
     const times = (JSON.parse(timing.stdout) as {
@@ -224,7 +224,7 @@ export async function queueFaceRefine(ctx: Ctx, input: {
     if (info.rate > 48 && input.options.mode !== 'upscale')
       throw badRequest('Face refinement currently supports up to 48 FPS.');
     const detect = await command('ffmpeg', [
-      '-hide_banner', '-i', original, '-an', '-vf', "select='gt(scene,0.35)',showinfo", '-f', 'null', '-',
+      '-hide_banner', '-protocol_whitelist', 'file,pipe', '-i', original, '-an', '-vf', "select='gt(scene,0.35)',showinfo", '-f', 'null', '-',
     ]);
     const cuts = [...detect.stderr.matchAll(/pts_time:([0-9.]+)/g)].map((m) => Math.round(Number(m[1]) * info.rate));
     const chunks = faceContextChunks(info.frames, input.options.mode === 'face' ? 168 : 32, cuts,
@@ -284,14 +284,14 @@ export async function prepareFaceChunk(env: ServiceEnv, job: Job, origin: string
   // Frame-index selection avoids keyframe seek rounding. Retiming is temporary and reversed at assembly.
   const videoFilter = `trim=start_frame=${contextStart}:end_frame=${contextStart + contextCount},setpts=N/(24*TB),fps=24,tpad=stop_mode=clone:stop=${padded - contextCount}`;
   const audio = state.source.audio && options.mode !== 'upscale'
-    ? ['-ss', String(start), '-i', original, '-map', '1:a:0', '-af',
+    ? ['-ss', String(start), '-protocol_whitelist', 'file,pipe', '-i', original, '-map', '1:a:0', '-af',
         `atrim=duration=${contextCount / state.source.rate},asetpts=PTS-STARTPTS,atempo=${24 / state.source.rate},apad,atrim=duration=${duration}`]
     : ['-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo', '-map', '1:a:0'];
   // atempo supports 0.5–100 on modern FFmpeg; lower ratios are outside the initial supported FPS.
   if (state.source.rate > 48 && state.options.mode !== 'upscale')
     throw badRequest('Face refinement currently supports up to 48 FPS.');
   await command('ffmpeg', [
-    '-v', 'error', '-y', '-i', original, ...audio.slice(0, audio.indexOf('-map')),
+    '-v', 'error', '-y', '-protocol_whitelist', 'file,pipe', '-i', original, ...audio.slice(0, audio.indexOf('-map')),
     '-map', '0:v:0', ...audio.slice(audio.indexOf('-map')), '-vf', videoFilter,
     '-r', '24', '-frames:v', String(padded), '-t', String(duration), '-c:v', 'libx264',
     '-preset', 'ultrafast', '-crf', '0', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '192k',
@@ -388,7 +388,7 @@ export async function finishFaceChunk(db: Db, env: ServiceEnv, job: Job, origin:
   if (hash(await readFile(original)) !== state.sourceHash) throw badRequest('Original source checksum changed.');
   const temporary = join(dir, 'final.tmp.mp4');
   await command('ffmpeg', [
-    '-v','error','-y','-f','concat','-safe','1','-i',manifest,'-i',original,
+    '-v','error','-y','-protocol_whitelist','file,pipe','-f','concat','-safe','1','-i',manifest,'-protocol_whitelist','file,pipe','-i',original,
     '-map','0:v:0','-map','1:a?','-vf',`settb=expr=1/(${state.source.fps}),setpts=N`,
     '-r',state.source.fps,'-c:v','libx264','-preset','medium','-crf',String(state.options.crf),
     '-pix_fmt','yuv420p','-c:a','copy','-movflags','+faststart',...colorArgs(state.source),temporary,
@@ -401,7 +401,7 @@ export async function finishFaceChunk(db: Db, env: ServiceEnv, job: Job, origin:
   if (state.source.audio) {
     const fingerprint = async (file: string) =>
       (await command('ffmpeg', [
-        '-v', 'error', '-i', file, '-map', '0:a', '-c:a', 'copy',
+        '-v', 'error', '-protocol_whitelist', 'file,pipe', '-i', file, '-map', '0:a', '-c:a', 'copy',
         '-f', 'streamhash', '-hash', 'sha256', '-',
       ])).stdout.trim();
     if ((await fingerprint(original)) !== (await fingerprint(temporary)))

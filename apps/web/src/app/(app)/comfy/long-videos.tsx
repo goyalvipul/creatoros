@@ -1598,6 +1598,20 @@ function SceneCard({
             }}
           />
         </label>
+        {scene.takePath?.startsWith('long-videos/') ? (
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => {
+              sessionStorage.setItem('cos-face-source', JSON.stringify({
+                longVideoId: projectId, sceneId: scene.id, label: `Scene ${scene.position} — current take`,
+              }));
+              window.location.hash = 'face';
+            }}
+          >
+            Refine Face
+          </Button>
+        ) : null}
         {sceneDownload(projectId, scene) ? (
           <FileDownload
             href={sceneDownload(projectId, scene)!.href}

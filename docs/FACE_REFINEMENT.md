@@ -19,8 +19,18 @@ MP4-compatible audio streams required. No silent fallback for unsupported input 
 Requires FFmpeg/FFprobe on API and worker, VHS, H3 face tracker, SAM3.1, MVEx mask nodes, H3 weights
 and VOSR2 on the selected ComfyUI machine. SageAttention and sparse attention patches are removed.
 Stop finishes the current chunk then stops; retry resumes remaining chunks. No publishing.
-Chunk boundaries may have visible discontinuities; no-face automatic passthrough, creator-profile
-shortcut, Library registration of final artifacts and Long Videos direct actions are future work.
-GPU behavior and installed custom-node compatibility must be checked with a short source first.
+The selected worker is checked for required nodes and advertised model choices before queueing.
+Confirmed no-face tracker errors preserve the source core (or run upscale only in combined mode).
+Within shots, chunks share 12 context frames on each available side; only core frames are retained.
+This avoids double exposure from blending but does not guarantee visually invisible transitions.
+Creator selection resolves the saved primary effective identity server-side. The Long Videos action
+opens the tab with a materialized local take, without browser download/reupload. For automatic
+Library import select a creator and an active indexed scanner root; the existing reference-video
+import currently accepts MP4 up to 50 MB, 4096px per side and at most one audio track. If saving
+fails, the verified final remains downloadable. The job tracks Library status separately.
+Successful scratch cleanup is automatic; terminal jobs can manually remove disposable scratch
+without removing source, identity or retained retry parts. No expiry policy or remote ComfyUI
+scratch deletion is implemented yet. GPU behavior and installed custom-node compatibility must
+be checked with a short source first.
 
 Local FFmpeg smoke tests (without GPU refinement) exercised H3 padding for 24/25/30/29.97 FPS inputs and verified byte-identical AAC audio packets when remuxing a previous Kemokem clip. This is not an end-to-end ComfyUI test.

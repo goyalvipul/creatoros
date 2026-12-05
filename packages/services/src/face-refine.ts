@@ -8,6 +8,10 @@ import { join } from 'node:path';
 import { generationJobs, gpuWorkers, sql, type Db } from '@creatoros/db';
 import { readAgentFileBytes } from './agent-file';
 import { listGpuWorkers, readComfyInputCopy } from './comfy';
+import { effectiveCreatorProduction } from './creator-identity';
+import { openLongVideoFile } from './long-videos';
+import { importReferenceVideo } from './gateway-media';
+import { systemCtx } from './types';
 import {
   buildFaceRefineGraph,
   faceContextChunks,
@@ -35,7 +39,14 @@ function command(bin: 'ffmpeg' | 'ffprobe', args: string[], timeout = 120_000) {
     });
   });
 }
-type Media = { fileId?: string; uploadName?: string; uploadWorkerId?: string };
+type Media = {
+  fileId?: string;
+  uploadName?: string;
+  uploadWorkerId?: string;
+  longVideoId?: string;
+  sceneId?: string;
+};
+type LibraryDestination = { brandId: string; rootId: string };
 type Probe = {
   width: number;
   height: number;
@@ -60,6 +71,10 @@ export type FaceState = {
   upscaleFallback?: boolean;
   phase?: string;
   createdMs?: number;
+  library?: LibraryDestination;
+  libraryStatus?: 'PENDING' | 'SAVING' | 'SAVED' | 'FAILED';
+  libraryFileId?: string;
+  libraryError?: string;
   index: number;
   seed: number;
 };
@@ -67,7 +82,7 @@ type Job = {
   id: string;
   orgId: string;
   promptId: string | null;
-  settings: { workerId?: string; faceRefine?: FaceState; cancelRequested?: boolean };
+  settings: { workerId?: string; faceRefine?: FaceState; cancelRequested?: boolean; progress?: { phase: string; detail: string } };
 };
 async function probe(file: string, checkCfr = false): Promise<Probe> {
   const { stdout } = await command('ffprobe', [
@@ -125,6 +140,11 @@ function colorArgs(source: Probe) {
   return flags;
 }
 async function media(ctx: Ctx, item: Media, kind: 'video' | 'image') {
+  if (kind === 'video' && item.longVideoId && item.sceneId) {
+    const source = await openLongVideoFile(ctx, item.longVideoId, 'take', item.sceneId);
+    if ((await stat(source.abs)).size > MAX_BYTES) throw badRequest('Scene exceeds 250 MB.');
+    return { bytes: await readFile(source.abs), name: source.name };
+  }
   if (item.fileId) return readAgentFileBytes(ctx.db, ctx.env, ctx.orgId, item.fileId, MAX_BYTES);
   if (!item.uploadName || !item.uploadWorkerId || !/^[A-Za-z0-9._-]+$/.test(item.uploadName) ||
       item.uploadName.includes('..')) throw badRequest(`Choose a ${kind}.`);
@@ -158,11 +178,12 @@ export async function faceStudio(ctx: Ctx) {
       order by created_at desc limit 40`),
   );
   return { workers, jobs: jobs.map((j) => ({
-    id: j.id, status: j.status, error: j.error, face: j.settings.faceRefine,
+    id: j.id, status: j.status, error: j.error, face: j.settings.faceRefine, progress: j.settings.progress,
   })) };
 }
 export async function queueFaceRefine(ctx: Ctx, input: {
   workerId: string; source: Media; reference?: Media; options: FaceOptions;
+  creatorId?: string; library?: LibraryDestination;
 }) {
   const [worker] = await ctx.db.select().from(gpuWorkers)
     .where(sql`${gpuWorkers.id}=${input.workerId} and ${gpuWorkers.orgId}=${ctx.orgId}`).limit(1);
@@ -171,10 +192,25 @@ export async function queueFaceRefine(ctx: Ctx, input: {
     throw badRequest('Use a 24 GB GPU for this initial release.');
   const preflight = await facePreflight(ctx, worker.id, input.options);
   if (!preflight.ready) throw badRequest(preflight.issues.join('; '));
+  const profile = input.creatorId ? await effectiveCreatorProduction(ctx, input.creatorId) : null;
+  if (input.library) {
+    if (input.creatorId && input.library.brandId !== input.creatorId)
+      throw badRequest('Library creator must match the selected creator.');
+    await effectiveCreatorProduction(ctx, input.library.brandId);
+    if (!rows(await ctx.db.execute(sql`select r.id from storage_roots r join devices d
+      on d.id=r.device_id and d.org_id=r.org_id where r.id=${input.library.rootId}
+      and r.org_id=${ctx.orgId} and r.state='ACTIVE' and r.retired_at is null and d.state='ONLINE'`)).length)
+      throw badRequest('Choose an active Library folder on an online scanner.');
+  }
   const source = await media(ctx, input.source, 'video');
   if (source.bytes.length > MAX_BYTES) throw badRequest('The source exceeds the 250 MB limit.');
   if (!/\.(mp4|mov|webm|mkv)$/i.test(source.name)) throw badRequest('Choose a video file.');
-  const ref = input.options.mode === 'upscale' ? null : await media(ctx, input.reference ?? {}, 'image');
+  const primary = profile?.referenceFileIds[0];
+  if (input.creatorId && input.options.mode !== 'upscale' && !primary)
+    throw badRequest('This creator has no canonical identity image. Configure Creator Profiles first.');
+  const ref = input.options.mode === 'upscale'
+    ? null
+    : await media(ctx, primary ? { fileId: primary } : input.reference ?? {}, 'image');
   if (ref && ref.bytes.length > 20 * 1024 * 1024) throw badRequest('Identity image exceeds 20 MB.');
   if (ref && !/\.(png|jpe?g|webp)$/i.test(ref.name)) throw badRequest('Choose a PNG, JPEG or WebP identity image.');
   const id = randomUUID();
@@ -198,6 +234,7 @@ export async function queueFaceRefine(ctx: Ctx, input: {
       source: info, options: input.options, chunks, index: 0,
       seed: Math.floor(Math.random() * 2 ** 32),
       noFaceChunks: [], phase: 'Waiting for GPU', createdMs: Date.now(),
+      library: input.library, libraryStatus: input.library ? 'PENDING' : undefined,
     };
     await ctx.db.insert(generationJobs).values({
       id, orgId: ctx.orgId, provider: 'comfyui-h3', status: 'QUEUED',
@@ -378,6 +415,8 @@ export async function finishFaceChunk(db: Db, env: ServiceEnv, job: Job, origin:
   await Promise.all(state.chunks.map((_, i) => rm(join(dir, `part-${i}.mp4`), { force: true })));
   await rm(raw, { force: true });
   await rm(join(dir, 'chunk-input.mp4'), { force: true });
+  await rm(manifest, { force: true });
+  if (next.library) await saveFaceToLibrary(systemCtx({ db, env }, job.orgId), job.id, next.library).catch(() => undefined);
 }
 export async function bypassFaceChunk(db: Db, env: ServiceEnv, job: Job, origin: string) {
   const state = job.settings.faceRefine!;
@@ -393,6 +432,52 @@ export async function bypassFaceChunk(db: Db, env: ServiceEnv, job: Job, origin:
   }
   if (state.options.mode !== 'face') throw badRequest('Unexpected no-face error in upscale-only graph.');
   await finishFaceChunk(db, env, job, origin, [], true);
+}
+
+export async function saveFaceToLibrary(ctx: Ctx, id: string, destination: LibraryDestination) {
+  const [job] = rows<{ settings: Job['settings'] }>(await ctx.db.execute(sql`
+    select settings from generation_jobs where id=${id} and org_id=${ctx.orgId}
+      and status='SUCCEEDED' and settings ? 'faceRefine'`));
+  const state = job?.settings.faceRefine;
+  if (!state) throw notFound('Completed refinement');
+  if (state.libraryFileId) return { fileId: state.libraryFileId };
+  const locked = rows(await ctx.db.execute(sql`update generation_jobs
+    set settings=jsonb_set(settings,'{faceRefine,libraryStatus}','"SAVING"'::jsonb),updated_at=now()
+    where id=${id} and org_id=${ctx.orgId} and status='SUCCEEDED'
+      and coalesce(settings->'faceRefine'->>'libraryStatus','PENDING') not in ('SAVING','SAVED')
+      returning id`));
+  if (!locked.length) throw conflict('Library save is already in progress or completed.');
+  const file = join(folder(ctx.env, ctx.orgId, id), 'final.mp4');
+  try {
+    if ((await stat(file)).size > 50 * 1024 * 1024)
+      throw badRequest('This Library import supports up to 50 MB. Download the original-quality result instead.');
+    const saved = await importReferenceVideo(ctx, {
+      ...destination, fileName: 'refined-' + id.slice(0, 8) + '.mp4', mime: 'video/mp4',
+    }, id, await readFile(file));
+    await dbFaceLibraryStatus(ctx, id, { ...state, library: destination, libraryStatus: 'SAVED', libraryFileId: saved.fileId });
+    return { fileId: saved.fileId };
+  } catch (err) {
+    await dbFaceLibraryStatus(ctx, id, { ...state, library: destination, libraryStatus: 'FAILED',
+      libraryError: err instanceof Error ? err.message : 'Library import failed.' });
+    throw err;
+  }
+}
+async function dbFaceLibraryStatus(ctx: Ctx, id: string, state: FaceState) {
+  await ctx.db.execute(sql`update generation_jobs set settings=settings||${JSON.stringify({ faceRefine: state })}::jsonb,
+    updated_at=now() where id=${id} and org_id=${ctx.orgId} and status='SUCCEEDED'`);
+}
+export async function cleanupFaceIntermediates(ctx: Ctx, id: string) {
+  return ctx.db.transaction(async (tx) => {
+    const [job] = rows<{ status: string }>(await tx.execute(sql`select status from generation_jobs
+      where id=${id} and org_id=${ctx.orgId} and settings ? 'faceRefine' for update`));
+    if (!job) throw notFound('Refinement job');
+    if (!['FAILED','CANCELLED','SUCCEEDED'].includes(job.status)) throw conflict('Stop the job before cleanup.');
+    const dir = folder(ctx.env, ctx.orgId, id);
+    // Keep original, identity and completed core parts required for retry.
+    for (const name of ['chunk-input.mp4','chunk-output.mp4','final.tmp.mp4','parts.txt'])
+      await rm(join(dir, name), { force: true });
+    return { accepted: true };
+  });
 }
 
 export async function faceControl(ctx: Ctx, id: string, action: 'retry' | 'cancel') {

@@ -27,6 +27,8 @@ import {
   qwenPresetStatus,
   getH3Studio,
   faceStudio,
+  saveFaceToLibrary,
+  cleanupFaceIntermediates,
   queueFaceRefine,
   faceControl,
   openFaceVideo,
@@ -101,6 +103,8 @@ export async function comfyRoutes(app: FastifyInstance, deps: AppDeps): Promise<
     fileId: uuid.optional(),
     uploadName: z.string().max(300).optional(),
     uploadWorkerId: uuid.optional(),
+    longVideoId: uuid.optional(),
+    sceneId: uuid.optional(),
   }).strict();
   route(
     { method: 'GET', url: '/comfy/face-refinement', tag: 'ComfyUI', summary: 'Face refinement history', role: 'OWNER' },
@@ -111,6 +115,8 @@ export async function comfyRoutes(app: FastifyInstance, deps: AppDeps): Promise<
       method: 'POST', url: '/comfy/face-refinement', tag: 'ComfyUI', summary: 'Queue independent face refinement', role: 'OWNER',
       body: z.object({
         workerId: uuid, source: faceMedia, reference: faceMedia.optional(),
+        creatorId: uuid.optional(),
+        library: z.object({ rootId: uuid, brandId: uuid }).strict().optional(),
         options: z.object({
           mode: z.enum(['face', 'both', 'upscale']),
           denoise: z.number().min(0.1).max(0.65),
@@ -130,6 +136,29 @@ export async function comfyRoutes(app: FastifyInstance, deps: AppDeps): Promise<
       params: idParam, body: z.object({ action: z.enum(['retry', 'cancel']) }).strict(),
     },
     ({ ctx, params, body }) => faceControl(ctx, params.id, body.action),
+  );
+  route(
+    {
+      method: 'POST',
+      url: '/comfy/face-refinement/:id/library',
+      tag: 'ComfyUI',
+      summary: 'Save completed refinement to indexed Library',
+      role: 'OWNER',
+      params: idParam,
+      body: z.object({ rootId: uuid, brandId: uuid }).strict(),
+    },
+    ({ ctx, params, body }) => saveFaceToLibrary(ctx, params.id, body),
+  );
+  route(
+    {
+      method: 'POST',
+      url: '/comfy/face-refinement/:id/cleanup',
+      tag: 'ComfyUI',
+      summary: 'Remove disposable refinement scratch files',
+      role: 'OWNER',
+      params: idParam,
+    },
+    ({ ctx, params }) => cleanupFaceIntermediates(ctx, params.id),
   );
   app.get('/comfy/face-refinement/:id/video', async (req, reply) => {
     if (!req.session) throw unauthorized();

@@ -16,3 +16,12 @@ describe('Long Videos H3 settings', () => {
     expect(longVideoH3Resolutions('9:16')).not.toContain('1536 x 864 (16:9)');
   });
 });
+
+describe('progressive sampling settings', () => {
+  it('preserves project-specific SelfLift settings and accepts passthrough', () => {
+    expect(longVideoH3Settings({ samplingMode: 'selflift', transitionRatio: 0.75, lowresScale: 0.5, highresTiling: true, tileCount: 4 })).toMatchObject({ samplingMode: 'selflift', transitionRatio: 0.75, lowresScale: 0.5, highresTiling: true, tileCount: 4 });
+    expect(longVideoH3Settings({ samplingMode: 'passthrough' }).samplingMode).toBe('passthrough');
+    expect(() => longVideoH3Settings({ transitionRatio: 1 })).toThrow();
+    expect(() => longVideoH3Settings({ tileCount: 1 })).toThrow();
+  });
+});

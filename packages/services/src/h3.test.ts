@@ -404,7 +404,7 @@ describe('project render settings', () => {
     expect(prompt['29']?.inputs?.['resolution.aspect_ratio']).toBe('16:9 (Widescreen)');
     expect(prompt['15']?.inputs?.upscale_by).toBe(1.25);
     expect(prompt['15']?.inputs?.sampling_mode).toBe('dual');
-    expect(JSON.parse(String(prompt['17']?.inputs?.project_data))).toMatchObject({ width: 1504, height: 832 });
+    expect(JSON.parse(String(prompt['17']?.inputs?.project_data))).toMatchObject({ width: 1888, height: 1024 });
   });
   it('passes the fixed portrait preset without inactive megapixel widgets', () => {
     const prompt = buildH3Prompt(graph, { projectName: 'portrait', seed: 7, segments, aspectRatio: '9:16 (Portrait Widescreen)', megapixels: 1.5, resolution: '864 x 1536 (9:16)', upscaleBy: 1.1, samplingMode: 'single', audioLocked: false });
@@ -413,5 +413,49 @@ describe('project render settings', () => {
     expect(prompt['15']?.inputs?.upscale_by).toBe(1.1);
     expect(JSON.parse(String(prompt['17']?.inputs?.project_data))).toMatchObject({ width: 864, height: 1536 });
     expect(graph['15']?.inputs?.upscale_by).toBe(1.5);
+  });
+});
+
+describe('SelfLift and Passthrough project modes', () => {
+  const segment = {
+    continuity: 'shot' as const,
+    taskMode: 'ref' as const,
+    prompt: 'Test',
+    images: [],
+    audioName: null,
+    durationSec: 4,
+  };
+  const base = { projectName: 'test', seed: 7, aspectRatio: '16:9', megapixels: 1, audioLocked: false };
+  it('passes the active SelfLift dynamic inputs and shared tiling', () => {
+    const prompt = buildH3Prompt(graph, {
+      ...base,
+      segments: [segment],
+      samplingMode: 'selflift',
+      transitionRatio: 0.75,
+      lowresScale: 0.5,
+      highresTiling: true,
+      tileCount: 3,
+    });
+    expect(prompt['15']?.inputs).toMatchObject({
+      sampling_mode: 'selflift',
+      'sampling_mode.transition_ratio': 0.75,
+      'sampling_mode.lowres_scale': 0.5,
+      enabled_tiling: 'true',
+      'enabled_tiling.tile_count': 3,
+    });
+    const single = buildH3Prompt(prompt, { ...base, segments: [segment], samplingMode: 'single', highresTiling: true });
+    expect(single['15']?.inputs?.['sampling_mode.lowres_scale']).toBeUndefined();
+    expect(single['15']?.inputs?.['enabled_tiling.tile_count']).toBeUndefined();
+  });
+  it('requires footage and accepts a video-only passthrough segment', () => {
+    expect(() => buildH3Prompt(graph, { ...base, segments: [segment], samplingMode: 'passthrough' })).toThrow();
+    const prompt = buildH3Prompt(graph, {
+      ...base,
+      segments: [{ ...segment, videoName: 'existing.mp4' }],
+      samplingMode: 'passthrough',
+      videoLocked: true,
+    });
+    expect(prompt['15']?.inputs?.sampling_mode).toBe('passthrough');
+    expect(prompt['29']?.inputs?.track_data).toContain('existing.mp4');
   });
 });

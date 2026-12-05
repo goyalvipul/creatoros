@@ -62,7 +62,11 @@ export function longVideoRoutes(app: FastifyInstance, deps: AppDeps) {
         resolution: z.string().max(80).optional(),
         megapixels: z.number().min(0.5).max(1.5).optional(),
         upscaleBy: z.number().min(1).max(2).optional(),
-        samplingMode: z.enum(['single', 'dual']).optional(),
+        samplingMode: z.enum(['single', 'dual', 'selflift', 'passthrough']).optional(),
+        transitionRatio: z.number().min(0.05).max(0.95).optional(),
+        lowresScale: z.number().min(0.25).max(1).optional(),
+        highresTiling: z.boolean().optional(),
+        tileCount: z.number().int().min(2).max(8).optional(),
       })
       .parse(req.body);
     const row = await createLongVideo(ctxFor(deps, req), body);
@@ -89,7 +93,11 @@ export function longVideoRoutes(app: FastifyInstance, deps: AppDeps) {
         resolution: z.string().max(80).optional(),
         megapixels: z.number().min(0.5).max(1.5).optional(),
         upscaleBy: z.number().min(1).max(2).optional(),
-        samplingMode: z.enum(['single', 'dual']).optional(),
+        samplingMode: z.enum(['single', 'dual', 'selflift', 'passthrough']).optional(),
+        transitionRatio: z.number().min(0.05).max(0.95).optional(),
+        lowresScale: z.number().min(0.25).max(1).optional(),
+        highresTiling: z.boolean().optional(),
+        tileCount: z.number().int().min(2).max(8).optional(),
         taskMode: z.enum(['i2v', 'ref', 'v2v', 'l2v']).optional(),
         continuity: z.enum(['shot', 'context', 'context_swap']).optional(),
         refSize: z.enum(['max', 'match']).optional(),

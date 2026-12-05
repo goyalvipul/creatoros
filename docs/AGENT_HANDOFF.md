@@ -539,7 +539,6 @@ See [Creator Profiles](CREATOR_PROFILES.md). Identity sharing is owner-configure
 
 - Focused execution centre validation passed pinned Prettier, web TypeScript and the model/UI regression suite. Full repository CI remains the merge gate.
 
-
 ### LTX podcast workflow and workflow deletion
 
 - Podcast mode is opt-in through `ltx.scenePreset = "PODCAST"`. It requires LTX_SHORT, vertical 9:16, PRESERVE identity, GENERATE_NEW assets, independent scene quality review, exactly one scene, VoiceStudio narration from zero and a nonempty `ltx.motionPrompt`.

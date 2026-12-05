@@ -3,7 +3,14 @@ import { h3Canvas, longVideoH3Settings, LONG_VIDEO_H3_DEFAULTS, longVideoH3Resol
 describe('Long Videos H3 settings', () => {
   it('keeps legacy defaults and preserves user selections', () => {
     expect(longVideoH3Settings({ resolution: '1' })).toEqual(LONG_VIDEO_H3_DEFAULTS);
-    expect(longVideoH3Settings({ aspect: '9:16', megapixels: 1.2, upscaleBy: 1.35, samplingMode: 'dual' })).toMatchObject({ aspect: '9:16 (Portrait Widescreen)', megapixels: 1.2, upscaleBy: 1.35, samplingMode: 'dual' });
+    expect(
+      longVideoH3Settings({ aspect: '9:16', megapixels: 1.2, upscaleBy: 1.35, samplingMode: 'dual' }),
+    ).toMatchObject({
+      aspect: '9:16 (Portrait Widescreen)',
+      megapixels: 1.2,
+      upscaleBy: 1.35,
+      samplingMode: 'dual',
+    });
   });
   it('rejects mismatched resolution and invalid numeric values', () => {
     expect(() => longVideoH3Settings({ aspect: '9:16', resolution: '1536 x 864 (16:9)' })).toThrow();
@@ -19,7 +26,21 @@ describe('Long Videos H3 settings', () => {
 
 describe('progressive sampling settings', () => {
   it('preserves project-specific SelfLift settings and accepts passthrough', () => {
-    expect(longVideoH3Settings({ samplingMode: 'selflift', transitionRatio: 0.75, lowresScale: 0.5, highresTiling: true, tileCount: 4 })).toMatchObject({ samplingMode: 'selflift', transitionRatio: 0.75, lowresScale: 0.5, highresTiling: true, tileCount: 4 });
+    expect(
+      longVideoH3Settings({
+        samplingMode: 'selflift',
+        transitionRatio: 0.75,
+        lowresScale: 0.5,
+        highresTiling: true,
+        tileCount: 4,
+      }),
+    ).toMatchObject({
+      samplingMode: 'selflift',
+      transitionRatio: 0.75,
+      lowresScale: 0.5,
+      highresTiling: true,
+      tileCount: 4,
+    });
     expect(longVideoH3Settings({ samplingMode: 'passthrough' }).samplingMode).toBe('passthrough');
     expect(() => longVideoH3Settings({ transitionRatio: 1 })).toThrow();
     expect(() => longVideoH3Settings({ tileCount: 1 })).toThrow();

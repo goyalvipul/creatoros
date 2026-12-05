@@ -871,6 +871,7 @@ async function syncQueuedSong(ctx: Ctx, projectId: string) {
     if (!job) continue;
     const settings = job.settings as {
       longVideoSceneIds?: string[];
+      samplingMode?: string;
       segments?: { audioStartSec?: number; audioUseSec?: number; durationSec?: number }[];
     };
     let changed = false;
@@ -880,7 +881,10 @@ async function syncQueuedSong(ctx: Ctx, projectId: string) {
       if (!scene || !segment) continue;
       segment.audioStartSec = scene.startMs / 1000;
       segment.audioUseSec = (scene.endMs - scene.startMs) / 1000;
-      segment.durationSec = h3RequestSeconds(scene.endMs - scene.startMs, scene.renderMs).renderSec;
+      segment.durationSec =
+        settings.samplingMode === 'passthrough'
+          ? segment.audioUseSec
+          : h3RequestSeconds(scene.endMs - scene.startMs, scene.renderMs).renderSec;
       changed = true;
     }
     if (!changed) continue;
@@ -1589,17 +1593,25 @@ async function queueLongVideoGroup(
       const source = project.motionPlan?.sources.find((item) => item.id === track?.sourceId);
       const ref = matchMotionFile(
         refs.filter((item) => item.kind === 'motion'),
-        direct ? scene.videoName : source?.filename ?? null,
+        direct ? scene.videoName : (source?.filename ?? null),
       );
       const range = direct
-        ? { status: clipVideoFit(scene.videoStartMs!, scene.videoEndMs!, ref), videoStartMs: scene.videoStartMs!, videoEndMs: scene.videoEndMs! }
+        ? {
+            status: clipVideoFit(scene.videoStartMs!, scene.videoEndMs!, ref),
+            videoStartMs: scene.videoStartMs!,
+            videoEndMs: scene.videoEndMs!,
+          }
         : track && ref
           ? motionVideoRange(track, scene.startMs, scene.endMs, ref.durationMs)
           : null;
       if (!range || range.status !== 'ready' || !ref)
-        throw badRequest(`Scene ${scene.position}: Passthrough needs a valid reference video covering the song section.`);
+        throw badRequest(
+          `Scene ${scene.position}: Passthrough needs a valid reference video covering the song section.`,
+        );
       if (range.videoEndMs - range.videoStartMs < scene.endMs - scene.startMs)
-        throw badRequest(`Scene ${scene.position}: Passthrough reference video is shorter than the song section.`);
+        throw badRequest(
+          `Scene ${scene.position}: Passthrough reference video is shorter than the song section.`,
+        );
     }
   }
   let audioName = project.comfyAudioName;

@@ -312,21 +312,26 @@ export function buildH3Prompt(
     delete project.inputs['sampling_mode.transition_ratio'];
     delete project.inputs['sampling_mode.lowres_scale'];
     if (input.samplingMode === 'selflift') {
-      project.inputs['sampling_mode.transition_ratio'] = input.transitionRatio ?? LONG_VIDEO_H3_DEFAULTS.transitionRatio;
+      project.inputs['sampling_mode.transition_ratio'] =
+        input.transitionRatio ?? LONG_VIDEO_H3_DEFAULTS.transitionRatio;
       project.inputs['sampling_mode.lowres_scale'] = input.lowresScale ?? LONG_VIDEO_H3_DEFAULTS.lowresScale;
     }
     if (input.highresTiling !== undefined) {
-      const tiling = input.highresTiling && (input.samplingMode === 'dual' || input.samplingMode === 'selflift');
+      const tiling =
+        input.highresTiling && (input.samplingMode === 'dual' || input.samplingMode === 'selflift');
       project.inputs.enabled_tiling = tiling ? 'true' : 'false';
       delete project.inputs['enabled_tiling.tile_count'];
-      if (tiling) project.inputs['enabled_tiling.tile_count'] = input.tileCount ?? LONG_VIDEO_H3_DEFAULTS.tileCount;
+      if (tiling)
+        project.inputs['enabled_tiling.tile_count'] = input.tileCount ?? LONG_VIDEO_H3_DEFAULTS.tileCount;
     }
   }
   const combine = copy['17'];
   if (combine?.inputs) {
     combine.inputs.project_data = JSON.stringify({
       project_name: input.projectName,
-      ...(input.samplingMode === 'dual' ? h3ScaledCanvas(canvas, input.upscaleBy ?? LONG_VIDEO_H3_DEFAULTS.upscaleBy) : canvas),
+      ...(input.samplingMode === 'dual'
+        ? h3ScaledCanvas(canvas, input.upscaleBy ?? LONG_VIDEO_H3_DEFAULTS.upscaleBy)
+        : canvas),
       frame_rate: FPS,
       clips: [],
       auto_combine: true,

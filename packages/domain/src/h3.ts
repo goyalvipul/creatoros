@@ -118,5 +118,15 @@ export function longVideoH3Settings(input: {
   const tileCount = input.tileCount ?? LONG_VIDEO_H3_DEFAULTS.tileCount;
   if (!Number.isInteger(tileCount) || tileCount < 2 || tileCount > 8)
     throw new Error('Choose a tile count between 2 and 8.');
-  return { aspect, resolution, megapixels, upscaleBy, samplingMode, transitionRatio, lowresScale, highresTiling, tileCount };
+  return {
+    aspect,
+    resolution,
+    megapixels,
+    upscaleBy,
+    samplingMode,
+    transitionRatio,
+    lowresScale,
+    highresTiling,
+    tileCount,
+  };
 }

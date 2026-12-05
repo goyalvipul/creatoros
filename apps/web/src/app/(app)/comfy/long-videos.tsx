@@ -263,7 +263,7 @@ function RenderFields({
           : value.samplingMode === 'dual'
             ? 'Dual pass increases GPU memory and render time. Test one short segment first.'
             : ''}
-        {' '}These settings apply to every new segment in the project.
+        These settings apply to every new segment in the project.
       </p>
     </div>
   );

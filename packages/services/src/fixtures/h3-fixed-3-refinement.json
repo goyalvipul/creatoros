@@ -1,0 +1,323 @@
+{
+  "3": {
+    "class_type": "VAELoader",
+    "inputs": {
+      "vae_name": "minimax_h3_video_vae_int8_convrot.safetensors"
+    }
+  },
+  "4": {
+    "class_type": "VAELoader",
+    "inputs": {
+      "vae_name": "minimax_h3_audio_vae_fp32.safetensors"
+    }
+  },
+  "15": {
+    "class_type": "CLIPLoader",
+    "inputs": {
+      "clip_name": "qwen3vl_32b_minimax_h3_int8_convrot.safetensors",
+      "type": "minimax",
+      "device": "default"
+    }
+  },
+  "30": {
+    "class_type": "UNETLoader",
+    "inputs": {
+      "unet_name": "Minimax-h3_Singularity_ref2va_v1.3_int8.safetensors",
+      "weight_dtype": "default"
+    }
+  },
+  "121": {
+    "class_type": "LoraLoaderModelOnly",
+    "inputs": {
+      "lora_name": "pika_h3_flex_turbo_8step_hd_ref2va.safetensors",
+      "strength_model": 1,
+      "model": ["147", 0]
+    }
+  },
+  "147": {
+    "class_type": "BlockSparseAttention",
+    "inputs": {
+      "selection": "sol-attn",
+      "selection.tau": 1.3,
+      "start_percent": 0.2,
+      "end_percent": 1,
+      "dense_blocks": "",
+      "min_tokens": 12288,
+      "extra_tokens": 256,
+      "sink_conditioning": "exact_kv_and_rows",
+      "verbose": false,
+      "model": ["30", 0]
+    }
+  },
+  "163": {
+    "class_type": "H3FaceTrackCrop",
+    "inputs": {
+      "detector": "face_yolov8n.pt",
+      "confidence": 0.35,
+      "crop_factor": 2.5,
+      "canvas_width": 768,
+      "canvas_height": 768,
+      "canvas_mode": "manual",
+      "smooth_window": 21,
+      "size_smooth_window": 51,
+      "smooth_method": "gaussian",
+      "size_mode": "per_frame",
+      "identity_track": true,
+      "identity_threshold": 0.28,
+      "select": "largest_face",
+      "fallback_detector": "none",
+      "fallback_head_frac": 0.5,
+      "select_index": 0,
+      "identity_model": "insightface",
+      "cut_detection": "none",
+      "cut_threshold": 3,
+      "absent_shots": "off",
+      "X": 0,
+      "Y": 0,
+      "frame_index": 0,
+      "images": ["131", 0]
+    }
+  },
+  "164": {
+    "class_type": "MiniMaxH3ReferenceToVideo",
+    "inputs": {
+      "prompt": "",
+      "width": ["163", 4],
+      "height": ["163", 5],
+      "length": ["163", 6],
+      "ref_image_size": "match",
+      "clip": ["15", 0],
+      "vae": ["3", 0],
+      "audio_vae": ["4", 0],
+      "ref_images.ref_image_0": ["259", 0]
+    }
+  },
+  "165": {
+    "class_type": "RandomNoise",
+    "inputs": {
+      "noise_seed": 840463928756643
+    }
+  },
+  "171": {
+    "class_type": "BasicGuider",
+    "inputs": {
+      "model": ["254", 0],
+      "conditioning": ["164", 0]
+    }
+  },
+  "172": {
+    "class_type": "KSamplerSelect",
+    "inputs": {
+      "sampler_name": "euler"
+    }
+  },
+  "174": {
+    "class_type": "SamplerCustomAdvanced",
+    "inputs": {
+      "noise": ["165", 0],
+      "guider": ["171", 0],
+      "sampler": ["172", 0],
+      "sigmas": ["175", 0],
+      "latent_image": ["247", 0]
+    }
+  },
+  "175": {
+    "class_type": "BasicScheduler",
+    "inputs": {
+      "scheduler": "beta",
+      "steps": 8,
+      "denoise": 0.5,
+      "model": ["121", 0]
+    }
+  },
+  "183": {
+    "class_type": "VAEDecode",
+    "inputs": {
+      "samples": ["174", 0],
+      "vae": ["3", 0]
+    }
+  },
+  "187": {
+    "class_type": "VOSR2Upscale",
+    "inputs": {
+      "upscale": 1,
+      "seed": 518749703601257,
+      "color_alignment": "wavelet",
+      "tile_size": 512,
+      "tile_overlap": 32,
+      "vae_tile_size": 1024,
+      "vae_tile_overlap": 32,
+      "model": ["188", 0],
+      "image": ["183", 0]
+    }
+  },
+  "188": {
+    "class_type": "VOSR2ModelLoader",
+    "inputs": {
+      "model": "VOSR2",
+      "dtype": "default"
+    }
+  },
+  "191": {
+    "class_type": "H3FaceStitch",
+    "inputs": {
+      "paste_region": "face_only",
+      "mask_dilation": 24,
+      "feather": 24,
+      "colour_match": 1,
+      "blend": 1,
+      "undetected_frames": "fade_out",
+      "feather_scales_with_crop": false,
+      "base_images": ["131", 0],
+      "refined_crops": ["187", 0],
+      "transform": ["163", 1],
+      "masks": ["236", 0]
+    }
+  },
+  "192": {
+    "class_type": "VHS_VideoCombine",
+    "inputs": {
+      "frame_rate": 24,
+      "loop_count": 0,
+      "filename_prefix": "minimaxh3",
+      "format": "video/h264-mp4",
+      "pix_fmt": "yuv420p",
+      "crf": 19,
+      "save_metadata": true,
+      "trim_to_audio": false,
+      "pingpong": false,
+      "save_output": true,
+      "images": ["191", 0],
+      "audio": ["133", 0]
+    }
+  },
+  "233": {
+    "class_type": "CheckpointLoaderSimple",
+    "inputs": {
+      "ckpt_name": "sam3.1_multiplex_fp16.safetensors"
+    }
+  },
+  "234": {
+    "class_type": "CLIPTextEncode",
+    "inputs": {
+      "text": "face",
+      "clip": ["233", 1]
+    }
+  },
+  "235": {
+    "class_type": "SAM3_VideoTrack",
+    "inputs": {
+      "detection_threshold": 0.5,
+      "max_objects": 1,
+      "detect_interval": 1,
+      "images": ["163", 0],
+      "model": ["233", 0],
+      "conditioning": ["234", 0]
+    }
+  },
+  "236": {
+    "class_type": "SAM3_TrackToMask",
+    "inputs": {
+      "object_indices": "0",
+      "track_data": ["235", 0]
+    }
+  },
+  "240": {
+    "class_type": "MVEx_MaskCleanup",
+    "inputs": {
+      "threshold": 0.3,
+      "method": "shrink_grow",
+      "method.shrink": 12,
+      "method.min_frames": 4,
+      "edge_grow": 16,
+      "masks": ["236", 0]
+    }
+  },
+  "241": {
+    "class_type": "MVEx_MaskToLatentSpace",
+    "inputs": {
+      "compression": "auto",
+      "spatial_method": "max",
+      "temporal_method": "max",
+      "grow_spatial": 36,
+      "grow_temporal": 1,
+      "grow_temp_mode": "both",
+      "masks": ["240", 0],
+      "vae": ["3", 0]
+    }
+  },
+  "242": {
+    "class_type": "SetLatentNoiseMask",
+    "inputs": {
+      "samples": ["244", 0],
+      "mask": ["241", 0]
+    }
+  },
+  "244": {
+    "class_type": "VAEEncode",
+    "inputs": {
+      "pixels": ["163", 0],
+      "vae": ["3", 0]
+    }
+  },
+  "247": {
+    "class_type": "LTXVConcatAVLatent",
+    "inputs": {
+      "video_latent": ["242", 0],
+      "audio_latent": ["252", 0]
+    }
+  },
+  "250": {
+    "class_type": "VAEEncodeAudio",
+    "inputs": {
+      "audio": ["133", 0],
+      "vae": ["4", 0]
+    }
+  },
+  "251": {
+    "class_type": "SolidMask",
+    "inputs": {
+      "value": 0,
+      "width": 32,
+      "height": 32
+    }
+  },
+  "252": {
+    "class_type": "SetLatentNoiseMask",
+    "inputs": {
+      "samples": ["250", 0],
+      "mask": ["251", 0]
+    }
+  },
+  "254": {
+    "class_type": "DifferentialDiffusion",
+    "inputs": {
+      "strength": 1,
+      "model": ["121", 0]
+    }
+  },
+  "257": {
+    "class_type": "LoadImage",
+    "inputs": {
+      "image": "Mehak_ Forest Warrior Character Sheet.png"
+    }
+  },
+  "258": {
+    "class_type": "ResizeImageMaskNode",
+    "inputs": {
+      "resize_type": "scale total pixels",
+      "resize_type.megapixels": 2,
+      "scale_method": "area",
+      "input": ["257", 0]
+    }
+  },
+  "259": {
+    "class_type": "ResizeImageMaskNode",
+    "inputs": {
+      "resize_type": "scale to multiple",
+      "resize_type.multiple": 32,
+      "scale_method": "area",
+      "input": ["258", 0]
+    }
+  }
+}

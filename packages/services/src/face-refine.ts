@@ -14,12 +14,15 @@ import { importReferenceVideo } from './gateway-media';
 import { systemCtx } from './types';
 import {
   buildFaceRefineGraph,
-  faceContextChunks,
+  planFaceChunks,
+  splitFaceChunkForOom,
+  FACE_GRAPH_VERSION,
   faceDependencyIssues,
   type ContextChunk,
   faceOutputSize,
   h3PaddedFrames,
   type FaceOptions,
+  type FaceGraph,
 } from './face-refine-graph';
 import { badRequest, conflict, notFound, type Ctx, type ServiceEnv } from './types';
 
@@ -82,6 +85,8 @@ export type FaceState = {
   libraryError?: string;
   index: number;
   seed: number;
+  oomRetries?: number;
+  graphVersion?: string;
 };
 type Job = {
   id: string;
@@ -281,6 +286,7 @@ export async function queueFaceRefine(
     source: Media;
     reference?: Media;
     options: FaceOptions;
+    seed?: number;
     creatorId?: string;
     library?: LibraryDestination;
   },
@@ -348,12 +354,12 @@ export async function queueFaceRefine(
     const cuts = [...detect.stderr.matchAll(/pts_time:([0-9.]+)/g)].map((m) =>
       Math.round(Number(m[1]) * info.rate),
     );
-    const chunks = faceContextChunks(
-      info.frames,
-      input.options.mode === 'face' ? 168 : 32,
-      cuts,
-      input.options.mode === 'upscale' ? 0 : 12,
-    );
+    let chunks: ContextChunk[];
+    try {
+      chunks = planFaceChunks(info.frames, cuts, input.options, info.width, info.height);
+    } catch (err) {
+      throw badRequest(err instanceof Error ? err.message : 'Unsupported refinement processing plan.');
+    }
     const face: FaceState = {
       sourceName: source.name,
       sourceHash: hash(source.bytes),
@@ -362,7 +368,9 @@ export async function queueFaceRefine(
       options: input.options,
       chunks,
       index: 0,
-      seed: Math.floor(Math.random() * 2 ** 32),
+      seed: input.seed ?? Math.floor(Math.random() * 2 ** 32),
+      oomRetries: 0,
+      graphVersion: FACE_GRAPH_VERSION,
       noFaceChunks: [],
       phase: 'Waiting for GPU',
       createdMs: Date.now(),
@@ -375,7 +383,7 @@ export async function queueFaceRefine(
       provider: 'comfyui-h3',
       status: 'QUEUED',
       settings: { workerId: worker.id, workerLabel: worker.label, faceRefine: face },
-      workflow: { format: 'api', source: 'H3 Face Refinement standalone v1' },
+      workflow: { format: 'api', source: FACE_GRAPH_VERSION, executions: [] },
     });
     return { id };
   } catch (err) {
@@ -716,6 +724,63 @@ export async function finishFaceChunk(
   if (next.library)
     await saveFaceToLibrary(systemCtx({ db, env }, job.orgId), job.id, next.library).catch(() => undefined);
 }
+export async function retryFaceChunkAfterOom(db: Db, job: Job) {
+  const state = job.settings.faceRefine;
+  if (
+    !state ||
+    !job.promptId ||
+    !state.options.retryOnOom ||
+    state.options.strategy === 'single' ||
+    (state.oomRetries ?? 0) >= 24
+  )
+    return false;
+  const chunk = state.chunks[state.index];
+  const options: FaceOptions = state.upscaleFallback ? { ...state.options, mode: 'upscale' } : state.options;
+  const replacement = chunk ? splitFaceChunkForOom(chunk, options) : null;
+  if (!replacement) return false;
+  const next = {
+    ...state,
+    chunks: [...state.chunks.slice(0, state.index), ...replacement, ...state.chunks.slice(state.index + 1)],
+    oomRetries: (state.oomRetries ?? 0) + 1,
+    phase: 'GPU memory limit: retrying smaller chunks',
+  };
+  const changed = rows(
+    await db.execute(sql`update generation_jobs set status='QUEUED',prompt_id=null,external_job_id=null,started_at=null,error=null,updated_at=now(),settings=(settings-'faceFinalizeAt')||${JSON.stringify({ faceRefine: next, progress: { phase: 'queued', detail: next.phase } })}::jsonb
+    where id=${job.id} and org_id=${job.orgId} and prompt_id=${job.promptId} and status='RUNNING' and coalesce(settings->>'cancelRequested','false')<>'true' returning id`),
+  );
+  return changed.length > 0;
+}
+
+/** The exact submitted graph is exported from an organization-owned job, not from a filesystem path. */
+export async function getFaceExecution(ctx: Ctx, id: string, attempt?: number) {
+  const [job] = rows<{
+    settings: Job['settings'];
+    workflow: { source?: string; executions?: { graph: FaceGraph; promptId: string }[] };
+  }>(
+    await ctx.db.execute(
+      sql`select settings,workflow from generation_jobs where id=${id} and org_id=${ctx.orgId} and provider='comfyui-h3' and settings ? 'faceRefine'`,
+    ),
+  );
+  if (!job?.settings.faceRefine) throw notFound('Refinement job');
+  const executions = job.workflow?.executions ?? [];
+  if (attempt !== undefined) {
+    const execution = executions[attempt];
+    if (!execution) throw notFound('Executed refinement workflow');
+    return execution.graph;
+  }
+  const state = job.settings.faceRefine;
+  return {
+    graphVersion: state.graphVersion ?? job.workflow?.source,
+    sourceHash: state.sourceHash,
+    referenceHash: state.referenceHash,
+    source: state.source,
+    options: state.options,
+    seed: state.seed,
+    chunks: state.chunks,
+    executions,
+  };
+}
+
 export async function bypassFaceChunk(db: Db, env: ServiceEnv, job: Job, origin: string) {
   const state = job.settings.faceRefine!;
   if (state.options.mode === 'both' && !state.upscaleFallback) {

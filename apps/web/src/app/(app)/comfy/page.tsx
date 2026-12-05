@@ -49,6 +49,7 @@ import { ago } from '@/lib/format';
 import { uxV5 } from '@/components/ux-v5-flag';
 import { useWorkspace } from '@/lib/workspace';
 import { LongVideos } from './long-videos';
+import { FaceRefinement } from './face-refinement';
 import { LiveStudio } from './live-studio';
 import { AutoGen } from './autogen';
 import { AiPromptTools, AiSwitch } from '@/components/ai-tools';
@@ -511,6 +512,7 @@ const STUDIO_TABS = [
   'voicestudio',
   'h3',
   'long',
+  'face',
   'live',
   'history',
   'autogen',
@@ -549,6 +551,7 @@ export default function ComfyPage() {
     { id: 'ltx' as const, label: v5 ? 'LTX Video' : 'LTX' },
     { id: 'h3' as const, label: 'MiniMax H3' },
     { id: 'long' as const, label: 'Long Videos' },
+    { id: 'face' as const, label: 'Face Refinement' },
     { id: 'live' as const, label: 'Live Studio' },
     { id: 'voicestudio' as const, label: 'VoiceStudio' },
     { id: 'audio' as const, label: 'Audio (Qwen)' },
@@ -644,6 +647,7 @@ function StudioBody({
       <div hidden={tab !== 'long'}>
         <LongVideos active={tab === 'long'} />
       </div>
+      {tab === 'face' ? <FaceRefinement /> : null}
       {tab === 'live' ? <LiveStudio /> : null}
       <div hidden={tab !== 'history'}>
         <HistoryTab onUse={onUse} />

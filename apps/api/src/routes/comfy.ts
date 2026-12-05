@@ -26,6 +26,10 @@ import {
   qwenPresetInput,
   qwenPresetStatus,
   getH3Studio,
+  faceStudio,
+  queueFaceRefine,
+  faceControl,
+  openFaceVideo,
   getLtxStudio,
   getQwenStudio,
   getVoiceStudioProfiles,
@@ -93,6 +97,56 @@ export async function comfyRoutes(app: FastifyInstance, deps: AppDeps): Promise<
   await app.register(multipart, { limits: { fileSize: 250 * 1024 * 1024, files: 41 } });
   const route = makeRouter(app, deps);
   const idParam = z.object({ id: uuid });
+  const faceMedia = z.object({
+    fileId: uuid.optional(),
+    uploadName: z.string().max(300).optional(),
+    uploadWorkerId: uuid.optional(),
+  }).strict();
+  route(
+    { method: 'GET', url: '/comfy/face-refinement', tag: 'ComfyUI', summary: 'Face refinement history', role: 'OWNER' },
+    ({ ctx }) => faceStudio(ctx),
+  );
+  route(
+    {
+      method: 'POST', url: '/comfy/face-refinement', tag: 'ComfyUI', summary: 'Queue independent face refinement', role: 'OWNER',
+      body: z.object({
+        workerId: uuid, source: faceMedia, reference: faceMedia.optional(),
+        options: z.object({
+          mode: z.enum(['face', 'both', 'upscale']),
+          denoise: z.number().min(0.1).max(0.65),
+          blend: z.number().min(0.3).max(1),
+          crop: z.union([z.literal(512), z.literal(768)]),
+          vosr: z.boolean(),
+          scale: z.union([z.literal(1.25), z.literal(1.5), z.literal(2)]),
+          crf: z.union([z.literal(14), z.literal(16), z.literal(18), z.literal(20)]),
+        }).strict(),
+      }).strict(),
+    },
+    ({ ctx, body }) => queueFaceRefine(ctx, body),
+  );
+  route(
+    {
+      method: 'POST', url: '/comfy/face-refinement/:id/control', tag: 'ComfyUI', summary: 'Cancel after the current chunk or retry', role: 'OWNER',
+      params: idParam, body: z.object({ action: z.enum(['retry', 'cancel']) }).strict(),
+    },
+    ({ ctx, params, body }) => faceControl(ctx, params.id, body.action),
+  );
+  app.get('/comfy/face-refinement/:id/video', async (req, reply) => {
+    if (!req.session) throw unauthorized();
+    if (req.session.role !== 'OWNER') throw forbidden();
+    const { id } = idParam.parse(req.params);
+    const query = req.query as { original?: string; download?: string };
+    const video = await openFaceVideo(ctxFor(deps, req), id, query.original === '1', req.headers.range);
+    reply.header('content-type', video.type);
+    reply.header('accept-ranges', 'bytes');
+    reply.header('cache-control', 'private, no-store');
+    reply.header('content-length', String(video.end - video.start + 1));
+    if (video.partial) reply.header('content-range', `bytes ${video.start}-${video.end}/${video.size}`);
+    if (query.download === '1') {
+      for (const [key, value] of Object.entries(attachmentHeaders(video.name))) reply.header(key, value);
+    }
+    return reply.status(video.partial ? 206 : 200).send(video.stream);
+  });
   route(
     {
       method: 'GET',

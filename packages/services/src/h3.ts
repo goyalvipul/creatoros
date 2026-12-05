@@ -26,6 +26,7 @@ import {
   type H3SamplingMode,
 } from '@creatoros/domain';
 import { readAgentFileBytes } from './agent-file';
+import { finishFaceChunk, prepareFaceChunk, type FaceState } from './face-refine';
 import { audit } from './audit';
 import {
   fileForWorker,
@@ -446,7 +447,7 @@ async function listH3Jobs(db: Db, orgId: string) {
              coalesce(p.title, j.settings->>'projectTitle') as "projectTitle", j.settings
       from generation_jobs j
       left join creative_projects p on p.id = j.project_id and p.org_id = j.org_id and p.deleted_at is null
-      where j.org_id = ${orgId} and j.provider = ${PROVIDER}
+      where j.org_id = ${orgId} and j.provider = ${PROVIDER} and not (j.settings ? 'faceRefine')
       order by j.created_at desc
       limit 20`),
   );
@@ -993,6 +994,7 @@ interface H3Job {
     workerId?: string;
     productionRunId?: string;
     cancelRequested?: boolean;
+    faceRefine?: FaceState;
     imageFileId?: string | null;
     imageUploadName?: string | null;
     prompt?: string;
@@ -1104,14 +1106,17 @@ export async function submitH3Job(db: Db, env: ServiceEnv, jobId: string) {
       claimed.id,
     );
     const workflow = h3Workflow();
-    if (!workflow) throw badRequest(MISSING);
     const settings = claimed.settings ?? {};
+    if (!settings.faceRefine && !workflow) throw badRequest(MISSING);
     const [worker] = await db
       .select()
       .from(gpuWorkers)
       .where(sql`${gpuWorkers.id} = ${settings.workerId ?? null} and ${gpuWorkers.orgId} = ${claimed.orgId}`)
       .limit(1);
     if (!worker?.enabled) throw badRequest('The PC for this job is no longer in the list.');
+    const facePrompt = settings.faceRefine
+      ? await prepareFaceChunk(env, claimed, worker.baseUrl, uploadBytes)
+      : null;
     const segments = settings.segments ?? [];
     const names = new Map<string, string>();
     const place = async (
@@ -1242,7 +1247,7 @@ export async function submitH3Job(db: Db, env: ServiceEnv, jobId: string) {
     const named = typeof settings.projectName === 'string' ? settings.projectName.trim() : '';
     const projectName = named || `cos${claimed.id.replace(/-/g, '').slice(0, 12)}`;
     const seed = Math.floor(Math.random() * 1_000_000_000_000_000);
-    const prompt = buildH3Prompt(workflow.graph, {
+    const prompt = facePrompt ?? buildH3Prompt(workflow!.graph, {
       projectName,
       segments: built,
       seed,
@@ -1405,7 +1410,8 @@ export async function pollRunningH3(db: Db, env: ServiceEnv) {
   for (const job of running) {
     const age = Date.now() - new Date(job.startedAt ?? 0).getTime();
     if (!job.promptId) {
-      if (age > 3 * 60_000) await failJob(db, job.id, 'The video did not start. Press Generate again.');
+      if (age > (job.settings.faceRefine ? 15 : 3) * 60_000)
+        await failJob(db, job.id, 'The video did not start. Press Generate again.');
       else
         await db.execute(sql`
           update generation_jobs
@@ -1464,6 +1470,15 @@ export async function pollRunningH3(db: Db, env: ServiceEnv) {
       continue;
     }
     if (!entry.completed || !entry.outputs.length) continue;
+    if (job.settings.faceRefine) {
+      try {
+        await finishFaceChunk(db, env, job, worker.baseUrl, entry.outputs);
+      } catch (error) {
+        await failJob(db, job.id, error instanceof Error ? error.message : 'Refinement assembly failed.');
+      }
+      updated += 1;
+      continue;
+    }
     const completed = await db.transaction(async (tx) => {
       const saved = rowsOf<{ id: string }>(
         await tx.execute(sql`

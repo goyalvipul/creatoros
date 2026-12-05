@@ -1,5 +1,7 @@
 /** Extracted from the supplied H3 masked face-refinement API graph; no video-generation branch. */
 export type FaceMode = 'face' | 'both' | 'upscale';
+export type FaceStrategy = 'auto' | 'single' | 'chunk';
+export const FACE_GRAPH_VERSION = 'h3-fixed-3-refinement-v2';
 export interface FaceOptions {
   mode: FaceMode;
   denoise: number;
@@ -8,15 +10,31 @@ export interface FaceOptions {
   vosr: boolean;
   scale: number;
   crf: number;
+  blockSparseAttention?: boolean;
+  undetectedFrames?: 'fade_out' | 'skip';
+  explicitIdentityReference?: boolean;
+  absentShots?: 'off' | 'by_identity';
+  strategy?: FaceStrategy;
+  singlePassFrames?: number;
+  overlapFrames?: number;
+  retryOnOom?: boolean;
 }
 export const FACE_DEFAULTS: FaceOptions = {
   mode: 'face',
-  denoise: 0.35,
-  blend: 0.85,
+  denoise: 0.5,
+  blend: 1,
   crop: 768,
   vosr: true,
   scale: 1.5,
   crf: 16,
+  blockSparseAttention: true,
+  undetectedFrames: 'fade_out',
+  explicitIdentityReference: false,
+  absentShots: 'off',
+  strategy: 'auto',
+  singlePassFrames: 243,
+  overlapFrames: 12,
+  retryOnOom: true,
 };
 export type FaceGraph = Record<string, { class_type: string; inputs: Record<string, unknown> }>;
 export function faceOutputSize(width: number, height: number, options: FaceOptions) {
@@ -48,6 +66,66 @@ export function faceContextChunks(frames: number, maxFrames: number, cuts: numbe
     const contextEnd = Math.min(right, chunk.start + chunk.count + overlap);
     return { ...chunk, contextStart, contextCount: contextEnd - contextStart };
   });
+}
+
+/** Budget is in decoded frames at the H3 processing cadence (24 FPS), not source seconds. */
+export function faceFrameBudget(options: FaceOptions, width: number, height: number) {
+  const requested = options.singlePassFrames ?? 243;
+  if (options.mode === 'face') return Math.min(requested, 243);
+  // Full-frame VOSR2 is substantially more memory intensive; initial limits are conservative.
+  const referencePixels = 1664 * 928;
+  return Math.max(5, Math.min(requested, Math.floor(56 * Math.min(1, referencePixels / (width * height)))));
+}
+
+export function planFaceChunks(frames: number, cuts: number[], options: FaceOptions, width: number, height: number) {
+  const budget = faceFrameBudget(options, width, height);
+  const strategy = options.strategy ?? 'auto';
+  const overlap = options.mode === 'upscale' ? 0 : options.overlapFrames ?? 12;
+  const maxInput = (count: number) => options.mode === 'upscale' ? count : h3PaddedFrames(count);
+  if (strategy === 'single') {
+    if (maxInput(frames) > budget) throw new Error('Single pass exceeds the initial frame budget for this mode. Choose Adaptive.');
+    return [{ start: 0, count: frames, contextStart: 0, contextCount: frames }];
+  }
+  const bounds = [...new Set([0, ...cuts.filter((n) => n > 0 && n < frames), frames])].sort((a, b) => a - b);
+  const chunks: ContextChunk[] = [];
+  for (let i = 1; i < bounds.length; i++) {
+    const start = bounds[i - 1]!;
+    const count = bounds[i]! - start;
+    const forced = strategy === 'chunk' ? Math.min(budget, options.mode === 'face' ? 168 : 32) : budget;
+    if (maxInput(count) <= forced) {
+      chunks.push({ start, count, contextStart: start, contextCount: count });
+      continue;
+    }
+    // H3 pads to 5 mod 17; budget must cover both context and padding.
+    const alignedBudget = options.mode === 'upscale' ? forced : 5 + Math.floor((forced - 5) / 17) * 17;
+    const context = Math.min(overlap, Math.max(0, Math.floor((alignedBudget - 5) / 4)));
+    const core = Math.max(1, alignedBudget - 2 * context);
+    for (const part of faceContextChunks(count, core, [], context)) {
+      chunks.push({ start: start + part.start, count: part.count,
+        contextStart: start + part.contextStart!, contextCount: part.contextCount });
+    }
+  }
+  return chunks;
+}
+
+export function isGpuMemoryError(message: string | undefined) {
+  return /(?:CUDA out of memory|CUDA error: out of memory|torch\.OutOfMemoryError|allocation on device|HIP out of memory)/i.test(message ?? '');
+}
+
+/** Split only the failing core; preserve completed indices and never expand across its original context. */
+export function splitFaceChunkForOom(chunk: ContextChunk, options: FaceOptions): ContextChunk[] | null {
+  if (chunk.count < 12) return null;
+  const left = chunk.contextStart ?? chunk.start;
+  const right = left + (chunk.contextCount ?? chunk.count);
+  const first = Math.floor(chunk.count / 2);
+  const overlap = options.mode === 'upscale' || first < 5 ? 0 : Math.min(options.overlapFrames ?? 12, Math.floor(first / 4));
+  const parts = [ { start: chunk.start, count: first }, { start: chunk.start + first, count: chunk.count - first } ].map((part) => {
+    const contextStart = Math.max(left, part.start - overlap);
+    return { ...part, contextStart, contextCount: Math.min(right, part.start + part.count + overlap) - contextStart };
+  });
+  const padded = (n: number) => options.mode === 'upscale' ? n : h3PaddedFrames(n);
+  if (parts.some((part) => padded(part.contextCount) >= padded(chunk.contextCount ?? chunk.count))) return null;
+  return parts;
 }
 
 export function isNoFaceError(node: string | undefined, message: string | undefined) {
@@ -111,10 +189,25 @@ export function buildFaceRefineGraph(input: {
       unet_name: 'Minimax-h3_Singularity_ref2va_v1.3_int8.safetensors',
       weight_dtype: 'default',
     });
+    // Omitted flags identify persisted v1 jobs; preserve their existing graph on retry.
+    if (o.blockSparseAttention === true) {
+      add('147', 'BlockSparseAttention', {
+        selection: 'sol-attn',
+        'selection.tau': 1.3,
+        start_percent: 0.2,
+        end_percent: 1,
+        dense_blocks: '',
+        min_tokens: 12288,
+        extra_tokens: 256,
+        sink_conditioning: 'exact_kv_and_rows',
+        verbose: false,
+        model: link('30'),
+      });
+    }
     add('121', 'LoraLoaderModelOnly', {
       lora_name: 'pika_h3_flex_turbo_8step_hd_ref2va.safetensors',
       strength_model: 1,
-      model: link('30'),
+      model: link(o.blockSparseAttention === true ? '147' : '30'),
     });
     add('257', 'LoadImage', { image: input.reference });
     add('258', 'ResizeImageMaskNode', {
@@ -141,7 +234,7 @@ export function buildFaceRefineGraph(input: {
       smooth_method: 'gaussian',
       size_mode: 'per_frame',
       identity_track: true,
-      identity_reference: link('259'),
+      ...(o.explicitIdentityReference !== false ? { identity_reference: link('259') } : {}),
       identity_threshold: 0.28,
       select: 'largest_face',
       fallback_detector: 'none',
@@ -150,7 +243,7 @@ export function buildFaceRefineGraph(input: {
       identity_model: 'insightface',
       cut_detection: 'none',
       cut_threshold: 3,
-      absent_shots: 'by_identity',
+      absent_shots: o.explicitIdentityReference === false ? 'off' : (o.absentShots ?? 'by_identity'),
       X: 0,
       Y: 0,
       frame_index: 0,
@@ -222,7 +315,7 @@ export function buildFaceRefineGraph(input: {
       feather: 24,
       colour_match: 1,
       blend: o.blend,
-      undetected_frames: 'skip',
+      undetected_frames: o.undetectedFrames ?? 'skip',
       feather_scales_with_crop: false,
       base_images: frames,
       refined_crops: crops,
@@ -259,9 +352,9 @@ export function faceDependencyIssues(graph: FaceGraph, info: Record<string, Node
       continue;
     }
     const inputs = { ...schema.input?.required, ...schema.input?.optional };
-    if (node.class_type === 'H3FaceTrackCrop' && !inputs.identity_reference)
+    if (node.class_type === 'H3FaceTrackCrop' && node.inputs.identity_reference && !inputs.identity_reference)
       issues.add('H3FaceTrackCrop: update to a version supporting identity_reference.');
-    for (const key of ['unet_name', 'vae_name', 'clip_name', 'lora_name', 'ckpt_name', 'detector', 'model']) {
+    for (const key of ['unet_name', 'vae_name', 'clip_name', 'lora_name', 'ckpt_name', 'detector', 'model', 'selection', 'undetected_frames', 'absent_shots']) {
       const value = node.inputs[key];
       if (typeof value !== 'string') continue;
       const spec = inputs[key];

@@ -26,8 +26,8 @@ import {
   type H3SamplingMode,
 } from '@creatoros/domain';
 import { readAgentFileBytes } from './agent-file';
-import { bypassFaceChunk, finishFaceChunk, prepareFaceChunk, type FaceState } from './face-refine';
-import { isNoFaceError } from './face-refine-graph';
+import { bypassFaceChunk, finishFaceChunk, prepareFaceChunk, retryFaceChunkAfterOom, type FaceState } from './face-refine';
+import { isNoFaceError, isGpuMemoryError } from './face-refine-graph';
 import { audit } from './audit';
 import {
   fileForWorker,
@@ -1291,7 +1291,8 @@ export async function submitH3Job(db: Db, env: ServiceEnv, jobId: string) {
       await db.execute(sql`
         update generation_jobs
         set prompt_id = ${body.prompt_id}, external_job_id = ${body.prompt_id},
-            settings = settings || ${JSON.stringify({ projectName, seed })}::jsonb,
+            settings = settings || ${JSON.stringify(facePrompt ? { seed: settings.faceRefine!.seed } : { projectName, seed })}::jsonb,
+            workflow = case when ${Boolean(facePrompt)} then jsonb_set(coalesce(workflow,'{}'::jsonb),'{executions}',coalesce(workflow->'executions','[]'::jsonb)||${JSON.stringify(facePrompt ? [{ graph: facePrompt, promptId: body.prompt_id, chunk: settings.faceRefine!.chunks[settings.faceRefine!.index], index: settings.faceRefine!.index, seed: settings.faceRefine!.seed, submittedAt: new Date().toISOString() }] : [])}::jsonb) else workflow end,
             updated_at = now()
         where id = ${claimed.id} and status = 'RUNNING'
         returning id`),
@@ -1475,6 +1476,8 @@ export async function pollRunningH3(db: Db, env: ServiceEnv) {
         } catch (err) {
           await failJob(db, job.id, err instanceof Error ? err.message : 'No-face bypass failed.');
         }
+      } else if (job.settings.faceRefine && isGpuMemoryError(entry.error) && await retryFaceChunkAfterOom(db, job)) {
+        // Preserve all earlier parts and only re-plan the failing core. No quality parameters are changed.
       } else await failJob(db, job.id, entry.error || 'ComfyUI stopped this video.');
       updated += 1;
       continue;

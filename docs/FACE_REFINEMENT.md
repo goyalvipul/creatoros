@@ -34,3 +34,9 @@ scratch deletion is implemented yet. GPU behavior and installed custom-node comp
 be checked with a short source first.
 
 Local FFmpeg smoke tests (without GPU refinement) exercised H3 padding for 24/25/30/29.97 FPS inputs and verified byte-identical AAC audio packets when remuxing a previous Kemokem clip. This is not an end-to-end ComfyUI test.
+
+## H3 Fixed-3 baseline and adaptive processing (v2)
+
+New jobs default to the original tested refinement settings: Pika 8-step, BlockSparseAttention sol-attn (tau 1.3, start 0.2, end 1, min 12288, extra 256, exact_kv_and_rows), no SageAttention, denoise 0.50, blend 1.00, fade_out, no explicit tracking reference, absent shots off. The reference still conditions the refinement model. Natural and identity-aware presets are experiments. Output quality and original audio verification remain unchanged.
+
+Adaptive planning retains each continuous shot in one pass if it fits the initial 243-frame face-only budget (about 10 seconds at processing cadence 24 FPS); VOSR2 full-frame modes use lower resolution-aware limits. Longer shots use bounded within-shot context. Explicit single-pass mode rejects oversized sources instead of silently splitting. Explicit CUDA/HIP memory errors can trigger bounded subdivision of only the failed core, without changing image quality parameters. This is a heuristic, not a hardware benchmark. Actual GPU validation is required. Exact accepted ComfyUI prompts and execution snapshots are stored on the job; the JSON export includes graphs for every accepted attempt and the selected seed. The standalone graph differs from the supplied generation-plus-refinement graph at its inputs, outputs and runtime orchestration.

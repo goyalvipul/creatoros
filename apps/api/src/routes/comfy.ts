@@ -32,6 +32,7 @@ import {
   queueFaceRefine,
   faceControl,
   openFaceVideo,
+  getFaceExecution,
   getLtxStudio,
   getQwenStudio,
   getVoiceStudioProfiles,
@@ -131,6 +132,7 @@ export async function comfyRoutes(app: FastifyInstance, deps: AppDeps): Promise<
           source: faceMedia,
           reference: faceMedia.optional(),
           creatorId: uuid.optional(),
+          seed: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
           library: z.object({ rootId: uuid, brandId: uuid }).strict().optional(),
           options: z
             .object({
@@ -141,6 +143,14 @@ export async function comfyRoutes(app: FastifyInstance, deps: AppDeps): Promise<
               vosr: z.boolean(),
               scale: z.union([z.literal(1.25), z.literal(1.5), z.literal(2)]),
               crf: z.union([z.literal(14), z.literal(16), z.literal(18), z.literal(20)]),
+              blockSparseAttention: z.boolean().default(true),
+              undetectedFrames: z.enum(['fade_out', 'skip']).default('fade_out'),
+              explicitIdentityReference: z.boolean().default(false),
+              absentShots: z.enum(['off', 'by_identity']).default('off'),
+              strategy: z.enum(['auto', 'single', 'chunk']).default('auto'),
+              singlePassFrames: z.number().int().min(24).max(243).default(243),
+              overlapFrames: z.number().int().min(0).max(48).default(12),
+              retryOnOom: z.boolean().default(true),
             })
             .strict(),
         })
@@ -183,6 +193,15 @@ export async function comfyRoutes(app: FastifyInstance, deps: AppDeps): Promise<
     },
     ({ ctx, params }) => cleanupFaceIntermediates(ctx, params.id),
   );
+  app.get('/comfy/face-refinement/:id/workflow', async (req, reply) => {
+    if (!req.session) throw unauthorized();
+    if (req.session.role !== 'OWNER') throw forbidden();
+    const { id } = idParam.parse(req.params);
+    const query = z.object({ attempt: z.coerce.number().int().min(0).max(10000).optional() }).parse(req.query);
+    const data = await getFaceExecution(ctxFor(deps, req), id, query.attempt);
+    for (const [key, value] of Object.entries(attachmentHeaders(query.attempt === undefined ? 'refinement-execution.json' : 'refinement-graph.json'))) reply.header(key, value);
+    return reply.header('content-type', 'application/json').header('cache-control', 'private, no-store').send(data);
+  });
   app.get('/comfy/face-refinement/:id/video', async (req, reply) => {
     if (!req.session) throw unauthorized();
     if (req.session.role !== 'OWNER') throw forbidden();

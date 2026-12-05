@@ -17,7 +17,7 @@ import {
   type H3SegmentDraft,
   type H3TaskMode,
 } from '@creatoros/db';
-import { h3AspectRatio } from '@creatoros/domain';
+import { H3_MEGAPIXEL_MODE, h3AspectRatio, h3Canvas } from '@creatoros/domain';
 import { readAgentFileBytes } from './agent-file';
 import { audit } from './audit';
 import {
@@ -135,6 +135,9 @@ export function buildH3Prompt(
     seed: number;
     aspectRatio: string;
     megapixels: number;
+    resolution?: string;
+    upscaleBy?: number;
+    samplingMode?: 'single' | 'dual';
     audioLocked: boolean;
     videoLocked?: boolean;
   },
@@ -267,10 +270,17 @@ export function buildH3Prompt(
       audio_locked: false,
     });
   }
+  const resolution = input.resolution === '1' || input.resolution == null ? H3_MEGAPIXEL_MODE : input.resolution;
+  const canvas = h3Canvas(input.aspectRatio, input.megapixels, resolution);
   if (editor?.inputs) {
-    editor.inputs.resolution = 'width x height (megapixels)';
-    editor.inputs['resolution.aspect_ratio'] = h3AspectRatio(input.aspectRatio) ?? input.aspectRatio;
-    editor.inputs['resolution.megapixels'] = input.megapixels;
+    editor.inputs.resolution = resolution;
+    if (resolution === H3_MEGAPIXEL_MODE) {
+      editor.inputs['resolution.aspect_ratio'] = h3AspectRatio(input.aspectRatio) ?? input.aspectRatio;
+      editor.inputs['resolution.megapixels'] = input.megapixels;
+    } else {
+      delete editor.inputs['resolution.aspect_ratio'];
+      delete editor.inputs['resolution.megapixels'];
+    }
     editor.inputs.format = 'MiniMax';
     editor.inputs.track_data = JSON.stringify({
       ...previous,
@@ -283,13 +293,14 @@ export function buildH3Prompt(
   if (project?.inputs) {
     project.inputs.project_name = input.projectName;
     project.inputs.seed = input.seed;
+    if (input.upscaleBy !== undefined) project.inputs.upscale_by = input.upscaleBy;
+    if (input.samplingMode !== undefined) project.inputs.sampling_mode = input.samplingMode;
   }
   const combine = copy['17'];
   if (combine?.inputs) {
     combine.inputs.project_data = JSON.stringify({
       project_name: input.projectName,
-      width: 768,
-      height: 1376,
+      ...canvas,
       frame_rate: FPS,
       clips: [],
       auto_combine: true,
@@ -956,6 +967,9 @@ interface H3Job {
     prompt?: string;
     aspectRatio?: string;
     megapixels?: number;
+    resolution?: string;
+    upscaleBy?: number;
+    samplingMode?: 'single' | 'dual';
     audioLocked?: boolean;
     videoLocked?: boolean;
     segments?: H3SegmentDraft[];
@@ -1195,7 +1209,10 @@ export async function submitH3Job(db: Db, env: ServiceEnv, jobId: string) {
       segments: built,
       seed,
       aspectRatio: settings.aspectRatio || '9:16 (Portrait Widescreen)',
-      megapixels: settings.megapixels || 1,
+      megapixels: settings.megapixels ?? 1,
+      resolution: settings.resolution,
+      upscaleBy: settings.upscaleBy,
+      samplingMode: settings.samplingMode,
       audioLocked: settings.audioLocked !== false,
       videoLocked: settings.videoLocked === true,
     });

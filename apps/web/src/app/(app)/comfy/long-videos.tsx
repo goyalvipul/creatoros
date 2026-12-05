@@ -2,7 +2,13 @@
 
 import { useEffect, useRef, useState } from 'react';
 import {
-  H3_ASPECTS,
+  H3_MEGAPIXEL_MODE,
+  LONG_VIDEO_H3_ASPECTS,
+  LONG_VIDEO_H3_DEFAULTS,
+  LONG_VIDEO_H3_MEGAPIXELS,
+  longVideoH3Resolutions,
+  longVideoH3Settings,
+  h3Canvas,
   clipTitle,
   clipVideoFit,
   h3AspectRatio,
@@ -27,6 +33,9 @@ type Project = {
   audioName: string | null;
   peaks: number[];
   megapixels: number;
+  resolution: string;
+  upscaleBy: number;
+  samplingMode: string;
   taskMode: string;
   continuity: string;
   refSize: string;
@@ -49,6 +58,96 @@ type Project = {
     }[];
   } | null;
 };
+
+type RenderDraft = { aspect: string; resolution: string; megapixels: string; upscaleBy: string; samplingMode: string };
+function renderDraft(input: { aspect: string; resolution: string; megapixels: number; upscaleBy: number; samplingMode: string }): RenderDraft {
+  return {
+    aspect: h3AspectRatio(input.aspect) ?? input.aspect,
+    resolution: input.resolution === '1' ? H3_MEGAPIXEL_MODE : input.resolution,
+    megapixels: String(input.megapixels),
+    upscaleBy: String(input.upscaleBy),
+    samplingMode: input.samplingMode,
+  };
+}
+function parseRenderDraft(value: RenderDraft) {
+  return longVideoH3Settings({ ...value, megapixels: Number(value.megapixels), upscaleBy: Number(value.upscaleBy) });
+}
+function RenderFields({ value, onChange, disabled }: { value: RenderDraft; onChange: (value: RenderDraft) => void; disabled?: boolean }) {
+  const aspects: string[] = [...LONG_VIDEO_H3_ASPECTS];
+  if (!aspects.includes(value.aspect)) aspects.push(value.aspect);
+  const resolutions = longVideoH3Resolutions(value.aspect);
+  const mps = [...new Set([...LONG_VIDEO_H3_MEGAPIXELS.map(String), value.megapixels])].sort((a, b) => Number(a) - Number(b));
+  let dimensions = '';
+  try {
+    const settings = parseRenderDraft(value);
+    const canvas = h3Canvas(settings.aspect, settings.megapixels, settings.resolution);
+    dimensions = `${canvas.width} × ${canvas.height}`;
+  } catch { /* Incomplete numeric input is validated on save. */ }
+  return (
+    <div className="space-y-2">
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+        <Field label="Aspect ratio">
+          <Select disabled={disabled} value={value.aspect} onChange={(e) => onChange({ ...value, aspect: e.target.value, resolution: H3_MEGAPIXEL_MODE })}>
+            {aspects.map((aspect) => <option key={aspect} value={aspect}>{aspect}</option>)}
+          </Select>
+        </Field>
+        <Field label="Resolution">
+          <Select disabled={disabled} value={value.resolution} onChange={(e) => onChange({ ...value, resolution: e.target.value })}>
+            {resolutions.map((resolution) => <option key={resolution} value={resolution}>{resolution === H3_MEGAPIXEL_MODE ? 'Megapixels (adaptive)' : resolution}</option>)}
+          </Select>
+        </Field>
+        <Field label="Megapixels">
+          <Select disabled={disabled || value.resolution !== H3_MEGAPIXEL_MODE} value={value.megapixels} onChange={(e) => onChange({ ...value, megapixels: e.target.value })}>
+            {mps.map((mp) => <option key={mp} value={mp}>{mp} MP{mp === '0.5' ? ' (preview)' : ''}</option>)}
+          </Select>
+        </Field>
+        <Field label="Sampling">
+          <Select disabled={disabled} value={value.samplingMode} onChange={(e) => onChange({ ...value, samplingMode: e.target.value })}>
+            <option value="single">Single pass</option>
+            <option value="dual">Dual pass + upscale</option>
+          </Select>
+        </Field>
+        <Field label="Upscale by (×)">
+          <Input disabled={disabled} type="number" min="1" max="2" step="0.05" value={value.upscaleBy} onChange={(e) => onChange({ ...value, upscaleBy: e.target.value })} />
+        </Field>
+      </div>
+      <p className="text-xs text-muted">
+        {dimensions ? `Estimated base canvas: ${dimensions}. ` : ''}
+        {value.samplingMode === 'single' ? 'Upscale is saved and sent, but single pass does not run a second pass.' : 'Dual pass increases GPU memory and render time. Test one short segment first.'}
+        {' '}These settings apply to every new segment in the project.
+      </p>
+    </div>
+  );
+}
+function ProjectRenderSettings({ project, disabled, onSaved }: { project: Project; disabled: boolean; onSaved: () => void }) {
+  const [draft, setDraft] = useState(() => renderDraft(project));
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const dirty = JSON.stringify(draft) !== JSON.stringify(renderDraft(project));
+  const save = async () => {
+    setError(null);
+    setBusy(true);
+    try {
+      await patch(`/long-videos/${project.id}`, parseRenderDraft(draft));
+      onSaved();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not save render settings.');
+    } finally { setBusy(false); }
+  };
+  return (
+    <div className="space-y-3">
+      <CardTitle>Project render settings</CardTitle>
+      <RenderFields value={draft} onChange={setDraft} disabled={disabled || busy} />
+      {disabled ? <p className="text-xs text-muted">Pause the batch and wait for active scenes to finish before editing.</p> : null}
+      {error ? <Notice tone="bad">{error}</Notice> : null}
+      <div className="flex flex-wrap items-center gap-2">
+        <Button size="sm" disabled={disabled || busy || !dirty} onClick={() => void save()}>{busy ? 'Saving…' : 'Save render settings'}</Button>
+        <span className="text-xs text-muted">Existing takes may need regeneration if settings change.</span>
+      </div>
+    </div>
+  );
+}
+
 type Scene = {
   id: string;
   position: number;
@@ -186,7 +285,7 @@ export function LongVideos({ active = true }: { active?: boolean }) {
     else sessionStorage.removeItem('cos-long-video');
   };
   const [title, setTitle] = useState('Price Tag');
-  const [aspect, setAspect] = useState('16:9 (Widescreen)');
+  const [render, setRender] = useState<RenderDraft>(() => renderDraft(LONG_VIDEO_H3_DEFAULTS));
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [song, setSong] = useState<File | null>(null);
@@ -213,9 +312,12 @@ export function LongVideos({ active = true }: { active?: boolean }) {
       setError('Choose the clip JSON for these pictures.');
       return;
     }
+    let settings;
+    try { settings = parseRenderDraft(render); }
+    catch (err) { setError(err instanceof Error ? err.message : 'Invalid render settings.'); return; }
     setBusy(true);
     setError(null);
-    post<Project>('/long-videos', { title: name, aspect })
+    post<Project>('/long-videos', { title: name, ...settings })
       .then(async (row) => {
         try {
           if (song) await uploadSong(row.id, song);
@@ -243,19 +345,11 @@ export function LongVideos({ active = true }: { active?: boolean }) {
           Name the project, then add the song from the library or an upload, the dance video, the clip JSON,
           and the pictures. Create builds every section from that file.
         </p>
-        <div className="mt-3 grid gap-3 sm:grid-cols-[1fr_240px]">
+        <div className="mt-3 space-y-3">
           <Field label="Project name">
             <Input value={title} onChange={(e) => setTitle(e.target.value)} />
           </Field>
-          <Field label="Aspect">
-            <Select value={aspect} onChange={(e) => setAspect(e.target.value)}>
-              {H3_ASPECTS.map((item) => (
-                <option key={item} value={item}>
-                  {item}
-                </option>
-              ))}
-            </Select>
-          </Field>
+          <RenderFields value={render} onChange={setRender} disabled={busy} />
         </div>
         <div className="mt-3 flex flex-wrap items-center gap-2">
           <Button size="sm" type="button" disabled={busy} onClick={() => songInput.current?.click()}>
@@ -541,6 +635,14 @@ function Editor({ id, active, onBack }: { id: string; active: boolean; onBack: (
         the PC finishes.
       </Notice>
       <Card>
+        <ProjectRenderSettings
+          key={JSON.stringify([project.id, project.aspect, project.resolution, project.megapixels, project.upscaleBy, project.samplingMode])}
+          project={project}
+          disabled={project.batchState === 'run' || scenes.some((s) => s.status === 'QUEUED' || s.status === 'RUNNING')}
+          onSaved={() => refresh(`/long-videos/${id}`)}
+        />
+      </Card>
+      <Card>
         <div className="grid gap-3 md:grid-cols-4">
           <Field label="PC">
             <Select
@@ -555,16 +657,6 @@ function Editor({ id, active, onBack }: { id: string; active: boolean; onBack: (
                     {w.label}
                   </option>
                 ))}
-            </Select>
-          </Field>
-          <Field label="Megapixels">
-            <Select
-              value={String(project.megapixels || 1)}
-              onChange={(e) => act(patch(`/long-videos/${id}`, { megapixels: Number(e.target.value) }))}
-            >
-              <option value="0.5">0.5</option>
-              <option value="1">1</option>
-              <option value="1.5">1.5</option>
             </Select>
           </Field>
           <Field label="Size">

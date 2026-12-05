@@ -22,6 +22,8 @@ import {
   clipTitle,
   clipVideoFit,
   h3AspectRatio,
+  H3_MEGAPIXEL_MODE,
+  longVideoH3Settings,
   h3RequestSeconds,
   imageFileKey,
   isDefaultClipTitle,
@@ -181,7 +183,7 @@ export async function listLongVideos(ctx: Ctx) {
 
 export async function createLongVideo(
   ctx: Ctx,
-  input: { title: string; brandId?: string | null; aspect?: string },
+  input: { title: string; brandId?: string | null; aspect?: string; resolution?: string; megapixels?: number; upscaleBy?: number; samplingMode?: string },
 ) {
   const title = input.title.trim();
   if (!title) throw badRequest('Name the project.');
@@ -191,7 +193,7 @@ export async function createLongVideo(
       orgId: ctx.orgId,
       brandId: input.brandId ?? null,
       title: title.slice(0, 160),
-      aspect: h3Aspect(input.aspect || '16:9'),
+      ...checkedRenderSettings(input),
     })
     .returning();
   await ensureStudioProject(ctx, row!);
@@ -237,8 +239,9 @@ export async function getLongVideo(ctx: Ctx, id: string) {
   return { project, scenes, refs, workers };
 }
 
-function h3Aspect(stored: string) {
-  return h3AspectRatio(stored) ?? '16:9 (Widescreen)';
+function checkedRenderSettings(input: Parameters<typeof longVideoH3Settings>[0]) {
+  try { return longVideoH3Settings(input); }
+  catch (err) { throw badRequest(err instanceof Error ? err.message : 'Invalid H3 render settings.'); }
 }
 
 export async function updateLongVideo(
@@ -248,6 +251,9 @@ export async function updateLongVideo(
     title?: string;
     aspect?: string;
     megapixels?: number;
+    resolution?: string;
+    upscaleBy?: number;
+    samplingMode?: string;
     taskMode?: string;
     continuity?: string;
     refSize?: string;
@@ -256,15 +262,26 @@ export async function updateLongVideo(
     targetSceneMs?: number;
   },
 ) {
-  await owned(ctx, id);
+  const current = await owned(ctx, id);
+  const renderPatch = patch.aspect !== undefined || patch.resolution !== undefined || patch.megapixels !== undefined || patch.upscaleBy !== undefined || patch.samplingMode !== undefined;
+  const render = renderPatch ? checkedRenderSettings({
+    aspect: patch.aspect ?? current.aspect,
+    resolution: patch.resolution ?? (patch.aspect && h3AspectRatio(patch.aspect) !== h3AspectRatio(current.aspect) ? H3_MEGAPIXEL_MODE : current.resolution),
+    megapixels: patch.megapixels ?? current.megapixels,
+    upscaleBy: patch.upscaleBy ?? current.upscaleBy,
+    samplingMode: patch.samplingMode ?? current.samplingMode,
+  }) : null;
+  const changed = render && (render.aspect !== h3AspectRatio(current.aspect) || render.resolution !== current.resolution || render.megapixels !== current.megapixels || render.upscaleBy !== current.upscaleBy || render.samplingMode !== current.samplingMode);
+  if (changed) {
+    const active = await ctx.db.select({ id: longVideoScenes.id }).from(longVideoScenes)
+      .where(and(eq(longVideoScenes.projectId, id), sql`${longVideoScenes.status} in ('QUEUED', 'RUNNING')`)).limit(1);
+    if (active.length || current.batchState === 'run') throw badRequest('Pause generation and wait for active scenes before changing render settings.');
+  }
   const [row] = await ctx.db
     .update(longVideoProjects)
     .set({
       ...(patch.title != null ? { title: patch.title.trim().slice(0, 160) } : {}),
-      ...(patch.aspect && h3AspectRatio(patch.aspect) ? { aspect: h3AspectRatio(patch.aspect)! } : {}),
-      ...(patch.megapixels === 0.5 || patch.megapixels === 1 || patch.megapixels === 1.5
-        ? { megapixels: patch.megapixels }
-        : {}),
+      ...(render ?? {}),
       ...(patch.taskMode === 'i2v' ||
       patch.taskMode === 'ref' ||
       patch.taskMode === 'v2v' ||
@@ -284,6 +301,8 @@ export async function updateLongVideo(
     })
     .where(eq(longVideoProjects.id, id))
     .returning();
+  if (changed) await ctx.db.update(longVideoScenes).set({ outdated: true, updatedAt: new Date() })
+    .where(and(eq(longVideoScenes.projectId, id), sql`${longVideoScenes.takePath} is not null`));
   if (patch.title != null && row?.creativeProjectId)
     await syncStudioTitle(ctx, row.creativeProjectId, row.title);
   return row!;
@@ -1623,8 +1642,11 @@ async function queueLongVideoGroup(
         variantId: studio.variantId,
         assetId: studio.assetId,
         assetVersionId: studio.assetVersionId,
-        aspectRatio: h3Aspect(project.aspect),
-        megapixels: project.megapixels === 0.5 || project.megapixels === 1.5 ? project.megapixels : 1,
+        aspectRatio: project.aspect,
+        resolution: project.resolution,
+        megapixels: project.megapixels,
+        upscaleBy: project.upscaleBy,
+        samplingMode: project.samplingMode,
         audioLocked: true,
         videoLocked: true,
         prompt: segments

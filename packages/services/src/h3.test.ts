@@ -394,3 +394,24 @@ describe('MiniMax H3 graph', () => {
     expect(audio[0]?.segments).toHaveLength(1);
   });
 });
+
+describe('project render settings', () => {
+  const segments = [{ continuity: 'shot' as const, taskMode: 'ref' as const, prompt: 'Test', images: [], audioName: null, durationSec: 4 }];
+  it('forwards selected megapixels, aspect and upscale and writes matching combine dimensions', () => {
+    const prompt = buildH3Prompt(graph, { projectName: 'wide', seed: 7, segments, aspectRatio: '16:9 (Widescreen)', megapixels: 1.2, upscaleBy: 1.25, samplingMode: 'dual', audioLocked: false });
+    expect(prompt['29']?.inputs?.resolution).toBe('width x height (megapixels)');
+    expect(prompt['29']?.inputs?.['resolution.megapixels']).toBe(1.2);
+    expect(prompt['29']?.inputs?.['resolution.aspect_ratio']).toBe('16:9 (Widescreen)');
+    expect(prompt['15']?.inputs?.upscale_by).toBe(1.25);
+    expect(prompt['15']?.inputs?.sampling_mode).toBe('dual');
+    expect(JSON.parse(String(prompt['17']?.inputs?.project_data))).toMatchObject({ width: 1504, height: 832 });
+  });
+  it('passes the fixed portrait preset without inactive megapixel widgets', () => {
+    const prompt = buildH3Prompt(graph, { projectName: 'portrait', seed: 7, segments, aspectRatio: '9:16 (Portrait Widescreen)', megapixels: 1.5, resolution: '864 x 1536 (9:16)', upscaleBy: 1.1, samplingMode: 'single', audioLocked: false });
+    expect(prompt['29']?.inputs?.resolution).toBe('864 x 1536 (9:16)');
+    expect(prompt['29']?.inputs?.['resolution.megapixels']).toBeUndefined();
+    expect(prompt['15']?.inputs?.upscale_by).toBe(1.1);
+    expect(JSON.parse(String(prompt['17']?.inputs?.project_data))).toMatchObject({ width: 864, height: 1536 });
+    expect(graph['15']?.inputs?.upscale_by).toBe(1.5);
+  });
+});

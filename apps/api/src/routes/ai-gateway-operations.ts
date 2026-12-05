@@ -524,7 +524,13 @@ export const operations: Record<string, Operation> = {
   'longvideo.create': op(
     'longvideo.write',
     true,
-    z.object({ title, brandId: uuid.nullable().optional(), aspect: z.string().max(80).optional() }).strict(),
+    z.object({
+        title, brandId: uuid.nullable().optional(), aspect: z.string().max(80).optional(),
+        resolution: z.string().max(80).optional(),
+        megapixels: z.number().min(0.5).max(1.5).optional(),
+        upscaleBy: z.number().min(1).max(2).optional(),
+        samplingMode: z.enum(['single', 'dual']).optional(),
+      }).strict(),
     async (ctx, p) => {
       await owned(ctx, 'brand', p.brandId);
       const r = await createLongVideo(ctx, p);
@@ -539,6 +545,10 @@ export const operations: Record<string, Operation> = {
         id: uuid,
         title: title.optional(),
         aspect: z.string().max(80).optional(),
+        resolution: z.string().max(80).optional(),
+        megapixels: z.number().min(0.5).max(1.5).optional(),
+        upscaleBy: z.number().min(1).max(2).optional(),
+        samplingMode: z.enum(['single', 'dual']).optional(),
         workerId: uuid.nullable().optional(),
         targetSceneMs: z.number().int().min(4000).max(15000).optional(),
       })

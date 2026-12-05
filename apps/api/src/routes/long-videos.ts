@@ -59,6 +59,10 @@ export function longVideoRoutes(app: FastifyInstance, deps: AppDeps) {
         title: z.string().min(1).max(160),
         brandId: z.string().uuid().nullable().optional(),
         aspect: z.string().max(80).optional(),
+        resolution: z.string().max(80).optional(),
+        megapixels: z.number().min(0.5).max(1.5).optional(),
+        upscaleBy: z.number().min(1).max(2).optional(),
+        samplingMode: z.enum(['single', 'dual']).optional(),
       })
       .parse(req.body);
     const row = await createLongVideo(ctxFor(deps, req), body);
@@ -82,7 +86,10 @@ export function longVideoRoutes(app: FastifyInstance, deps: AppDeps) {
       .object({
         title: z.string().min(1).max(160).optional(),
         aspect: z.string().max(80).optional(),
-        megapixels: z.union([z.literal(0.5), z.literal(1), z.literal(1.5)]).optional(),
+        resolution: z.string().max(80).optional(),
+        megapixels: z.number().min(0.5).max(1.5).optional(),
+        upscaleBy: z.number().min(1).max(2).optional(),
+        samplingMode: z.enum(['single', 'dual']).optional(),
         taskMode: z.enum(['i2v', 'ref', 'v2v', 'l2v']).optional(),
         continuity: z.enum(['shot', 'context', 'context_swap']).optional(),
         refSize: z.enum(['max', 'match']).optional(),

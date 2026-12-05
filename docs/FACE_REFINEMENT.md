@@ -10,7 +10,7 @@ H3 queue and worker lock; face jobs are identified by their faceRefine settings.
 splits source frames at detected cuts and bounded chunk lengths, pads only the temporary H3 input,
 verifies uploaded bytes, trims padded output, joins lossless intermediates and remuxes original audio
 streams without transcoding. Final frame count, dimensions, rate and audio stream count must match
-the selected output before success. Original and final files are independently accessible through
+the selected output before success. Audio packets are also compared using stream-level SHA-256. Original and final files are independently accessible through
 owner-only endpoints. VOSR2 accepts integer scales: fractional targets are obtained from its 2x
 output with a Lanczos resize.
 
@@ -22,3 +22,5 @@ Stop finishes the current chunk then stops; retry resumes remaining chunks. No p
 Chunk boundaries may have visible discontinuities; no-face automatic passthrough, creator-profile
 shortcut, Library registration of final artifacts and Long Videos direct actions are future work.
 GPU behavior and installed custom-node compatibility must be checked with a short source first.
+
+Local FFmpeg smoke tests (without GPU refinement) exercised H3 padding for 24/25/30/29.97 FPS inputs and verified byte-identical AAC audio packets when remuxing a previous Kemokem clip. This is not an end-to-end ComfyUI test.

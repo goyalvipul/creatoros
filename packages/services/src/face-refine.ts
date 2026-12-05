@@ -148,8 +148,10 @@ export async function queueFaceRefine(ctx: Ctx, input: {
   if ((worker.reportedVramGb ?? worker.expectedVramGb ?? 24) < 24)
     throw badRequest('Use a 24 GB GPU for this initial release.');
   const source = await media(ctx, input.source, 'video');
+  if (source.bytes.length > MAX_BYTES) throw badRequest('The source exceeds the 250 MB limit.');
   if (!/\.(mp4|mov|webm|mkv)$/i.test(source.name)) throw badRequest('Choose a video file.');
   const ref = input.options.mode === 'upscale' ? null : await media(ctx, input.reference ?? {}, 'image');
+  if (ref && ref.bytes.length > 20 * 1024 * 1024) throw badRequest('Identity image exceeds 20 MB.');
   if (ref && !/\.(png|jpe?g|webp)$/i.test(ref.name)) throw badRequest('Choose a PNG, JPEG or WebP identity image.');
   const id = randomUUID();
   const dir = folder(ctx.env, ctx.orgId, id);
@@ -159,6 +161,8 @@ export async function queueFaceRefine(ctx: Ctx, input: {
     await writeFile(original, source.bytes);
     if (ref) await writeFile(join(dir, 'identity'), ref.bytes);
     const info = await probe(original, true);
+    if (info.rate > 48 && input.options.mode !== 'upscale')
+      throw badRequest('Face refinement currently supports up to 48 FPS.');
     const detect = await command('ffmpeg', [
       '-hide_banner', '-i', original, '-an', '-vf', "select='gt(scene,0.35)',showinfo", '-f', 'null', '-',
     ]);
@@ -212,8 +216,8 @@ export async function prepareFaceChunk(env: ServiceEnv, job: Job, origin: string
   const start = chunk.start / state.source.rate;
   const duration = padded / 24;
   // Frame-index selection avoids keyframe seek rounding. Retiming is temporary and reversed at assembly.
-  const videoFilter = `trim=start_frame=${chunk.start}:end_frame=${chunk.start + chunk.count},setpts=N/(24*TB),tpad=stop_mode=clone:stop=${padded - chunk.count}`;
-  const audio = state.source.audio
+  const videoFilter = `trim=start_frame=${chunk.start}:end_frame=${chunk.start + chunk.count},setpts=N/(24*TB),fps=24,tpad=stop_mode=clone:stop=${padded - chunk.count}`;
+  const audio = state.source.audio && state.options.mode !== 'upscale'
     ? ['-ss', String(start), '-i', original, '-map', '1:a:0', '-af',
         `atrim=duration=${chunk.count / state.source.rate},asetpts=PTS-STARTPTS,atempo=${24 / state.source.rate},apad,atrim=duration=${duration}`]
     : ['-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo', '-map', '1:a:0'];
@@ -282,7 +286,8 @@ export async function finishFaceChunk(db: Db, env: ServiceEnv, job: Job, origin:
   await downloadChunk(origin, output, raw);
   const actual = await probe(raw);
   const scale = state.options.mode === 'face' ? 1 : 2;
-  if (actual.frames < chunk.count || actual.width !== state.source.width * scale ||
+  const expectedFrames = state.options.mode === 'upscale' ? chunk.count : h3PaddedFrames(chunk.count);
+  if (actual.frames !== expectedFrames || actual.width !== state.source.width * scale ||
       actual.height !== state.source.height * scale)
     throw badRequest('Refinement changed dimensions unexpectedly or dropped source frames.');
   const target = faceOutputSize(state.source.width, state.source.height, state.options);
@@ -312,7 +317,8 @@ export async function finishFaceChunk(db: Db, env: ServiceEnv, job: Job, origin:
   const temporary = join(dir, 'final.tmp.mp4');
   await command('ffmpeg', [
     '-v','error','-y','-f','concat','-safe','1','-i',manifest,'-i',original,
-    '-map','0:v:0','-map','1:a?','-c:v','libx264','-preset','medium','-crf',String(state.options.crf),
+    '-map','0:v:0','-map','1:a?','-vf',`settb=expr=1/(${state.source.fps}),setpts=N`,
+    '-r',state.source.fps,'-c:v','libx264','-preset','medium','-crf',String(state.options.crf),
     '-pix_fmt','yuv420p','-c:a','copy','-movflags','+faststart',...colorArgs(state.source),temporary,
   ], 600_000);
   const final = await probe(temporary);
@@ -320,6 +326,15 @@ export async function finishFaceChunk(db: Db, env: ServiceEnv, job: Job, origin:
       Math.abs(final.rate - state.source.rate) > 0.0001 || final.audio !== state.source.audio ||
       Math.abs(final.duration - state.source.duration) > 1 / state.source.rate)
     throw badRequest('Final output did not preserve the requested resolution, frame count, FPS or audio streams.');
+  if (state.source.audio) {
+    const fingerprint = async (file: string) =>
+      (await command('ffmpeg', [
+        '-v', 'error', '-i', file, '-map', '0:a', '-c:a', 'copy',
+        '-f', 'streamhash', '-hash', 'sha256', '-',
+      ])).stdout.trim();
+    if ((await fingerprint(original)) !== (await fingerprint(temporary)))
+      throw badRequest('The final audio stream differs from the original.');
+  }
   await rename(temporary, join(dir, 'final.mp4'));
   await db.execute(sql`update generation_jobs set status='SUCCEEDED',finished_at=now(),updated_at=now(),error=null,
     settings=(settings-'faceFinalizeAt')||${JSON.stringify({ faceRefine: next })}::jsonb

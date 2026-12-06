@@ -28,14 +28,6 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - name: Print formatter repair patch (read-only diagnostic)
-        run: |
-          pnpm exec prettier --write 'packages/services/src/long-videos.ts' 'apps/api/src/routes/long-videos.ts' 'apps/web/src/app/(app)/comfy/long-videos.tsx' 'apps/api/src/video-byte-range.ts' 'apps/api/src/video-byte-range.test.ts' 'packages/services/src/long-video-takes.ts' 'packages/services/src/long-video-takes.test.ts'
-          git diff --no-color --no-ext-diff > /tmp/creatoros-format.patch
-          echo FORMAT_PATCH_BEGIN
-          base64 -w 100 /tmp/creatoros-format.patch
-          echo FORMAT_PATCH_END
-          git restore -- 'packages/services/src/long-videos.ts' 'apps/api/src/routes/long-videos.ts' 'apps/web/src/app/(app)/comfy/long-videos.tsx' 'apps/api/src/video-byte-range.ts' 'apps/api/src/video-byte-range.test.ts' 'packages/services/src/long-video-takes.ts' 'packages/services/src/long-video-takes.test.ts'
       - run: pnpm format:check
       - run: pnpm lint
       - run: pnpm test:quality

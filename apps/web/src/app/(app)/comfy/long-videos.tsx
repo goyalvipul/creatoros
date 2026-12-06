@@ -1056,18 +1056,24 @@ function SceneCard({
   const [repairing, setRepairing] = useState(false);
   const [previewRevision, setPreviewRevision] = useState(0);
   const previewUrl = scenePreview(projectId, scene, showPrior);
-  const localContext = (showPrior ? scene.priorTakePath : scene.takePath)?.startsWith('long-videos/') === true;
-  useEffect(() => { setPreviewError(false); }, [previewUrl, showPrior, previewRevision]);
+  const localContext =
+    (showPrior ? scene.priorTakePath : scene.takePath)?.startsWith('long-videos/') === true;
+  useEffect(() => {
+    setPreviewError(false);
+  }, [previewUrl, showPrior, previewRevision]);
   async function repairPreview() {
     setRepairing(true);
     onError(null);
     try {
-      await post(`/long-videos/${projectId}/scenes/${scene.id}/repair-preview`, {prior:showPrior});
+      await post(`/long-videos/${projectId}/scenes/${scene.id}/repair-preview`, { prior: showPrior });
       refresh(`/long-videos/${projectId}`);
-      setPreviewRevision((n) => n+1);
+      setPreviewRevision((n) => n + 1);
       setPreviewError(false);
-    } catch (err) { onError(err instanceof Error ? err.message : 'Preview repair failed.'); }
-    finally { setRepairing(false); }
+    } catch (err) {
+      onError(err instanceof Error ? err.message : 'Preview repair failed.');
+    } finally {
+      setRepairing(false);
+    }
   }
   const [timing, setTiming] = useState(false);
   const [hydrated, setHydrated] = useState(false);
@@ -1302,9 +1308,19 @@ function SceneCard({
               : 'Preview'}
         </div>
       )}
-      {previewError ? <Notice tone="bad">Video preview could not load. {localContext ? 'Repair preview rebuilds the clip from its completed context render.' : 'Check the rendering PC and try reloading.'}</Notice> : null}
-      {(localContext || (!scene.takePath && scene.jobId && scene.error?.includes('Context preview'))) && !['QUEUED','RUNNING'].includes(scene.status) ? (
-        <Button size="sm" variant="ghost" disabled={repairing} onClick={() => void repairPreview()}>{repairing ? 'Repairing preview…' : 'Repair preview (no GPU render)'}</Button>
+      {previewError ? (
+        <Notice tone="bad">
+          Video preview could not load.{' '}
+          {localContext
+            ? 'Repair preview rebuilds the clip from its completed context render.'
+            : 'Check the rendering PC and try reloading.'}
+        </Notice>
+      ) : null}
+      {(localContext || (!scene.takePath && scene.jobId && scene.error?.includes('Context preview'))) &&
+      !['QUEUED', 'RUNNING'].includes(scene.status) ? (
+        <Button size="sm" variant="ghost" disabled={repairing} onClick={() => void repairPreview()}>
+          {repairing ? 'Repairing preview…' : 'Repair preview (no GPU render)'}
+        </Button>
       ) : null}
       <div className="mt-2 flex gap-2">
         <Button

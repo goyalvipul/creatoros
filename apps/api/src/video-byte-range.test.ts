@@ -9,6 +9,14 @@ describe('local scene media byte ranges', () => {
     expect(videoByteRange(undefined, 100)).toEqual({ status: 200, start: 0, end: 99 });
   });
   it('rejects invalid and unsatisfiable ranges', () => {
-    for (const value of ['bytes=100-', 'bytes=5-2', 'bytes=-0', 'bytes=-', 'bytes=0-1,3-4', 'bytes=999999999999999999999-']) expect(videoByteRange(value, 100)).toEqual({ status: 416 });
+    for (const value of [
+      'bytes=100-',
+      'bytes=5-2',
+      'bytes=-0',
+      'bytes=-',
+      'bytes=0-1,3-4',
+      'bytes=999999999999999999999-',
+    ])
+      expect(videoByteRange(value, 100)).toEqual({ status: 416 });
   });
 });

@@ -15,10 +15,45 @@ describe('context take splitting', () => {
     try {
       const source = join(dir, 'source.mp4');
       const dest = join(dir, 'second.mp4');
-      execFileSync('ffmpeg', ['-y','-v','error','-f','lavfi','-i','testsrc2=size=160x96:rate=24','-t','3','-c:v','libx264','-g','240','-threads','2',source]);
+      execFileSync('ffmpeg', [
+        '-y',
+        '-v',
+        'error',
+        '-f',
+        'lavfi',
+        '-i',
+        'testsrc2=size=160x96:rate=24',
+        '-t',
+        '3',
+        '-c:v',
+        'libx264',
+        '-g',
+        '240',
+        '-threads',
+        '2',
+        source,
+      ]);
       await writeContextTake(source, dest, contextTakeSpan([1, 1, 1], 1));
-      const first = execFileSync('ffprobe',['-v','error','-select_streams','v:0','-read_intervals','%+#1','-show_entries','frame=key_frame','-of','csv=p=0',dest],{encoding:'utf8'});
+      const first = execFileSync(
+        'ffprobe',
+        [
+          '-v',
+          'error',
+          '-select_streams',
+          'v:0',
+          '-read_intervals',
+          '%+#1',
+          '-show_entries',
+          'frame=key_frame',
+          '-of',
+          'csv=p=0',
+          dest,
+        ],
+        { encoding: 'utf8' },
+      );
       expect(first.trim().startsWith('1')).toBe(true);
-    } finally { await rm(dir, { recursive: true, force: true }); }
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   }, 30_000);
 });

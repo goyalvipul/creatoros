@@ -5,7 +5,8 @@ export function videoByteRange(header: string | undefined, size: number) {
   if (!match || (!match[1] && !match[2]) || size <= 0) return { status: 416 as const };
   const first = match[1] ? Number(match[1]) : null;
   const last = match[2] ? Number(match[2]) : null;
-  if ((first !== null && !Number.isSafeInteger(first)) || (last !== null && !Number.isSafeInteger(last))) return { status: 416 as const };
+  if ((first !== null && !Number.isSafeInteger(first)) || (last !== null && !Number.isSafeInteger(last)))
+    return { status: 416 as const };
   if (first === null) {
     if (!last) return { status: 416 as const };
     return { status: 206 as const, start: Math.max(0, size - last), end: size - 1 };

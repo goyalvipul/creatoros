@@ -216,10 +216,14 @@ export function longVideoRoutes(app: FastifyInstance, deps: AppDeps) {
   });
 
   app.post('/long-videos/:id/scenes/:sceneId/repair-preview', async (req) => {
-    editor(req,deps);
-    const {id,sceneId} = sceneParam.parse(req.params);
-    const body = z.object({prior:z.boolean().default(false)}).parse(req.body ?? {});
-    return { data: await repairLongVideoPreview(ctxFor(deps,req),id,sceneId,body.prior), meta: {requestId:req.correlationId}, error:null };
+    editor(req, deps);
+    const { id, sceneId } = sceneParam.parse(req.params);
+    const body = z.object({ prior: z.boolean().default(false) }).parse(req.body ?? {});
+    return {
+      data: await repairLongVideoPreview(ctxFor(deps, req), id, sceneId, body.prior),
+      meta: { requestId: req.correlationId },
+      error: null,
+    };
   });
 
   app.get('/long-videos/:id/scenes/:sceneId/video', async (req, reply) => {
@@ -243,8 +247,9 @@ export function longVideoRoutes(app: FastifyInstance, deps: AppDeps) {
     reply.header('cache-control', 'private, no-store');
     const range = videoByteRange(req.headers.range, info.size);
     if (range.status === 416) return reply.code(416).header('content-range', `bytes */${info.size}`).send();
-    if (range.status === 206) reply.code(206).header('content-range', `bytes ${range.start}-${range.end}/${info.size}`);
-    reply.header('content-length', String(range.end-range.start+1));
+    if (range.status === 206)
+      reply.code(206).header('content-range', `bytes ${range.start}-${range.end}/${info.size}`);
+    reply.header('content-length', String(range.end - range.start + 1));
     return reply.send(createReadStream(file.abs, { start: range.start, end: range.end }));
   });
 

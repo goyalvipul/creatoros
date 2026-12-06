@@ -1384,7 +1384,8 @@ export async function openLongVideoFile(
     if (!scene || !stored?.startsWith(`long-videos/${project.id}/scenes/`)) throw notFound('Video');
     const abs = safeFile(ctx.env.attachmentsDir, stored);
     const info = await stat(abs).catch(() => null);
-    if (!info?.isFile() || info.size === 0) throw notFound('Local scene video; use Repair preview to restore it.');
+    if (!info?.isFile() || info.size === 0)
+      throw notFound('Local scene video; use Repair preview to restore it.');
     return { abs, name: `scene-${scene.position}.mp4` };
   }
   if (kind === 'ref') {
@@ -2012,21 +2013,28 @@ type ContextRenderSettings = {
 };
 function contextOutput(settings: ContextRenderSettings) {
   const outputs = settings.outputs ?? [];
-  const output = outputs.find((item) => item.node === '25' && /\.mp4$/i.test(item.filename)) ?? outputs.find((item) => /\.mp4$/i.test(item.filename));
+  const output =
+    outputs.find((item) => item.node === '25' && /\.mp4$/i.test(item.filename)) ??
+    outputs.find((item) => /\.mp4$/i.test(item.filename));
   return output ? (output.subfolder ? output.subfolder + '/' + output.filename : output.filename) : null;
 }
 
 /** Rebuild one existing local scene from its original context render, with no GPU submission. */
 export async function repairLongVideoPreview(ctx: Ctx, projectId: string, sceneId: string, prior = false) {
   const project = await owned(ctx, projectId);
-  const [scene] = await ctx.db.select().from(longVideoScenes).where(and(eq(longVideoScenes.projectId, project.id),eq(longVideoScenes.id,sceneId))).limit(1);
+  const [scene] = await ctx.db
+    .select()
+    .from(longVideoScenes)
+    .where(and(eq(longVideoScenes.projectId, project.id), eq(longVideoScenes.id, sceneId)))
+    .limit(1);
   if (!scene) throw notFound('Scene');
-  if (scene.status === 'QUEUED' || scene.status === 'RUNNING') throw badRequest('Wait for the current render to finish before repairing its preview.');
+  if (scene.status === 'QUEUED' || scene.status === 'RUNNING')
+    throw badRequest('Wait for the current render to finish before repairing its preview.');
   const stored = prior ? scene.priorTakePath : scene.takePath;
   const local = stored?.startsWith(`long-videos/${project.id}/scenes/`);
   const prefix = local ? /-([a-f0-9]{8})(?:-playable)?\.mp4$/i.exec(stored!)?.[1] : null;
   if (local && !prefix) throw badRequest('The original context job cannot be identified for this take.');
-  const jobId = prior ? scene.priorJobId : scene.shownJobId ?? scene.jobId;
+  const jobId = prior ? scene.priorJobId : (scene.shownJobId ?? scene.jobId);
   const result = await ctx.db.execute(sql`select id,settings from generation_jobs
     where org_id=${ctx.orgId} and provider='comfyui-h3' and status='SUCCEEDED'
       and settings->>'longVideoProjectId'=${project.id}
@@ -2035,29 +2043,52 @@ export async function repairLongVideoPreview(ctx: Ctx, projectId: string, sceneI
         or ${prefix ?? null}::text is null and id::text=${jobId ?? null})
     limit 2`);
   const matches = result.rows as { id: string; settings: ContextRenderSettings }[];
-  if (matches.length !== 1) throw badRequest('The original completed render could not be identified uniquely.');
+  if (matches.length !== 1)
+    throw badRequest('The original completed render could not be identified uniquely.');
   const job = matches[0]!;
   const ids = job.settings.longVideoSceneIds ?? [job.settings.longVideoSceneId];
   const index = ids.indexOf(scene.id);
   const lengths = job.settings.segmentSeconds ?? [];
-  if (ids.length < 2 || lengths.length !== ids.length) throw badRequest('This take is not a recoverable multi-segment context render.');
+  if (ids.length < 2 || lengths.length !== ids.length)
+    throw badRequest('This take is not a recoverable multi-segment context render.');
   const combined = contextOutput(job.settings);
   if (!combined) throw badRequest('The original combined video is no longer recorded.');
-  const [worker] = await ctx.db.select().from(gpuWorkers).where(and(eq(gpuWorkers.orgId,ctx.orgId),eq(gpuWorkers.id,job.settings.workerId ?? ''))).limit(1);
+  const [worker] = await ctx.db
+    .select()
+    .from(gpuWorkers)
+    .where(and(eq(gpuWorkers.orgId, ctx.orgId), eq(gpuWorkers.id, job.settings.workerId ?? '')))
+    .limit(1);
   if (!worker) throw badRequest('The PC that rendered this context video is unavailable.');
-  const rel = `long-videos/${project.id}/scenes/${scene.id}-${job.id.slice(0,8)}-playable.mp4`;
-  const dest = safeFile(ctx.env.attachmentsDir,rel);
-  const dir = await mkdtemp(path.join(tmpdir(),'lv-repair-'));
+  const rel = `long-videos/${project.id}/scenes/${scene.id}-${job.id.slice(0, 8)}-playable.mp4`;
+  const dest = safeFile(ctx.env.attachmentsDir, rel);
+  const dir = await mkdtemp(path.join(tmpdir(), 'lv-repair-'));
   try {
-    const source = path.join(dir,'combined.mp4');
-    await writeFile(source,await downloadWorkerFile(worker.baseUrl,combined));
-    await mkdir(path.dirname(dest),{recursive:true});
-    await writeContextTake(source,dest,contextTakeSpan(lengths,index));
-    const updated = await ctx.db.update(longVideoScenes).set(prior ? { priorTakePath: rel, priorJobId: job.id, updatedAt: new Date() } : { takePath: rel, shownJobId: job.id, status: 'READY', error: null, updatedAt: new Date() })
-      .where(and(eq(longVideoScenes.id,scene.id),eq(longVideoScenes.projectId,project.id),sql`${prior ? longVideoScenes.priorTakePath : longVideoScenes.takePath} is not distinct from ${stored ?? null}`,sql`${longVideoScenes.jobId} is not distinct from ${scene.jobId}::uuid`,sql`${longVideoScenes.status} not in ('QUEUED','RUNNING')`)).returning({id:longVideoScenes.id});
+    const source = path.join(dir, 'combined.mp4');
+    await writeFile(source, await downloadWorkerFile(worker.baseUrl, combined));
+    await mkdir(path.dirname(dest), { recursive: true });
+    await writeContextTake(source, dest, contextTakeSpan(lengths, index));
+    const updated = await ctx.db
+      .update(longVideoScenes)
+      .set(
+        prior
+          ? { priorTakePath: rel, priorJobId: job.id, updatedAt: new Date() }
+          : { takePath: rel, shownJobId: job.id, status: 'READY', error: null, updatedAt: new Date() },
+      )
+      .where(
+        and(
+          eq(longVideoScenes.id, scene.id),
+          eq(longVideoScenes.projectId, project.id),
+          sql`${prior ? longVideoScenes.priorTakePath : longVideoScenes.takePath} is not distinct from ${stored ?? null}`,
+          sql`${longVideoScenes.jobId} is not distinct from ${scene.jobId}::uuid`,
+          sql`${longVideoScenes.status} not in ('QUEUED','RUNNING')`,
+        ),
+      )
+      .returning({ id: longVideoScenes.id });
     if (!updated.length) throw badRequest('The take changed during repair. Refresh the project.');
     return { repaired: true };
-  } finally { await rm(dir,{recursive:true,force:true}); }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 }
 
 export async function reconcileLongVideos(db: Ctx['db'], env: ServiceEnv) {
@@ -2118,7 +2149,7 @@ export async function reconcileLongVideos(db: Ctx['db'], env: ServiceEnv) {
       const [worker] = await db
         .select()
         .from(gpuWorkers)
-        .where(and(eq(gpuWorkers.id, job.settings.workerId ?? ''),eq(gpuWorkers.orgId,job.orgId)))
+        .where(and(eq(gpuWorkers.id, job.settings.workerId ?? ''), eq(gpuWorkers.orgId, job.orgId)))
         .limit(1);
       if (worker) {
         const dir = await mkdtemp(path.join(tmpdir(), 'lv-takes-'));
@@ -2131,16 +2162,19 @@ export async function reconcileLongVideos(db: Ctx['db'], env: ServiceEnv) {
             const rel = `long-videos/${projectId}/scenes/${sceneIds[i]}-${job.id.slice(0, 8)}-playable.mp4`;
             const abs = safeFile(env.attachmentsDir, rel);
             await mkdir(path.dirname(abs), { recursive: true });
-            await writeContextTake(source, abs, contextTakeSpan(lengths,i));
+            await writeContextTake(source, abs, contextTakeSpan(lengths, i));
             localTakes.set(sceneIds[i]!, rel);
           }
         } catch (err) {
-          splitError = 'Context preview could not be prepared. Use Repair preview without regenerating. ' + (err instanceof Error ? err.message : 'Unknown error').slice(0,300);
+          splitError =
+            'Context preview could not be prepared. Use Repair preview without regenerating. ' +
+            (err instanceof Error ? err.message : 'Unknown error').slice(0, 300);
         } finally {
           await rm(dir, { recursive: true, force: true });
         }
       } else splitError = 'The rendering PC is unavailable. Use Repair preview when it reconnects.';
-    } else if (job.status === 'SUCCEEDED' && !combinedPath) splitError = 'The render has no recorded MP4 output.';
+    } else if (job.status === 'SUCCEEDED' && !combinedPath)
+      splitError = 'The render has no recorded MP4 output.';
     for (const sceneId of sceneIds) {
       const [existing] = await db
         .select()
@@ -2165,7 +2199,7 @@ export async function reconcileLongVideos(db: Ctx['db'], env: ServiceEnv) {
               ? existing.takePath
               : existing.priorTakePath,
           outdated: succeeded ? false : existing.outdated,
-          error: succeeded ? null : splitError ?? job.error,
+          error: succeeded ? null : (splitError ?? job.error),
           updatedAt: new Date(),
         })
         .where(

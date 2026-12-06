@@ -106,7 +106,11 @@ export function planGenerationGroups(
       continue;
     }
     const previous = scenes.find((item) => item.id === current[current.length - 1]);
-    const join = scene.continuity === 'context' && current.length > 0 && current.length < 8 && previous?.workerId === scene.workerId;
+    const join =
+      scene.continuity === 'context' &&
+      current.length > 0 &&
+      current.length < 8 &&
+      previous?.workerId === scene.workerId;
     if (!join) close();
     current.push(scene.id);
     if (current.length >= 8) close();

@@ -297,11 +297,7 @@ function ProjectRenderSettings({
     <div className="space-y-3">
       <CardTitle>Project render settings</CardTitle>
       <RenderFields value={draft} onChange={setDraft} disabled={disabled || busy} />
-      {disabled ? (
-        <p className="text-xs text-muted">
-          Stop generation before editing.
-        </p>
-      ) : null}
+      {disabled ? <p className="text-xs text-muted">Stop generation before editing.</p> : null}
       {error ? <Notice tone="bad">{error}</Notice> : null}
       <div className="flex flex-wrap items-center gap-2">
         <Button size="sm" disabled={disabled || busy || !dirty} onClick={() => void save()}>
@@ -350,7 +346,12 @@ type RefImage = {
   createdAt?: string;
 };
 type Detail = {
-  stopPending?: number; project: Project; scenes: Scene[]; refs: RefImage[]; workers: Worker[] };
+  stopPending?: number;
+  project: Project;
+  scenes: Scene[];
+  refs: RefImage[];
+  workers: Worker[];
+};
 type Worker = { id: string; label: string; enabled: boolean };
 
 const clock = (ms: number) => {
@@ -744,10 +745,18 @@ function Editor({ id, active, onBack }: { id: string; active: boolean; onBack: (
           >
             Delete
           </Button>
-          <Button variant="ghost" onClick={() => {
-            if (!window.confirm('Stop all active and queued renders for this project on both GPUs? Finished takes will be kept.')) return;
-            act(post(`/long-videos/${id}/batch`, { state: 'stop' }));
-          }}>
+          <Button
+            variant="ghost"
+            onClick={() => {
+              if (
+                !window.confirm(
+                  'Stop all active and queued renders for this project on both GPUs? Finished takes will be kept.',
+                )
+              )
+                return;
+              act(post(`/long-videos/${id}/batch`, { state: 'stop' }));
+            }}
+          >
             Stop
           </Button>
           <Button
@@ -764,7 +773,9 @@ function Editor({ id, active, onBack }: { id: string; active: boolean; onBack: (
                 .finally(() => setBatchStarting(false));
             }}
           >
-            {batchStarting || ['planning', 'run'].includes(project.batchState) ? 'Generating…' : 'Generate all'}
+            {batchStarting || ['planning', 'run'].includes(project.batchState)
+              ? 'Generating…'
+              : 'Generate all'}
           </Button>
           {aiOn ? (
             <Button
@@ -798,10 +809,17 @@ function Editor({ id, active, onBack }: { id: string; active: boolean; onBack: (
         is linked there after that PC is scanned.
       </p>
       {error ? <Notice tone="bad">{error}</Notice> : null}
-      {detail.data?.stopPending ? <Notice tone="bad">Stop requested; {detail.data.stopPending} GPU cancellation(s) await confirmation. No new project batch can start until confirmed.</Notice> : null}
+      {detail.data?.stopPending ? (
+        <Notice tone="bad">
+          Stop requested; {detail.data.stopPending} GPU cancellation(s) await confirmation. No new project
+          batch can start until confirmed.
+        </Notice>
+      ) : null}
       <Notice>
         Vocal and B-roll are labels for you. Every scene sends its slice of the song with the MiniMax fields
-        below, and the prompt is sent as you wrote it. Generate all uses independent GPU queues; context groups split at a GPU change. Stop cancels queued and active project renders on both machines. Finished takes are kept.
+        below, and the prompt is sent as you wrote it. Generate all uses independent GPU queues; context
+        groups split at a GPU change. Stop cancels queued and active project renders on both machines.
+        Finished takes are kept.
       </Notice>
       <Card>
         <ProjectRenderSettings
@@ -815,11 +833,33 @@ function Editor({ id, active, onBack }: { id: string; active: boolean; onBack: (
         />
       </Card>
       <Card>
-        <div className="mb-3 flex justify-end"><Button size="sm" variant="ghost" disabled={['planning','run'].includes(project.batchState) || scenes.some((scene) => ['QUEUED','RUNNING'].includes(scene.status))} onClick={() => { if (window.confirm('Reset all scene GPU overrides to RTX 3090? Existing finished takes are unchanged.')) act(post(`/long-videos/${id}/reset-gpu-assignments`, {})); }}>Reset all GPU assignments to 3090</Button></div>
+        <div className="mb-3 flex justify-end">
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={
+              ['planning', 'run'].includes(project.batchState) ||
+              scenes.some((scene) => ['QUEUED', 'RUNNING'].includes(scene.status))
+            }
+            onClick={() => {
+              if (
+                window.confirm(
+                  'Reset all scene GPU overrides to RTX 3090? Existing finished takes are unchanged.',
+                )
+              )
+                act(post(`/long-videos/${id}/reset-gpu-assignments`, {}));
+            }}
+          >
+            Reset all GPU assignments to 3090
+          </Button>
+        </div>
         <div className="grid gap-3 md:grid-cols-4">
           <Field label="Default PC">
             <Select
-              disabled={['planning', 'run'].includes(project.batchState) || scenes.some((scene) => ['QUEUED', 'RUNNING'].includes(scene.status))}
+              disabled={
+                ['planning', 'run'].includes(project.batchState) ||
+                scenes.some((scene) => ['QUEUED', 'RUNNING'].includes(scene.status))
+              }
               value={project.workerId ?? ''}
               onChange={(e) => act(patch(`/long-videos/${id}`, { workerId: e.target.value || null }))}
             >

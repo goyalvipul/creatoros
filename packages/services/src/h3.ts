@@ -1129,11 +1129,20 @@ export async function submitH3Job(db: Db, env: ServiceEnv, jobId: string) {
       ? await prepareFaceChunk(env, claimed, worker.baseUrl, uploadBytes)
       : null;
     const segments = settings.longVideoMedia
-      ? await prepareLongVideoMedia(db, env, claimed, worker, settings.longVideoMedia, settings.segments ?? [])
-      : settings.segments ?? [];
+      ? await prepareLongVideoMedia(
+          db,
+          env,
+          claimed,
+          worker,
+          settings.longVideoMedia,
+          settings.segments ?? [],
+        )
+      : (settings.segments ?? []);
     const ensureNotStopped = async () => {
       if (!settings.longVideoProjectId) return;
-      const active = await db.execute(sql`select id from generation_jobs where id=${claimed.id} and org_id=${claimed.orgId} and status='RUNNING'`);
+      const active = await db.execute(
+        sql`select id from generation_jobs where id=${claimed.id} and org_id=${claimed.orgId} and status='RUNNING'`,
+      );
       if (!active.rows.length) throw badRequest('Long Videos generation was stopped.');
     };
     const names = new Map<string, string>();
@@ -1287,27 +1296,29 @@ export async function submitH3Job(db: Db, env: ServiceEnv, jobId: string) {
       });
     // Serialize submission with cancellation. If Stop wins, no prompt is posted; otherwise its exact ID is stored before Stop proceeds.
     return await db.transaction(async (tx) => {
-    const live = rowsOf<{ status: string }>(await tx.execute(sql`select status from generation_jobs where id=${claimed.id} for update`))[0];
-    if (live?.status !== 'RUNNING') return { skipped: true };
-    const res = await fetch(new URL('/prompt', worker.baseUrl), {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ prompt, client_id: claimed.id }),
-      signal: AbortSignal.timeout(60_000),
-    });
-    const body = (await res.json().catch(() => ({}))) as {
-      prompt_id?: string;
-      node_errors?: Record<string, unknown>;
-      error?: { message?: string };
-    };
-    const nodeError = body.node_errors ? Object.entries(body.node_errors)[0] : null;
-    const rejected = nodeError
-      ? `ComfyUI rejected node ${nodeError[0]}. ${JSON.stringify(nodeError[1]).slice(0, 500)}`
-      : body.error?.message;
-    if (!res.ok || rejected || !body.prompt_id)
-      throw badRequest(rejected || `ComfyUI did not start the video (${res.status}).`);
-    const posted = rowsOf<{ id: string }>(
-      await tx.execute(sql`
+      const live = rowsOf<{ status: string }>(
+        await tx.execute(sql`select status from generation_jobs where id=${claimed.id} for update`),
+      )[0];
+      if (live?.status !== 'RUNNING') return { skipped: true };
+      const res = await fetch(new URL('/prompt', worker.baseUrl), {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ prompt, client_id: claimed.id }),
+        signal: AbortSignal.timeout(60_000),
+      });
+      const body = (await res.json().catch(() => ({}))) as {
+        prompt_id?: string;
+        node_errors?: Record<string, unknown>;
+        error?: { message?: string };
+      };
+      const nodeError = body.node_errors ? Object.entries(body.node_errors)[0] : null;
+      const rejected = nodeError
+        ? `ComfyUI rejected node ${nodeError[0]}. ${JSON.stringify(nodeError[1]).slice(0, 500)}`
+        : body.error?.message;
+      if (!res.ok || rejected || !body.prompt_id)
+        throw badRequest(rejected || `ComfyUI did not start the video (${res.status}).`);
+      const posted = rowsOf<{ id: string }>(
+        await tx.execute(sql`
         update generation_jobs
         set prompt_id = ${body.prompt_id}, external_job_id = ${body.prompt_id},
             settings = settings || ${JSON.stringify(facePrompt ? { seed: settings.faceRefine!.seed } : { projectName, seed })}::jsonb,
@@ -1315,12 +1326,12 @@ export async function submitH3Job(db: Db, env: ServiceEnv, jobId: string) {
             updated_at = now()
         where id = ${claimed.id} and status = 'RUNNING'
         returning id`),
-    );
-    if (!posted.length) {
-      await stopOwnedComfyPrompts(worker.baseUrl, [{ id: claimed.id, promptId: body.prompt_id }]);
-      return { skipped: true };
-    }
-    return { promptId: body.prompt_id };
+      );
+      if (!posted.length) {
+        await stopOwnedComfyPrompts(worker.baseUrl, [{ id: claimed.id, promptId: body.prompt_id }]);
+        return { skipped: true };
+      }
+      return { promptId: body.prompt_id };
     });
   } catch (e) {
     const message =
@@ -1332,16 +1343,24 @@ export async function submitH3Job(db: Db, env: ServiceEnv, jobId: string) {
 
 export async function submitQueuedH3(db: Db, env: ServiceEnv) {
   // One FIFO candidate per worker, not the first 20 global jobs (which can all target one GPU).
-  const waiting = rowsOf<{ id: string }>(await db.execute(sql`
+  const waiting = rowsOf<{ id: string }>(
+    await db.execute(sql`
     select id from (
       select distinct on (org_id, settings->>'workerId') id,created_at
       from generation_jobs where provider=${PROVIDER} and status='QUEUED'
         and coalesce(settings->>'dispatchPaused','false')<>'true'
         and not exists(select 1 from production_runs r join organizations o on o.id=r.org_id where r.id::text=generation_jobs.settings->>'productionRunId' and r.org_id=generation_jobs.org_id and (r.state<>'ACTIVE' or o.settings->'productionAutomation'->(r.brand_id::text)->>'paused'='true'))
       order by org_id, settings->>'workerId', created_at,id
-    ) candidates order by created_at,id limit 20`));
+    ) candidates order by created_at,id limit 20`),
+  );
   // submitH3Job retains the existing per-worker lock and shared H3/LTX FIFO.
-  return Promise.all(waiting.map((job) => submitH3Job(db, env, job.id).catch((err: unknown) => ({ failed: err instanceof Error ? err.message : 'H3 dispatch failed.' }))));
+  return Promise.all(
+    waiting.map((job) =>
+      submitH3Job(db, env, job.id).catch((err: unknown) => ({
+        failed: err instanceof Error ? err.message : 'H3 dispatch failed.',
+      })),
+    ),
+  );
 }
 
 type HistoryEntry = {

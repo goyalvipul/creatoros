@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -18,7 +18,6 @@ import {
   sql,
 } from '@creatoros/db';
 import {
-  clipPlanCard,
   clipTitle,
   clipVideoFit,
   h3AspectRatio,
@@ -41,6 +40,7 @@ import {
 } from '@creatoros/domain';
 import { openAgentFile } from './agent-file';
 import { notify } from './notifications';
+import { stopOwnedComfyPrompts } from './comfy-stop';
 import { badRequest, notFound, type Ctx, type ServiceEnv } from './types';
 
 const AUDIO = new Set(['mp3', 'wav', 'm4a', 'flac', 'aac', 'ogg']);
@@ -181,6 +181,11 @@ export async function listLongVideos(ctx: Ctx) {
     .orderBy(sql`${longVideoProjects.updatedAt} desc`);
 }
 
+async function defaultLongVideoWorker(ctx: Ctx) {
+  const workers = await ctx.db.select({ id: gpuWorkers.id, label: gpuWorkers.label, enabled: gpuWorkers.enabled }).from(gpuWorkers).where(eq(gpuWorkers.orgId, ctx.orgId));
+  return workers.filter((worker) => worker.enabled && /\b3090\b/i.test(worker.label)).sort((a, b) => a.id.localeCompare(b.id))[0]?.id ?? null;
+}
+
 export async function createLongVideo(
   ctx: Ctx,
   input: { title: string; brandId?: string | null } & Parameters<typeof longVideoH3Settings>[0],
@@ -193,6 +198,7 @@ export async function createLongVideo(
       orgId: ctx.orgId,
       brandId: input.brandId ?? null,
       title: title.slice(0, 160),
+      workerId: await defaultLongVideoWorker(ctx),
       ...checkedRenderSettings(input),
     })
     .returning();
@@ -218,6 +224,7 @@ async function owned(ctx: Ctx, id: string) {
 
 export async function getLongVideo(ctx: Ctx, id: string) {
   const project = await owned(ctx, id);
+  if (!project.workerId) project.workerId = await defaultLongVideoWorker(ctx);
   if (!project.creativeProjectId) {
     const linked = await ensureStudioProject(ctx, project);
     project.creativeProjectId = linked.creativeProjectId;
@@ -236,7 +243,8 @@ export async function getLongVideo(ctx: Ctx, id: string) {
     .select({ id: gpuWorkers.id, label: gpuWorkers.label, enabled: gpuWorkers.enabled })
     .from(gpuWorkers)
     .where(eq(gpuWorkers.orgId, ctx.orgId));
-  return { project, scenes, refs, workers };
+  const pending = await ctx.db.execute(sql`select count(*)::int as count from generation_jobs where org_id=${ctx.orgId} and settings->>'longVideoProjectId'=${id} and settings->>'longVideoStopPending'='true'`);
+  return { project, scenes, refs, workers, stopPending: Number((pending as unknown as { rows: { count: number }[] }).rows[0]?.count ?? 0) };
 }
 
 function checkedRenderSettings(input: Parameters<typeof longVideoH3Settings>[0]) {
@@ -314,8 +322,8 @@ export async function updateLongVideo(
       .from(longVideoScenes)
       .where(and(eq(longVideoScenes.projectId, id), sql`${longVideoScenes.status} in ('QUEUED', 'RUNNING')`))
       .limit(1);
-    if (active.length || current.batchState === 'run')
-      throw badRequest('Pause generation and wait for active scenes before changing render settings.');
+    if (active.length || ['run', 'planning'].includes(current.batchState))
+      throw badRequest('Stop generation before changing render settings.');
   }
   const [row] = await ctx.db
     .update(longVideoProjects)
@@ -582,7 +590,11 @@ export async function updateLongVideoScene(
     workerId?: string | null;
   },
 ) {
-  await owned(ctx, projectId);
+  const project = await owned(ctx, projectId);
+  if (patch.workerId !== undefined) {
+    const [scene] = await ctx.db.select().from(longVideoScenes).where(and(eq(longVideoScenes.id, sceneId), eq(longVideoScenes.projectId, projectId))).limit(1);
+    if (['run','planning'].includes(project.batchState) || scene && ['QUEUED','RUNNING'].includes(scene.status)) throw badRequest('Stop generation before changing GPU assignment.');
+  }
   if (patch.durationSec != null) await resizeLongVideoScene(ctx, projectId, sceneId, patch.durationSec);
   if (patch.workerId) {
     const [worker] = await ctx.db
@@ -1080,19 +1092,8 @@ export async function importLongVideoPlan(
   if (missing.length)
     throw badRequest(`These pictures are named in the plan and were not uploaded: ${missing.join(', ')}`);
   const unusedImages = [...byKey.entries()].filter(([key]) => !needed.has(key)).map(([, file]) => file.name);
-  const workers = await ctx.db
-    .select({ id: gpuWorkers.id, label: gpuWorkers.label, enabled: gpuWorkers.enabled })
-    .from(gpuWorkers)
-    .where(eq(gpuWorkers.orgId, ctx.orgId));
-  const cardId = (card: '3060' | '3090') => {
-    const hits = workers.filter((worker) => new RegExp(`\\b${card}\\b`).test(worker.label));
-    const chosen = hits.find((worker) => worker.enabled) ?? hits[0];
-    if (!chosen) throw badRequest(`Add the ${card} before applying a clip plan.`);
-    return chosen.id;
-  };
-  const gpu3090 = cardId('3090');
-  const needs3060 = laid.spans.some((span) => clipPlanCard(span.endMs - span.startMs) === '3060');
-  const gpu3060 = needs3060 ? cardId('3060') : null;
+  const gpu3090 = await defaultLongVideoWorker(ctx);
+  if (!gpu3090) throw badRequest('Add an enabled RTX 3090 before applying a clip plan.');
   await ctx.db
     .update(longVideoProjects)
     .set({
@@ -1101,7 +1102,7 @@ export async function importLongVideoPlan(
       updatedAt: new Date(),
     })
     .where(eq(longVideoProjects.id, projectId));
-  let shortSceneCount = 0;
+  const shortSceneCount = 0; // compatibility field: no automatic 3060 assignments
   const globalKeys = new Set(parsed.plan.globalImages.map((name) => imageFileKey(name)));
   const oldRefs = await ctx.db.select().from(longVideoRefs).where(eq(longVideoRefs.projectId, projectId));
   for (const ref of oldRefs) {
@@ -1121,8 +1122,6 @@ export async function importLongVideoPlan(
     const clip = parsed.plan.clips[i]!;
     const span = laid.spans[i]!;
     const row = scenes[i];
-    const short = clipPlanCard(span.endMs - span.startMs) === '3060';
-    if (short) shortSceneCount += 1;
     const track = parsed.plan.motion.tracks.find((item) => item.id === clip.motionTrackId);
     const review = clip.motionTrackId
       ? motionReviewFor(
@@ -1146,7 +1145,7 @@ export async function importLongVideoPlan(
       imageNotes: clip.imageDetails,
       imageOrder: clip.images,
       continuity: i === 0 || !clip.context ? 'shot' : 'context',
-      workerId: short ? gpu3060 : null,
+      workerId: null,
       renderMs: laid.fromSongTime ? span.endMs - span.startMs : Math.round(clip.durationSec * 1000),
       motionTrackId: clip.motionTrackId,
       videoName: explicit ? clip.videoName : null,
@@ -1203,54 +1202,54 @@ export async function removeLongVideoRef(ctx: Ctx, projectId: string, refId: str
     await rm(safeFile(ctx.env.attachmentsDir, ref.path), { force: true });
 }
 
-async function stopComfyPrompt(baseUrl: string, promptId: string) {
-  await fetch(new URL('/queue', baseUrl), {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ delete: [promptId] }),
-    signal: AbortSignal.timeout(8_000),
-  }).catch(() => undefined);
-  try {
-    const res = await fetch(new URL('/queue', baseUrl), { signal: AbortSignal.timeout(8_000) });
-    if (!res.ok) return;
-    const body = (await res.json()) as { queue_running?: unknown };
-    if (!JSON.stringify(body.queue_running ?? []).includes(promptId)) return;
-    await fetch(new URL('/interrupt', baseUrl), { method: 'POST', signal: AbortSignal.timeout(8_000) });
-  } catch {
-    /* The record is cancelled even when that PC cannot be reached. */
+type StopJob = { id: string; orgId: string; promptId: string | null; workerId: string | null; status: string };
+async function confirmLongVideoStops(ctx: Ctx, jobs: StopJob[]) {
+  const byWorker = new Map<string, StopJob[]>();
+  for (const job of jobs) {
+    if (!job.workerId) continue;
+    const group = byWorker.get(job.workerId) ?? [];
+    group.push(job);
+    byWorker.set(job.workerId, group);
   }
+  await Promise.all([...byWorker].map(async ([workerId, group]) => {
+    const [worker] = await ctx.db.select({ baseUrl: gpuWorkers.baseUrl }).from(gpuWorkers)
+      .where(and(eq(gpuWorkers.id, workerId), eq(gpuWorkers.orgId, ctx.orgId))).limit(1);
+    if (!worker) return;
+    const confirmed = await stopOwnedComfyPrompts(worker.baseUrl, group);
+    for (const id of confirmed) await ctx.db.execute(sql`update generation_jobs set settings=settings-'longVideoStopPending',updated_at=now()
+      where id=${id} and org_id=${ctx.orgId} and status='CANCELLED'`);
+  }));
 }
 
 async function cancelGeneration(ctx: Ctx, jobId: string) {
-  const [job] = await ctx.db
-    .select()
-    .from(generationJobs)
-    .where(and(eq(generationJobs.id, jobId), eq(generationJobs.orgId, ctx.orgId)))
-    .limit(1);
-  if (!job || (job.status !== 'QUEUED' && job.status !== 'RUNNING')) return;
-  const workerId = (job.settings as { workerId?: string }).workerId;
-  if (job.promptId && workerId) {
-    const [worker] = await ctx.db
-      .select({ baseUrl: gpuWorkers.baseUrl })
-      .from(gpuWorkers)
-      .where(and(eq(gpuWorkers.id, workerId), eq(gpuWorkers.orgId, ctx.orgId)))
-      .limit(1);
-    if (worker) await stopComfyPrompt(worker.baseUrl, job.promptId);
-  }
-  await ctx.db
-    .update(generationJobs)
-    .set({
-      status: 'CANCELLED',
-      error: 'Stopped from Long Videos.',
-      finishedAt: new Date(),
-      updatedAt: new Date(),
-    })
-    .where(and(eq(generationJobs.id, jobId), sql`${generationJobs.status} in ('QUEUED', 'RUNNING')`));
-  await ctx.db.execute(sql`
-    update long_video_scenes
-    set status = case when take_path is not null then 'READY' else 'DRAFT' end,
-        job_id = null, error = null, updated_at = now()
-    where job_id = ${jobId}::uuid and status in ('QUEUED', 'RUNNING')`);
+  const jobs = await ctx.db.transaction(async (tx) => {
+    const result = await tx.execute(sql`update generation_jobs set status='CANCELLED',error='Stopped from Long Videos.',finished_at=now(),updated_at=now(),
+      settings=settings||jsonb_build_object('longVideoStopPending',status='RUNNING' or prompt_id is not null)
+      where id=${jobId} and org_id=${ctx.orgId} and status in ('QUEUED','RUNNING')
+      returning id,org_id as "orgId",prompt_id as "promptId",settings->>'workerId' as "workerId",status`);
+    await tx.execute(sql`update long_video_scenes set status=case when take_path is not null or shown_job_id is not null then 'READY' else 'DRAFT' end,
+      job_id=null,error=null,updated_at=now() where job_id=${jobId} and status in ('QUEUED','RUNNING')`);
+    return (result as unknown as { rows: StopJob[] }).rows;
+  });
+  await confirmLongVideoStops(ctx, jobs);
+}
+
+/** Invalidate admissions and cancel every active project job before contacting either GPU. */
+export async function stopLongVideoBatch(ctx: Ctx, projectId: string) {
+  await owned(ctx, projectId);
+  const jobs = await ctx.db.transaction(async (tx) => {
+    await tx.execute(sql`update long_video_projects set batch_state='off',batch_token=${randomUUID()},status='REVIEW',updated_at=now()
+      where id=${projectId} and org_id=${ctx.orgId}`);
+    const result = await tx.execute(sql`update generation_jobs set status='CANCELLED',error='Stopped from Long Videos.',finished_at=now(),updated_at=now(),
+      settings=settings||jsonb_build_object('longVideoStopPending',status='RUNNING' or prompt_id is not null)
+      where org_id=${ctx.orgId} and settings->>'longVideoProjectId'=${projectId} and status in ('QUEUED','RUNNING')
+      returning id,org_id as "orgId",prompt_id as "promptId",settings->>'workerId' as "workerId",status`);
+    await tx.execute(sql`update long_video_scenes set status=case when take_path is not null or shown_job_id is not null then 'READY' else 'DRAFT' end,
+      job_id=null,error=null,updated_at=now() where project_id=${projectId} and status in ('QUEUED','RUNNING')`);
+    return (result as unknown as { rows: StopJob[] }).rows;
+  });
+  await confirmLongVideoStops(ctx, jobs);
+  return getLongVideo(ctx, projectId);
 }
 
 export async function cancelLongVideoScene(ctx: Ctx, projectId: string, sceneId: string) {
@@ -1272,21 +1271,13 @@ export async function cancelLongVideoScene(ctx: Ctx, projectId: string, sceneId:
   }
   await ctx.db
     .update(longVideoProjects)
-    .set({ batchState: 'pause', updatedAt: new Date() })
+    .set({ batchState: 'pause', batchToken: randomUUID(), updatedAt: new Date() })
     .where(eq(longVideoProjects.id, projectId));
   return getLongVideo(ctx, projectId);
 }
 
 export async function deleteLongVideo(ctx: Ctx, projectId: string) {
-  const data = await getLongVideo(ctx, projectId);
-  const jobIds = [
-    ...new Set(
-      data.scenes
-        .filter((scene) => scene.jobId && (scene.status === 'QUEUED' || scene.status === 'RUNNING'))
-        .map((scene) => scene.jobId!),
-    ),
-  ];
-  for (const jobId of jobIds) await cancelGeneration(ctx, jobId);
+  await stopLongVideoBatch(ctx, projectId);
   await ctx.db
     .update(longVideoProjects)
     .set({ archivedAt: new Date(), batchState: 'off', updatedAt: new Date() })
@@ -1514,51 +1505,27 @@ export async function addLongVideoMotion(ctx: Ctx, projectId: string, file: { by
 }
 
 export async function queueLongVideoScene(ctx: Ctx, projectId: string, sceneId: string) {
-  const scenes = await ctx.db
-    .select()
-    .from(longVideoScenes)
-    .where(eq(longVideoScenes.projectId, projectId))
-    .orderBy(longVideoScenes.position);
-  const groups = planGenerationGroups(
-    scenes.map((scene) => ({
-      id: scene.id,
-      continuity: scene.continuity === 'context' ? 'context' : 'shot',
-      status: scene.status,
-    })),
-    'one',
-    sceneId,
-  );
+  const project = await owned(ctx, projectId);
+  if (['planning', 'run'].includes(project.batchState)) throw badRequest('Stop the batch before starting an individual scene.');
+  const defaultWorker = project.workerId ?? await defaultLongVideoWorker(ctx);
+  const scenes = await ctx.db.select().from(longVideoScenes).where(eq(longVideoScenes.projectId, projectId)).orderBy(longVideoScenes.position);
+  const groups = planGenerationGroups(scenes.map((scene) => ({
+    id: scene.id,
+    continuity: scene.continuity === 'context' ? 'context' : 'shot',
+    status: scene.status,
+    workerId: scene.workerId ?? defaultWorker,
+  })), 'one', sceneId);
   const group = groups[0];
   if (!group?.length) throw badRequest('That scene, or the one before it, is already generating.');
-  return queueLongVideoGroup(ctx, projectId, group, sceneId);
-}
-
-export async function queueNextLongVideoGroup(ctx: Ctx, projectId: string) {
-  const scenes = await ctx.db
-    .select()
-    .from(longVideoScenes)
-    .where(eq(longVideoScenes.projectId, projectId))
-    .orderBy(longVideoScenes.position);
-  const groups = planGenerationGroups(
-    scenes.map((scene) => ({
-      id: scene.id,
-      continuity: scene.continuity === 'context' ? 'context' : 'shot',
-      status: scene.status,
-      hasVideo: Boolean(scene.takePath || scene.shownJobId),
-    })),
-    'all',
-  );
-  const group = groups[0];
-  if (!group?.length) return null;
-  await queueLongVideoGroup(ctx, projectId, group);
-  return group;
+  return queueLongVideoGroup(ctx, projectId, group, project.batchToken, defaultWorker);
 }
 
 async function queueLongVideoGroup(
   ctx: Ctx,
   projectId: string,
   sceneIds: string[],
-  preferredSceneId?: string,
+  token: string | null,
+  defaultWorker: string | null,
 ) {
   const project = await owned(ctx, projectId);
   if (!project.audioPath || !project.durationMs) throw badRequest('Upload the song first.');
@@ -1571,15 +1538,20 @@ async function queueLongVideoGroup(
   if (chosen.length !== sceneIds.length) throw notFound('Scene');
   if (chosen.some((scene) => scene.status === 'QUEUED' || scene.status === 'RUNNING'))
     throw badRequest('One of these scenes is already generating.');
-  const lead = chosen.find((scene) => scene.id === preferredSceneId) ?? chosen[0]!;
-  const workerId = lead.workerId ?? project.workerId;
+  const workerId = chosen[0]!.workerId ?? defaultWorker;
+  if (chosen.some((scene) => (scene.workerId ?? defaultWorker) !== workerId)) throw badRequest('A context group cannot span two GPUs.');
+  const assertAdmission = async () => {
+    const live = await owned(ctx, projectId);
+    if (live.batchToken !== token) throw badRequest('Generation stopped before admission.');
+  };
+  await assertAdmission();
   if (!workerId) throw badRequest('Choose the PC for this section, or the PC at the top of the project.');
   const [worker] = await ctx.db
     .select()
     .from(gpuWorkers)
     .where(and(eq(gpuWorkers.id, workerId), eq(gpuWorkers.orgId, ctx.orgId)))
     .limit(1);
-  if (!worker) throw badRequest('That PC is no longer in Settings.');
+  if (!worker?.enabled) throw badRequest('That PC is disabled or no longer in Settings.');
   const refs = await ctx.db
     .select()
     .from(longVideoRefs)
@@ -1616,6 +1588,7 @@ async function queueLongVideoGroup(
   }
   let audioName = project.comfyAudioName;
   if (!audioName || project.comfyAudioWorkerId !== worker.id) {
+    await assertAdmission();
     audioName = await uploadToWorker(worker.baseUrl, {
       bytes: await readFile(safeFile(ctx.env.attachmentsDir, project.audioPath)),
       name: `lv_${project.id.slice(0, 8)}.${extOf(project.audioName || 'song.mp3')}`,
@@ -1666,6 +1639,7 @@ async function queueLongVideoGroup(
       );
     const images = [];
     for (const picture of passthrough ? [] : pictures) {
+      await assertAdmission();
       const imageName = await uploadToWorker(worker.baseUrl, {
         bytes: await readFile(safeFile(ctx.env.attachmentsDir, picture.path)),
         name: `lv_${picture.id.slice(0, 8)}.png`,
@@ -1678,6 +1652,7 @@ async function queueLongVideoGroup(
         shared: picture.sceneId == null,
       });
     }
+    await assertAdmission();
     const videoName =
       scene.videoStartMs != null || scene.motionTrackId
         ? await motionClipFor(ctx, project, scene, refs, worker.baseUrl)
@@ -1703,7 +1678,13 @@ async function queueLongVideoGroup(
     });
   }
   const studio = await ensureStudioProject(ctx, project);
-  const [job] = await ctx.db
+  return ctx.db.transaction(async (tx) => {
+    const lock = await tx.execute(sql`select batch_token as token from long_video_projects where id=${projectId} and org_id=${ctx.orgId} and archived_at is null for update`);
+    const live = (lock as unknown as { rows: { token: string | null }[] }).rows[0];
+    if (!live || live.token !== token) throw badRequest('Generation stopped before admission.');
+    const current = await tx.select().from(longVideoScenes).where(eq(longVideoScenes.projectId, projectId));
+    if (chosen.some((scene) => !current.some((now) => now.id === scene.id && !['QUEUED','RUNNING'].includes(now.status) && (now.workerId ?? defaultWorker) === workerId))) throw badRequest('A scene changed or is already generating.');
+    const [job] = await tx
     .insert(generationJobs)
     .values({
       orgId: ctx.orgId,
@@ -1741,12 +1722,12 @@ async function queueLongVideoGroup(
     })
     .returning();
   for (const scene of chosen) {
-    await ctx.db
+    await tx
       .update(longVideoScenes)
       .set({ status: 'QUEUED', jobId: job!.id, error: null, updatedAt: new Date() })
       .where(eq(longVideoScenes.id, scene.id));
   }
-  await ctx.db
+  await tx
     .update(longVideoProjects)
     .set({ status: 'GENERATING', updatedAt: new Date() })
     .where(eq(longVideoProjects.id, project.id));
@@ -1755,17 +1736,46 @@ async function queueLongVideoGroup(
     sceneIds: chosen.map((scene) => scene.id),
     requestSec: segmentSeconds.reduce((sum, n) => sum + n, 0),
   };
+  });
 }
 
-export async function setLongVideoBatch(ctx: Ctx, projectId: string, state: 'run' | 'pause' | 'off') {
+export async function setLongVideoBatch(ctx: Ctx, projectId: string, state: 'run' | 'pause' | 'off' | 'stop') {
+  if (state === 'stop' || state === 'off') return stopLongVideoBatch(ctx, projectId);
   const data = await getLongVideo(ctx, projectId);
-  await ctx.db
-    .update(longVideoProjects)
-    .set({ batchState: state, updatedAt: new Date() })
-    .where(eq(longVideoProjects.id, projectId));
-  if (state === 'run') {
-    const busy = data.scenes.some((s) => s.status === 'QUEUED' || s.status === 'RUNNING');
-    if (!busy) await queueNextLongVideoGroup(ctx, projectId);
+  if (state === 'pause') {
+    // Retain backward API compatibility; legacy Pause now has the same hard-stop semantics.
+    return stopLongVideoBatch(ctx, projectId);
+  }
+  if (data.stopPending) throw badRequest('Previous Stop is awaiting GPU confirmation. Reconnect the affected machine before starting again.');
+  const token = randomUUID();
+  const claim = await ctx.db.execute(sql`update long_video_projects set batch_state='planning',batch_token=${token},updated_at=now()
+    where id=${projectId} and org_id=${ctx.orgId} and batch_state not in ('planning','run') returning id`);
+  if (!(claim as unknown as { rows: unknown[] }).rows.length) return getLongVideo(ctx, projectId);
+  const defaultWorker = data.project.workerId ?? await defaultLongVideoWorker(ctx);
+  const eligible = data.scenes.map((scene) => ({ id: scene.id, continuity: scene.continuity === 'context' ? 'context' as const : 'shot' as const,
+    status: scene.status, hasVideo: Boolean(scene.takePath || scene.shownJobId), workerId: scene.workerId ?? defaultWorker }));
+  const groups = planGenerationGroups(eligible, 'all');
+  const queues = new Map<string, string[][]>();
+  try {
+    for (const group of groups) {
+      const workerId = eligible.find((scene) => scene.id === group[0])?.workerId;
+      if (!workerId || !data.workers.some((worker) => worker.id === workerId && worker.enabled)) throw badRequest('Assign every pending scene to an enabled GPU.');
+      const queue = queues.get(workerId) ?? [];
+      queue.push(group);
+      queues.set(workerId, queue);
+    }
+    // Parallel media admission by GPU, serial order within each GPU. The H3 worker dispatches each queue independently.
+    const results = await Promise.allSettled([...queues.values()].map(async (queue) => {
+      for (const group of queue) await queueLongVideoGroup(ctx, projectId, group, token, defaultWorker);
+    }));
+    const failed = results.find((result): result is PromiseRejectedResult => result.status === 'rejected');
+    await ctx.db.execute(sql`update long_video_projects set batch_state=case when exists(select 1 from long_video_scenes where project_id=${projectId} and status in ('QUEUED','RUNNING')) then 'run' else 'off' end,updated_at=now()
+      where id=${projectId} and org_id=${ctx.orgId} and batch_token=${token} and batch_state='planning'`);
+    if (failed) throw failed.reason;
+  } catch (error) {
+    await ctx.db.execute(sql`update long_video_projects set batch_state=case when exists(select 1 from long_video_scenes where project_id=${projectId} and status in ('QUEUED','RUNNING')) then 'run' else 'off' end,updated_at=now()
+      where id=${projectId} and org_id=${ctx.orgId} and batch_token=${token} and batch_state='planning'`);
+    throw error;
   }
   return getLongVideo(ctx, projectId);
 }
@@ -1831,6 +1841,14 @@ async function cutClip(source: string, start: number, duration: number, dest: st
 }
 
 export async function reconcileLongVideos(db: Ctx['db'], env: ServiceEnv) {
+  const pending = await db.execute(sql`select id,org_id as "orgId",prompt_id as "promptId",settings->>'workerId' as "workerId",status from generation_jobs where status='CANCELLED' and settings->>'longVideoStopPending'='true' order by updated_at limit 30`);
+  const byOrg = new Map<string, StopJob[]>();
+  for (const job of (pending as unknown as { rows: StopJob[] }).rows) {
+    const group = byOrg.get(job.orgId) ?? [];
+    group.push(job);
+    byOrg.set(job.orgId, group);
+  }
+  await Promise.all([...byOrg].map(([orgId, jobs]) => confirmLongVideoStops({ db, env, orgId, userId: null, actor: { type: 'system' }, now: () => new Date() }, jobs)));
   const done = await db.execute(sql`
     select j.id, j.org_id as "orgId", j.status, j.error, j.settings
     from generation_jobs j
@@ -1925,7 +1943,7 @@ export async function reconcileLongVideos(db: Ctx['db'], env: ServiceEnv) {
           error: succeeded ? null : job.error,
           updatedAt: new Date(),
         })
-        .where(eq(longVideoScenes.id, sceneId));
+        .where(and(eq(longVideoScenes.id, sceneId), eq(longVideoScenes.jobId, job.id), sql`${longVideoScenes.status} in ('QUEUED','RUNNING')`));
     }
     const [project] = await db
       .select()
@@ -1945,28 +1963,10 @@ export async function reconcileLongVideos(db: Ctx['db'], env: ServiceEnv) {
       sourceType: 'long_video',
       sourceId: projectId,
     }).catch(() => undefined);
-    if (project.batchState === 'run' && job.status === 'SUCCEEDED') {
-      const ctx = {
-        db,
-        env,
-        orgId: job.orgId,
-        userId: null,
-        actor: { type: 'system' as const },
-        now: () => new Date(),
-      };
-      const next = await queueNextLongVideoGroup(ctx, projectId).catch(async (e: Error) => {
-        await db
-          .update(longVideoProjects)
-          .set({ batchState: 'pause', updatedAt: new Date() })
-          .where(eq(longVideoProjects.id, projectId));
-        return e;
-      });
-      if (!next)
-        await db
-          .update(longVideoProjects)
-          .set({ batchState: 'off', status: 'REVIEW', updatedAt: new Date() })
-          .where(eq(longVideoProjects.id, projectId));
-    }
+    // All eligible jobs are already admitted. No completion callback can enqueue new work.
+    await db.execute(sql`update long_video_projects set batch_state='off',status='REVIEW',updated_at=now()
+      where id=${projectId} and org_id=${job.orgId} and batch_state='run'
+      and not exists(select 1 from long_video_scenes where project_id=${projectId} and status in ('QUEUED','RUNNING'))`);
   }
   const running = await db.execute(sql`
     update long_video_scenes s

@@ -1,4 +1,5 @@
 import { nativeRenderPolicyAllows } from './workflow-dispatch-policy';
+import { stopOwnedComfyPrompts } from './comfy-stop';
 import { spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, readFileSync, statSync } from 'node:fs';
@@ -1272,14 +1273,14 @@ export async function submitH3Job(db: Db, env: ServiceEnv, jobId: string) {
         audioLocked: settings.audioLocked !== false,
         videoLocked: settings.videoLocked === true,
       });
-    const live = rowsOf<{ status: string }>(
-      await db.execute(sql`select status from generation_jobs where id = ${claimed.id}`),
-    )[0];
+    // Serialize submission with cancellation for Long Videos. The Stop transaction either wins before /prompt or receives its exact prompt ID.
+    return await db.transaction(async (tx) => {
+    const live = rowsOf<{ status: string }>(await tx.execute(sql`select status from generation_jobs where id=${claimed.id} for update`))[0];
     if (live?.status !== 'RUNNING') return { skipped: true };
     const res = await fetch(new URL('/prompt', worker.baseUrl), {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ prompt }),
+      body: JSON.stringify({ prompt, client_id: claimed.id }),
       signal: AbortSignal.timeout(60_000),
     });
     const body = (await res.json().catch(() => ({}))) as {
@@ -1294,7 +1295,7 @@ export async function submitH3Job(db: Db, env: ServiceEnv, jobId: string) {
     if (!res.ok || rejected || !body.prompt_id)
       throw badRequest(rejected || `ComfyUI did not start the video (${res.status}).`);
     const posted = rowsOf<{ id: string }>(
-      await db.execute(sql`
+      await tx.execute(sql`
         update generation_jobs
         set prompt_id = ${body.prompt_id}, external_job_id = ${body.prompt_id},
             settings = settings || ${JSON.stringify(facePrompt ? { seed: settings.faceRefine!.seed } : { projectName, seed })}::jsonb,
@@ -1304,15 +1305,11 @@ export async function submitH3Job(db: Db, env: ServiceEnv, jobId: string) {
         returning id`),
     );
     if (!posted.length) {
-      await fetch(new URL('/queue', worker.baseUrl), {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ delete: [body.prompt_id] }),
-        signal: AbortSignal.timeout(8_000),
-      }).catch(() => undefined);
+      await stopOwnedComfyPrompts(worker.baseUrl, [{ id: claimed.id, promptId: body.prompt_id }]);
       return { skipped: true };
     }
     return { promptId: body.prompt_id };
+    });
   } catch (e) {
     const message =
       e instanceof AppError ? e.message : e instanceof Error ? e.message : 'The video did not start.';
@@ -1322,21 +1319,17 @@ export async function submitH3Job(db: Db, env: ServiceEnv, jobId: string) {
 }
 
 export async function submitQueuedH3(db: Db, env: ServiceEnv) {
-  const waiting = rowsOf<{ id: string }>(
-    await db.execute(sql`
-      select id from generation_jobs
-      where provider = ${PROVIDER} and status = 'QUEUED'
+  // One FIFO candidate per worker, not the first 20 global jobs (which can all target one GPU).
+  const waiting = rowsOf<{ id: string }>(await db.execute(sql`
+    select id from (
+      select distinct on (org_id, settings->>'workerId') id,created_at
+      from generation_jobs where provider=${PROVIDER} and status='QUEUED'
         and coalesce(settings->>'dispatchPaused','false')<>'true'
-      order by created_at asc,id
-      limit 20`),
-  );
-  const out = [];
-  for (const job of waiting) {
-    const result = await submitH3Job(db, env, job.id);
-    out.push(result);
-    // Per-worker dispatch locks prevent duplicate work; continue to other workers.
-  }
-  return out;
+        and not exists(select 1 from production_runs r join organizations o on o.id=r.org_id where r.id::text=generation_jobs.settings->>'productionRunId' and r.org_id=generation_jobs.org_id and (r.state<>'ACTIVE' or o.settings->'productionAutomation'->(r.brand_id::text)->>'paused'='true'))
+      order by org_id, settings->>'workerId', created_at,id
+    ) candidates order by created_at,id limit 20`));
+  // submitH3Job retains the existing per-worker lock and shared H3/LTX FIFO.
+  return Promise.all(waiting.map((job) => submitH3Job(db, env, job.id).catch((err: unknown) => ({ failed: err instanceof Error ? err.message : 'H3 dispatch failed.' }))));
 }
 
 type HistoryEntry = {

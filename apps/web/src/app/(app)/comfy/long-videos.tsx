@@ -299,7 +299,7 @@ function ProjectRenderSettings({
       <RenderFields value={draft} onChange={setDraft} disabled={disabled || busy} />
       {disabled ? (
         <p className="text-xs text-muted">
-          Pause the batch and wait for active scenes to finish before editing.
+          Stop generation before editing.
         </p>
       ) : null}
       {error ? <Notice tone="bad">{error}</Notice> : null}
@@ -349,7 +349,8 @@ type RefImage = {
   durationMs?: number | null;
   createdAt?: string;
 };
-type Detail = { project: Project; scenes: Scene[]; refs: RefImage[]; workers: Worker[] };
+type Detail = {
+  stopPending?: number; project: Project; scenes: Scene[]; refs: RefImage[]; workers: Worker[] };
 type Worker = { id: string; label: string; enabled: boolean };
 
 const clock = (ms: number) => {
@@ -361,7 +362,6 @@ type PlanResult = {
   sceneCount: number;
   globalImages: string[];
   songDifferenceMs: number;
-  shortSceneCount: number;
   unusedImages: string[];
 };
 
@@ -378,11 +378,7 @@ function planSummary(data: PlanResult) {
     parts.push(
       `The sections end ${(Math.abs(data.songDifferenceMs) / 1000).toFixed(1)}s before the song ends.`,
     );
-  parts.push(
-    data.shortSceneCount > 0
-      ? `${data.shortSceneCount} section${data.shortSceneCount === 1 ? '' : 's'} of 5 seconds or less use the 3060. The rest use the 3090.`
-      : 'Every section uses the 3090.',
-  );
+  parts.push('All new sections default to the 3090. Select the 3060 manually on individual sections.');
   if (data.unusedImages.length) parts.push(`Not used: ${data.unusedImages.join(', ')}.`);
   return parts.join(' ');
 }
@@ -612,7 +608,7 @@ export function LongVideos({ active = true }: { active?: boolean }) {
               <div className="mt-1 text-sm text-muted">
                 {project.aspect} · {project.durationMs ? clock(project.durationMs) : 'No song yet'} ·{' '}
                 {project.status}
-                {project.batchState === 'run' ? ' · generating' : ''}
+                {['planning', 'run'].includes(project.batchState) ? ' · generating' : ''}
               </div>
               <div className="mt-3 flex gap-2">
                 <Button size="sm" onClick={() => choose(project.id)}>
@@ -748,11 +744,15 @@ function Editor({ id, active, onBack }: { id: string; active: boolean; onBack: (
           >
             Delete
           </Button>
-          <Button variant="ghost" onClick={() => act(post(`/long-videos/${id}/batch`, { state: 'pause' }))}>
-            Pause
+          <Button variant="ghost" onClick={() => {
+            if (!window.confirm('Stop all active and queued renders for this project on both GPUs? Finished takes will be kept.')) return;
+            act(post(`/long-videos/${id}/batch`, { state: 'stop' }));
+          }}>
+            Stop
           </Button>
           <Button
-            busy={batchStarting || project.batchState === 'run'}
+            busy={batchStarting || ['planning', 'run'].includes(project.batchState)}
+            disabled={Boolean(detail.data?.stopPending)}
             onClick={() => {
               setBatchStarting(true);
               setError(null);
@@ -764,7 +764,7 @@ function Editor({ id, active, onBack }: { id: string; active: boolean; onBack: (
                 .finally(() => setBatchStarting(false));
             }}
           >
-            {batchStarting || project.batchState === 'run' ? 'Generating…' : 'Generate all'}
+            {batchStarting || ['planning', 'run'].includes(project.batchState) ? 'Generating…' : 'Generate all'}
           </Button>
           {aiOn ? (
             <Button
@@ -798,17 +798,17 @@ function Editor({ id, active, onBack }: { id: string; active: boolean; onBack: (
         is linked there after that PC is scanned.
       </p>
       {error ? <Notice tone="bad">{error}</Notice> : null}
+      {detail.data?.stopPending ? <Notice tone="bad">Stop requested; {detail.data.stopPending} GPU cancellation(s) await confirmation. No new project batch can start until confirmed.</Notice> : null}
       <Notice>
         Vocal and B-roll are labels for you. Every scene sends its slice of the song with the MiniMax fields
-        below, and the prompt is sent as you wrote it. Pause holds the next scene. A clip already running on
-        the PC finishes.
+        below, and the prompt is sent as you wrote it. Generate all uses independent GPU queues; context groups split at a GPU change. Stop cancels queued and active project renders on both machines. Finished takes are kept.
       </Notice>
       <Card>
         <ProjectRenderSettings
           key={JSON.stringify([project.id, renderDraft(project)])}
           project={project}
           disabled={
-            project.batchState === 'run' ||
+            ['planning', 'run'].includes(project.batchState) ||
             scenes.some((s) => s.status === 'QUEUED' || s.status === 'RUNNING')
           }
           onSaved={() => refresh(`/long-videos/${id}`)}
@@ -1395,6 +1395,7 @@ function SceneCard({
       <Field label="PC">
         <Select
           value={scene.workerId ?? projectWorkerId ?? ''}
+          disabled={scene.status === 'QUEUED' || scene.status === 'RUNNING'}
           onChange={(e) => {
             const value = e.target.value;
             run(

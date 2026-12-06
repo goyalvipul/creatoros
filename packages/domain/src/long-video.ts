@@ -59,6 +59,8 @@ export interface GenerationScene {
   status: string;
   /** A video is already attached to this section. Generate all leaves it alone. */
   hasVideo?: boolean;
+  /** Effective GPU assignment; context cannot span different machines. */
+  workerId?: string | null;
 }
 
 const BUSY = new Set(['QUEUED', 'RUNNING']);
@@ -82,7 +84,9 @@ export function planGenerationGroups(
     let start = index;
     while (start > 0 && scenes[start]?.continuity === 'context') {
       const earlier = scenes[start - 1];
-      if (!earlier || BUSY.has(earlier.status)) return [];
+      if (!earlier) break;
+      if (earlier.workerId !== scene.workerId) break;
+      if (BUSY.has(earlier.status)) return [];
       start -= 1;
       if (earlier.continuity !== 'context') break;
     }
@@ -101,7 +105,8 @@ export function planGenerationGroups(
       close();
       continue;
     }
-    const join = scene.continuity === 'context' && current.length > 0 && current.length < 8;
+    const previous = scenes.find((item) => item.id === current[current.length - 1]);
+    const join = scene.continuity === 'context' && current.length > 0 && current.length < 8 && previous?.workerId === scene.workerId;
     if (!join) close();
     current.push(scene.id);
     if (current.length >= 8) close();
@@ -740,9 +745,9 @@ export function motionVideoRange(
   return { videoStartMs, videoEndMs, status: 'ready' };
 }
 
-/** A section of 5 seconds or less goes to the 3060. Every longer section uses the 3090. */
-export function clipPlanCard(durationMs: number): '3060' | '3090' {
-  return durationMs <= 5_000 ? '3060' : '3090';
+/** All clip-plan scenes inherit the 3090; the 3060 is an explicit owner selection. */
+export function clipPlanCard(_durationMs: number): '3090' {
+  return '3090';
 }
 
 /** A clip plan may run this far past the song, or end this far before it. */

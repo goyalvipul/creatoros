@@ -73,7 +73,9 @@ describe('long video scenes', () => {
       ['face.png', 'street.png'],
     );
     expect(ordered.map((item) => item.id)).toEqual(['face', 'street']);
-    expect(clipPlanCard(5_000)).toBe('3060');
+    expect(clipPlanCard(1_000)).toBe('3090');
+    expect(clipPlanCard(3_000)).toBe('3090');
+    expect(clipPlanCard(5_000)).toBe('3090');
     expect(clipPlanCard(5_001)).toBe('3090');
   });
 
@@ -361,4 +363,17 @@ describe('long video scenes', () => {
     expect(generationSeconds(10_100).requestSec).toBe(11);
     expect(generationSeconds(20_000).note).toMatch(/15 seconds/);
   });
+});
+
+it('keeps every manual GPU assignment and splits context at a hardware boundary', () => {
+  const scenes: GenerationScene[] = [
+    { id: 'a', continuity: 'shot', status: 'DRAFT', workerId: '3090' },
+    { id: 'b', continuity: 'context', status: 'DRAFT', workerId: '3060' },
+    { id: 'c', continuity: 'context', status: 'DRAFT', workerId: '3060' },
+    { id: 'd', continuity: 'context', status: 'DRAFT', workerId: '3090' },
+    { id: 'e', continuity: 'shot', status: 'READY', workerId: '3060' },
+  ];
+  expect(planGenerationGroups(scenes, 'all')).toEqual([['a'], ['b', 'c'], ['d']]);
+  expect(planGenerationGroups(scenes, 'one', 'c')).toEqual([['b', 'c']]);
+  expect(planGenerationGroups(scenes, 'one', 'd')).toEqual([['d']]);
 });

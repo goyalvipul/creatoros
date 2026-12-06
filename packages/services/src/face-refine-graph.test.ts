@@ -154,6 +154,8 @@ describe('adaptive face processing', () => {
     expect(
       result.every(
         (part) =>
+          part.contextStart !== undefined &&
+          part.contextCount !== undefined &&
           part.contextStart >= 88 &&
           part.contextStart + part.contextCount <= 212 &&
           h3PaddedFrames(part.contextCount) < h3PaddedFrames(124),

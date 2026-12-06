@@ -1107,6 +1107,7 @@ export async function submitH3Job(db: Db, env: ServiceEnv, jobId: string) {
     );
   });
   if (!claimed) return { skipped: true };
+  let uncertainSubmission = false;
   try {
     await runEvent(
       db,
@@ -1185,6 +1186,7 @@ export async function submitH3Job(db: Db, env: ServiceEnv, jobId: string) {
     };
     const built: BuiltSegment[] = [];
     for (let i = 0; i < segments.length; i++) {
+      await ensureNotStopped();
       const segment = segments[i]!;
       const imageNames: { name: string; shared: boolean }[] = [];
       for (const image of segment.images ?? []) {
@@ -1212,6 +1214,7 @@ export async function submitH3Job(db: Db, env: ServiceEnv, jobId: string) {
           `Segment ${i + 1} audio`,
         );
         const cut = await cutAudio(raw.bytes, raw.name, start, use);
+        await ensureNotStopped();
         audioName = await uploadBytes(worker.baseUrl, cut);
         audioSpanSec = use;
       } else {
@@ -1295,11 +1298,12 @@ export async function submitH3Job(db: Db, env: ServiceEnv, jobId: string) {
         videoLocked: settings.videoLocked === true,
       });
     // Serialize submission with cancellation. If Stop wins, no prompt is posted; otherwise its exact ID is stored before Stop proceeds.
-    return await db.transaction(async (tx) => {
+    const submitted = await db.transaction(async (tx) => {
       const live = rowsOf<{ status: string }>(
         await tx.execute(sql`select status from generation_jobs where id=${claimed.id} for update`),
       )[0];
       if (live?.status !== 'RUNNING') return { skipped: true };
+      uncertainSubmission = Boolean(settings.longVideoProjectId);
       const res = await fetch(new URL('/prompt', worker.baseUrl), {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
@@ -1315,6 +1319,7 @@ export async function submitH3Job(db: Db, env: ServiceEnv, jobId: string) {
       const rejected = nodeError
         ? `ComfyUI rejected node ${nodeError[0]}. ${JSON.stringify(nodeError[1]).slice(0, 500)}`
         : body.error?.message;
+      if (rejected && !body.prompt_id && res.status >= 400 && res.status < 500) uncertainSubmission = false;
       if (!res.ok || rejected || !body.prompt_id)
         throw badRequest(rejected || `ComfyUI did not start the video (${res.status}).`);
       const posted = rowsOf<{ id: string }>(
@@ -1333,10 +1338,19 @@ export async function submitH3Job(db: Db, env: ServiceEnv, jobId: string) {
       }
       return { promptId: body.prompt_id };
     });
+    uncertainSubmission = false;
+    return submitted;
   } catch (e) {
     const message =
       e instanceof AppError ? e.message : e instanceof Error ? e.message : 'The video did not start.';
-    await failJob(db, claimed.id, message);
+    if (uncertainSubmission) {
+      // The request may have reached ComfyUI even if its response or the transaction was lost.
+      // Preserve a durable cleanup flag and reconcile by client_id before allowing another batch.
+      await db.execute(sql`update generation_jobs set status=case when status='RUNNING' then 'FAILED' else status end,
+        error=case when status='RUNNING' then ${message.slice(0, 2000)} else error end,finished_at=coalesce(finished_at,now()),
+        settings=settings||jsonb_build_object('longVideoStopPending',true,'longVideoStopNotBefore',extract(epoch from now())+120),updated_at=now()
+        where id=${claimed.id} and org_id=${claimed.orgId} and status in ('RUNNING','CANCELLED','FAILED')`);
+    } else await failJob(db, claimed.id, message);
     return { failed: message };
   }
 }

@@ -1264,8 +1264,9 @@ async function confirmLongVideoStops(ctx: Ctx, jobs: StopJob[]) {
       const confirmed = await stopOwnedComfyPrompts(worker.baseUrl, group);
       for (const id of confirmed)
         await ctx.db
-          .execute(sql`update generation_jobs set settings=settings-'longVideoStopPending',updated_at=now()
-      where id=${id} and org_id=${ctx.orgId} and status='CANCELLED'`);
+          .execute(sql`update generation_jobs set settings=settings-'longVideoStopPending'-'longVideoStopNotBefore',updated_at=now()
+      where id=${id} and org_id=${ctx.orgId} and status in ('CANCELLED','FAILED')
+        and coalesce((settings->>'longVideoStopNotBefore')::numeric,0)<=extract(epoch from now())`);
     }),
   );
 }
@@ -1278,7 +1279,8 @@ async function cancelGeneration(ctx: Ctx, jobId: string) {
       where id=${jobId} and org_id=${ctx.orgId} and status in ('QUEUED','RUNNING')
       returning id,org_id as "orgId",prompt_id as "promptId",settings->>'workerId' as "workerId",status`);
     await tx.execute(sql`update long_video_scenes set status=case when take_path is not null or shown_job_id is not null then 'READY' else 'DRAFT' end,
-      job_id=null,error=null,updated_at=now() where job_id=${jobId} and status in ('QUEUED','RUNNING')`);
+      job_id=null,error=null,updated_at=now() where job_id=${jobId} and status in ('QUEUED','RUNNING')
+      and exists(select 1 from generation_jobs j where j.id=${jobId} and j.org_id=${ctx.orgId} and j.status='CANCELLED')`);
     return (result as unknown as { rows: StopJob[] }).rows;
   });
   await confirmLongVideoStops(ctx, jobs);
@@ -1321,10 +1323,10 @@ export async function cancelLongVideoScene(ctx: Ctx, projectId: string, sceneId:
       .set({ status: scene.takePath ? 'READY' : 'DRAFT', error: null, updatedAt: new Date() })
       .where(eq(longVideoScenes.id, scene.id));
   }
-  await ctx.db
-    .update(longVideoProjects)
-    .set({ batchState: 'pause', batchToken: randomUUID(), updatedAt: new Date() })
-    .where(eq(longVideoProjects.id, projectId));
+  // Individual Stop cancels that generation group only. Other assigned GPU queues remain active.
+  await ctx.db.execute(sql`update long_video_projects set batch_state='off',status='REVIEW',updated_at=now()
+    where id=${projectId} and org_id=${ctx.orgId} and batch_state='run'
+    and not exists(select 1 from long_video_scenes where project_id=${projectId} and status in ('QUEUED','RUNNING'))`);
   return getLongVideo(ctx, projectId);
 }
 
@@ -2033,7 +2035,7 @@ async function cutClip(source: string, start: number, duration: number, dest: st
 
 export async function reconcileLongVideos(db: Ctx['db'], env: ServiceEnv) {
   const pending = await db.execute(
-    sql`select id,org_id as "orgId",prompt_id as "promptId",settings->>'workerId' as "workerId",status from generation_jobs where status='CANCELLED' and settings->>'longVideoStopPending'='true' order by updated_at limit 30`,
+    sql`select id,org_id as "orgId",prompt_id as "promptId",settings->>'workerId' as "workerId",status from generation_jobs where status in ('CANCELLED','FAILED') and settings->>'longVideoStopPending'='true' order by updated_at limit 30`,
   );
   const byOrg = new Map<string, StopJob[]>();
   for (const job of (pending as unknown as { rows: StopJob[] }).rows) {

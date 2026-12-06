@@ -1,5 +1,6 @@
 import { nativeRenderPolicyAllows } from './workflow-dispatch-policy';
 import { stopOwnedComfyPrompts } from './comfy-stop';
+import { prepareLongVideoMedia, type LongVideoMediaPlan } from './long-videos';
 import { spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, readFileSync, statSync } from 'node:fs';
@@ -1001,6 +1002,8 @@ interface H3Job {
   settings: {
     workerId?: string;
     productionRunId?: string;
+    longVideoMedia?: LongVideoMediaPlan;
+    longVideoProjectId?: string;
     cancelRequested?: boolean;
     faceRefine?: FaceState;
     imageFileId?: string | null;
@@ -1125,7 +1128,14 @@ export async function submitH3Job(db: Db, env: ServiceEnv, jobId: string) {
     const facePrompt = settings.faceRefine
       ? await prepareFaceChunk(env, claimed, worker.baseUrl, uploadBytes)
       : null;
-    const segments = settings.segments ?? [];
+    const segments = settings.longVideoMedia
+      ? await prepareLongVideoMedia(db, env, claimed, worker, settings.longVideoMedia, settings.segments ?? [])
+      : settings.segments ?? [];
+    const ensureNotStopped = async () => {
+      if (!settings.longVideoProjectId) return;
+      const active = await db.execute(sql`select id from generation_jobs where id=${claimed.id} and org_id=${claimed.orgId} and status='RUNNING'`);
+      if (!active.rows.length) throw badRequest('Long Videos generation was stopped.');
+    };
     const names = new Map<string, string>();
     const place = async (
       fileId: string | null | undefined,
@@ -1133,6 +1143,7 @@ export async function submitH3Job(db: Db, env: ServiceEnv, jobId: string) {
       uploadWorkerId: string | null | undefined,
       label: string,
     ) => {
+      await ensureNotStopped();
       const key = fileId
         ? `file:${fileId}`
         : uploadName
@@ -1221,6 +1232,7 @@ export async function submitH3Job(db: Db, env: ServiceEnv, jobId: string) {
           200 * 1024 * 1024,
         );
         const cut = await cutVideo(raw.bytes, raw.name, start, use);
+        await ensureNotStopped();
         videoName = await uploadBytes(worker.baseUrl, cut);
         videoSpanSec = use;
       } else {
@@ -1273,7 +1285,7 @@ export async function submitH3Job(db: Db, env: ServiceEnv, jobId: string) {
         audioLocked: settings.audioLocked !== false,
         videoLocked: settings.videoLocked === true,
       });
-    // Serialize submission with cancellation for Long Videos. The Stop transaction either wins before /prompt or receives its exact prompt ID.
+    // Serialize submission with cancellation. If Stop wins, no prompt is posted; otherwise its exact ID is stored before Stop proceeds.
     return await db.transaction(async (tx) => {
     const live = rowsOf<{ status: string }>(await tx.execute(sql`select status from generation_jobs where id=${claimed.id} for update`))[0];
     if (live?.status !== 'RUNNING') return { skipped: true };

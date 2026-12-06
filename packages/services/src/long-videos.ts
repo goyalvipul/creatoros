@@ -16,6 +16,7 @@ import {
   longVideoRefs,
   longVideoScenes,
   sql,
+  type H3SegmentDraft,
 } from '@creatoros/db';
 import {
   clipTitle,
@@ -278,6 +279,7 @@ export async function updateLongVideo(
   },
 ) {
   const current = await owned(ctx, id);
+  if (patch.workerId !== undefined) await assertLongVideoMediaEditable(ctx, current);
   const renderPatch =
     patch.aspect !== undefined ||
     patch.resolution !== undefined ||
@@ -522,8 +524,14 @@ async function syncStudioTitle(ctx: Ctx, creativeProjectId: string, title: strin
     );
 }
 
+async function assertLongVideoMediaEditable(ctx: Ctx, project: { id: string; batchState: string }) {
+  const active = await ctx.db.execute(sql`select id from long_video_scenes where project_id=${project.id} and status in ('QUEUED','RUNNING') limit 1`);
+  if (['run','planning'].includes(project.batchState) || active.rows.length) throw badRequest('Stop generation before replacing or deleting queued source media.');
+}
+
 export async function saveLongVideoAudio(ctx: Ctx, id: string, file: { bytes: Buffer; name: string }) {
   const project = await owned(ctx, id);
+  await assertLongVideoMediaEditable(ctx, project);
   const ext = extOf(file.name);
   if (!AUDIO.has(ext)) throw badRequest('Use an mp3, wav, m4a, flac, aac, or ogg song.');
   if (file.bytes.length > 80 * 1024 * 1024) throw badRequest('The song is over 80 MB.');
@@ -1048,6 +1056,7 @@ export async function importLongVideoPlan(
 ) {
   const project = await owned(ctx, projectId);
   if (!project.durationMs) throw badRequest('Upload the song before applying a clip plan.');
+  await assertLongVideoMediaEditable(ctx, project);
   let value: unknown;
   try {
     value = JSON.parse(jsonText.replace(/^\uFEFF/, ''));
@@ -1190,7 +1199,8 @@ export async function importLongVideoPlan(
 }
 
 export async function removeLongVideoRef(ctx: Ctx, projectId: string, refId: string) {
-  await owned(ctx, projectId);
+  const project = await owned(ctx, projectId);
+  await assertLongVideoMediaEditable(ctx, project);
   const [ref] = await ctx.db
     .select()
     .from(longVideoRefs)
@@ -1245,7 +1255,8 @@ export async function stopLongVideoBatch(ctx: Ctx, projectId: string) {
       where org_id=${ctx.orgId} and settings->>'longVideoProjectId'=${projectId} and status in ('QUEUED','RUNNING')
       returning id,org_id as "orgId",prompt_id as "promptId",settings->>'workerId' as "workerId",status`);
     await tx.execute(sql`update long_video_scenes set status=case when take_path is not null or shown_job_id is not null then 'READY' else 'DRAFT' end,
-      job_id=null,error=null,updated_at=now() where project_id=${projectId} and status in ('QUEUED','RUNNING')`);
+      job_id=null,error=null,updated_at=now() where project_id=${projectId} and status in ('QUEUED','RUNNING')
+      and (job_id is null or exists(select 1 from generation_jobs j where j.id=long_video_scenes.job_id and j.org_id=${ctx.orgId} and j.status='CANCELLED'))`);
     return (result as unknown as { rows: StopJob[] }).rows;
   });
   await confirmLongVideoStops(ctx, jobs);
@@ -1273,6 +1284,21 @@ export async function cancelLongVideoScene(ctx: Ctx, projectId: string, sceneId:
     .update(longVideoProjects)
     .set({ batchState: 'pause', batchToken: randomUUID(), updatedAt: new Date() })
     .where(eq(longVideoProjects.id, projectId));
+  return getLongVideo(ctx, projectId);
+}
+
+export async function resetLongVideoGpuAssignments(ctx: Ctx, projectId: string) {
+  await owned(ctx, projectId);
+  const workerId = await defaultLongVideoWorker(ctx);
+  if (!workerId) throw badRequest('Add an enabled RTX 3090 first.');
+  await ctx.db.transaction(async (tx) => {
+    const result = await tx.execute(sql`select batch_state from long_video_projects where id=${projectId} and org_id=${ctx.orgId} and archived_at is null for update`);
+    const state = result.rows[0]?.['batch_state'];
+    const active = await tx.execute(sql`select id from long_video_scenes where project_id=${projectId} and status in ('QUEUED','RUNNING') limit 1`);
+    if (!state || state === 'run' || state === 'planning' || active.rows.length) throw badRequest('Stop generation before resetting GPU assignments.');
+    await tx.update(longVideoProjects).set({ workerId, batchToken: randomUUID(), updatedAt: new Date() }).where(eq(longVideoProjects.id, projectId));
+    await tx.update(longVideoScenes).set({ workerId: null, updatedAt: new Date() }).where(eq(longVideoScenes.projectId, projectId));
+  });
   return getLongVideo(ctx, projectId);
 }
 
@@ -1410,8 +1436,7 @@ async function cutSilentVideo(source: string, startSec: number, useSec: number, 
   if (err) throw badRequest(`The video trim failed. The original file was not changed. ${err}`.slice(0, 300));
 }
 
-async function motionClipFor(
-  ctx: Ctx,
+function motionClipPlan(
   project: {
     id: string;
     motionPlan: { sources: { id: string; filename: string }[]; tracks: MotionTrackPlan[] } | null;
@@ -1426,7 +1451,6 @@ async function motionClipFor(
     videoEndMs: number | null;
   },
   refs: { id: string; kind: string; name: string; path: string; durationMs: number | null }[],
-  workerUrl: string,
 ) {
   const direct =
     scene.videoStartMs != null && scene.videoEndMs != null && scene.videoName
@@ -1455,24 +1479,8 @@ async function motionClipFor(
     videoStartMs = fitted.videoStartMs;
     videoEndMs = fitted.videoEndMs;
   }
-  const cache = `long-videos/${project.id}/motion-cache/${ref.id}_${videoStartMs}_${videoEndMs}.mp4`;
-  const abs = safeFile(ctx.env.attachmentsDir, cache);
-  try {
-    await readFile(abs);
-  } catch {
-    await mkdir(path.dirname(abs), { recursive: true });
-    await cutSilentVideo(
-      safeFile(ctx.env.attachmentsDir, ref.path),
-      videoStartMs / 1000,
-      (videoEndMs - videoStartMs) / 1000,
-      abs,
-    );
-  }
-  return uploadToWorker(workerUrl, {
-    bytes: await readFile(abs),
-    name: `lv_motion_${ref.id.slice(0, 8)}_${videoStartMs}.mp4`,
-    mime: 'video/mp4',
-  });
+  return { refId: ref.id, path: ref.path, videoStartMs, videoEndMs };
+
 }
 
 export async function addLongVideoMotion(ctx: Ctx, projectId: string, file: { bytes: Buffer; name: string }) {
@@ -1504,9 +1512,73 @@ export async function addLongVideoMotion(ctx: Ctx, projectId: string, file: { by
   return { ...ref!, path: rel, durationMs, kind: 'motion' as const };
 }
 
+export type LongVideoMediaPlan = {
+  projectId: string;
+  audio: { path: string; name: string; mime: string };
+  segments: { pictures: { id: string; path: string; shared: boolean }[]; motion: ReturnType<typeof motionClipPlan> | null }[];
+};
+
+/** Media stays on the API/worker host until the assigned GPU claims this job. Queuing never contacts ComfyUI. */
+export async function prepareLongVideoMedia(
+  db: Ctx['db'], env: ServiceEnv, job: { id: string; orgId: string },
+  worker: { id: string; baseUrl: string }, plan: LongVideoMediaPlan, segments: H3SegmentDraft[],
+): Promise<H3SegmentDraft[]> {
+  if (plan.segments.length !== segments.length) throw badRequest('The saved Long Videos media plan is incomplete.');
+  const assertActive = async () => {
+    const result = await db.execute(sql`select id from generation_jobs where id=${job.id} and org_id=${job.orgId} and status='RUNNING' and settings->>'workerId'=${worker.id} and settings->>'longVideoProjectId'=${plan.projectId}`);
+    if (!result.rows.length) throw badRequest('Long Videos generation was stopped.');
+  };
+  const localFile = (stored: string) => {
+    if (!stored.startsWith(`long-videos/${plan.projectId}/`)) throw badRequest('Invalid Long Videos media location.');
+    return safeFile(env.attachmentsDir, stored);
+  };
+  await assertActive();
+  const song = await readFile(localFile(plan.audio.path));
+  await assertActive();
+  const audioName = await uploadToWorker(worker.baseUrl, {
+    bytes: song, name: `lv_${plan.projectId.slice(0, 8)}_${createHash('sha256').update(song).digest('hex').slice(0, 12)}.${extOf(plan.audio.name)}`, mime: plan.audio.mime,
+  });
+  const imagesById = new Map<string, string>();
+  const prepared: H3SegmentDraft[] = [];
+  for (const [index, segment] of segments.entries()) {
+    const media = plan.segments[index]!;
+    const images: H3SegmentDraft['images'] = [];
+    for (const picture of media.pictures) {
+      await assertActive();
+      let name = imagesById.get(picture.id);
+      if (!name) {
+        const bytes = await readFile(localFile(picture.path));
+        await assertActive();
+        name = await uploadToWorker(worker.baseUrl, { bytes, name: `lv_${picture.id.slice(0, 8)}.png`, mime: 'image/png' });
+        imagesById.set(picture.id, name);
+      }
+      images.push({ fileId: null, uploadName: name, uploadWorkerId: worker.id, shared: picture.shared });
+    }
+    let videoName: string | null = null;
+    if (media.motion) {
+      await assertActive();
+      const motion = media.motion;
+      const dir = await mkdtemp(path.join(tmpdir(), 'lv-motion-'));
+      try {
+        const abs = path.join(dir, 'motion.mp4');
+        await cutSilentVideo(localFile(motion.path), motion.videoStartMs / 1000, (motion.videoEndMs - motion.videoStartMs) / 1000, abs);
+        const bytes = await readFile(abs);
+        await assertActive();
+        videoName = await uploadToWorker(worker.baseUrl, { bytes, name: `lv_motion_${motion.refId.slice(0, 8)}_${motion.videoStartMs}_${motion.videoEndMs}.mp4`, mime: 'video/mp4' });
+      } finally {
+        await rm(dir, { recursive: true, force: true });
+      }
+    }
+    prepared.push({ ...segment, audioUploadName: audioName, audioUploadWorkerId: worker.id, videoUploadName: videoName, videoUploadWorkerId: videoName ? worker.id : null, images });
+  }
+  return prepared;
+}
+
 export async function queueLongVideoScene(ctx: Ctx, projectId: string, sceneId: string) {
   const project = await owned(ctx, projectId);
   if (['planning', 'run'].includes(project.batchState)) throw badRequest('Stop the batch before starting an individual scene.');
+  const pending = await ctx.db.execute(sql`select id from generation_jobs where org_id=${ctx.orgId} and settings->>'longVideoProjectId'=${projectId} and settings->>'longVideoStopPending'='true' limit 1`);
+  if (pending.rows.length) throw badRequest('Previous Stop is awaiting GPU confirmation.');
   const defaultWorker = project.workerId ?? await defaultLongVideoWorker(ctx);
   const scenes = await ctx.db.select().from(longVideoScenes).where(eq(longVideoScenes.projectId, projectId)).orderBy(longVideoScenes.position);
   const groups = planGenerationGroups(scenes.map((scene) => ({
@@ -1586,25 +1658,17 @@ async function queueLongVideoGroup(
         );
     }
   }
-  let audioName = project.comfyAudioName;
-  if (!audioName || project.comfyAudioWorkerId !== worker.id) {
-    await assertAdmission();
-    audioName = await uploadToWorker(worker.baseUrl, {
-      bytes: await readFile(safeFile(ctx.env.attachmentsDir, project.audioPath)),
-      name: `lv_${project.id.slice(0, 8)}.${extOf(project.audioName || 'song.mp3')}`,
-      mime: project.audioMime || 'audio/mpeg',
-    });
-    await ctx.db
-      .update(longVideoProjects)
-      .set({ comfyAudioName: audioName, comfyAudioWorkerId: worker.id })
-      .where(eq(longVideoProjects.id, project.id));
-  }
+  const mediaPlan: LongVideoMediaPlan = {
+    projectId,
+    audio: { path: project.audioPath, name: project.audioName || 'song.mp3', mime: project.audioMime || 'audio/mpeg' },
+    segments: [],
+  };
   const taskMode =
     project.taskMode === 'i2v' || project.taskMode === 'v2v' || project.taskMode === 'l2v'
       ? project.taskMode
       : 'ref';
   const segmentSeconds: number[] = [];
-  const segments = [];
+  const segments: H3SegmentDraft[] = [];
   for (const [index, scene] of chosen.entries()) {
     const slice = scene.endMs - scene.startMs;
     const asked = passthrough
@@ -1637,26 +1701,11 @@ async function queueLongVideoGroup(
       throw badRequest(
         `Add a reference picture to scene ${scene.position}, or one shared picture for the project.`,
       );
-    const images = [];
-    for (const picture of passthrough ? [] : pictures) {
-      await assertAdmission();
-      const imageName = await uploadToWorker(worker.baseUrl, {
-        bytes: await readFile(safeFile(ctx.env.attachmentsDir, picture.path)),
-        name: `lv_${picture.id.slice(0, 8)}.png`,
-        mime: 'image/png',
-      });
-      images.push({
-        fileId: null,
-        uploadName: imageName,
-        uploadWorkerId: worker.id,
-        shared: picture.sceneId == null,
-      });
-    }
-    await assertAdmission();
-    const videoName =
-      scene.videoStartMs != null || scene.motionTrackId
-        ? await motionClipFor(ctx, project, scene, refs, worker.baseUrl)
-        : null;
+    const motion = scene.videoStartMs != null || scene.motionTrackId ? motionClipPlan(project, scene, refs) : null;
+    mediaPlan.segments.push({
+      pictures: (passthrough ? [] : pictures).map((picture) => ({ id: picture.id, path: picture.path, shared: picture.sceneId == null })),
+      motion,
+    });
     segmentSeconds.push(asked.renderSec);
     segments.push({
       continuity: index === 0 ? 'shot' : 'context',
@@ -1664,17 +1713,17 @@ async function queueLongVideoGroup(
       refImageSize: project.refSize === 'match' ? 'match' : 'max',
       prompt: scene.prompt.trim(),
       audioFileId: null,
-      audioUploadName: audioName,
-      audioUploadWorkerId: worker.id,
+      audioUploadName: null,
+      audioUploadWorkerId: null,
       audioTrim: true,
       audioStartSec: scene.startMs / 1000,
       audioUseSec: asked.audioSec,
       videoFileId: null,
-      videoUploadName: videoName,
-      videoUploadWorkerId: videoName ? worker.id : null,
+      videoUploadName: null,
+      videoUploadWorkerId: null,
       videoTrim: false,
       durationSec: asked.renderSec,
-      images,
+      images: [],
     });
   }
   const studio = await ensureStudioProject(ctx, project);
@@ -1682,6 +1731,8 @@ async function queueLongVideoGroup(
     const lock = await tx.execute(sql`select batch_token as token from long_video_projects where id=${projectId} and org_id=${ctx.orgId} and archived_at is null for update`);
     const live = (lock as unknown as { rows: { token: string | null }[] }).rows[0];
     if (!live || live.token !== token) throw badRequest('Generation stopped before admission.');
+    const pending = await tx.execute(sql`select id from generation_jobs where org_id=${ctx.orgId} and settings->>'longVideoProjectId'=${projectId} and settings->>'longVideoStopPending'='true' limit 1`);
+    if (pending.rows.length) throw badRequest('Previous Stop is awaiting GPU confirmation.');
     const current = await tx.select().from(longVideoScenes).where(eq(longVideoScenes.projectId, projectId));
     if (chosen.some((scene) => !current.some((now) => now.id === scene.id && !['QUEUED','RUNNING'].includes(now.status) && (now.workerId ?? defaultWorker) === workerId))) throw badRequest('A scene changed or is already generating.');
     const [job] = await tx
@@ -1696,6 +1747,7 @@ async function queueLongVideoGroup(
         longVideoSceneId: chosen[0]!.id,
         longVideoSceneIds: chosen.map((scene) => scene.id),
         segmentSeconds,
+        longVideoMedia: mediaPlan,
         workerId: worker.id,
         projectName: studio.folder,
         variantId: studio.variantId,
@@ -1749,7 +1801,8 @@ export async function setLongVideoBatch(ctx: Ctx, projectId: string, state: 'run
   if (data.stopPending) throw badRequest('Previous Stop is awaiting GPU confirmation. Reconnect the affected machine before starting again.');
   const token = randomUUID();
   const claim = await ctx.db.execute(sql`update long_video_projects set batch_state='planning',batch_token=${token},updated_at=now()
-    where id=${projectId} and org_id=${ctx.orgId} and batch_state not in ('planning','run') returning id`);
+    where id=${projectId} and org_id=${ctx.orgId} and batch_token is not distinct from ${data.project.batchToken}::uuid and batch_state not in ('planning','run')
+      and not exists(select 1 from generation_jobs j where j.org_id=${ctx.orgId} and j.settings->>'longVideoProjectId'=${projectId} and j.settings->>'longVideoStopPending'='true') returning id`);
   if (!(claim as unknown as { rows: unknown[] }).rows.length) return getLongVideo(ctx, projectId);
   const defaultWorker = data.project.workerId ?? await defaultLongVideoWorker(ctx);
   const eligible = data.scenes.map((scene) => ({ id: scene.id, continuity: scene.continuity === 'context' ? 'context' as const : 'shot' as const,
@@ -1764,7 +1817,7 @@ export async function setLongVideoBatch(ctx: Ctx, projectId: string, state: 'run
       queue.push(group);
       queues.set(workerId, queue);
     }
-    // Parallel media admission by GPU, serial order within each GPU. The H3 worker dispatches each queue independently.
+    // Admit local plans in GPU FIFO order. The H3 worker transfers media only on claim, independently per GPU.
     const results = await Promise.allSettled([...queues.values()].map(async (queue) => {
       for (const group of queue) await queueLongVideoGroup(ctx, projectId, group, token, defaultWorker);
     }));
@@ -1995,9 +2048,7 @@ async function assembleExport(db: Ctx['db'], env: ServiceEnv, projectId: string)
     .from(longVideoProjects)
     .where(eq(longVideoProjects.id, projectId))
     .limit(1);
-  if (!project?.audioPath || !project.workerId) return;
-  const [worker] = await db.select().from(gpuWorkers).where(eq(gpuWorkers.id, project.workerId)).limit(1);
-  if (!worker) throw new Error('The PC for this export is gone.');
+  if (!project?.audioPath) throw new Error('The project song is missing.');
   const scenes = await db
     .select()
     .from(longVideoScenes)
@@ -2008,7 +2059,17 @@ async function assembleExport(db: Ctx['db'], env: ServiceEnv, projectId: string)
   const list: string[] = [];
   for (const scene of scenes) {
     if (!scene.takePath) throw new Error(`Scene ${scene.position} has no video.`);
-    const bytes = await downloadWorkerFile(worker.baseUrl, scene.takePath);
+    let bytes: Buffer;
+    if (scene.takePath.startsWith('long-videos/')) {
+      bytes = await readFile(safeFile(env.attachmentsDir, scene.takePath));
+    } else {
+      const jobId = scene.shownJobId ?? scene.jobId;
+      if (!jobId) throw new Error(`Scene ${scene.position} has no rendering job.`);
+      const origin = await db.execute(sql`select w.base_url as "baseUrl" from generation_jobs j join gpu_workers w on w.id::text=j.settings->>'workerId' and w.org_id=j.org_id where j.id=${jobId} and j.org_id=${project.orgId} and j.settings->>'longVideoProjectId'=${projectId}`);
+      const worker = (origin.rows[0] as { baseUrl?: string } | undefined)?.baseUrl;
+      if (!worker) throw new Error(`The rendering PC for scene ${scene.position} is unavailable.`);
+      bytes = await downloadWorkerFile(worker, scene.takePath);
+    }
     const clip = path.join(dir, `${scene.position}.mp4`);
     await writeFile(clip, bytes);
     const trimmed = path.join(dir, `${scene.position}-cut.mp4`);

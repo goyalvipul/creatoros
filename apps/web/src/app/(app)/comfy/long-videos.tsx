@@ -815,9 +815,11 @@ function Editor({ id, active, onBack }: { id: string; active: boolean; onBack: (
         />
       </Card>
       <Card>
+        <div className="mb-3 flex justify-end"><Button size="sm" variant="ghost" disabled={['planning','run'].includes(project.batchState) || scenes.some((scene) => ['QUEUED','RUNNING'].includes(scene.status))} onClick={() => { if (window.confirm('Reset all scene GPU overrides to RTX 3090? Existing finished takes are unchanged.')) act(post(`/long-videos/${id}/reset-gpu-assignments`, {})); }}>Reset all GPU assignments to 3090</Button></div>
         <div className="grid gap-3 md:grid-cols-4">
-          <Field label="PC">
+          <Field label="Default PC">
             <Select
+              disabled={['planning', 'run'].includes(project.batchState) || scenes.some((scene) => ['QUEUED', 'RUNNING'].includes(scene.status))}
               value={project.workerId ?? ''}
               onChange={(e) => act(patch(`/long-videos/${id}`, { workerId: e.target.value || null }))}
             >

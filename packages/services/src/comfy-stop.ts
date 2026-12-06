@@ -2,7 +2,8 @@
 type StopTarget = { id: string; promptId: string | null };
 type Queue = { queue_pending?: unknown; queue_running?: unknown };
 function queueItems(value: unknown) {
-  return Array.isArray(value) ? value.filter((item): item is unknown[] => Array.isArray(item) && typeof item[1] === 'string') : [];
+  if (!Array.isArray(value) || value.some((item) => !Array.isArray(item) || typeof item[1] !== 'string')) throw new Error('Invalid GPU queue item');
+  return value as unknown[][];
 }
 function belongs(item: unknown[], target: StopTarget) {
   const extra = item[3] as { client_id?: unknown } | null;

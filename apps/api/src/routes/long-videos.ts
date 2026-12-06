@@ -7,6 +7,7 @@ import {
   addLongVideoFromLibrary,
   addLongVideoRef,
   cancelLongVideoScene,
+  resetLongVideoGpuAssignments,
   createLongVideo,
   deleteLongVideo,
   deleteLongVideoScene,
@@ -409,6 +410,12 @@ export function longVideoRoutes(app: FastifyInstance, deps: AppDeps) {
       meta: { requestId: req.correlationId },
       error: null,
     };
+  });
+
+  app.post('/long-videos/:id/reset-gpu-assignments', async (req) => {
+    editor(req, deps);
+    const { id } = idParam.parse(req.params);
+    return { data: await resetLongVideoGpuAssignments(ctxFor(deps, req), id), meta: { requestId: req.correlationId }, error: null };
   });
 
   app.post('/long-videos/:id/batch', async (req) => {

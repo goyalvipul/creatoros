@@ -35,7 +35,7 @@ import {
   Textarea,
 } from '@/components/ui';
 import {
-  H3_ASPECTS,
+  LONG_VIDEO_H3_DEFAULTS,
   LTX_UPSCALE_QUALITIES,
   h3AspectRatio,
   ltxUpscaleSize,
@@ -49,6 +49,7 @@ import { ago } from '@/lib/format';
 import { uxV5 } from '@/components/ux-v5-flag';
 import { useWorkspace } from '@/lib/workspace';
 import { LongVideos } from './long-videos';
+import { RenderFields, renderDraft, parseRenderDraft, type RenderDraft } from './h3-render-settings';
 import { FaceRefinement } from './face-refinement';
 import { LiveStudio } from './live-studio';
 import { AutoGen } from './autogen';
@@ -4565,6 +4566,13 @@ function H3Tab({ onHistory = () => {}, active = true }: { onHistory?: () => void
       workerId: string | null;
       aspectRatio?: string;
       megapixels?: number;
+      resolution?: string;
+      upscaleBy?: number;
+      samplingMode?: string;
+      transitionRatio?: number;
+      lowresScale?: number;
+      highresTiling?: boolean;
+      tileCount?: number;
       audioLocked?: boolean;
       shareAudio?: boolean;
       videoLocked?: boolean;
@@ -4586,8 +4594,7 @@ function H3Tab({ onHistory = () => {}, active = true }: { onHistory?: () => void
     projectId: string | null;
     workerId: string | null;
     view: 'individual' | 'combined';
-    aspectRatio: string;
-    megapixels: number;
+    render: RenderDraft;
     audioLocked: boolean;
     shareAudio: boolean;
     videoLocked: boolean;
@@ -4663,8 +4670,7 @@ function H3Tab({ onHistory = () => {}, active = true }: { onHistory?: () => void
         workers.find((w) => w.role === 'primary')?.id ??
         null,
       view: 'individual',
-      aspectRatio: h3AspectRatio(data.draft?.aspectRatio || '') ?? '9:16 (Portrait Widescreen)',
-      megapixels: data.draft?.megapixels || 1,
+      render: renderDraft({ ...LONG_VIDEO_H3_DEFAULTS, ...data.draft, aspect: h3AspectRatio(data.draft?.aspectRatio || '') ?? '9:16 (Portrait Widescreen)', megapixels: data.draft?.megapixels ?? 1.5, resolution: data.draft?.resolution ?? LONG_VIDEO_H3_DEFAULTS.resolution, samplingMode: data.draft?.samplingMode ?? LONG_VIDEO_H3_DEFAULTS.samplingMode }),
       audioLocked: data.draft?.audioLocked !== false,
       shareAudio: data.draft?.shareAudio === true,
       videoLocked: data.draft?.videoLocked !== false,
@@ -4859,8 +4865,15 @@ function H3Tab({ onHistory = () => {}, active = true }: { onHistory?: () => void
           imageUploadName: form.clips[0]?.images[0]?.uploadName ?? null,
           imageUploadWorkerId: form.clips[0]?.images[0]?.uploadWorkerId ?? null,
           prompt: form.clips[0]?.prompt ?? '',
-          aspectRatio: form.aspectRatio,
-          megapixels: form.megapixels,
+          aspectRatio: form.render.aspect,
+          resolution: form.render.resolution,
+          megapixels: Number(form.render.megapixels),
+          upscaleBy: Number(form.render.upscaleBy),
+          samplingMode: form.render.samplingMode,
+          transitionRatio: Number(form.render.transitionRatio),
+          lowresScale: Number(form.render.lowresScale),
+          highresTiling: form.render.highresTiling,
+          tileCount: Number(form.render.tileCount),
           audioLocked: form.clips.some(
             (item) => item.audioLocked && !!(item.audioFileId || item.audioUploadName),
           ),
@@ -4966,39 +4979,10 @@ function H3Tab({ onHistory = () => {}, active = true }: { onHistory?: () => void
                   </Select>
                 </div>
               </Field>
-              <Field label="Aspect">
-                <Select
-                  value={form.aspectRatio}
-                  onChange={(e) =>
-                    setForm((current) => (current ? { ...current, aspectRatio: e.target.value } : current))
-                  }
-                >
-                  {H3_ASPECTS.map((aspect) => (
-                    <option key={aspect} value={aspect}>
-                      {aspect}
-                    </option>
-                  ))}
-                </Select>
-              </Field>
-              <Field
-                label="Megapixels"
-                hint={
-                  uxV5() ? undefined : 'MiniMax · 24 fps. The frame size comes from the aspect and this size.'
-                }
-              >
-                <Select
-                  value={String(form.megapixels)}
-                  onChange={(e) =>
-                    setForm((current) =>
-                      current ? { ...current, megapixels: Number(e.target.value) } : current,
-                    )
-                  }
-                >
-                  <option value="0.5">0.5</option>
-                  <option value="1">1</option>
-                  <option value="1.5">1.5</option>
-                </Select>
-              </Field>
+            </div>
+            <div className="mb-3 rounded-lg border border-border p-3">
+              <h3 className="mb-2 text-sm font-semibold">Render settings</h3>
+              <RenderFields standalone value={form.render} onChange={(render) => setForm((current) => current ? { ...current, render } : current)} disabled={busy === 'save' || busy === 'generate'} />
             </div>
             <div className="mt-3 grid gap-3 lg:grid-cols-[240px_1fr]">
               <div className="rounded-lg border border-border bg-black p-2">
@@ -5666,6 +5650,7 @@ function H3Tab({ onHistory = () => {}, active = true }: { onHistory?: () => void
                   setBusy('draft');
                   setError('');
                   try {
+                    parseRenderDraft(form.render);
                     await put('/comfy/h3/draft', payload);
                   } catch (e) {
                     setError(e instanceof ApiError ? e.message : 'That did not save.');
@@ -5683,6 +5668,7 @@ function H3Tab({ onHistory = () => {}, active = true }: { onHistory?: () => void
                   setBusy('generate');
                   setError('');
                   try {
+                    parseRenderDraft(form.render);
                     await post('/comfy/h3/generate', payload);
                     if (form.workerId) setQueues((q) => ({ ...q, [form.workerId!]: 'busy' }));
                     await refresh('/comfy/h3');
@@ -5715,7 +5701,7 @@ function H3Tab({ onHistory = () => {}, active = true }: { onHistory?: () => void
                   stageRef={h3Stage}
                   kind="video"
                   tag="MiniMax"
-                  ratio={form.aspectRatio}
+                  ratio={form.render.aspect}
                   job={shown}
                   other={other}
                   onHistory={onHistory}

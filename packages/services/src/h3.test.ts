@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { buildH3Prompt } from './h3';
+import { buildH3Prompt, h3RenderSettings } from './h3';
+import { h3Form } from './h3-form';
 
 const graph = JSON.parse(
   readFileSync(
@@ -498,5 +499,23 @@ describe('SelfLift and Passthrough project modes', () => {
     });
     expect(prompt['15']?.inputs?.sampling_mode).toBe('passthrough');
     expect(prompt['29']?.inputs?.track_data).toContain('existing.mp4');
+  });
+});
+
+describe('standalone H3 render configuration', () => {
+  it('preserves the legacy automation defaults when fields are omitted', () => {
+    expect(h3RenderSettings({ aspectRatio: '9:16', megapixels: 1 })).toMatchObject({ samplingMode: 'single', upscaleBy: 1.5, highresTiling: false, resolution: 'width x height (megapixels)' });
+  });
+  it('passes standalone controls through the shared API schema to the graph', () => {
+    const form = h3Form.parse({ projectId: null, workerId: null, imageFileId: null, imageUploadName: null, imageUploadWorkerId: null, prompt: '', aspectRatio: '16:9', megapixels: 1.2, audioLocked: true, shareAudio: false, segments: [], resolution: '1536 x 864 (16:9)', samplingMode: 'selflift', upscaleBy: 1.7, transitionRatio: 0.4, lowresScale: 0.5, highresTiling: true, tileCount: 3 });
+    const config = h3RenderSettings(form);
+    const prompt = buildH3Prompt(graph, { ...config, projectName: 'standalone', seed: 7, segments: [{ continuity: 'shot', taskMode: 'ref', prompt: 'Test', images: [{ name: 'ref.png', shared: false }], audioName: null, durationSec: 5 }], audioLocked: true });
+    expect(prompt['15']?.inputs).toMatchObject({ sampling_mode: 'selflift', upscale_by: 1.7, 'sampling_mode.transition_ratio': 0.4, 'sampling_mode.lowres_scale': 0.5, enabled_tiling: 'true', 'enabled_tiling.tile_count': 3 });
+    expect(prompt['29']?.inputs?.resolution).toBe('1536 x 864 (16:9)');
+    expect(prompt['29']?.inputs?.['resolution.megapixels']).toBeUndefined();
+  });
+  it('rejects incompatible fixed dimensions and preserves other supported aspect ratios', () => {
+    expect(() => h3RenderSettings({ aspectRatio: '9:16', megapixels: 1, resolution: '1536 x 864 (16:9)' })).toThrow();
+    expect(h3RenderSettings({ aspectRatio: '1:1 (Square)', megapixels: 0.8 }).aspectRatio).toBe('1:1 (Square)');
   });
 });

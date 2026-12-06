@@ -25,6 +25,7 @@ import {
   h3AspectRatio,
   h3Canvas,
   h3ScaledCanvas,
+  longVideoH3Settings,
   type H3SamplingMode,
 } from '@creatoros/domain';
 import { readAgentFileBytes } from './agent-file';
@@ -73,6 +74,13 @@ export interface H3Form {
   prompt: string;
   aspectRatio: string;
   megapixels: number;
+  resolution?: string;
+  upscaleBy?: number;
+  samplingMode?: H3SamplingMode;
+  transitionRatio?: number;
+  lowresScale?: number;
+  highresTiling?: boolean;
+  tileCount?: number;
   audioLocked: boolean;
   shareAudio: boolean;
   videoLocked: boolean;
@@ -476,7 +484,7 @@ async function listH3Jobs(db: Db, orgId: string) {
 }
 
 export async function saveH3Draft(ctx: Ctx, form: H3Form) {
-  applyAspect(form);
+  const render = h3RenderSettings(form);
   const now = ctx.now();
   const values = {
     projectId: form.projectId,
@@ -485,8 +493,7 @@ export async function saveH3Draft(ctx: Ctx, form: H3Form) {
     imageUploadName: form.imageUploadName,
     imageUploadWorkerId: form.imageUploadWorkerId,
     prompt: form.prompt,
-    aspectRatio: form.aspectRatio,
-    megapixels: form.megapixels,
+    ...render,
     audioLocked: form.audioLocked,
     shareAudio: form.shareAudio,
     videoLocked: form.videoLocked,
@@ -550,23 +557,29 @@ function normalizeSegments(
   });
 }
 
-function applyAspect(form: H3Form) {
-  const aspect = h3AspectRatio(form.aspectRatio);
-  if (!aspect) throw badRequest('Choose a resolution from the list.');
-  form.aspectRatio = aspect;
+export function h3RenderSettings(form: Pick<H3Form, 'aspectRatio' | 'megapixels' | 'resolution' | 'upscaleBy' | 'samplingMode' | 'transitionRatio' | 'lowresScale' | 'highresTiling' | 'tileCount'>) {
+  try {
+    const { aspect, ...settings } = longVideoH3Settings({ ...form, aspect: form.aspectRatio, samplingMode: form.samplingMode ?? 'single' });
+    return { aspectRatio: aspect, ...settings };
+  } catch (err) {
+    throw badRequest(err instanceof Error ? err.message : 'Invalid H3 render settings.');
+  }
 }
 
 function checkForm(form: H3Form) {
   if (!form.workerId) throw badRequest('Choose the PC first.');
-  applyAspect(form);
-  if (![0.5, 1, 1.5].includes(form.megapixels)) throw badRequest('Choose 0.5, 1, or 1.5 megapixels.');
+  const render = h3RenderSettings(form);
   if (!form.segments.length) throw badRequest('Add a segment.');
   if (form.segments.length > MAX_SEGMENTS)
     throw badRequest(`The timeline can take at most ${MAX_SEGMENTS} segments.`);
   form.segments.forEach((segment, i) => {
-    if (!segment.prompt.trim()) throw badRequest(`Write the prompt for segment ${i + 1}.`);
-    if (!segment.images.some((image) => image.fileId || image.uploadName))
-      throw badRequest(`Add a picture on segment ${i + 1}.`);
+    if (render.samplingMode === 'passthrough') {
+      if (!segment.videoFileId && !segment.videoUploadName) throw badRequest(`Add a reference video on segment ${i + 1} for Passthrough.`);
+      if (segment.durationSec == null) throw badRequest(`Enter the duration of segment ${i + 1} for Passthrough.`);
+    } else {
+      if (!segment.prompt.trim()) throw badRequest(`Write the prompt for segment ${i + 1}.`);
+      if (!segment.images.some((image) => image.fileId || image.uploadName)) throw badRequest(`Add a picture on segment ${i + 1}.`);
+    }
     if (!TASK_MODE.has(segment.taskMode)) throw badRequest(`Segment ${i + 1} has an unknown mode.`);
     if (!CONTINUITY.has(segment.continuity)) throw badRequest(`Segment ${i + 1} has an unknown join.`);
     if (segment.durationSec != null && (segment.durationSec <= 0 || segment.durationSec > MAX_SECONDS)) {
@@ -687,6 +700,7 @@ export async function generateH3(
 async function generateH3Internal(ctx: Ctx, form: H3Form, options: H3Options) {
   if (!h3Workflow()) throw badRequest(MISSING);
   checkForm(form);
+  const render = h3RenderSettings(form);
   if (form.projectId) {
     const found = rowsOf<{ id: string }>(
       await ctx.db.execute(
@@ -734,8 +748,7 @@ async function generateH3Internal(ctx: Ctx, form: H3Form, options: H3Options) {
         imageFileId: form.imageFileId,
         imageUploadName: form.imageUploadName,
         prompt: form.prompt,
-        aspectRatio: form.aspectRatio,
-        megapixels: form.megapixels,
+        ...render,
         audioLocked: form.audioLocked,
         videoLocked: form.videoLocked,
         segments: form.segments,

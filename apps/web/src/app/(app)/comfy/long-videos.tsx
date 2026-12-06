@@ -1052,6 +1052,29 @@ function SceneCard({
   const [mode, setMode] = useState(scene.mode === 'broll' ? 'broll' : 'vocal');
   const [continuity, setContinuity] = useState(scene.continuity === 'context' ? 'context' : 'shot');
   const [showPrior, setShowPrior] = useState(false);
+  const [previewError, setPreviewError] = useState(false);
+  const [repairing, setRepairing] = useState(false);
+  const [previewRevision, setPreviewRevision] = useState(0);
+  const previewUrl = scenePreview(projectId, scene, showPrior);
+  const localContext =
+    (showPrior ? scene.priorTakePath : scene.takePath)?.startsWith('long-videos/') === true;
+  useEffect(() => {
+    setPreviewError(false);
+  }, [previewUrl, showPrior, previewRevision]);
+  async function repairPreview() {
+    setRepairing(true);
+    onError(null);
+    try {
+      await post(`/long-videos/${projectId}/scenes/${scene.id}/repair-preview`, { prior: showPrior });
+      refresh(`/long-videos/${projectId}`);
+      setPreviewRevision((n) => n + 1);
+      setPreviewError(false);
+    } catch (err) {
+      onError(err instanceof Error ? err.message : 'Preview repair failed.');
+    } finally {
+      setRepairing(false);
+    }
+  }
   const [timing, setTiming] = useState(false);
   const [hydrated, setHydrated] = useState(false);
   const saved = useRef({
@@ -1245,11 +1268,14 @@ function SceneCard({
           ))}
         </Select>
       </Field>
-      {scenePreview(projectId, scene, showPrior) ? (
+      {previewUrl ? (
         <video
-          key={scenePreview(projectId, scene, showPrior)}
+          key={`${previewUrl}:${showPrior ? scene.priorTakePath : scene.takePath}:${previewRevision}`}
           className={`mt-2 w-full rounded-lg bg-black ${portrait ? 'mx-auto aspect-[9/16] max-h-72' : 'aspect-video'}`}
-          src={scenePreview(projectId, scene, showPrior) ?? undefined}
+          src={`${previewUrl}${previewUrl.includes('?') ? '&' : '?'}v=${encodeURIComponent((showPrior ? scene.priorTakePath : scene.takePath) ?? '')}-${previewRevision}`}
+          preload="metadata"
+          onLoadedData={() => setPreviewError(false)}
+          onError={() => setPreviewError(true)}
           controls
           playsInline
           muted
@@ -1282,6 +1308,20 @@ function SceneCard({
               : 'Preview'}
         </div>
       )}
+      {previewError ? (
+        <Notice tone="bad">
+          Video preview could not load.{' '}
+          {localContext
+            ? 'Repair preview rebuilds the clip from its completed context render.'
+            : 'Check the rendering PC and try reloading.'}
+        </Notice>
+      ) : null}
+      {(localContext || (!scene.takePath && scene.jobId && scene.error?.includes('Context preview'))) &&
+      !['QUEUED', 'RUNNING'].includes(scene.status) ? (
+        <Button size="sm" variant="ghost" disabled={repairing} onClick={() => void repairPreview()}>
+          {repairing ? 'Repairing preview…' : 'Repair preview (no GPU render)'}
+        </Button>
+      ) : null}
       <div className="mt-2 flex gap-2">
         <Button
           variant={mode === 'vocal' ? 'primary' : 'ghost'}

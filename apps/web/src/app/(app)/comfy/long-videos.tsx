@@ -2,13 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import {
-  H3_MEGAPIXEL_MODE,
-  LONG_VIDEO_H3_ASPECTS,
   LONG_VIDEO_H3_DEFAULTS,
-  LONG_VIDEO_H3_MEGAPIXELS,
-  longVideoH3Resolutions,
-  longVideoH3Settings,
-  h3Canvas,
   clipTitle,
   clipVideoFit,
   h3AspectRatio,
@@ -23,6 +17,7 @@ import { ApiError, del, patch, post, refresh, useApi } from '@/lib/api';
 import { Button, Card, CardTitle, EmptyState, Field, Input, Notice, Select } from '@/components/ui';
 import { AiImageTools, AiPromptTools } from '@/components/ai-tools';
 import { FileDownload } from '@/components/file-download';
+import { RenderFields, renderDraft, parseRenderDraft, type RenderDraft } from './h3-render-settings';
 
 type Project = {
   id: string;
@@ -63,211 +58,6 @@ type Project = {
   } | null;
 };
 
-type RenderDraft = {
-  aspect: string;
-  resolution: string;
-  megapixels: string;
-  upscaleBy: string;
-  samplingMode: string;
-  transitionRatio: string;
-  lowresScale: string;
-  highresTiling: boolean;
-  tileCount: string;
-};
-function renderDraft(input: {
-  aspect: string;
-  resolution: string;
-  megapixels: number;
-  upscaleBy: number;
-  samplingMode: string;
-  transitionRatio: number;
-  lowresScale: number;
-  highresTiling: boolean;
-  tileCount: number;
-}): RenderDraft {
-  return {
-    aspect: h3AspectRatio(input.aspect) ?? input.aspect,
-    resolution: input.resolution === '1' ? H3_MEGAPIXEL_MODE : input.resolution,
-    megapixels: String(input.megapixels),
-    upscaleBy: String(input.upscaleBy),
-    samplingMode: input.samplingMode,
-    transitionRatio: String(input.transitionRatio),
-    lowresScale: String(input.lowresScale),
-    highresTiling: input.highresTiling,
-    tileCount: String(input.tileCount),
-  };
-}
-function parseRenderDraft(value: RenderDraft) {
-  return longVideoH3Settings({
-    ...value,
-    megapixels: Number(value.megapixels),
-    upscaleBy: Number(value.upscaleBy),
-    transitionRatio: Number(value.transitionRatio),
-    lowresScale: Number(value.lowresScale),
-    tileCount: Number(value.tileCount),
-  });
-}
-function RenderFields({
-  value,
-  onChange,
-  disabled,
-}: {
-  value: RenderDraft;
-  onChange: (value: RenderDraft) => void;
-  disabled?: boolean;
-}) {
-  const aspects: string[] = [...LONG_VIDEO_H3_ASPECTS];
-  if (!aspects.includes(value.aspect)) aspects.push(value.aspect);
-  const resolutions = longVideoH3Resolutions(value.aspect);
-  const mps = [...new Set([...LONG_VIDEO_H3_MEGAPIXELS.map(String), value.megapixels])].sort(
-    (a, b) => Number(a) - Number(b),
-  );
-  const passthrough = value.samplingMode === 'passthrough';
-  const progressive = value.samplingMode === 'selflift';
-  const tiled = progressive || value.samplingMode === 'dual';
-  let dimensions = '';
-  try {
-    const settings = parseRenderDraft(value);
-    const canvas = h3Canvas(settings.aspect, settings.megapixels, settings.resolution);
-    dimensions = `${canvas.width} × ${canvas.height}`;
-  } catch {
-    /* Incomplete numeric input is validated on save. */
-  }
-  return (
-    <div className="space-y-2">
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
-        <Field label="Aspect ratio">
-          <Select
-            disabled={disabled || passthrough}
-            value={value.aspect}
-            onChange={(e) => onChange({ ...value, aspect: e.target.value, resolution: H3_MEGAPIXEL_MODE })}
-          >
-            {aspects.map((aspect) => (
-              <option key={aspect} value={aspect}>
-                {aspect}
-              </option>
-            ))}
-          </Select>
-        </Field>
-        <Field label="Resolution">
-          <Select
-            disabled={disabled || passthrough}
-            value={value.resolution}
-            onChange={(e) => onChange({ ...value, resolution: e.target.value })}
-          >
-            {resolutions.map((resolution) => (
-              <option key={resolution} value={resolution}>
-                {resolution === H3_MEGAPIXEL_MODE ? 'Megapixels (adaptive)' : resolution}
-              </option>
-            ))}
-          </Select>
-        </Field>
-        <Field label="Megapixels">
-          <Select
-            disabled={disabled || passthrough || value.resolution !== H3_MEGAPIXEL_MODE}
-            value={value.megapixels}
-            onChange={(e) => onChange({ ...value, megapixels: e.target.value })}
-          >
-            {mps.map((mp) => (
-              <option key={mp} value={mp}>
-                {mp} MP{mp === '0.5' ? ' (preview)' : ''}
-              </option>
-            ))}
-          </Select>
-        </Field>
-        <Field label="Sampling">
-          <Select
-            disabled={disabled}
-            value={value.samplingMode}
-            onChange={(e) => onChange({ ...value, samplingMode: e.target.value })}
-          >
-            <option value="single">Single — Standard</option>
-            <option value="dual">Dual — High resolution</option>
-            <option value="selflift">SelfLift — Progressive</option>
-            <option value="passthrough">Passthrough — Existing footage</option>
-          </Select>
-        </Field>
-        <Field label="Upscale by (×)">
-          <Input
-            disabled={disabled || value.samplingMode !== 'dual'}
-            type="number"
-            min="1"
-            max="2"
-            step="0.001"
-            value={value.upscaleBy}
-            onChange={(e) => onChange({ ...value, upscaleBy: e.target.value })}
-          />
-        </Field>
-      </div>
-      {tiled ? (
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          {progressive ? (
-            <>
-              <Field label="Transition ratio">
-                <Input
-                  type="number"
-                  min="0.05"
-                  max="0.95"
-                  step="0.05"
-                  disabled={disabled}
-                  value={value.transitionRatio}
-                  onChange={(e) => onChange({ ...value, transitionRatio: e.target.value })}
-                />
-              </Field>
-              <Field label="Low-res scale">
-                <Input
-                  type="number"
-                  min="0.25"
-                  max="1"
-                  step="0.001"
-                  disabled={disabled}
-                  value={value.lowresScale}
-                  onChange={(e) => onChange({ ...value, lowresScale: e.target.value })}
-                />
-              </Field>
-            </>
-          ) : null}
-          <Field label="High-res tiling">
-            <Select
-              disabled={disabled}
-              value={String(value.highresTiling)}
-              onChange={(e) => onChange({ ...value, highresTiling: e.target.value === 'true' })}
-            >
-              <option value="false">Off</option>
-              <option value="true">On</option>
-            </Select>
-          </Field>
-          {value.highresTiling ? (
-            <Field label="Tile count">
-              <Input
-                type="number"
-                min="2"
-                max="8"
-                step="1"
-                disabled={disabled}
-                value={value.tileCount}
-                onChange={(e) => onChange({ ...value, tileCount: e.target.value })}
-              />
-            </Field>
-          ) : null}
-        </div>
-      ) : null}
-      <p className="text-xs text-muted">
-        {passthrough
-          ? 'Uses existing footage, not diffusion. Each scene needs a reference video covering its full song range.'
-          : dimensions
-            ? `Estimated base canvas: ${dimensions}. `
-            : ''}
-        {progressive
-          ? 'SelfLift samples from a reduced canvas to the selected target resolution. Test one short segment first.'
-          : value.samplingMode === 'dual'
-            ? 'Dual pass increases GPU memory and render time. Test one short segment first.'
-            : ''}{' '}
-        These settings apply to every new segment in the project.
-      </p>
-    </div>
-  );
-}
 function ProjectRenderSettings({
   project,
   disabled,
@@ -297,11 +87,7 @@ function ProjectRenderSettings({
     <div className="space-y-3">
       <CardTitle>Project render settings</CardTitle>
       <RenderFields value={draft} onChange={setDraft} disabled={disabled || busy} />
-      {disabled ? (
-        <p className="text-xs text-muted">
-          Pause the batch and wait for active scenes to finish before editing.
-        </p>
-      ) : null}
+      {disabled ? <p className="text-xs text-muted">Stop generation before editing.</p> : null}
       {error ? <Notice tone="bad">{error}</Notice> : null}
       <div className="flex flex-wrap items-center gap-2">
         <Button size="sm" disabled={disabled || busy || !dirty} onClick={() => void save()}>
@@ -349,7 +135,13 @@ type RefImage = {
   durationMs?: number | null;
   createdAt?: string;
 };
-type Detail = { project: Project; scenes: Scene[]; refs: RefImage[]; workers: Worker[] };
+type Detail = {
+  stopPending?: number;
+  project: Project;
+  scenes: Scene[];
+  refs: RefImage[];
+  workers: Worker[];
+};
 type Worker = { id: string; label: string; enabled: boolean };
 
 const clock = (ms: number) => {
@@ -361,7 +153,6 @@ type PlanResult = {
   sceneCount: number;
   globalImages: string[];
   songDifferenceMs: number;
-  shortSceneCount: number;
   unusedImages: string[];
 };
 
@@ -378,11 +169,7 @@ function planSummary(data: PlanResult) {
     parts.push(
       `The sections end ${(Math.abs(data.songDifferenceMs) / 1000).toFixed(1)}s before the song ends.`,
     );
-  parts.push(
-    data.shortSceneCount > 0
-      ? `${data.shortSceneCount} section${data.shortSceneCount === 1 ? '' : 's'} of 5 seconds or less use the 3060. The rest use the 3090.`
-      : 'Every section uses the 3090.',
-  );
+  parts.push('All new sections default to the 3090. Select the 3060 manually on individual sections.');
   if (data.unusedImages.length) parts.push(`Not used: ${data.unusedImages.join(', ')}.`);
   return parts.join(' ');
 }
@@ -612,7 +399,7 @@ export function LongVideos({ active = true }: { active?: boolean }) {
               <div className="mt-1 text-sm text-muted">
                 {project.aspect} · {project.durationMs ? clock(project.durationMs) : 'No song yet'} ·{' '}
                 {project.status}
-                {project.batchState === 'run' ? ' · generating' : ''}
+                {['planning', 'run'].includes(project.batchState) ? ' · generating' : ''}
               </div>
               <div className="mt-3 flex gap-2">
                 <Button size="sm" onClick={() => choose(project.id)}>
@@ -748,11 +535,23 @@ function Editor({ id, active, onBack }: { id: string; active: boolean; onBack: (
           >
             Delete
           </Button>
-          <Button variant="ghost" onClick={() => act(post(`/long-videos/${id}/batch`, { state: 'pause' }))}>
-            Pause
+          <Button
+            variant="ghost"
+            onClick={() => {
+              if (
+                !window.confirm(
+                  'Stop all active and queued renders for this project on both GPUs? Finished takes will be kept.',
+                )
+              )
+                return;
+              act(post(`/long-videos/${id}/batch`, { state: 'stop' }));
+            }}
+          >
+            Stop
           </Button>
           <Button
-            busy={batchStarting || project.batchState === 'run'}
+            busy={batchStarting || ['planning', 'run'].includes(project.batchState)}
+            disabled={Boolean(detail.data?.stopPending)}
             onClick={() => {
               setBatchStarting(true);
               setError(null);
@@ -764,7 +563,9 @@ function Editor({ id, active, onBack }: { id: string; active: boolean; onBack: (
                 .finally(() => setBatchStarting(false));
             }}
           >
-            {batchStarting || project.batchState === 'run' ? 'Generating…' : 'Generate all'}
+            {batchStarting || ['planning', 'run'].includes(project.batchState)
+              ? 'Generating…'
+              : 'Generate all'}
           </Button>
           {aiOn ? (
             <Button
@@ -798,26 +599,57 @@ function Editor({ id, active, onBack }: { id: string; active: boolean; onBack: (
         is linked there after that PC is scanned.
       </p>
       {error ? <Notice tone="bad">{error}</Notice> : null}
+      {detail.data?.stopPending ? (
+        <Notice tone="bad">
+          Stop requested; {detail.data.stopPending} GPU cancellation(s) await confirmation. No new project
+          batch can start until confirmed.
+        </Notice>
+      ) : null}
       <Notice>
         Vocal and B-roll are labels for you. Every scene sends its slice of the song with the MiniMax fields
-        below, and the prompt is sent as you wrote it. Pause holds the next scene. A clip already running on
-        the PC finishes.
+        below, and the prompt is sent as you wrote it. Generate all uses independent GPU queues; context
+        groups split at a GPU change. Stop cancels queued and active project renders on both machines.
+        Finished takes are kept.
       </Notice>
       <Card>
         <ProjectRenderSettings
           key={JSON.stringify([project.id, renderDraft(project)])}
           project={project}
           disabled={
-            project.batchState === 'run' ||
+            ['planning', 'run'].includes(project.batchState) ||
             scenes.some((s) => s.status === 'QUEUED' || s.status === 'RUNNING')
           }
           onSaved={() => refresh(`/long-videos/${id}`)}
         />
       </Card>
       <Card>
+        <div className="mb-3 flex justify-end">
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={
+              ['planning', 'run'].includes(project.batchState) ||
+              scenes.some((scene) => ['QUEUED', 'RUNNING'].includes(scene.status))
+            }
+            onClick={() => {
+              if (
+                window.confirm(
+                  'Reset all scene GPU overrides to RTX 3090? Existing finished takes are unchanged.',
+                )
+              )
+                act(post(`/long-videos/${id}/reset-gpu-assignments`, {}));
+            }}
+          >
+            Reset all GPU assignments to 3090
+          </Button>
+        </div>
         <div className="grid gap-3 md:grid-cols-4">
-          <Field label="PC">
+          <Field label="Default PC">
             <Select
+              disabled={
+                ['planning', 'run'].includes(project.batchState) ||
+                scenes.some((scene) => ['QUEUED', 'RUNNING'].includes(scene.status))
+              }
               value={project.workerId ?? ''}
               onChange={(e) => act(patch(`/long-videos/${id}`, { workerId: e.target.value || null }))}
             >
@@ -1395,6 +1227,7 @@ function SceneCard({
       <Field label="PC">
         <Select
           value={scene.workerId ?? projectWorkerId ?? ''}
+          disabled={scene.status === 'QUEUED' || scene.status === 'RUNNING'}
           onChange={(e) => {
             const value = e.target.value;
             run(

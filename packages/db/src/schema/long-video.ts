@@ -37,6 +37,7 @@ export const longVideoProjects = pgTable(
     refSize: text('ref_size').notNull().default('max'),
     fps: integer('fps').notNull().default(30),
     batchState: text('batch_state').notNull().default('off'),
+    batchToken: uuid('batch_token'),
     exportStatus: text('export_status'),
     exportPath: text('export_path'),
     exportError: text('export_error'),

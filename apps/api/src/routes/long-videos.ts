@@ -7,6 +7,7 @@ import {
   addLongVideoFromLibrary,
   addLongVideoRef,
   cancelLongVideoScene,
+  resetLongVideoGpuAssignments,
   createLongVideo,
   deleteLongVideo,
   deleteLongVideoScene,
@@ -411,10 +412,20 @@ export function longVideoRoutes(app: FastifyInstance, deps: AppDeps) {
     };
   });
 
+  app.post('/long-videos/:id/reset-gpu-assignments', async (req) => {
+    editor(req, deps);
+    const { id } = idParam.parse(req.params);
+    return {
+      data: await resetLongVideoGpuAssignments(ctxFor(deps, req), id),
+      meta: { requestId: req.correlationId },
+      error: null,
+    };
+  });
+
   app.post('/long-videos/:id/batch', async (req) => {
     editor(req, deps);
     const { id } = idParam.parse(req.params);
-    const body = z.object({ state: z.enum(['run', 'pause', 'off']) }).parse(req.body);
+    const body = z.object({ state: z.enum(['run', 'pause', 'off', 'stop']) }).parse(req.body);
     return {
       data: await setLongVideoBatch(ctxFor(deps, req), id, body.state),
       meta: { requestId: req.correlationId },

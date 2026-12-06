@@ -1,4 +1,6 @@
 import { nativeRenderPolicyAllows } from './workflow-dispatch-policy';
+import { stopOwnedComfyPrompts } from './comfy-stop';
+import { prepareLongVideoMedia, type LongVideoMediaPlan } from './long-videos';
 import { spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, readFileSync, statSync } from 'node:fs';
@@ -23,6 +25,7 @@ import {
   h3AspectRatio,
   h3Canvas,
   h3ScaledCanvas,
+  longVideoH3Settings,
   type H3SamplingMode,
 } from '@creatoros/domain';
 import { readAgentFileBytes } from './agent-file';
@@ -71,6 +74,13 @@ export interface H3Form {
   prompt: string;
   aspectRatio: string;
   megapixels: number;
+  resolution?: string;
+  upscaleBy?: number;
+  samplingMode?: H3SamplingMode;
+  transitionRatio?: number;
+  lowresScale?: number;
+  highresTiling?: boolean;
+  tileCount?: number;
   audioLocked: boolean;
   shareAudio: boolean;
   videoLocked: boolean;
@@ -474,7 +484,7 @@ async function listH3Jobs(db: Db, orgId: string) {
 }
 
 export async function saveH3Draft(ctx: Ctx, form: H3Form) {
-  applyAspect(form);
+  const render = h3RenderSettings(form);
   const now = ctx.now();
   const values = {
     projectId: form.projectId,
@@ -483,8 +493,7 @@ export async function saveH3Draft(ctx: Ctx, form: H3Form) {
     imageUploadName: form.imageUploadName,
     imageUploadWorkerId: form.imageUploadWorkerId,
     prompt: form.prompt,
-    aspectRatio: form.aspectRatio,
-    megapixels: form.megapixels,
+    ...render,
     audioLocked: form.audioLocked,
     shareAudio: form.shareAudio,
     videoLocked: form.videoLocked,
@@ -548,23 +557,29 @@ function normalizeSegments(
   });
 }
 
-function applyAspect(form: H3Form) {
-  const aspect = h3AspectRatio(form.aspectRatio);
-  if (!aspect) throw badRequest('Choose a resolution from the list.');
-  form.aspectRatio = aspect;
+export function h3RenderSettings(form: Pick<H3Form, 'aspectRatio' | 'megapixels' | 'resolution' | 'upscaleBy' | 'samplingMode' | 'transitionRatio' | 'lowresScale' | 'highresTiling' | 'tileCount'>) {
+  try {
+    const { aspect, ...settings } = longVideoH3Settings({ ...form, aspect: form.aspectRatio, samplingMode: form.samplingMode ?? 'single' });
+    return { aspectRatio: aspect, ...settings };
+  } catch (err) {
+    throw badRequest(err instanceof Error ? err.message : 'Invalid H3 render settings.');
+  }
 }
 
 function checkForm(form: H3Form) {
   if (!form.workerId) throw badRequest('Choose the PC first.');
-  applyAspect(form);
-  if (![0.5, 1, 1.5].includes(form.megapixels)) throw badRequest('Choose 0.5, 1, or 1.5 megapixels.');
+  const render = h3RenderSettings(form);
   if (!form.segments.length) throw badRequest('Add a segment.');
   if (form.segments.length > MAX_SEGMENTS)
     throw badRequest(`The timeline can take at most ${MAX_SEGMENTS} segments.`);
   form.segments.forEach((segment, i) => {
-    if (!segment.prompt.trim()) throw badRequest(`Write the prompt for segment ${i + 1}.`);
-    if (!segment.images.some((image) => image.fileId || image.uploadName))
-      throw badRequest(`Add a picture on segment ${i + 1}.`);
+    if (render.samplingMode === 'passthrough') {
+      if (!segment.videoFileId && !segment.videoUploadName) throw badRequest(`Add a reference video on segment ${i + 1} for Passthrough.`);
+      if (segment.durationSec == null) throw badRequest(`Enter the duration of segment ${i + 1} for Passthrough.`);
+    } else {
+      if (!segment.prompt.trim()) throw badRequest(`Write the prompt for segment ${i + 1}.`);
+      if (!segment.images.some((image) => image.fileId || image.uploadName)) throw badRequest(`Add a picture on segment ${i + 1}.`);
+    }
     if (!TASK_MODE.has(segment.taskMode)) throw badRequest(`Segment ${i + 1} has an unknown mode.`);
     if (!CONTINUITY.has(segment.continuity)) throw badRequest(`Segment ${i + 1} has an unknown join.`);
     if (segment.durationSec != null && (segment.durationSec <= 0 || segment.durationSec > MAX_SECONDS)) {
@@ -685,6 +700,7 @@ export async function generateH3(
 async function generateH3Internal(ctx: Ctx, form: H3Form, options: H3Options) {
   if (!h3Workflow()) throw badRequest(MISSING);
   checkForm(form);
+  const render = h3RenderSettings(form);
   if (form.projectId) {
     const found = rowsOf<{ id: string }>(
       await ctx.db.execute(
@@ -732,8 +748,7 @@ async function generateH3Internal(ctx: Ctx, form: H3Form, options: H3Options) {
         imageFileId: form.imageFileId,
         imageUploadName: form.imageUploadName,
         prompt: form.prompt,
-        aspectRatio: form.aspectRatio,
-        megapixels: form.megapixels,
+        ...render,
         audioLocked: form.audioLocked,
         videoLocked: form.videoLocked,
         segments: form.segments,
@@ -1000,6 +1015,8 @@ interface H3Job {
   settings: {
     workerId?: string;
     productionRunId?: string;
+    longVideoMedia?: LongVideoMediaPlan;
+    longVideoProjectId?: string;
     cancelRequested?: boolean;
     faceRefine?: FaceState;
     imageFileId?: string | null;
@@ -1103,6 +1120,7 @@ export async function submitH3Job(db: Db, env: ServiceEnv, jobId: string) {
     );
   });
   if (!claimed) return { skipped: true };
+  let uncertainSubmission = false;
   try {
     await runEvent(
       db,
@@ -1124,7 +1142,23 @@ export async function submitH3Job(db: Db, env: ServiceEnv, jobId: string) {
     const facePrompt = settings.faceRefine
       ? await prepareFaceChunk(env, claimed, worker.baseUrl, uploadBytes)
       : null;
-    const segments = settings.segments ?? [];
+    const segments = settings.longVideoMedia
+      ? await prepareLongVideoMedia(
+          db,
+          env,
+          claimed,
+          worker,
+          settings.longVideoMedia,
+          settings.segments ?? [],
+        )
+      : (settings.segments ?? []);
+    const ensureNotStopped = async () => {
+      if (!settings.longVideoProjectId) return;
+      const active = await db.execute(
+        sql`select id from generation_jobs where id=${claimed.id} and org_id=${claimed.orgId} and status='RUNNING'`,
+      );
+      if (!active.rows.length) throw badRequest('Long Videos generation was stopped.');
+    };
     const names = new Map<string, string>();
     const place = async (
       fileId: string | null | undefined,
@@ -1132,6 +1166,7 @@ export async function submitH3Job(db: Db, env: ServiceEnv, jobId: string) {
       uploadWorkerId: string | null | undefined,
       label: string,
     ) => {
+      await ensureNotStopped();
       const key = fileId
         ? `file:${fileId}`
         : uploadName
@@ -1164,6 +1199,7 @@ export async function submitH3Job(db: Db, env: ServiceEnv, jobId: string) {
     };
     const built: BuiltSegment[] = [];
     for (let i = 0; i < segments.length; i++) {
+      await ensureNotStopped();
       const segment = segments[i]!;
       const imageNames: { name: string; shared: boolean }[] = [];
       for (const image of segment.images ?? []) {
@@ -1191,6 +1227,7 @@ export async function submitH3Job(db: Db, env: ServiceEnv, jobId: string) {
           `Segment ${i + 1} audio`,
         );
         const cut = await cutAudio(raw.bytes, raw.name, start, use);
+        await ensureNotStopped();
         audioName = await uploadBytes(worker.baseUrl, cut);
         audioSpanSec = use;
       } else {
@@ -1220,6 +1257,7 @@ export async function submitH3Job(db: Db, env: ServiceEnv, jobId: string) {
           200 * 1024 * 1024,
         );
         const cut = await cutVideo(raw.bytes, raw.name, start, use);
+        await ensureNotStopped();
         videoName = await uploadBytes(worker.baseUrl, cut);
         videoSpanSec = use;
       } else {
@@ -1272,29 +1310,33 @@ export async function submitH3Job(db: Db, env: ServiceEnv, jobId: string) {
         audioLocked: settings.audioLocked !== false,
         videoLocked: settings.videoLocked === true,
       });
-    const live = rowsOf<{ status: string }>(
-      await db.execute(sql`select status from generation_jobs where id = ${claimed.id}`),
-    )[0];
-    if (live?.status !== 'RUNNING') return { skipped: true };
-    const res = await fetch(new URL('/prompt', worker.baseUrl), {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ prompt }),
-      signal: AbortSignal.timeout(60_000),
-    });
-    const body = (await res.json().catch(() => ({}))) as {
-      prompt_id?: string;
-      node_errors?: Record<string, unknown>;
-      error?: { message?: string };
-    };
-    const nodeError = body.node_errors ? Object.entries(body.node_errors)[0] : null;
-    const rejected = nodeError
-      ? `ComfyUI rejected node ${nodeError[0]}. ${JSON.stringify(nodeError[1]).slice(0, 500)}`
-      : body.error?.message;
-    if (!res.ok || rejected || !body.prompt_id)
-      throw badRequest(rejected || `ComfyUI did not start the video (${res.status}).`);
-    const posted = rowsOf<{ id: string }>(
-      await db.execute(sql`
+    // Serialize submission with cancellation. If Stop wins, no prompt is posted; otherwise its exact ID is stored before Stop proceeds.
+    const submitted = await db.transaction(async (tx) => {
+      const live = rowsOf<{ status: string }>(
+        await tx.execute(sql`select status from generation_jobs where id=${claimed.id} for update`),
+      )[0];
+      if (live?.status !== 'RUNNING') return { skipped: true };
+      uncertainSubmission = Boolean(settings.longVideoProjectId);
+      const res = await fetch(new URL('/prompt', worker.baseUrl), {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ prompt, client_id: claimed.id }),
+        signal: AbortSignal.timeout(60_000),
+      });
+      const body = (await res.json().catch(() => ({}))) as {
+        prompt_id?: string;
+        node_errors?: Record<string, unknown>;
+        error?: { message?: string };
+      };
+      const nodeError = body.node_errors ? Object.entries(body.node_errors)[0] : null;
+      const rejected = nodeError
+        ? `ComfyUI rejected node ${nodeError[0]}. ${JSON.stringify(nodeError[1]).slice(0, 500)}`
+        : body.error?.message;
+      if (rejected && !body.prompt_id && res.status >= 400 && res.status < 500) uncertainSubmission = false;
+      if (!res.ok || rejected || !body.prompt_id)
+        throw badRequest(rejected || `ComfyUI did not start the video (${res.status}).`);
+      const posted = rowsOf<{ id: string }>(
+        await tx.execute(sql`
         update generation_jobs
         set prompt_id = ${body.prompt_id}, external_job_id = ${body.prompt_id},
             settings = settings || ${JSON.stringify(facePrompt ? { seed: settings.faceRefine!.seed } : { projectName, seed })}::jsonb,
@@ -1302,41 +1344,50 @@ export async function submitH3Job(db: Db, env: ServiceEnv, jobId: string) {
             updated_at = now()
         where id = ${claimed.id} and status = 'RUNNING'
         returning id`),
-    );
-    if (!posted.length) {
-      await fetch(new URL('/queue', worker.baseUrl), {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ delete: [body.prompt_id] }),
-        signal: AbortSignal.timeout(8_000),
-      }).catch(() => undefined);
-      return { skipped: true };
-    }
-    return { promptId: body.prompt_id };
+      );
+      if (!posted.length) {
+        await stopOwnedComfyPrompts(worker.baseUrl, [{ id: claimed.id, promptId: body.prompt_id }]);
+        return { skipped: true };
+      }
+      return { promptId: body.prompt_id };
+    });
+    uncertainSubmission = false;
+    return submitted;
   } catch (e) {
     const message =
       e instanceof AppError ? e.message : e instanceof Error ? e.message : 'The video did not start.';
-    await failJob(db, claimed.id, message);
+    if (uncertainSubmission) {
+      // The request may have reached ComfyUI even if its response or the transaction was lost.
+      // Preserve a durable cleanup flag and reconcile by client_id before allowing another batch.
+      await db.execute(sql`update generation_jobs set status=case when status='RUNNING' then 'FAILED' else status end,
+        error=case when status='RUNNING' then ${message.slice(0, 2000)} else error end,finished_at=coalesce(finished_at,now()),
+        settings=settings||jsonb_build_object('longVideoStopPending',true,'longVideoStopNotBefore',extract(epoch from now())+120),updated_at=now()
+        where id=${claimed.id} and org_id=${claimed.orgId} and status in ('RUNNING','CANCELLED','FAILED')`);
+    } else await failJob(db, claimed.id, message);
     return { failed: message };
   }
 }
 
 export async function submitQueuedH3(db: Db, env: ServiceEnv) {
+  // One FIFO candidate per worker, not the first 20 global jobs (which can all target one GPU).
   const waiting = rowsOf<{ id: string }>(
     await db.execute(sql`
-      select id from generation_jobs
-      where provider = ${PROVIDER} and status = 'QUEUED'
+    select id from (
+      select distinct on (org_id, settings->>'workerId') id,created_at
+      from generation_jobs where provider=${PROVIDER} and status='QUEUED'
         and coalesce(settings->>'dispatchPaused','false')<>'true'
-      order by created_at asc,id
-      limit 20`),
+        and not exists(select 1 from production_runs r join organizations o on o.id=r.org_id where r.id::text=generation_jobs.settings->>'productionRunId' and r.org_id=generation_jobs.org_id and (r.state<>'ACTIVE' or o.settings->'productionAutomation'->(r.brand_id::text)->>'paused'='true'))
+      order by org_id, settings->>'workerId', created_at,id
+    ) candidates order by created_at,id limit 20`),
   );
-  const out = [];
-  for (const job of waiting) {
-    const result = await submitH3Job(db, env, job.id);
-    out.push(result);
-    // Per-worker dispatch locks prevent duplicate work; continue to other workers.
-  }
-  return out;
+  // submitH3Job retains the existing per-worker lock and shared H3/LTX FIFO.
+  return Promise.all(
+    waiting.map((job) =>
+      submitH3Job(db, env, job.id).catch((err: unknown) => ({
+        failed: err instanceof Error ? err.message : 'H3 dispatch failed.',
+      })),
+    ),
+  );
 }
 
 type HistoryEntry = {

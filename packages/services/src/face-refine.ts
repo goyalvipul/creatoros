@@ -22,6 +22,8 @@ import {
   type FaceAgentBinding,
 } from './face-agent-media';
 import { effectiveCreatorProduction } from './creator-identity';
+import { faceIdentityProfile, selectFaceIdentity } from './face-identity';
+export { faceIdentityProfile } from './face-identity';
 import { openLongVideoFile } from './long-videos';
 import { systemCtx } from './types';
 import {
@@ -84,6 +86,8 @@ export type FaceState = {
   sourceName: string;
   sourceHash: string;
   referenceHash: string | null;
+  creatorId?: string;
+  referenceFileId?: string;
   source: Probe;
   options: FaceOptions;
   chunks: ContextChunk[];
@@ -328,6 +332,7 @@ export async function queueFaceRefine(
     options: FaceOptions;
     seed?: number;
     creatorId?: string;
+    identityFileId?: string;
     library?: LibraryDestination;
   },
 ) {
@@ -341,7 +346,16 @@ export async function queueFaceRefine(
     throw badRequest('Use a 24 GB GPU for this initial release.');
   const preflight = await facePreflight(ctx, worker.id, input.options);
   if (!preflight.ready) throw badRequest(preflight.issues.join('; '));
-  const profile = input.creatorId ? await effectiveCreatorProduction(ctx, input.creatorId) : null;
+  if (input.identityFileId && (!input.creatorId || input.options.mode === 'upscale' || input.reference))
+    throw badRequest('Choose an approved creator identity, or a custom reference, not both.');
+  if (input.creatorId && input.reference)
+    throw badRequest('Custom references require Custom reference / no creator.');
+  const profile =
+    input.creatorId && input.options.mode !== 'upscale'
+      ? await faceIdentityProfile(ctx, input.creatorId)
+      : null;
+  if (input.creatorId && !profile) await effectiveCreatorProduction(ctx, input.creatorId);
+  const primary = profile ? selectFaceIdentity(profile.references, input.identityFileId) : undefined;
   if (input.library) {
     if (input.creatorId && input.library.brandId !== input.creatorId)
       throw badRequest('Library creator must match the selected creator.');
@@ -358,9 +372,6 @@ export async function queueFaceRefine(
   const source = await media(ctx, input.source, 'video');
   if (source.bytes.length > MAX_BYTES) throw badRequest('The source exceeds the 250 MB limit.');
   if (!/\.(mp4|mov|webm|mkv)$/i.test(source.name)) throw badRequest('Choose a video file.');
-  const primary = profile?.referenceFileIds[0];
-  if (input.creatorId && input.options.mode !== 'upscale' && !primary)
-    throw badRequest('This creator has no canonical identity image. Configure Creator Profiles first.');
   const ref =
     input.options.mode === 'upscale'
       ? null
@@ -406,6 +417,8 @@ export async function queueFaceRefine(
       agent: faceAgentBinding(ctx.env, worker.id) ?? undefined,
       sourceHash: hash(source.bytes),
       referenceHash: ref ? hash(ref.bytes) : null,
+      creatorId: input.creatorId,
+      referenceFileId: ref ? (primary ?? input.reference?.fileId) : undefined,
       source: info,
       options: input.options,
       chunks,
@@ -934,6 +947,8 @@ export async function getFaceExecution(ctx: Ctx, id: string, attempt?: number) {
     graphVersion: state.graphVersion ?? job.workflow?.source,
     sourceHash: state.sourceHash,
     referenceHash: state.referenceHash,
+    creatorId: state.creatorId,
+    referenceFileId: state.referenceFileId,
     source: state.source,
     options: state.options,
     seed: state.seed,

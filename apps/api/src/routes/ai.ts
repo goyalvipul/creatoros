@@ -8,6 +8,7 @@ import {
   creatorProfileBundleSchema,
   previewCreatorProfileBundle,
   saveCreatorProfileBundle,
+  listCreatorProfileHistory,
   effectiveCreatorProduction,
   creatorReadiness,
   uploadGatewayMedia,
@@ -117,6 +118,17 @@ export function aiRoutes(app: FastifyInstance, deps: AppDeps) {
     const { brandId } = z.object({ brandId: z.string().uuid() }).parse(req.query);
     return {
       data: await creatorReadiness(ctxFor(deps, req), brandId),
+      meta: { requestId: req.correlationId },
+      error: null,
+    };
+  });
+
+  app.get('/ai/profile/history', async (req) => {
+    signed(req);
+    if (req.session!.role !== 'OWNER') throw forbidden();
+    const { brandId } = z.object({ brandId: z.string().uuid().optional() }).parse(req.query);
+    return {
+      data: await listCreatorProfileHistory(ctxFor(deps, req), brandId ?? null),
       meta: { requestId: req.correlationId },
       error: null,
     };

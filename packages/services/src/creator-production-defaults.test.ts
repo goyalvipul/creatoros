@@ -29,6 +29,22 @@ describe('Creator production defaults', () => {
     expect(creatorProductionDefaultsSchema.safeParse({ assets: [asset, asset] }).success).toBe(false);
   });
 
+  it('keeps cast metadata and display names separate from generation assets', () => {
+    const asset = { fileId: id, role: 'WARDROBE', instructions: 'Clothing only' };
+    const name = { fileId: id, role: 'WARDROBE', name: 'Studio jacket' };
+    const parsed = creatorProductionDefaultsSchema.parse({
+      assets: [asset],
+      castBrandIds: [id],
+      assetNames: [name],
+    });
+    expect(parsed.assets).toEqual([asset]);
+    expect(parsed.castBrandIds).toEqual([id]);
+    expect(parsed.assetNames).toEqual([name]);
+    expect(creatorProductionDefaultsSchema.safeParse({ castBrandIds: [id, id] }).success).toBe(false);
+    expect(creatorProductionDefaultsSchema.safeParse({ assetNames: [name, name] }).success).toBe(false);
+    expect(creatorProductionDefaultsSchema.safeParse({ castBrandIds: ['not-a-uuid'] }).success).toBe(false);
+  });
+
   it('requires exact VoiceStudio revision, permitted speed and explicit rights', () => {
     const voice = {
       provider: 'VOICESTUDIO',

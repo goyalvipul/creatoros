@@ -65,3 +65,51 @@ Run history exposes actual LTX starting-image file IDs and VoiceStudio job/profi
 The profile screen uses one creator navigator, a compact summary and Overview, with existing tabs retained. Canonical references and creative assets are displayed as cards. Library search and uploads open on demand; the picker supports root filters and cursor pagination. Image preview errors show an explicit retry state rather than a broken image. A failed stream is not proof that the file is missing. Investigate the actual scanner/stream response if preview retries fail. Sharing and duplication are expandable identity controls. Save and discard are in the creator header, not an overlay.
 
 Before merge, visually inspect the actual rendered page at 1440px, 1024px and 390px widths, including light/dark mode, keyboard navigation, a creator without references, valid and unavailable thumbnails, Library pagination, file selection/upload, image/audio categories, dirty-state switching, JSON, shared identities, voice generation and readiness. Confirm all P0/P1 actions remain reachable and that controls do not cover content. The UX is not accepted solely because source changes were committed.
+
+
+## PR 49 — consolidated Creator Profile (P0/P1/P2)
+
+This section supersedes the older tab layout above. Creator Profile now has four primary tabs:
+Profile, Visuals, Audio and Instructions. Advanced contains production preferences, identity
+sharing/duplication, JSON and owner-only configuration history. The global Save/Discard controls
+remain explicit; switching creators retains the existing unsaved-change warning.
+
+- Visuals keeps the canonical list ordered, with explicit Make primary, Replace, Move and Remove.
+  A profile picture can be promoted only after explicit confirmation. Original file IDs and
+  shared identity semantics are preserved. No legacy avatar is silently treated as canonical.
+- Visual/audio assets support category filtering, replacement and profile-local friendly names.
+  The indexed original file is not renamed. Existing drag-and-drop uploads, source verification
+  and Library selection remain available.
+- Audio combines locked VoiceStudio selection, sample testing and reusable audio assets.
+  Saved worker/profile selections remain visible even when they are unavailable. Readiness checks
+  saved state; a draft is not treated as saved. No automatic voice substitution is introduced.
+- The always-visible readiness summary links configuration warnings to their relevant sections.
+  Expanding it offers the real saved-workflow preflight using the existing owner-scoped,
+  read-only endpoint; no runs, projects or credits are created by preview.
+- Instruction templates fill only empty fields. Identity sharing remains single-level and explicit.
+- Optional series cast links reference up to 16 other active creator profiles in the same workspace.
+  Each member keeps independent canonical references and voice. The roster is management metadata,
+  not a multi-character rendering contract. Existing workflows continue to use one resolved identity;
+  per-shot multi-character binding and native executor support are not implemented by this change.
+- Owner-only configuration history records redacted before/after snapshots in the existing audit
+  table, transactionally with profile and brand saves. It lists the latest 50 saved changes from
+  deployment onward. No rollback button or historical backfill is provided.
+
+Cast and asset-label metadata are optional additions to the existing production_defaults JSONB
+schema; existing profiles do not need a migration. Deploy API/services and web together.
+
+### Release gates
+
+- Run repository formatting, lint, type checking, unit/integration and CodeQL on the final head.
+- Test the actual UI at desktop and mobile widths. Verify global Save/Discard, search, filtering,
+  source verification, replace and order, optional fields and offline/error handling.
+- Save/refresh Mehak with canonical images and the approved exact VoiceStudio revision; compare
+  the saved effective profile, readiness and Face Refinement creator selector. An avatar alone
+  is not a canonical reference.
+- Verify cross-workspace cast references, duplicate cast members and self-links are rejected.
+  Confirm roster links do not change canonical references or voice sent to existing workflows.
+- Confirm history is owner-only, workspace-scoped, records successful saves, and does not record
+  failed/rolled-back saves. Verify redaction and the absence of credentials.
+- Run read-only workflow preflight and ensure no production job or charge is created.
+- Live GPU, source storage, voice and browser validation remain separate deployment acceptance
+  checks; a successful source commit does not prove them.

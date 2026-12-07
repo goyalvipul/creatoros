@@ -28,6 +28,7 @@ import {
   qwenPresetStatus,
   getH3Studio,
   faceStudio,
+  faceIdentityProfile,
   saveFaceToLibrary,
   cleanupFaceIntermediates,
   queueFaceRefine,
@@ -123,6 +124,17 @@ export async function comfyRoutes(app: FastifyInstance, deps: AppDeps): Promise<
   );
   route(
     {
+      method: 'GET',
+      url: '/comfy/face-refinement/identity',
+      tag: 'ComfyUI',
+      summary: 'Approved creator identity images for face refinement',
+      role: 'OWNER',
+      query: z.object({ creatorId: uuid }),
+    },
+    ({ ctx, query }) => faceIdentityProfile(ctx, query.creatorId),
+  );
+  route(
+    {
       method: 'POST',
       url: '/comfy/face-refinement',
       tag: 'ComfyUI',
@@ -134,6 +146,7 @@ export async function comfyRoutes(app: FastifyInstance, deps: AppDeps): Promise<
           source: faceMedia,
           reference: faceMedia.optional(),
           creatorId: uuid.optional(),
+          identityFileId: uuid.optional(),
           seed: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
           library: z.object({ rootId: uuid, brandId: uuid }).strict().optional(),
           options: z

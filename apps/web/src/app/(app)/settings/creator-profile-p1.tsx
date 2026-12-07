@@ -420,43 +420,153 @@ type Readiness = {
   checkedAt: string;
   checks: { label: string; status: 'PASS' | 'WARNING' | 'BLOCKED'; detail: string }[];
 };
-export function ProfileReadiness({ brandId }: { brandId: string }) {
-  const result = useApi<Readiness>('/ai/profile/readiness', { query: { brandId }, keepPreviousData: false });
+type WorkflowOption = {
+  id: string;
+  name: string;
+  revision: number;
+  definition: { config: { brandId: string } };
+};
+type WorkflowReadiness = {
+  revision: number;
+  canStart: boolean;
+  checks: { stage: string; status: 'PASS' | 'WARNING' | 'BLOCKED'; message: string }[];
+};
+const workflowBase = '/integrations/ai-gateway/agent-studio';
+
+function CreatorWorkflowReadiness({ brandId, dirty }: { brandId: string; dirty: boolean }) {
+  const dashboard = useApi<{ composedWorkflows: WorkflowOption[] }>(workflowBase);
+  const workflows = (dashboard.data?.composedWorkflows ?? []).filter(
+    (workflow) => workflow.definition.config.brandId === brandId,
+  );
+  const [selected, setSelected] = useState('');
+  const [result, setResult] = useState<{ id: string; report: WorkflowReadiness } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const workflow = workflows.find((w) => w.id === selected);
   return (
-    <Card>
-      <div className="flex items-center justify-between gap-2">
-        <CardTitle>Production readiness</CardTitle>
-        <Button size="sm" disabled={result.isValidating} onClick={() => void result.mutate()}>
-          Refresh
-        </Button>
-      </div>
+    <div className="mt-3 space-y-2 border-t border-border pt-3">
+      <h3 className="text-sm font-medium">Workflow-specific readiness</h3>
       <p className="text-xs text-muted">
-        Read-only configuration checks. Use workflow preflight for the exact workflow and its current engine
-        requirements.
+        Checks the selected saved workflow without submitting jobs, reserving credits or creating projects.
       </p>
-      {result.error && <Notice tone="bad">{result.error.message}</Notice>}
-      {!result.data && !result.error && <p className="text-sm text-muted">Checking configuration…</p>}
-      {result.data?.checks.map((check) => (
-        <div key={check.label} className="flex items-start gap-2 border-b border-border py-3">
-          <span
-            aria-label={check.status}
-            className={
-              'mt-1 size-2 shrink-0 rounded-full ' +
-              (check.status === 'PASS' ? 'bg-good' : check.status === 'BLOCKED' ? 'bg-bad' : 'bg-warn')
-            }
-          />
-          <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-center justify-between gap-1">
-              <strong className="text-sm">{check.label}</strong>
-              <span className="text-xs text-muted">{check.status}</span>
+      {dashboard.error && <Notice tone="bad">{dashboard.error.message}</Notice>}
+      <Field label="Workflow">
+        <Select
+          value={selected}
+          disabled={busy || dirty}
+          onChange={(e) => {
+            setSelected(e.target.value);
+            setResult(null);
+            setError('');
+          }}
+        >
+          <option value="">Choose a saved workflow</option>
+          {workflows.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
+        </Select>
+      </Field>
+      {dashboard.data && !workflows.length && <p className="text-xs text-muted">No saved workflows for this creator.</p>}
+      {dirty && <Notice>Save your creator changes before inspecting a workflow.</Notice>}
+      <Button
+        size="sm"
+        busy={busy}
+        disabled={!workflow || busy || dirty}
+        onClick={async () => {
+          if (!workflow) return;
+          setBusy(true);
+          setResult(null);
+          setError('');
+          try {
+            const report = await post<WorkflowReadiness>(workflowBase + '/workflows/' + encodeURIComponent(workflow.id) + '/preflight', {});
+            setResult({ id: workflow.id, report });
+          } catch (e) {
+            setError(e instanceof Error ? e.message : 'Could not inspect workflow readiness.');
+          } finally {
+            setBusy(false);
+          }
+        }}
+      >
+        Check workflow
+      </Button>
+      {error && <Notice tone="bad">{error}</Notice>}
+      {!dirty && result && result.id === workflow?.id && result.report.revision === workflow.revision && (
+        <div className="space-y-2 rounded-md border border-border p-2">
+          <strong className="text-sm">{result.report.canStart ? 'Can accept run' : 'Admission blocked'}</strong>
+          {result.report.checks.map((check, index) => (
+            <div key={index} className="border-t border-border pt-1 text-xs">
+              <strong>{check.stage} · {check.status}</strong>
+              <p className="text-muted">{check.message}</p>
             </div>
-            <p className="text-xs text-muted">{check.detail}</p>
-          </div>
+          ))}
         </div>
-      ))}
-      {result.data && (
-        <p className="mt-2 text-xs text-muted">Checked {new Date(result.data.checkedAt).toLocaleString()}</p>
       )}
-    </Card>
+    </div>
+  );
+}
+
+export function ProfileReadiness({
+  brandId,
+  dirty = false,
+  onNavigate,
+}: {
+  brandId: string;
+  dirty?: boolean;
+  onNavigate?: (target: 'Profile' | 'Visuals' | 'Audio') => void;
+}) {
+  const result = useApi<Readiness>('/ai/profile/readiness', { query: { brandId }, keepPreviousData: false });
+  const [expanded, setExpanded] = useState(false);
+  const warnings = result.data?.checks.filter((check) => check.status !== 'PASS').length;
+  return (
+    <section className="rounded-lg border border-border bg-panel p-3">
+      <button
+        type="button"
+        className="flex w-full flex-wrap items-center justify-between gap-2 text-left text-sm"
+        aria-expanded={expanded}
+        onClick={() => setExpanded(!expanded)}
+      >
+        <strong>Production readiness</strong>
+        <span className="text-xs text-muted">
+          {dirty ? 'Unsaved changes · saved-state checks' : result.error ? 'Check unavailable' : warnings === undefined ? 'Checking…' : warnings ? warnings + ' checks to review' : 'All configuration checks passed'}
+          {' · '}{expanded ? 'Hide' : 'Details'}
+        </span>
+      </button>
+      {expanded && (
+        <div className="mt-2 space-y-2">
+          <Button size="sm" disabled={result.isValidating} onClick={() => void result.mutate()}>Refresh</Button>
+          <p className="text-xs text-muted">
+            General configuration checks. Optional voice and identity requirements depend on the workflow.
+          </p>
+          {result.error && <Notice tone="bad">{result.error.message}</Notice>}
+          {result.data?.checks.map((check) => {
+            const target = /canonical|identity|reusable assets/i.test(check.label)
+              ? 'Visuals'
+              : /voice/i.test(check.label)
+                ? 'Audio'
+                : /creator profile/i.test(check.label)
+                  ? 'Profile'
+                  : null;
+            return (
+              <div key={check.label} className="flex items-start gap-2 border-t border-border py-2">
+                <span
+                  aria-label={check.status}
+                  className={'mt-1 size-2 shrink-0 rounded-full ' + (check.status === 'PASS' ? 'bg-good' : check.status === 'BLOCKED' ? 'bg-bad' : 'bg-warn')}
+                />
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center justify-between gap-1">
+                    <strong className="text-sm">{check.label}</strong>
+                    <span className="text-xs text-muted">{check.status}</span>
+                  </div>
+                  <p className="text-xs text-muted">{check.detail}</p>
+                  {target && onNavigate && check.status !== 'PASS' && (
+                    <Button size="sm" onClick={() => { onNavigate(target); setExpanded(false); }}>Review configuration</Button>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+          {result.data && <p className="text-xs text-muted">Checked {new Date(result.data.checkedAt).toLocaleString()}</p>}
+          <CreatorWorkflowReadiness key={String(dirty) + ':' + (result.data?.checkedAt ?? '')} brandId={brandId} dirty={dirty} />
+        </div>
+      )}
+    </section>
   );
 }

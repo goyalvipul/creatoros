@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { effectiveCreatorProduction, validateIdentitySource } from './creator-identity';
+import { effectiveCreatorProduction, validateIdentityLink, validateIdentitySource } from './creator-identity';
 import { creatorProductionDefaultsSchema } from './creator-production-defaults';
 import type { Ctx } from './types';
 
@@ -80,6 +80,18 @@ describe('Shared creator identity', () => {
         child,
       ),
     ).rejects.toThrow();
+  });
+
+  it('validates cast links without merging them into the primary identity', async () => {
+    const defaults = creatorProductionDefaultsSchema.parse({ castBrandIds: [source] });
+    await expect(validateIdentityLink(fixture(row('Cast member', [file], {})), child, defaults)).resolves.toBeUndefined();
+    await expect(validateIdentityLink(fixture(null), child, defaults)).rejects.toThrow();
+    await expect(
+      validateIdentityLink(fixture(), child, creatorProductionDefaultsSchema.parse({ castBrandIds: [child] })),
+    ).rejects.toThrow();
+    const resolved = await effectiveCreatorProduction(fixture(row('Series', [file], defaults)), child);
+    expect(resolved.referenceFileIds).toEqual([file]);
+    expect(resolved.productionDefaults.castBrandIds).toEqual([source]);
   });
 
   it('preserves independent legacy profiles without new link metadata', async () => {

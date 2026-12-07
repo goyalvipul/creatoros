@@ -28,6 +28,7 @@ import {
 } from '@creatoros/domain';
 import { readAgentFileBytes } from './agent-file';
 import { audit } from './audit';
+import { currentComfyRender, interruptCurrentComfyRender } from './comfy-current-render';
 import { isUpscaleVideo, originalAfterUpscaleFailure, UPSCALE_FAILED, type SavedVideo } from './ltx-history';
 import { notifyGenerationReady } from './notifications';
 import { AppError, badRequest, notFound, type Ctx, type ServiceEnv } from './types';
@@ -359,6 +360,21 @@ export async function workerQueue(ctx: Ctx, workerId: string) {
   if (!worker) throw notFound('PC');
   const queue = await machineQueue(ctx.db, ctx.orgId, worker);
   return { id: worker.id, queue };
+}
+
+/** Inspect the actual ComfyUI queue, not the app's cached busy badge. */
+export async function inspectWorkerRender(ctx: Ctx, workerId: string) {
+  const worker = await workerOrNull(ctx, workerId);
+  if (!worker) throw notFound('PC');
+  return { workerId: worker.id, workerLabel: worker.label, ...(await currentComfyRender(worker.baseUrl)) };
+}
+
+export async function stopWorkerRender(ctx: Ctx, workerId: string, promptId: string) {
+  const worker = await workerOrNull(ctx, workerId);
+  if (!worker) throw notFound('PC');
+  const result = await interruptCurrentComfyRender(worker.baseUrl, promptId);
+  await audit(ctx, 'comfy.worker.interrupt', { type: 'gpu_worker', id: worker.id }, undefined, { promptId });
+  return { ...result, workerId: worker.id, workerLabel: worker.label };
 }
 
 /** The picture uploaded onto a PC, so a reopened form can show it again. */
@@ -1114,10 +1130,13 @@ function videosFromHistory(entry: HistoryEntry) {
       });
     }
   }
+  const interrupted = (entry.status?.messages ?? []).some(
+    (m) => Array.isArray(m) && m[0] === 'execution_interrupted',
+  );
   const status = entry.status?.status_str;
   const completed =
     entry.status?.completed === true || status === 'success' || (outputs.length > 0 && status !== 'error');
-  return { outputs, error: message?.[1]?.exception_message, status, completed };
+  return { outputs, error: message?.[1]?.exception_message, status, completed, interrupted };
 }
 
 /** Prefer /history/{id}. If that is empty right after finish, the full history list still has the prompt. */
@@ -1446,6 +1465,12 @@ async function applyHistoryResult(
   entry: ReturnType<typeof videosFromHistory>,
   workerBaseUrl: string,
 ) {
+  if (entry.interrupted) {
+    await db.execute(
+      sql`update generation_jobs set status='CANCELLED',error='Render interrupted in ComfyUI.',finished_at=now(),updated_at=now() where id=${job.id} and org_id=${job.orgId} and status='RUNNING' and prompt_id=${job.promptId}`,
+    );
+    return true;
+  }
   const original = originalAfterUpscaleFailure(entry);
   if (original) return finishLtxSuccess(db, job, original, UPSCALE_FAILED);
   if (entry.status === 'error' || (entry.completed && entry.error && !entry.outputs.length)) {

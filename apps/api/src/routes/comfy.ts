@@ -52,6 +52,8 @@ import {
   toPlayableAudio,
   openWorkerInput,
   workerQueue,
+  inspectWorkerRender,
+  stopWorkerRender,
   removeGpuWorker,
   saveGpuWorker,
   saveH3Draft,
@@ -600,6 +602,29 @@ export async function comfyRoutes(app: FastifyInstance, deps: AppDeps): Promise<
       }
       return result;
     },
+  );
+  route(
+    {
+      method: 'GET',
+      url: '/comfy/workers/:id/current-render',
+      tag: 'ComfyUI',
+      summary: 'Inspect the running prompt on one selected PC',
+      role: 'OWNER',
+      params: idParam,
+    },
+    ({ ctx, params }) => inspectWorkerRender(ctx, params.id),
+  );
+  route(
+    {
+      method: 'POST',
+      url: '/comfy/workers/:id/current-render/interrupt',
+      tag: 'ComfyUI',
+      summary: 'Interrupt the confirmed running prompt on one selected PC',
+      role: 'OWNER',
+      params: idParam,
+      body: z.object({ promptId: z.string().min(1).max(200) }).strict(),
+    },
+    ({ ctx, params, body }) => stopWorkerRender(ctx, params.id, body.promptId),
   );
   route(
     {

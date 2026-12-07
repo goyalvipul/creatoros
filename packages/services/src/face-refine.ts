@@ -978,8 +978,28 @@ export async function saveFaceToLibrary(ctx: Ctx, id: string, destination: Libra
   try {
     const info = await probe(file);
     const expected = faceOutputSize(state.source.width, state.source.height, state.options);
-    if (info.width !== expected.width || info.height !== expected.height || info.frames !== state.source.frames || info.audio !== state.source.audio || Math.abs(info.rate-state.source.rate)>0.0001) throw badRequest('Final video failed Library validation.');
-    const saved = await saveVerifiedFaceLibrary(ctx, job!.id, destination, file, state.finalHash ?? await faceFileHash(file), {width:info.width,height:info.height,durationMs:Math.round(info.duration*1000),hasAudio:info.audio>0},state.agent);
+    if (
+      info.width !== expected.width ||
+      info.height !== expected.height ||
+      info.frames !== state.source.frames ||
+      info.audio !== state.source.audio ||
+      Math.abs(info.rate - state.source.rate) > 0.0001
+    )
+      throw badRequest('Final video failed Library validation.');
+    const saved = await saveVerifiedFaceLibrary(
+      ctx,
+      job!.id,
+      destination,
+      file,
+      state.finalHash ?? (await faceFileHash(file)),
+      {
+        width: info.width,
+        height: info.height,
+        durationMs: Math.round(info.duration * 1000),
+        hasAudio: info.audio > 0,
+      },
+      state.agent,
+    );
     await dbFaceLibraryStatus(ctx, id, {
       ...state,
       library: destination,

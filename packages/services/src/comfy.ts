@@ -366,7 +366,7 @@ export async function workerQueue(ctx: Ctx, workerId: string) {
 export async function inspectWorkerRender(ctx: Ctx, workerId: string) {
   const worker = await workerOrNull(ctx, workerId);
   if (!worker) throw notFound('PC');
-  return { workerId: worker.id, workerLabel: worker.label, ...await currentComfyRender(worker.baseUrl) };
+  return { workerId: worker.id, workerLabel: worker.label, ...(await currentComfyRender(worker.baseUrl)) };
 }
 
 export async function stopWorkerRender(ctx: Ctx, workerId: string, promptId: string) {
@@ -1130,7 +1130,9 @@ function videosFromHistory(entry: HistoryEntry) {
       });
     }
   }
-  const interrupted = (entry.status?.messages ?? []).some((m) => Array.isArray(m) && m[0] === 'execution_interrupted');
+  const interrupted = (entry.status?.messages ?? []).some(
+    (m) => Array.isArray(m) && m[0] === 'execution_interrupted',
+  );
   const status = entry.status?.status_str;
   const completed =
     entry.status?.completed === true || status === 'success' || (outputs.length > 0 && status !== 'error');
@@ -1464,7 +1466,9 @@ async function applyHistoryResult(
   workerBaseUrl: string,
 ) {
   if (entry.interrupted) {
-    await db.execute(sql`update generation_jobs set status='CANCELLED',error='Render interrupted in ComfyUI.',finished_at=now(),updated_at=now() where id=${job.id} and org_id=${job.orgId} and status='RUNNING' and prompt_id=${job.promptId}`);
+    await db.execute(
+      sql`update generation_jobs set status='CANCELLED',error='Render interrupted in ComfyUI.',finished_at=now(),updated_at=now() where id=${job.id} and org_id=${job.orgId} and status='RUNNING' and prompt_id=${job.promptId}`,
+    );
     return true;
   }
   const original = originalAfterUpscaleFailure(entry);

@@ -1691,23 +1691,56 @@ function LtxStudio({
     setStopBusy(true);
     setStopNotice(null);
     try {
-      const target = await api<{ workerId: string; workerLabel: string; promptId: string | null; pending: number }>(`/comfy/workers/${workerId}/current-render`);
+      const target = await api<{
+        workerId: string;
+        workerLabel: string;
+        promptId: string | null;
+        pending: number;
+      }>(`/comfy/workers/${workerId}/current-render`);
       if (!target.promptId) {
-        setStopNotice({ error: false, message: `${target.workerLabel}: no active ComfyUI render. Queued jobs were not changed.` });
+        setStopNotice({
+          error: false,
+          message: `${target.workerLabel}: no active ComfyUI render. Queued jobs were not changed.`,
+        });
         return;
       }
-      if (!window.confirm(`Stop the current ComfyUI render on ${target.workerLabel}? This can interrupt a render started outside LTX. Pending jobs are not deleted and may start next. The other PC is unaffected.`)) return;
-      const response = await post<{ workerLabel: string; stillRunning: boolean | null }>(`/comfy/workers/${workerId}/current-render/interrupt`, { promptId: target.promptId });
-      setStopNotice({ error: false, message: response.stillRunning === false ? `${response.workerLabel}: interrupt accepted; target left the running queue. Check history for its final status.` : `${response.workerLabel}: interrupt requested. Waiting for ComfyUI to finish stopping; check history.` });
+      if (
+        !window.confirm(
+          `Stop the current ComfyUI render on ${target.workerLabel}? This can interrupt a render started outside LTX. Pending jobs are not deleted and may start next. The other PC is unaffected.`,
+        )
+      )
+        return;
+      const response = await post<{ workerLabel: string; stillRunning: boolean | null }>(
+        `/comfy/workers/${workerId}/current-render/interrupt`,
+        { promptId: target.promptId },
+      );
+      setStopNotice({
+        error: false,
+        message:
+          response.stillRunning === false
+            ? `${response.workerLabel}: interrupt accepted; target left the running queue. Check history for its final status.`
+            : `${response.workerLabel}: interrupt requested. Waiting for ComfyUI to finish stopping; check history.`,
+      });
       await refresh('/comfy/ltx');
     } catch (err) {
-      setStopNotice({ error: true, message: err instanceof Error ? err.message : 'Could not confirm the interrupt. Check the selected PC before retrying.' });
+      setStopNotice({
+        error: true,
+        message:
+          err instanceof Error
+            ? err.message
+            : 'Could not confirm the interrupt. Check the selected PC before retrying.',
+      });
     } finally {
       setStopBusy(false);
     }
   }
-  function renderActions(machine: Worker | undefined, queue: Worker['queue'] | undefined, includeValidate = false) {
-    const label = queue === 'busy' ? 'Rendering / queued' : queue === 'offline' ? 'Offline' : machine ? 'Ready' : 'No PC';
+  function renderActions(
+    machine: Worker | undefined,
+    queue: Worker['queue'] | undefined,
+    includeValidate = false,
+  ) {
+    const label =
+      queue === 'busy' ? 'Rendering / queued' : queue === 'offline' ? 'Offline' : machine ? 'Ready' : 'No PC';
     return (
       <div className="min-h-24 md:min-h-20">
         {active ? (
@@ -1718,13 +1751,54 @@ function LtxStudio({
                 {machine ? gpuTitle(machine) : 'No PC'} · {label}
               </span>
               <div className="flex flex-wrap gap-1.5">
-                <Button variant="danger" size="sm" busy={stopBusy} disabled={!machine || busy === 'generate'} onClick={() => void stopRender()} title="Interrupt the current render on the selected PC, not the other GPU">Stop render</Button>
-                <Button size="sm" busy={busy === 'draft'} disabled={Boolean(busy) || stopBusy} onClick={() => void run('draft')} title="Save form to server without rendering">Save draft</Button>
-                {includeValidate ? <Button size="sm" busy={busy === 'validate'} disabled={Boolean(busy) || stopBusy} onClick={() => void run('validate')}>Validate</Button> : null}
-                <Button variant="primary" size="sm" busy={busy === 'generate'} disabled={Boolean(busy) || stopBusy || !machine} onClick={() => void run('generate')}>Generate</Button>
+                <Button
+                  variant="danger"
+                  size="sm"
+                  busy={stopBusy}
+                  disabled={!machine || busy === 'generate'}
+                  onClick={() => void stopRender()}
+                  title="Interrupt the current render on the selected PC, not the other GPU"
+                >
+                  Stop render
+                </Button>
+                <Button
+                  size="sm"
+                  busy={busy === 'draft'}
+                  disabled={Boolean(busy) || stopBusy}
+                  onClick={() => void run('draft')}
+                  title="Save form to server without rendering"
+                >
+                  Save draft
+                </Button>
+                {includeValidate ? (
+                  <Button
+                    size="sm"
+                    busy={busy === 'validate'}
+                    disabled={Boolean(busy) || stopBusy}
+                    onClick={() => void run('validate')}
+                  >
+                    Validate
+                  </Button>
+                ) : null}
+                <Button
+                  variant="primary"
+                  size="sm"
+                  busy={busy === 'generate'}
+                  disabled={Boolean(busy) || stopBusy || !machine}
+                  onClick={() => void run('generate')}
+                >
+                  Generate
+                </Button>
               </div>
             </div>
-            {stopNotice ? <p role={stopNotice.error ? 'alert' : 'status'} className={`mt-1 max-w-lg text-xs ${stopNotice.error ? 'text-bad' : 'text-muted'}`}>{stopNotice.message}</p> : null}
+            {stopNotice ? (
+              <p
+                role={stopNotice.error ? 'alert' : 'status'}
+                className={`mt-1 max-w-lg text-xs ${stopNotice.error ? 'text-bad' : 'text-muted'}`}
+              >
+                {stopNotice.message}
+              </p>
+            ) : null}
           </div>
         ) : null}
       </div>
@@ -2407,7 +2481,13 @@ function LtxStudio({
                     kind="video"
                   />
                 )}
-                {renderActions(workers.find((worker) => worker.id === form.workerId), form.workerId ? queues[form.workerId] ?? workers.find((worker) => worker.id === form.workerId)?.queue : undefined, true)}
+                {renderActions(
+                  workers.find((worker) => worker.id === form.workerId),
+                  form.workerId
+                    ? (queues[form.workerId] ?? workers.find((worker) => worker.id === form.workerId)?.queue)
+                    : undefined,
+                  true,
+                )}
                 {result ? (
                   <div className="mt-3 space-y-1 text-sm">
                     {result.prompted ? (

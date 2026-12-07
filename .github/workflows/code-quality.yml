@@ -28,14 +28,6 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - name: Print formatter repair patch (read-only diagnostic)
-        run: |
-          pnpm exec prettier --write 'packages/services/src/comfy.ts' 'apps/api/src/routes/comfy.ts' 'apps/web/src/app/(app)/comfy/page.tsx' 'packages/services/src/comfy-current-render.ts' 'packages/services/src/comfy-current-render.test.ts'
-          git diff --no-color --no-ext-diff > /tmp/creatoros-format.patch
-          echo FORMAT_PATCH_BEGIN
-          base64 -w 100 /tmp/creatoros-format.patch
-          echo FORMAT_PATCH_END
-          git restore -- 'packages/services/src/comfy.ts' 'apps/api/src/routes/comfy.ts' 'apps/web/src/app/(app)/comfy/page.tsx' 'packages/services/src/comfy-current-render.ts' 'packages/services/src/comfy-current-render.test.ts'
       - run: pnpm format:check
       - run: pnpm lint
       - run: pnpm test:quality

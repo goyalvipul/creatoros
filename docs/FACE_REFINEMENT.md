@@ -58,3 +58,35 @@ Failed/cancelled face jobs retain retry scratch for seven days. After expiry the
 3. Set `FACE_AGENT_ROOTS` in the server deployment environment using the verified UUIDs; recreate API and worker to load it. Verify the input and output roots belong to the same online device.
 4. Use Retry remaining on the prior 413 job. Verify that the submitted graph loads `kk_face_...mp4` locally, not an HTTP video upload. Check the completed output's resolution, FPS, frame count, and original audio. Test one Library source on a second agent and a final result larger than 50 MiB. Check Library playback and duplicate-safe save. CI uses fixture video and loopback HTTP, not the actual GPU or network.
 5. On any failure, stop new face jobs. Preserve original video, identity and completed output. Restore the prior binary/config or remove the mapping and recreate API/worker to return to legacy mode; do not remove the stored pairing. Do not run two agents on the same port.
+
+
+## Face Refinement workspace UX refresh
+
+The standalone HTML mockup is a design reference only. The application uses the existing API, Library
+records, worker selection, creator identity and job video endpoints. It does not embed the mockup,
+remote CDN scripts, sample portraits, synthetic queue state or invented processing parameters.
+
+- Desktop: compact scrollable setup rail, prominent queue action, actual before/after inspector
+  above filterable job history. Smaller screens use a single-column layout.
+- Theme: forest-green queue action, existing accent for selected references and controls, semantic
+  status colors, dark video transport. Existing light/dark shell stays intact.
+- Library / Upload tabs show real indexed files and accept drag-and-drop. Browser guards reject
+  zero-byte and over-limit direct uploads; server validation remains authoritative. Original
+  cross-worker staging, custom references and Long Videos scene handoff remain supported.
+- Denoise and blend have paired range and numeric inputs. All existing options, ranges, defaults,
+  conditional settings and queue payload fields remain unchanged.
+- Actual comparison uses HTML video endpoints, native controls in side-by-side mode, linked
+  playback, split position slider, centered 2.5x zoom, scrub, loop and approximate frame seeks.
+  Zoom is centered, not face-tracked. Browser seek accuracy is not frame-exact.
+- The footer reports local input selection only; the existing server admission performs the
+  actual GPU preflight. No fake GPU health or preflight results are displayed.
+- Existing stop, retry, execution JSON, first submitted graph, Library save/open, final download
+  and scratch cleanup operations remain available.
+
+Acceptance: compare all three modes, all preset and advanced choices against the previous
+component; check actual submitted payload, workspace identity, custom reference, upload and
+Library source, long-video handoff, cross-worker staging, failed/queued/succeeded job filters,
+both video orientations, comparison playback/seek/loop, graph downloads and Library save.
+Verify desktop at 1440px and 1024px, mobile at 390px, keyboard and dark mode. Run repository
+formatting, lint, types, unit, integration, E2E and security checks before merging. Live GPU
+and media playback require separate acceptance; no production job is triggered by this UI change.

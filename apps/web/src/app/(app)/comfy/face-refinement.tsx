@@ -372,7 +372,7 @@ export function FaceRefinement() {
             Improve a finished video without regenerating its motion. Original files stay unchanged. Supports
             constant-FPS, 8-bit SDR footage up to 180 seconds and 250 MB.
           </p>
-          <div className="grid gap-3 sm:grid-cols-2">
+          <div className="grid grid-cols-2 gap-2">
             <Field label="Processing mode">
               <Select value={mode} onChange={(e) => setMode(e.target.value as Mode)} disabled={busy}>
                 <option value="face">Face refinement only</option>
@@ -392,7 +392,7 @@ export function FaceRefinement() {
               </Select>
             </Field>
           </div>
-          <div className="grid gap-3 sm:grid-cols-2">
+          <div className="grid grid-cols-2 gap-2">
             <Field label="Creator">
               <Select
                 value={creatorId}
@@ -527,7 +527,8 @@ export function FaceRefinement() {
             ) : null}
           </div>
           {mode !== 'upscale' ? (
-            <div className="space-y-2 border-t border-border pt-3"><h3 className="text-sm font-semibold">Refinement tuning</h3>
+            <div className="space-y-3 border-t border-border pt-3">
+              <h3 className="text-sm font-semibold">Refinement tuning</h3>
             <Field label="Refinement preset">
               <Select value={preset} onChange={(e) => applyPreset(e.target.value)}>
                 <option value="original">Original — machine-tested settings</option>
@@ -535,10 +536,7 @@ export function FaceRefinement() {
                 <option value="identity">Advanced — identity-aware (experimental)</option>
                 <option value="custom">Custom</option>
               </Select>
-            </Field></div>
-          ) : null}
-          {mode !== 'upscale' ? (
-            <div className="grid gap-3">
+            </Field>
               <div className="space-y-1"><Field label="Refinement strength (denoise)">
                 <Input
                   type="number"
@@ -569,7 +567,12 @@ export function FaceRefinement() {
               </Field>
                 <input aria-label="Face blend slider" type="range" min="0.3" max="1" step="0.05" value={blend} onChange={(e) => { setBlend(e.target.value); setPreset('custom'); }} className="w-full accent-[#183d2d] dark:accent-[#8fd1ad]" />
               </div>
-              <div className="rounded-lg border border-border bg-panel2/50 p-3 space-y-3"><h3 className="text-sm font-semibold">Output &amp; enhancement</h3>
+            </div>
+          ) : null}
+          <div className="space-y-3 rounded-lg border border-border bg-panel2/50 p-3">
+            <h3 className="text-sm font-semibold">Output &amp; enhancement</h3>
+            <div className="grid grid-cols-2 gap-2">
+              {mode !== 'upscale' ? (
               <Field label="Face crop">
                 <Select
                   value={crop}
@@ -582,6 +585,27 @@ export function FaceRefinement() {
                   <option value="768">768 × 768</option>
                 </Select>
               </Field>
+              ) : null}
+            {mode !== 'face' ? (
+              <Field label="Full-frame upscale">
+                <Select value={scale} onChange={(e) => setScale(e.target.value)}>
+                  <option value="1.25">1.25×</option>
+                  <option value="1.5">1.5×</option>
+                  <option value="2">2×</option>
+                </Select>
+              </Field>
+            ) : null}
+            <Field label="Output quality">
+              <Select value={crf} onChange={(e) => setCrf(e.target.value)}>
+                <option value="14">Master — CRF 14</option>
+                <option value="16">Premium — CRF 16</option>
+                <option value="18">High — CRF 18</option>
+                <option value="20">Standard — CRF 20</option>
+              </Select>
+            </Field>
+            </div>
+            {mode !== 'upscale' ? (
+              <div className="space-y-1 rounded-md border border-border bg-panel p-2">
               <label className="flex items-center gap-2 text-sm">
                 <input
                   type="checkbox"
@@ -595,8 +619,8 @@ export function FaceRefinement() {
               </label>
               {vosr && <p className="text-xs text-warn">Check fast movement for temporal shimmer.</p>}
               </div>
-            </div>
-          ) : null}
+            ) : null}
+          </div>
           <details className="rounded-lg border border-border bg-panel2/50 p-3">
             <summary className="cursor-pointer text-sm font-medium">
               Advanced refinement and processing
@@ -708,25 +732,6 @@ export function FaceRefinement() {
               lower resolution-aware budget. Actual GPU capacity must be tested.
             </p>
           </details>
-          <div className="grid gap-3 sm:grid-cols-2">
-            {mode !== 'face' ? (
-              <Field label="Full-frame upscale">
-                <Select value={scale} onChange={(e) => setScale(e.target.value)}>
-                  <option value="1.25">1.25×</option>
-                  <option value="1.5">1.5×</option>
-                  <option value="2">2×</option>
-                </Select>
-              </Field>
-            ) : null}
-            <Field label="Output quality">
-              <Select value={crf} onChange={(e) => setCrf(e.target.value)}>
-                <option value="14">Master — CRF 14</option>
-                <option value="16">Premium — CRF 16</option>
-                <option value="18">High — CRF 18</option>
-                <option value="20">Standard — CRF 20</option>
-              </Select>
-            </Field>
-          </div>
           <p className="text-xs text-muted">
             Face only retains dimensions. Optional upscale uses VOSR2 2× and resizes to your selected factor.
             Original FPS and audio streams are verified before completion. Start with a short clip; this

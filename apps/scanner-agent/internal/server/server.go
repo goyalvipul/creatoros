@@ -36,6 +36,8 @@ type Server struct {
 	P       Provider
 	Log     *slog.Logger
 	Version string
+	FFmpeg string
+	FFprobe string
 	Now     func() time.Time
 }
 

@@ -180,6 +180,7 @@ export async function faceStageSource(
   }
   const size = (await stat(local)).size;
   if (size <= 0 || size > MAX) throw badRequest('Source is outside the agent transfer size limit.');
+  if ((await faceFileHash(local)) !== expectedHash) throw badRequest('Original source checksum changed.');
   // Original bytes only; never transfer a lossless-expanded intermediate.
   const response = await fetch(signedFile(agent, 'upload', name), {
     method: 'POST',
@@ -189,7 +190,7 @@ export async function faceStageSource(
     redirect: 'error',
     signal: AbortSignal.timeout(10 * 60_000),
   } as RequestInit);
-  if (!response.ok)
+  if (!response.ok && response.status !== 409)
     throw badRequest(
       'Agent source transfer failed (' + response.status + '). Retry after checking the staging directory.',
     );

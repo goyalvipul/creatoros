@@ -474,6 +474,10 @@ export async function prepareFaceChunk(db: Db, env: ServiceEnv, job: Job, origin
   let agentVideo: string | null = null;
   if (binding) {
     const agent = await resolveFaceAgent(db, env, job.orgId, binding);
+    // Persist the binding before staging so an interrupted preparation can be cleaned/retried.
+    await db.execute(
+      sql`update generation_jobs set settings=jsonb_set(settings,'{faceRefine,agent}',${JSON.stringify(binding)}::jsonb),updated_at=now() where id=${job.id} and org_id=${job.orgId} and status='RUNNING'`,
+    );
     await faceStageSource(db, job.orgId, agent, job.id, original, state.sourceHash, state.sourceFileId);
     const result = await faceAgentCall(agent, {
       action: 'prepare',
@@ -498,12 +502,9 @@ export async function prepareFaceChunk(db: Db, env: ServiceEnv, job: Job, origin
     });
     await checkFaceComfyInput(origin, result.name);
     agentVideo = result.name;
-    await db.execute(
-      sql`update generation_jobs set settings=jsonb_set(settings,'{faceRefine,agent}',${JSON.stringify(binding)}::jsonb),updated_at=now() where id=${job.id} and org_id=${job.orgId} and status='RUNNING'`,
-    );
   }
   // Frame-index selection avoids keyframe seek rounding. Retiming is temporary and reversed at assembly.
-  const videoFilter = `trim=start_frame=${contextStart}:end_frame=${contextStart + contextCount},setpts=N/(24*TB),fps=24,tpad=stop_mode=clone:stop=${padded - contextCount}`;
+  const videoFilter = `trim=start_frame=${contextStart}:end_frame=${contextStart + contextCount},settb=expr=1/24,setpts=N,tpad=stop_mode=clone:stop=${padded - contextCount}`;
   const audio =
     state.source.audio && options.mode !== 'upscale'
       ? [

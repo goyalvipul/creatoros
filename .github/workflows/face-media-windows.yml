@@ -1,0 +1,53 @@
+name: Face media Windows validation
+
+on:
+  pull_request:
+    paths:
+      - 'apps/scanner-agent/**'
+      - 'packages/services/src/face-*.ts'
+      - '.github/workflows/face-media-windows.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: apps/scanner-agent/go.mod
+          cache-dependency-path: apps/scanner-agent/go.sum
+      - name: Install FFmpeg
+        shell: pwsh
+        run: |
+          if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
+            choco install ffmpeg --yes --no-progress
+            if ($LASTEXITCODE -ne 0) { throw 'FFmpeg installation failed' }
+          }
+          $env:Path += ";$env:ChocolateyInstall\bin"
+          ffmpeg -version
+          if ($LASTEXITCODE -ne 0) { throw 'FFmpeg unavailable' }
+          ffprobe -version
+          if ($LASTEXITCODE -ne 0) { throw 'FFprobe unavailable' }
+          "$env:ChocolateyInstall\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+      - name: Go agent tests (Windows)
+        working-directory: apps/scanner-agent
+        run: go test -v ./internal/server
+      - name: Build Windows agent
+        working-directory: apps/scanner-agent
+        shell: pwsh
+        run: |
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          New-Item -ItemType Directory -Path dist -Force | Out-Null
+          go build -trimpath -ldflags "-s -w -X main.version=$version" -o dist/creatoros-agent-windows-amd64.exe ./cmd/creatoros-agent
+          if ($LASTEXITCODE -ne 0) { throw 'Agent build failed' }
+          Get-FileHash dist/creatoros-agent-windows-amd64.exe -Algorithm SHA256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: creatoros-agent-windows-amd64
+          path: apps/scanner-agent/dist/creatoros-agent-windows-amd64.exe
+          retention-days: 14

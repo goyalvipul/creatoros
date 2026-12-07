@@ -124,9 +124,11 @@ func faceSnapshot(root *os.Root, in *os.File) (string, func(), error) {
 	return temp.Name(), cleanup, nil
 }
 
-func faceCommand(ctx context.Context, args ...string) error {
+func (s *Server) faceCommand(ctx context.Context, args ...string) error {
 	// No shell. Only fixed recipes in this file may invoke FFmpeg.
-	cmd := exec.CommandContext(ctx, "ffmpeg", args...)
+	binary := s.FFmpeg
+	if binary == "" { binary = "ffmpeg" }
+	cmd := exec.CommandContext(ctx, binary, args...)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		if len(out) > 800 {
@@ -137,8 +139,10 @@ func faceCommand(ctx context.Context, args ...string) error {
 	return nil
 }
 
-func faceValidate(ctx context.Context, file string, frames, width, height int, fps string) error {
-	cmd := exec.CommandContext(ctx, "ffprobe", "-v", "error", "-protocol_whitelist", "file,pipe", "-select_streams", "v:0", "-count_frames", "-show_entries", "stream=width,height,nb_read_frames,avg_frame_rate", "-of", "json", file)
+func (s *Server) faceValidate(ctx context.Context, file string, frames, width, height int, fps string) error {
+	binary := s.FFprobe
+	if binary == "" { binary = "ffprobe" }
+	cmd := exec.CommandContext(ctx, binary, "-v", "error", "-protocol_whitelist", "file,pipe", "-select_streams", "v:0", "-count_frames", "-show_entries", "stream=width,height,nb_read_frames,avg_frame_rate", "-of", "json", file)
 	data, err := cmd.Output()
 	if err != nil { return errors.New("local FFprobe could not read the video") }
 	var info struct {
@@ -282,10 +286,11 @@ func (s *Server) faceMedia(w http.ResponseWriter, r *http.Request) {
 		verified, cleanup, e := faceSnapshot(root, input)
 		if e != nil { err = e; break }
 		defer cleanup()
+		if snapshotHash, _, e := faceHash(root,filepath.Base(verified)); e != nil || snapshotHash != p.SHA { err=errors.New("source changed during snapshot"); break }
 		// Reuse an existing valid file only for the whole, already compatible source. The caller
 		// selects this path only after checking frame count, cadence and audio.
 		if p.Reuse && p.Start == 0 && p.Parts == p.Count && p.Count == p.Padded && p.Rate == 24 && p.Audio {
-			if e := faceValidate(ctx, verified, p.Count, p.Width, p.Height, "24/1"); e != nil { err = e; break }
+			if e := s.faceValidate(ctx, verified, p.Count, p.Width, p.Height, "24/1"); e != nil { err = e; break }
 			file = source
 			break
 		}
@@ -297,10 +302,10 @@ func (s *Server) faceMedia(w http.ResponseWriter, r *http.Request) {
 			} else {
 				args = append(args, "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-map", "0:v:0", "-map", "1:a:0")
 			}
-			filter := fmt.Sprintf("trim=start_frame=%d:end_frame=%d,setpts=N/(24*TB),fps=24,tpad=stop_mode=clone:stop=%d", p.Start, p.Start+p.Count, p.Padded-p.Count)
+			filter := fmt.Sprintf("trim=start_frame=%d:end_frame=%d,settb=expr=1/24,setpts=N,tpad=stop_mode=clone:stop=%d", p.Start, p.Start+p.Count, p.Padded-p.Count)
 			args = append(args, "-vf", filter, "-r", "24", "-frames:v", strconv.Itoa(p.Padded), "-t", fmt.Sprint(duration), "-c:v", "libx264", "-preset", "fast", "-crf", "0", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k")
-			if e := faceCommand(ctx, append(append(args, colors...), temp)...); e != nil { return e }
-			return faceValidate(ctx, temp, p.Padded, p.Width, p.Height, "24/1")
+			if e := s.faceCommand(ctx, append(append(args, colors...), temp)...); e != nil { return e }
+			return s.faceValidate(ctx, temp, p.Padded, p.Width, p.Height, "24/1")
 		})
 	case "part":
 		if !faceFPS.MatchString(p.FPS) || p.Start < 0 || p.Start > 260 || p.Count < 1 || p.Count > 243 || p.Width < 2 || p.Width > 8192 || p.Height < 2 || p.Height > 8192 || p.Width%2 != 0 || p.Height%2 != 0 {
@@ -319,7 +324,7 @@ func (s *Server) faceMedia(w http.ResponseWriter, r *http.Request) {
 		raw, cleanup, e := faceSnapshot(root,input)
 		if e != nil { err = e; break }
 		defer cleanup()
-		if e := faceValidate(ctx, raw, p.Padded, p.RawWidth, p.RawHeight, "24/1"); e != nil { err = e; break }
+		if e := s.faceValidate(ctx, raw, p.Padded, p.RawWidth, p.RawHeight, "24/1"); e != nil { err = e; break }
 		colors, e := faceColors(p.Color)
 		if e != nil {
 			err = e
@@ -328,8 +333,8 @@ func (s *Server) faceMedia(w http.ResponseWriter, r *http.Request) {
 		file, err = faceAtomic(root, part, func(temp string) error {
 			filter := fmt.Sprintf("trim=start_frame=%d:end_frame=%d,settb=expr=1/(%s),setpts=N,scale=%d:%d:flags=lanczos,setsar=1", p.Start, p.Start+p.Count, p.FPS, p.Width, p.Height)
 			args := []string{"-v", "error", "-y", "-protocol_whitelist", "file,pipe", "-i", raw, "-an", "-vf", filter, "-r", p.FPS, "-frames:v", strconv.Itoa(p.Count), "-c:v", "libx264", "-preset", "fast", "-crf", "0", "-pix_fmt", "yuv420p"}
-			if e := faceCommand(ctx, append(append(args, colors...), temp)...); e != nil { return e }
-			return faceValidate(ctx, temp, p.Count, p.Width, p.Height, p.FPS)
+			if e := s.faceCommand(ctx, append(append(args, colors...), temp)...); e != nil { return e }
+			return s.faceValidate(ctx, temp, p.Count, p.Width, p.Height, p.FPS)
 		})
 	case "assemble":
 		if !faceSHA.MatchString(p.SHA) || !faceFPS.MatchString(p.FPS) || p.Parts < 1 || p.Parts > 10000 || (p.CRF != 14 && p.CRF != 16 && p.CRF != 18 && p.CRF != 20) {
@@ -352,6 +357,7 @@ func (s *Server) faceMedia(w http.ResponseWriter, r *http.Request) {
 		original, cleanup, e := faceSnapshot(root,input)
 		if e != nil { err = e; break }
 		defer cleanup()
+		if snapshotHash, _, e := faceHash(root,filepath.Base(original)); e != nil || snapshotHash != p.SHA { err=errors.New("source changed during snapshot"); break }
 		file, err = faceAtomic(root, final, func(temp string) error {
 			manifest, e := os.CreateTemp(root.Name(), ".kk-face-*.txt")
 			if e != nil {
@@ -374,7 +380,7 @@ func (s *Server) faceMedia(w http.ResponseWriter, r *http.Request) {
 				return e
 			}
 			args := []string{"-v", "error", "-y", "-protocol_whitelist", "file,pipe", "-f", "concat", "-safe", "1", "-i", manifest.Name(), "-protocol_whitelist", "file,pipe", "-i", original, "-map", "0:v:0", "-map", "1:a?", "-vf", "settb=expr=1/("+p.FPS+"),setpts=N", "-r", p.FPS, "-c:v", "libx264", "-preset", "medium", "-crf", strconv.Itoa(p.CRF), "-pix_fmt", "yuv420p", "-c:a", "copy", "-movflags", "+faststart"}
-			return faceCommand(ctx, append(append(args, colors...), temp)...)
+			return s.faceCommand(ctx, append(append(args, colors...), temp)...)
 		})
 	case "publish":
 		if !faceSHA.MatchString(p.SHA) {

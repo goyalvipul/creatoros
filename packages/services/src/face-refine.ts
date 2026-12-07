@@ -446,7 +446,7 @@ export async function prepareFaceChunk(db: Db, env: ServiceEnv, job: Job, origin
   if (binding) {
     const agent = await resolveFaceAgent(db, env, job.orgId, binding);
     await faceStageSource(db, job.orgId, agent, job.id, original, state.sourceHash, state.sourceFileId);
-    const result = await faceAgentCall(agent, { action: 'prepare', job: job.id, sha: state.sourceHash, index: state.index, start: contextStart, count: contextCount, padded, rate: state.source.rate, audio: Boolean(state.source.audio && options.mode !== 'upscale'), parts: state.source.frames, color: [state.source.colorSpace ?? '',state.source.colorRange ?? '',state.source.colorPrimaries ?? '',state.source.colorTransfer ?? ''] });
+    const result = await faceAgentCall(agent, { action: 'prepare', job: job.id, sha: state.sourceHash, index: state.index, start: contextStart, count: contextCount, padded, rate: state.source.rate, audio: Boolean(state.source.audio && options.mode !== 'upscale'), parts: state.source.frames, width:state.source.width,height:state.source.height, color: [state.source.colorSpace ?? '',state.source.colorRange ?? '',state.source.colorPrimaries ?? '',state.source.colorTransfer ?? ''] });
     await checkFaceComfyInput(origin, result.name);
     agentVideo = result.name;
     await db.execute(sql`update generation_jobs set settings=jsonb_set(settings,'{faceRefine,agent}',${JSON.stringify(binding)}::jsonb),updated_at=now() where id=${job.id} and org_id=${job.orgId} and status='RUNNING'`);
@@ -591,7 +591,7 @@ export async function finishFaceChunk(
     await db.execute(sql`update generation_jobs
     set settings=settings||${JSON.stringify({ faceFinalizeAt: Date.now() })}::jsonb,updated_at=now()
     where id=${job.id} and org_id=${job.orgId} and status='RUNNING' and prompt_id=${job.promptId}
-    and coalesce((settings->>'faceFinalizeAt')::float8,0)<${Date.now() - 600_000}
+    and coalesce((settings->>'faceFinalizeAt')::float8,0)<${Date.now() - 40 * 60_000}
     returning id`),
   );
   if (!lease.length) return;
@@ -619,7 +619,7 @@ export async function finishFaceChunk(
     const rawName = direct ? faceScratch(job.id,'source.mp4') : faceScratch(job.id,`chunk_${state.index}_${start}_${contextCount}_${expectedFrames}.mp4`);
     const outputName = output ? [output.subfolder, output.filename].filter(Boolean).join('/') : '';
     if (!bypass && (!outputName.startsWith(`face-refine/${job.id}_${state.index}`) || !/\.mp4$/i.test(outputName))) throw badRequest('Unexpected refinement output path.');
-    await faceAgentCall(agent, { action:'part', job:job.id, index:state.index, sourceRoot:bypass ? agent.input.id : agent.output.id, sourcePath:faceAgentPath(bypass ? agent.input : agent.output, bypass ? rawName : outputName), start:trimStart, count:chunk.count, fps:state.source.fps,width:target.width,height:target.height,color:[state.source.colorSpace ?? '',state.source.colorRange ?? '',state.source.colorPrimaries ?? '',state.source.colorTransfer ?? ''] });
+    await faceAgentCall(agent, { action:'part', job:job.id, index:state.index, sourceRoot:bypass ? agent.input.id : agent.output.id, sourcePath:faceAgentPath(bypass ? agent.input : agent.output, bypass ? rawName : outputName), start:trimStart, count:chunk.count, padded:expectedFrames, rawWidth:state.source.width*scale,rawHeight:state.source.height*scale,fps:state.source.fps,width:target.width,height:target.height,color:[state.source.colorSpace ?? '',state.source.colorRange ?? '',state.source.colorPrimaries ?? '',state.source.colorTransfer ?? ''] });
   } else {
   await command('ffmpeg', [
     '-v',

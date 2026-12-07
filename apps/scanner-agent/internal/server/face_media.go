@@ -16,6 +16,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/creatoros/scanner-agent/internal/client"
@@ -39,10 +40,14 @@ type faceRequest struct {
 	Audio      bool   `json:"audio,omitempty"`
 	Width      int    `json:"width,omitempty"`
 	Height     int    `json:"height,omitempty"`
+	RawWidth   int    `json:"rawWidth,omitempty"`
+	RawHeight  int    `json:"rawHeight,omitempty"`
 	CRF        int    `json:"crf,omitempty"`
 	Parts      int    `json:"parts,omitempty"`
 	Color      []string `json:"color,omitempty"`
 }
+
+var faceMediaLock sync.Mutex
 
 var faceUUID = regexp.MustCompile(`^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$`)
 var faceSHA = regexp.MustCompile(`^[a-f0-9]{64}$`)
@@ -109,6 +114,25 @@ func faceCommand(ctx context.Context, args ...string) error {
 	return nil
 }
 
+func faceValidate(ctx context.Context, file string, frames, width, height int, fps string) error {
+	cmd := exec.CommandContext(ctx, "ffprobe", "-v", "error", "-protocol_whitelist", "file,pipe", "-select_streams", "v:0", "-count_frames", "-show_entries", "stream=width,height,nb_read_frames,avg_frame_rate", "-of", "json", file)
+	data, err := cmd.Output()
+	if err != nil { return errors.New("local FFprobe could not read the video") }
+	var info struct {
+		Streams []struct {
+			Width int `json:"width"`
+			Height int `json:"height"`
+			Frames string `json:"nb_read_frames"`
+			FPS string `json:"avg_frame_rate"`
+		} `json:"streams"`
+	}
+	if json.Unmarshal(data, &info) != nil || len(info.Streams) != 1 { return errors.New("missing video stream") }
+	v := info.Streams[0]
+	n, _ := strconv.Atoi(v.Frames)
+	if n != frames || v.Width != width || v.Height != height || (fps != "" && v.FPS != fps) { return errors.New("local video dimensions, frame count or cadence failed validation") }
+	return nil
+}
+
 func faceColors(values []string) ([]string, error) {
 	if len(values) != 4 {
 		return nil, errors.New("invalid color metadata")
@@ -129,8 +153,10 @@ func faceColors(values []string) ([]string, error) {
 
 func faceAtomic(root, name string, build func(string) error) (string, error) {
 	dest := filepath.Join(root, name)
-	if _, err := os.Lstat(dest); !os.IsNotExist(err) {
-		return "", errors.New("face media destination exists; verify or clean it before retrying")
+	if st, err := os.Lstat(dest); err == nil && !st.Mode().IsRegular() {
+		return "", errors.New("face media destination is not a regular file")
+	} else if err != nil && !os.IsNotExist(err) {
+		return "", err
 	}
 	temp, err := os.CreateTemp(root, ".kk-face-*.mp4")
 	if err != nil {
@@ -145,7 +171,11 @@ func faceAtomic(root, name string, build func(string) error) (string, error) {
 	if _, _, err := faceHash(file); err != nil {
 		return "", err
 	}
-	// Job-private names, no overwrite. Link atomically creates a new name on the same filesystem.
+	// Replace only job-private scratch after the new file passes validation.
+	if st, err := os.Lstat(dest); err == nil {
+		if !st.Mode().IsRegular() { return "", errors.New("invalid scratch destination") }
+		if err := os.Remove(dest); err != nil { return "", err }
+	} else if !os.IsNotExist(err) { return "", err }
 	if err := os.Link(file, dest); err != nil {
 		return "", err
 	}
@@ -181,6 +211,11 @@ func (s *Server) faceMedia(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusForbidden, "face media input root is not configured on this agent")
 		return
 	}
+	if !faceMediaLock.TryLock() {
+		fail(w, http.StatusConflict, "another local face media operation is running")
+		return
+	}
+	defer faceMediaLock.Unlock()
 	ctx, cancel := context.WithTimeout(r.Context(), 12*time.Minute)
 	defer cancel()
 	prefix := "kk_face_" + p.Job + "_"
@@ -247,6 +282,7 @@ func (s *Server) faceMedia(w http.ResponseWriter, r *http.Request) {
 		// Reuse an existing valid file only for the whole, already compatible source. The caller
 		// selects this path only after checking frame count, cadence and audio.
 		if p.Start == 0 && p.Parts == p.Count && p.Count == p.Padded && p.Rate == 24 && p.Audio {
+			if e := faceValidate(ctx, verified, p.Count, p.Width, p.Height, "24/1"); e != nil { err = e; break }
 			file = verified
 			break
 		}
@@ -260,7 +296,8 @@ func (s *Server) faceMedia(w http.ResponseWriter, r *http.Request) {
 			}
 			filter := fmt.Sprintf("trim=start_frame=%d:end_frame=%d,setpts=N/(24*TB),fps=24,tpad=stop_mode=clone:stop=%d", p.Start, p.Start+p.Count, p.Padded-p.Count)
 			args = append(args, "-vf", filter, "-r", "24", "-frames:v", strconv.Itoa(p.Padded), "-t", fmt.Sprint(duration), "-c:v", "libx264", "-preset", "fast", "-crf", "0", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k")
-			return faceCommand(ctx, append(append(args, colors...), temp)...)
+			if e := faceCommand(ctx, append(append(args, colors...), temp)...); e != nil { return e }
+			return faceValidate(ctx, temp, p.Padded, p.Width, p.Height, "24/1")
 		})
 	case "part":
 		if !faceFPS.MatchString(p.FPS) || p.Start < 0 || p.Start > 260 || p.Count < 1 || p.Count > 243 || p.Width < 2 || p.Width > 8192 || p.Height < 2 || p.Height > 8192 || p.Width%2 != 0 || p.Height%2 != 0 {
@@ -277,6 +314,7 @@ func (s *Server) faceMedia(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			break
 		}
+		if e := faceValidate(ctx, raw, p.Padded, p.RawWidth, p.RawHeight, "24/1"); e != nil { err = e; break }
 		colors, e := faceColors(p.Color)
 		if e != nil {
 			err = e
@@ -285,7 +323,8 @@ func (s *Server) faceMedia(w http.ResponseWriter, r *http.Request) {
 		file, err = faceAtomic(root, part, func(temp string) error {
 			filter := fmt.Sprintf("trim=start_frame=%d:end_frame=%d,settb=expr=1/(%s),setpts=N,scale=%d:%d:flags=lanczos,setsar=1", p.Start, p.Start+p.Count, p.FPS, p.Width, p.Height)
 			args := []string{"-v", "error", "-y", "-protocol_whitelist", "file,pipe", "-i", raw, "-an", "-vf", filter, "-r", p.FPS, "-frames:v", strconv.Itoa(p.Count), "-c:v", "libx264", "-preset", "fast", "-crf", "0", "-pix_fmt", "yuv420p"}
-			return faceCommand(ctx, append(append(args, colors...), temp)...)
+			if e := faceCommand(ctx, append(append(args, colors...), temp)...); e != nil { return e }
+			return faceValidate(ctx, temp, p.Count, p.Width, p.Height, p.FPS)
 		})
 	case "assemble":
 		if !faceSHA.MatchString(p.SHA) || !faceFPS.MatchString(p.FPS) || p.Parts < 1 || p.Parts > 10000 || (p.CRF != 14 && p.CRF != 16 && p.CRF != 18 && p.CRF != 20) {
@@ -344,7 +383,7 @@ func (s *Server) faceMedia(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 		for _, entry := range entries {
-			if strings.HasPrefix(entry.Name(), prefix) && !entry.IsDir() && entry.Type().IsRegular() {
+			if strings.HasPrefix(entry.Name(), prefix) && strings.HasSuffix(entry.Name(), ".mp4") && !entry.IsDir() && entry.Type().IsRegular() {
 				if e := os.Remove(filepath.Join(root, entry.Name())); e != nil {
 					err = e
 					break

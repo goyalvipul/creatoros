@@ -14,7 +14,7 @@ type Root = { id: string; deviceId: string; path: string; os: string; urls: stri
 export type FaceAgentBinding = { inputRoot: string; outputRoot: string };
 export type FaceAgent = { input: Root; output: Root; base: string; key: string };
 type Result = { ok: true; name: string; sha256: string; size: number };
-type Recipe = { action: 'source' | 'prepare' | 'part' | 'assemble' | 'inspect' | 'cleanup'; job: string; root: string; sourceRoot?: string; sourcePath?: string; sha?: string; index?: number; start?: number; count?: number; padded?: number; fps?: string; rate?: number; audio?: boolean; width?: number; height?: number; crf?: number; parts?: number; color?: string[] };
+type Recipe = { action: 'source' | 'prepare' | 'part' | 'assemble' | 'inspect' | 'cleanup'; job: string; root: string; sourceRoot?: string; sourcePath?: string; sha?: string; index?: number; start?: number; count?: number; padded?: number; fps?: string; rate?: number; audio?: boolean; width?: number; height?: number; rawWidth?: number; rawHeight?: number; crf?: number; parts?: number; color?: string[] };
 
 export function faceAgentBinding(env: ServiceEnv, workerId: string): FaceAgentBinding | null {
   const raw = env.processEnv.FACE_AGENT_ROOTS;

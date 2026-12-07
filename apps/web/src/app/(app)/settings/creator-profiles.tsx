@@ -493,6 +493,50 @@ function ProfileEditor({
             </div>
           </Card>
         ))}
+      {brandId && !advanced && tab === 'Profile' && (
+        <Card>
+          <CardTitle>Series cast (optional)</CardTitle>
+          <p className="text-xs text-muted">
+            For animated series, link separate character profiles. Each character retains independent canonical images, voice and instructions. This is a cast directory; existing render workflows still resolve one creator identity at a time.
+          </p>
+          <details className="mt-2">
+            <summary className="cursor-pointer text-sm font-medium">{value.productionDefaults.castBrandIds?.length ?? 0} additional characters · Manage cast</summary>
+            <div className="mt-2 space-y-2">
+              {creators.filter((creator) => creator.id !== brandId && creator.active !== false).map((creator) => {
+                const selected = value.productionDefaults.castBrandIds?.includes(creator.id) ?? false;
+                return (
+                  <div key={creator.id} className="flex flex-wrap items-center gap-2">
+                    <label className="flex flex-1 items-center gap-2 text-sm">
+                      <input
+                        type="checkbox"
+                        checked={selected}
+                        disabled={!owner || busy || (!selected && (value.productionDefaults.castBrandIds?.length ?? 0) >= 16)}
+                        onChange={(e) => {
+                          const checked = e.target.checked;
+                          updateProduction((previous) => ({
+                            ...previous,
+                            castBrandIds: checked
+                              ? [...new Set([...(previous.castBrandIds ?? []), creator.id])].slice(0, 16)
+                              : (previous.castBrandIds ?? []).filter((id) => id !== creator.id),
+                          }));
+                        }}
+                      />
+                      {creator.name}
+                    </label>
+                    {selected && <a className="text-xs underline" href={'/creator-profiles?brandId=' + encodeURIComponent(creator.id)}>Manage character</a>}
+                  </div>
+                );
+              })}
+              {(value.productionDefaults.castBrandIds ?? []).filter((id) => !creators.some((creator) => creator.id === id && creator.active !== false)).map((id) => (
+                <div key={id} className="flex items-center justify-between gap-2 text-xs">
+                  Character no longer available
+                  {owner && <Button size="sm" disabled={busy} onClick={() => updateProduction((previous) => ({ ...previous, castBrandIds: (previous.castBrandIds ?? []).filter((item) => item !== id) }))}>Remove link</Button>}
+                </div>
+              ))}
+            </div>
+          </details>
+        </Card>
+      )}
       {brandId && advanced && advancedTab === 'Identity sharing' && (
         <details open className="rounded-xl border border-border bg-panel p-3">
           <summary className="cursor-pointer text-sm font-medium">
@@ -526,7 +570,10 @@ function ProfileEditor({
                       next.characterNotes = resolved.characterNotes;
                       next.productionDefaults.sharedIdentity = null;
                     }
-                    if (options.assets) next.productionDefaults.assets = [...sourceDefaults.assets];
+                    if (options.assets) {
+                      next.productionDefaults.assets = [...sourceDefaults.assets];
+                      next.productionDefaults.assetNames = sourceDefaults.assetNames ? [...sourceDefaults.assetNames] : undefined;
+                    }
                     if (options.voice) {
                       next.productionDefaults.voiceStudio = resolved.productionDefaults.voiceStudio;
                       if (next.productionDefaults.sharedIdentity)

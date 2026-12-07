@@ -217,6 +217,7 @@ function ProfileEditor({
   const [advanced, setAdvanced] = useState(false);
   const [advancedTab, setAdvancedTab] = useState('Production');
   const [referenceSource, setReferenceSource] = useState<'LIBRARY' | 'UPLOAD' | null>(null);
+  const [replaceReference, setReplaceReference] = useState<string | null>(null);
   const dirty = draft !== null || brandDraft !== null;
   useEffect(() => {
     onDirty(dirty);
@@ -248,6 +249,21 @@ function ProfileEditor({
     if (target < 0 || target >= refs.length) return;
     [refs[index], refs[target]] = [refs[target]!, refs[index]!];
     update('referenceFileIds', refs);
+  };
+  const addReference = (id: string) => {
+    setDraft((previous) => {
+      const current = previous ?? value;
+      const refs = current.referenceFileIds;
+      if (replaceReference) {
+        if (refs.includes(id) && id !== replaceReference) return current;
+        return { ...current, referenceFileIds: refs.map((ref) => ref === replaceReference ? id : ref) };
+      }
+      return { ...current, referenceFileIds: [...new Set([...refs, id])].slice(0, 8) };
+    });
+    if (replaceReference) {
+      setReplaceReference(null);
+      setReferenceSource(null);
+    }
   };
   async function save() {
     setBusy(true);
@@ -311,6 +327,8 @@ function ProfileEditor({
                   setDraft(null);
                   setBrandDraft(null);
                   setPreview(null);
+                  setReplaceReference(null);
+                  setReferenceSource(null);
                   setError('');
                   setMessage('');
                 }}
@@ -634,7 +652,7 @@ function ProfileEditor({
                 <Button
                   size="sm"
                   disabled={busy || value.referenceFileIds.length >= 8}
-                  onClick={() => setReferenceSource(referenceSource === 'LIBRARY' ? null : 'LIBRARY')}
+                  onClick={() => { setReplaceReference(null); setReferenceSource(referenceSource === 'LIBRARY' ? null : 'LIBRARY'); }}
                 >
                   + From Library
                 </Button>
@@ -642,7 +660,7 @@ function ProfileEditor({
                   <Button
                     size="sm"
                     disabled={busy || value.referenceFileIds.length >= 8}
-                    onClick={() => setReferenceSource(referenceSource === 'UPLOAD' ? null : 'UPLOAD')}
+                    onClick={() => { setReplaceReference(null); setReferenceSource(referenceSource === 'UPLOAD' ? null : 'UPLOAD'); }}
                   >
                     Upload
                   </Button>
@@ -684,6 +702,7 @@ function ProfileEditor({
                 {owner && (
                   <div className="mt-2 flex flex-wrap gap-1">
                     {index > 0 && <Button size="sm" disabled={busy} onClick={() => update('referenceFileIds', [id, ...value.referenceFileIds.filter((ref) => ref !== id)])}>Make primary</Button>}
+                    <Button size="sm" disabled={busy} onClick={() => { setReplaceReference(id); setReferenceSource('LIBRARY'); }}>Replace</Button>
                     <Button size="sm" disabled={busy || index === 0} onClick={() => move(index, -1)}>
                       ↑
                     </Button>
@@ -715,45 +734,28 @@ function ProfileEditor({
             <div className="mt-3 space-y-2">
               <div className="flex items-center justify-between">
                 <strong className="text-sm">
-                  {referenceSource === 'LIBRARY'
-                    ? 'Select canonical references'
-                    : 'Upload canonical references'}
+                  {replaceReference ? 'Replace selected canonical image' : referenceSource === 'LIBRARY' ? 'Select canonical references' : 'Upload canonical references'}
                 </strong>
-                <Button size="sm" onClick={() => setReferenceSource(null)}>
-                  Close
-                </Button>
+                <div className="flex gap-1">
+                  {replaceReference && brandId && <Button size="sm" onClick={() => setReferenceSource(referenceSource === 'LIBRARY' ? 'UPLOAD' : 'LIBRARY')}>{referenceSource === 'LIBRARY' ? 'Upload instead' : 'From Library'}</Button>}
+                  <Button size="sm" onClick={() => { setReplaceReference(null); setReferenceSource(null); }}>Close</Button>
+                </div>
               </div>
               {referenceSource === 'LIBRARY' ? (
                 <ProfileLibraryPicker
                   kind="IMAGE"
                   selectedIds={value.referenceFileIds}
-                  disabled={busy || value.referenceFileIds.length >= 8}
-                  onAdded={(id) =>
-                    setDraft((prev) => {
-                      const current = prev ?? value;
-                      return {
-                        ...current,
-                        referenceFileIds: [...new Set([...current.referenceFileIds, id])].slice(0, 8),
-                      };
-                    })
-                  }
+                  disabled={busy || (!replaceReference && value.referenceFileIds.length >= 8)}
+                  onAdded={addReference}
                 />
               ) : (
                 brandId && (
                   <ProfileUpload
                     brandId={brandId}
                     kind="IMAGE"
-                    maxFiles={8 - value.referenceFileIds.length}
-                    disabled={busy || value.referenceFileIds.length >= 8}
-                    onAdded={(id) =>
-                      setDraft((prev) => {
-                        const current = prev ?? value;
-                        return {
-                          ...current,
-                          referenceFileIds: [...new Set([...current.referenceFileIds, id])].slice(0, 8),
-                        };
-                      })
-                    }
+                    maxFiles={replaceReference ? 1 : 8 - value.referenceFileIds.length}
+                    disabled={busy || (!replaceReference && value.referenceFileIds.length >= 8)}
+                    onAdded={addReference}
                   />
                 )
               )}

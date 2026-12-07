@@ -50,7 +50,7 @@ export async function previewCreatorProfileBundle(ctx: Ctx, raw: unknown) {
   const defaults = bundle.productionDefaults;
   if (defaults) {
     if (brandId) await validateIdentityLink(ctx, brandId, defaults);
-    else if (defaults.assets.length || defaults.voiceStudio || defaults.sharedIdentity)
+    else if (defaults.assets.length || defaults.voiceStudio || defaults.sharedIdentity || defaults.castBrandIds?.length || defaults.assetNames?.length)
       throw badRequest('Select a creator before assigning production assets or a voice.');
   }
   const refs = [
@@ -80,10 +80,25 @@ async function profileHistorySnapshot(ctx: Ctx, brandId: string | null) {
     : undefined;
   return {
     schemaVersion: 1 as const,
-    ...creatorProfileBundleSchema.strip().parse({
-      ...(saved ?? { brandId }),
-      ...(brand ? { brandDetails: brand } : {}),
-    }),
+    brandId,
+    ...(saved ? {
+      name: saved.name,
+      niche: saved.niche,
+      languages: saved.languages,
+      tone: saved.tone,
+      voice: saved.voice,
+      themes: saved.themes,
+      visualNotes: saved.visualNotes,
+      avoid: saved.avoid,
+      hashtags: saved.hashtags,
+      links: saved.links,
+      disclosure: saved.disclosure,
+      characterName: saved.characterName,
+      characterNotes: saved.characterNotes,
+      referenceFileIds: saved.referenceFileIds,
+      productionDefaults: saved.productionDefaults,
+    } : {}),
+    ...(brand ? { brandDetails: brand } : {}),
   };
 }
 

@@ -286,7 +286,9 @@ export async function saveAiProfile(ctx: Ctx, input: Record<string, unknown> & {
       !brandId &&
       (productionDefaults.assets.length ||
         productionDefaults.voiceStudio ||
-        productionDefaults.sharedIdentity)
+        productionDefaults.sharedIdentity ||
+        productionDefaults.castBrandIds?.length ||
+        productionDefaults.assetNames?.length)
     )
       throw badRequest('Select a specific creator for production assets and voice.');
     for (const asset of productionDefaults.assets) {

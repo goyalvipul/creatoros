@@ -10,7 +10,7 @@ type ComparisonJob = {
   progress?: { detail: string };
   face: {
     sourceName: string;
-    source: { width: number; height: number; fps: string; duration: number };
+    source: { width: number; height: number; fps: string; duration: number; frames?: number };
     options: { denoise?: number; blend?: number; crop?: number; vosr?: boolean; crf?: number };
   };
 };
@@ -30,6 +30,7 @@ export function FaceComparison({ job, endpoint }: { job?: ComparisonJob; endpoin
   const [playing, setPlaying] = useState(false);
   const [loop, setLoop] = useState(false);
   const [linked, setLinked] = useState(false);
+  const linkedRef = useRef(false);
   const [error, setError] = useState('');
   if (!job) {
     return (
@@ -69,12 +70,15 @@ export function FaceComparison({ job, endpoint }: { job?: ComparisonJob; endpoin
     try {
       if (right) {
         right.muted = true;
-        if (right.readyState > 0) right.currentTime = left.currentTime;
+        if (right.readyState > 0) right.currentTime = Math.min(left.currentTime, Number.isFinite(right.duration) ? right.duration : left.currentTime);
       }
+      linkedRef.current = true;
       setLinked(true);
       await Promise.all([left.play(), ...(right ? [right.play()] : [])]);
       setPlaying(true);
     } catch {
+      linkedRef.current = false;
+      setLinked(false);
       pause();
       setError('Playback could not start. Wait for both videos to load, then try again.');
     }
@@ -109,8 +113,16 @@ export function FaceComparison({ job, endpoint }: { job?: ComparisonJob; endpoin
             const right = refined.current;
             if (!left) return;
             setTime(left.currentTime);
-            if (linked && right && right.readyState > 0 && Math.abs(right.currentTime - left.currentTime) > 0.15) right.currentTime = left.currentTime;
-          }} onPlay={() => setPlaying(true)} onPause={() => { setPlaying(false); if (linked) refined.current?.pause(); }} onEnded={() => { if (linked) refined.current?.pause(); if (loop) { seek(0); void playBoth(); } }} onError={() => setError('Original video could not be loaded. Check source availability.')} />
+            if (linkedRef.current && right && right.readyState > 0 && Math.abs(right.currentTime - left.currentTime) > 0.15) right.currentTime = left.currentTime;
+          }} onPlay={() => {
+            setPlaying(true);
+            const right = refined.current;
+            if (linkedRef.current && right?.paused) {
+              right.muted = true;
+              right.currentTime = original.current?.currentTime ?? 0;
+              void right.play().catch(() => { pause(); setError('Refined playback could not start.'); });
+            }
+          }} onPause={() => { setPlaying(false); if (linkedRef.current) refined.current?.pause(); }} onEnded={() => { if (linkedRef.current) refined.current?.pause(); if (loop) { seek(0); void playBoth(); } }} onError={() => setError('Original video could not be loaded. Check source availability.')} />
           <span className="pointer-events-none absolute left-2 top-2 z-10 rounded bg-black/75 px-2 py-1 text-[10px] font-semibold uppercase text-white">Original</span>
         </div>
         {complete ? (
@@ -128,17 +140,18 @@ export function FaceComparison({ job, endpoint }: { job?: ComparisonJob; endpoin
       <div className="space-y-2 bg-[#1d1c19] p-3 text-white">
         {mode !== 'side' && <label className="flex items-center gap-2 text-xs">Split position <input aria-label="Split position" className="min-w-0 flex-1 accent-[#e88b68]" type="range" min="0" max="100" value={wipe} onChange={(e) => setWipe(Number(e.target.value))} /></label>}
         <div className="flex flex-wrap items-center gap-2">
-          <button type="button" className="rounded bg-white/10 px-3 py-1 text-xs font-medium hover:bg-white/20" onClick={() => playing ? pause() : void playBoth()}>{playing ? 'Pause' : 'Play both'}</button>
+          <button type="button" className="rounded bg-white/10 px-3 py-1 text-xs font-medium hover:bg-white/20" onClick={() => playing ? pause() : void playBoth()}>{playing ? 'Pause' : complete ? 'Play both from same time' : 'Play original'}</button>
           <button type="button" className="rounded bg-white/10 px-2 py-1 text-xs disabled:opacity-40" disabled={!fps} onClick={() => { pause(); if (fps) seek(safeTime - 1 / fps); }}>−1 frame</button>
           <button type="button" className="rounded bg-white/10 px-2 py-1 text-xs disabled:opacity-40" disabled={!fps} onClick={() => { pause(); if (fps) seek(safeTime + 1 / fps); }}>+1 frame</button>
           <input aria-label="Synchronized playback position" className="min-w-24 flex-1 accent-[#e88b68]" type="range" min="0" max={duration || 1} step={fps ? 1 / fps : 0.01} value={safeTime} onChange={(e) => seek(Number(e.target.value))} />
-          <span className="font-mono text-xs tabular-nums">{safeTime.toFixed(2)} / {duration.toFixed(2)}s{fps ? ' · Frame ≈ ' + Math.floor(safeTime * fps) : ''}</span>
+          <span className="font-mono text-xs tabular-nums">{safeTime.toFixed(2)} / {duration.toFixed(2)}s{fps ? ' · Frame ≈ ' + Math.min(job.face.source.frames ? job.face.source.frames - 1 : Math.max(0, Math.ceil(duration * fps) - 1), Math.floor(safeTime * fps)) : ''}</span>
           <button type="button" aria-pressed={loop} className={'rounded px-2 py-1 text-xs ' + (loop ? 'bg-[#a34529]' : 'bg-white/10')} onClick={() => setLoop(!loop)}>Loop</button>
         </div>
       </div>
       <footer className="space-y-2 p-3">
         {error && <Notice tone="bad">{error}</Notice>}
-        {mode === 'zoom' && <p className="text-xs text-muted">Centered zoom for visual inspection; not automatic face tracking. Frame steps are approximate browser seeks.</p>}
+        <p className="text-xs text-muted">Frame steps are approximate browser seeks. {mode === 'zoom' ? 'Centered zoom for visual inspection; not automatic face tracking.' : ''}</p>
+        {complete && linked && mode === 'side' && <Button size="sm" onClick={() => { pause(); linkedRef.current = false; setLinked(false); if (refined.current) refined.current.muted = false; }}>Unlink playback</Button>}
         {complete && <a className="text-sm font-medium text-accent underline" href={'/api/v1' + endpoint + '/' + encodeURIComponent(job.id) + '/video?download=1'}>Download final MP4</a>}
       </footer>
     </Card>

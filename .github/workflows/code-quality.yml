@@ -28,14 +28,6 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - name: Print formatter repair patch (read-only diagnostic)
-        run: |
-          pnpm exec prettier --write 'apps/web/src/app/(app)/comfy/face-refinement.tsx' 'packages/services/src/face-refine.ts' 'apps/api/src/routes/comfy.ts' 'packages/services/src/face-identity.ts' 'packages/services/src/face-identity.test.ts'
-          git diff --no-color --no-ext-diff > /tmp/creatoros-format.patch
-          echo FORMAT_PATCH_BEGIN
-          base64 -w 100 /tmp/creatoros-format.patch
-          echo FORMAT_PATCH_END
-          git restore -- 'apps/web/src/app/(app)/comfy/face-refinement.tsx' 'packages/services/src/face-refine.ts' 'apps/api/src/routes/comfy.ts' 'packages/services/src/face-identity.ts' 'packages/services/src/face-identity.test.ts'
       - run: pnpm format:check
       - run: pnpm lint
       - run: pnpm test:quality

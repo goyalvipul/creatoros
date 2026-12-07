@@ -348,8 +348,12 @@ export async function queueFaceRefine(
   if (!preflight.ready) throw badRequest(preflight.issues.join('; '));
   if (input.identityFileId && (!input.creatorId || input.options.mode === 'upscale' || input.reference))
     throw badRequest('Choose an approved creator identity, or a custom reference, not both.');
-  if (input.creatorId && input.reference) throw badRequest('Custom references require Custom reference / no creator.');
-  const profile = input.creatorId && input.options.mode !== 'upscale' ? await faceIdentityProfile(ctx, input.creatorId) : null;
+  if (input.creatorId && input.reference)
+    throw badRequest('Custom references require Custom reference / no creator.');
+  const profile =
+    input.creatorId && input.options.mode !== 'upscale'
+      ? await faceIdentityProfile(ctx, input.creatorId)
+      : null;
   if (input.creatorId && !profile) await effectiveCreatorProduction(ctx, input.creatorId);
   const primary = profile ? selectFaceIdentity(profile.references, input.identityFileId) : undefined;
   if (input.library) {
@@ -414,7 +418,7 @@ export async function queueFaceRefine(
       sourceHash: hash(source.bytes),
       referenceHash: ref ? hash(ref.bytes) : null,
       creatorId: input.creatorId,
-      referenceFileId: ref ? primary ?? input.reference?.fileId : undefined,
+      referenceFileId: ref ? (primary ?? input.reference?.fileId) : undefined,
       source: info,
       options: input.options,
       chunks,

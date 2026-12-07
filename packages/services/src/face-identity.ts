@@ -23,7 +23,9 @@ export async function faceIdentityProfile(ctx: Ctx, creatorId: string) {
     where f.org_id=${ctx.orgId}
       and f.id::text in (select jsonb_array_elements_text(${JSON.stringify(ids)}::jsonb))
   `);
-  const files = new Map((result.rows as { id: string; fileName: string; available: boolean }[]).map((file) => [file.id, file]));
+  const files = new Map(
+    (result.rows as { id: string; fileName: string; available: boolean }[]).map((file) => [file.id, file]),
+  );
   return {
     creatorId,
     sourceBrandId: profile.sourceBrandId,
@@ -37,9 +39,14 @@ export async function faceIdentityProfile(ctx: Ctx, creatorId: string) {
 
 /** Preserve the approved ordering. Never silently substitute a different identity on a stale selection. */
 export function selectFaceIdentity(references: FaceIdentityReference[], selected?: string) {
-  if (!references.length) throw badRequest('This creator has no canonical identity image. Configure Creator Profiles first.');
+  if (!references.length)
+    throw badRequest('This creator has no canonical identity image. Configure Creator Profiles first.');
   const reference = selected ? references.find((item) => item.fileId === selected) : references[0];
-  if (!reference) throw badRequest('Selected identity is no longer approved for this creator. Reload Creator Profiles.');
-  if (!reference.available) throw badRequest('Selected canonical image is unavailable. Reconnect its storage or choose another approved image.');
+  if (!reference)
+    throw badRequest('Selected identity is no longer approved for this creator. Reload Creator Profiles.');
+  if (!reference.available)
+    throw badRequest(
+      'Selected canonical image is unavailable. Reconnect its storage or choose another approved image.',
+    );
   return reference.fileId;
 }

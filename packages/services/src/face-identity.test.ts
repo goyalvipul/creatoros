@@ -18,7 +18,17 @@ const references: FaceIdentityReference[] = [
 
 describe('Face Refinement creator identity', () => {
   it('loads shared canonical images in approved order, including unavailable images', async () => {
-    const ctx = { orgId: 'org', db: { execute: vi.fn().mockResolvedValue({ rows: [{ id: 'alternate', fileName: 'alternate.png', available: true }, { id: 'primary', fileName: 'primary.png', available: true }] }) } } as unknown as Ctx;
+    const ctx = {
+      orgId: 'org',
+      db: {
+        execute: vi.fn().mockResolvedValue({
+          rows: [
+            { id: 'alternate', fileName: 'alternate.png', available: true },
+            { id: 'primary', fileName: 'primary.png', available: true },
+          ],
+        }),
+      },
+    } as unknown as Ctx;
     expect(await faceIdentityProfile(ctx, 'linked-creator')).toEqual({
       creatorId: 'linked-creator',
       sourceBrandId: 'original-creator',
@@ -34,6 +44,8 @@ describe('Face Refinement creator identity', () => {
     expect(() => selectFaceIdentity(references, 'different-creator')).toThrow(/no longer approved/);
     expect(() => selectFaceIdentity(references, 'missing')).toThrow(/unavailable/);
     expect(() => selectFaceIdentity([])).toThrow(/no canonical/);
-    expect(() => selectFaceIdentity([{ ...references[0]!, available: false }, references[1]!])).toThrow(/unavailable/);
+    expect(() => selectFaceIdentity([{ ...references[0]!, available: false }, references[1]!])).toThrow(
+      /unavailable/,
+    );
   });
 });

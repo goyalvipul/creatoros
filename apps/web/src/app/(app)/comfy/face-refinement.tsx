@@ -54,9 +54,15 @@ function restoreIdentity(workspaceId: string): IdentityChoice {
     const raw = sessionStorage.getItem(identityStorageKey(workspaceId));
     if (!raw) return initial;
     const saved = JSON.parse(raw) as Partial<IdentityChoice>;
-    if (saved.workspaceId === workspaceId && typeof saved.creatorId === 'string' && typeof saved.referenceId === 'string')
+    if (
+      saved.workspaceId === workspaceId &&
+      typeof saved.creatorId === 'string' &&
+      typeof saved.referenceId === 'string'
+    )
       return { workspaceId, creatorId: saved.creatorId, referenceId: saved.referenceId };
-  } catch { /* storage unavailable */ }
+  } catch {
+    /* storage unavailable */
+  }
   return initial;
 }
 function MediaPicker({
@@ -165,15 +171,22 @@ export function FaceRefinement() {
   function changeIdentity(creator: string, referenceId = '') {
     const next = { workspaceId, creatorId: creator, referenceId };
     setChoice(next);
-    try { sessionStorage.setItem(identityStorageKey(workspaceId), JSON.stringify(next)); } catch { /* storage unavailable */ }
+    try {
+      sessionStorage.setItem(identityStorageKey(workspaceId), JSON.stringify(next));
+    } catch {
+      /* storage unavailable */
+    }
   }
   const profile = useApi<IdentityProfile>(choiceReady && creatorId ? `${endpoint}/identity` : null, {
-    query: { creatorId }, keepPreviousData: false,
+    query: { creatorId },
+    keepPreviousData: false,
   });
   const currentProfile = profile.data?.creatorId === creatorId ? profile.data : undefined;
   const refs = currentProfile?.references ?? [];
   const requestedReference = choiceReady ? choice.referenceId : '';
-  const selectedReference = requestedReference ? refs.find((item) => item.fileId === requestedReference) : refs[0];
+  const selectedReference = requestedReference
+    ? refs.find((item) => item.fileId === requestedReference)
+    : refs[0];
   const identityReady = choiceReady && !profile.error && Boolean(selectedReference?.available);
 
   useEffect(() => {
@@ -355,7 +368,9 @@ export function FaceRefinement() {
                 disabled={busy || !choiceReady}
               >
                 <option value="">Custom reference / no creator</option>
-                {creatorId && !brands.some((brand) => brand.id === creatorId) ? <option value={creatorId}>Selected creator (unavailable)</option> : null}
+                {creatorId && !brands.some((brand) => brand.id === creatorId) ? (
+                  <option value={creatorId}>Selected creator (unavailable)</option>
+                ) : null}
                 {brands.map((brand) => (
                   <option key={brand.id} value={brand.id}>
                     {brand.name}
@@ -382,32 +397,82 @@ export function FaceRefinement() {
             <div className="space-y-2 rounded-md border p-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="font-medium">Canonical identity references</p>
-                <Button size="sm" variant="ghost" disabled={busy || profile.isValidating} onClick={() => void profile.mutate()}>Reload images</Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={busy || profile.isValidating}
+                  onClick={() => void profile.mutate()}
+                >
+                  Reload images
+                </Button>
               </div>
               {profile.error ? (
                 <Notice tone="bad">Could not load creator identity: {profile.error.message}</Notice>
               ) : !currentProfile ? (
                 <p className="text-sm text-muted">Loading approved identity images…</p>
               ) : !refs.length ? (
-                <Notice>No canonical identity images configured. Add them in Settings → Creator Profiles, then reload images.</Notice>
+                <Notice>
+                  No canonical identity images configured. Add them in Settings → Creator Profiles, then
+                  reload images.
+                </Notice>
               ) : (
                 <>
-                  <p className="text-sm text-muted">{refs.length} approved image{refs.length === 1 ? '' : 's'} from {currentProfile.sourceName}. Select one image for refinement.</p>
+                  <p className="text-sm text-muted">
+                    {refs.length} approved image{refs.length === 1 ? '' : 's'} from{' '}
+                    {currentProfile.sourceName}. Select one image for refinement.
+                  </p>
                   <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-8">
                     {refs.map((item, index) => (
-                      <div key={item.fileId} className={`min-w-0 rounded-md border p-1.5 ${selectedReference?.fileId === item.fileId ? 'ring-2 ring-current' : ''}`}>
-                        {item.available ? <LibraryImage fileId={item.fileId} alt={`Canonical reference ${index + 1}`} className="aspect-square w-full rounded" contain /> : <div className="grid aspect-square place-items-center rounded bg-panel2 px-1 text-center text-xs text-muted">File unavailable</div>}
+                      <div
+                        key={item.fileId}
+                        className={`min-w-0 rounded-md border p-1.5 ${selectedReference?.fileId === item.fileId ? 'ring-2 ring-current' : ''}`}
+                      >
+                        {item.available ? (
+                          <LibraryImage
+                            fileId={item.fileId}
+                            alt={`Canonical reference ${index + 1}`}
+                            className="aspect-square w-full rounded"
+                            contain
+                          />
+                        ) : (
+                          <div className="grid aspect-square place-items-center rounded bg-panel2 px-1 text-center text-xs text-muted">
+                            File unavailable
+                          </div>
+                        )}
                         <label className="mt-1 flex items-center gap-1 text-xs">
-                          <input type="radio" name="face-canonical-reference" checked={selectedReference?.fileId === item.fileId} disabled={busy || !item.available} onChange={() => changeIdentity(creatorId, item.fileId)} />
+                          <input
+                            type="radio"
+                            name="face-canonical-reference"
+                            checked={selectedReference?.fileId === item.fileId}
+                            disabled={busy || !item.available}
+                            onChange={() => changeIdentity(creatorId, item.fileId)}
+                          />
                           {index === 0 ? 'Primary' : `Reference ${index + 1}`}
                         </label>
-                        {item.fileName ? <p className="truncate text-xs text-muted" title={item.fileName}>{item.fileName}</p> : null}
+                        {item.fileName ? (
+                          <p className="truncate text-xs text-muted" title={item.fileName}>
+                            {item.fileName}
+                          </p>
+                        ) : null}
                       </div>
                     ))}
                   </div>
-                  {requestedReference && !selectedReference ? <Notice tone="bad">The previously selected image is no longer approved. Select another approved reference.</Notice> : null}
-                  {selectedReference && !selectedReference.available ? <Notice tone="bad">The selected identity image is unavailable. Reconnect its storage or select another approved image.</Notice> : null}
-                  {identityReady ? <p className="text-sm font-medium">Using: {selectedReference?.fileName ?? 'Selected canonical image'}</p> : null}
+                  {requestedReference && !selectedReference ? (
+                    <Notice tone="bad">
+                      The previously selected image is no longer approved. Select another approved reference.
+                    </Notice>
+                  ) : null}
+                  {selectedReference && !selectedReference.available ? (
+                    <Notice tone="bad">
+                      The selected identity image is unavailable. Reconnect its storage or select another
+                      approved image.
+                    </Notice>
+                  ) : null}
+                  {identityReady ? (
+                    <p className="text-sm font-medium">
+                      Using: {selectedReference?.fileName ?? 'Selected canonical image'}
+                    </p>
+                  ) : null}
                 </>
               )}
             </div>

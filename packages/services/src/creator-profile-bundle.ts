@@ -5,6 +5,7 @@ import { updateBrand } from './catalog';
 import { creatorAssetKind, creatorProductionDefaultsSchema } from './creator-production-defaults';
 import { validateIdentityLink } from './creator-identity';
 import { badRequest, type Ctx } from './types';
+import { audit } from './audit';
 
 export const creatorProfileBundleSchema = z
   .object({
@@ -69,6 +70,36 @@ export async function previewCreatorProfileBundle(ctx: Ctx, raw: unknown) {
   return bundle;
 }
 
+async function profileHistorySnapshot(ctx: Ctx, brandId: string | null) {
+  const saved = await getAiProfile(ctx, brandId);
+  const brand = brandId
+    ? (await ctx.db.execute(sql`
+        select description, content_pillars as "contentPillars"
+        from brands where org_id=${ctx.orgId} and id=${brandId} and deleted_at is null
+      `) as unknown as { rows: { description: string | null; contentPillars: string[] }[] }).rows[0]
+    : undefined;
+  return {
+    schemaVersion: 1 as const,
+    ...creatorProfileBundleSchema.strip().parse({
+      ...(saved ?? { brandId }),
+      ...(brand ? { brandDetails: brand } : {}),
+    }),
+  };
+}
+
+/** Owner-only route exposes redacted, immutable saved-state audit snapshots, never credentials. */
+export async function listCreatorProfileHistory(ctx: Ctx, brandId: string | null) {
+  await getAiProfile(ctx, brandId);
+  const result = await ctx.db.execute(sql`
+    select id, at, "before", "after"
+    from audit_events
+    where org_id=${ctx.orgId} and action='creator.profile.save'
+      and object_type='creator_profile' and object_id is not distinct from ${brandId}::text
+    order by at desc, id desc limit 50
+  `);
+  return (result as unknown as { rows: { id: string; at: string; before: unknown; after: unknown }[] }).rows;
+}
+
 /** Existing profile and brand text are saved together, or neither is changed. */
 export async function saveCreatorProfileBundle(ctx: Ctx, raw: unknown) {
   const bundle = creatorProfileBundleSchema.strip().parse(raw);
@@ -77,8 +108,11 @@ export async function saveCreatorProfileBundle(ctx: Ctx, raw: unknown) {
   if (brandDetails && !profile.brandId) throw badRequest('Brand details require a specific creator.');
   return ctx.db.transaction(async (tx) => {
     const scoped = { ...ctx, db: tx };
+    const before = await profileHistorySnapshot(scoped, profile.brandId ?? null);
     const saved = await saveAiProfile(scoped, profile);
     if (brandDetails && profile.brandId) await updateBrand(scoped, profile.brandId, brandDetails);
+    const after = await profileHistorySnapshot(scoped, profile.brandId ?? null);
+    await audit(scoped, 'creator.profile.save', { type: 'creator_profile', id: profile.brandId ?? null }, before, after);
     return saved;
   });
 }

@@ -46,6 +46,10 @@ export function validateIdentitySource(
 }
 
 export async function validateIdentityLink(ctx: Ctx, brandId: string, defaults: CreatorProductionDefaults) {
+  for (const castId of defaults.castBrandIds ?? []) {
+    if (castId === brandId) throw badRequest('The primary creator is already part of the cast.');
+    await identityRow(ctx, castId);
+  }
   const link = defaults.sharedIdentity;
   if (!link) return;
   const source = await identityRow(ctx, link.sourceBrandId);

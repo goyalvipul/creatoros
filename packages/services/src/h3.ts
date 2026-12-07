@@ -557,9 +557,26 @@ function normalizeSegments(
   });
 }
 
-export function h3RenderSettings(form: Pick<H3Form, 'aspectRatio' | 'megapixels' | 'resolution' | 'upscaleBy' | 'samplingMode' | 'transitionRatio' | 'lowresScale' | 'highresTiling' | 'tileCount'>) {
+export function h3RenderSettings(
+  form: Pick<
+    H3Form,
+    | 'aspectRatio'
+    | 'megapixels'
+    | 'resolution'
+    | 'upscaleBy'
+    | 'samplingMode'
+    | 'transitionRatio'
+    | 'lowresScale'
+    | 'highresTiling'
+    | 'tileCount'
+  >,
+) {
   try {
-    const { aspect, ...settings } = longVideoH3Settings({ ...form, aspect: form.aspectRatio, samplingMode: form.samplingMode ?? 'single' });
+    const { aspect, ...settings } = longVideoH3Settings({
+      ...form,
+      aspect: form.aspectRatio,
+      samplingMode: form.samplingMode ?? 'single',
+    });
     return { aspectRatio: aspect, ...settings };
   } catch (err) {
     throw badRequest(err instanceof Error ? err.message : 'Invalid H3 render settings.');
@@ -574,11 +591,14 @@ function checkForm(form: H3Form) {
     throw badRequest(`The timeline can take at most ${MAX_SEGMENTS} segments.`);
   form.segments.forEach((segment, i) => {
     if (render.samplingMode === 'passthrough') {
-      if (!segment.videoFileId && !segment.videoUploadName) throw badRequest(`Add a reference video on segment ${i + 1} for Passthrough.`);
-      if (segment.durationSec == null) throw badRequest(`Enter the duration of segment ${i + 1} for Passthrough.`);
+      if (!segment.videoFileId && !segment.videoUploadName)
+        throw badRequest(`Add a reference video on segment ${i + 1} for Passthrough.`);
+      if (segment.durationSec == null)
+        throw badRequest(`Enter the duration of segment ${i + 1} for Passthrough.`);
     } else {
       if (!segment.prompt.trim()) throw badRequest(`Write the prompt for segment ${i + 1}.`);
-      if (!segment.images.some((image) => image.fileId || image.uploadName)) throw badRequest(`Add a picture on segment ${i + 1}.`);
+      if (!segment.images.some((image) => image.fileId || image.uploadName))
+        throw badRequest(`Add a picture on segment ${i + 1}.`);
     }
     if (!TASK_MODE.has(segment.taskMode)) throw badRequest(`Segment ${i + 1} has an unknown mode.`);
     if (!CONTINUITY.has(segment.continuity)) throw badRequest(`Segment ${i + 1} has an unknown join.`);

@@ -21,6 +21,8 @@ export type VoiceDefault = {
 };
 export type ProductionDefaults = {
   sharedIdentity?: { sourceBrandId: string; shareVoice: boolean } | null;
+  castBrandIds?: string[];
+  assetNames?: { fileId: string; role: Role; name: string }[];
   assets: CreatorAsset[];
   voiceStudio: VoiceDefault | null;
   preferredEngine: 'H3_SHORT' | 'LTX_SHORT' | null;
@@ -54,7 +56,7 @@ export function CreatorThumb({ fileId, label = 'Reference image' }: { fileId: st
   return <LibraryImage fileId={fileId} alt={label} className="aspect-square rounded-lg" contain />;
 }
 /** Selected asset labels always resolve from the permanent indexed file ID. */
-export function ProfileFileLabel({ fileId, verify = false }: { fileId: string; verify?: boolean }) {
+export function ProfileFileLabel({ fileId, verify = false, displayName }: { fileId: string; verify?: boolean; displayName?: string }) {
   const file = useApi<{ fileName: string; deviceName?: string; effectiveAvailability?: string }>(
     '/files/' + encodeURIComponent(fileId),
     { keepPreviousData: false },
@@ -64,7 +66,7 @@ export function ProfileFileLabel({ fileId, verify = false }: { fileId: string; v
   return (
     <div className="mt-1 min-w-0 space-y-1">
       <p className="truncate text-xs font-medium" title={file.data?.fileName ?? fileId}>
-        {file.data?.fileName ?? (file.error ? 'Indexed file unavailable' : 'Loading filename…')}
+        {displayName || file.data?.fileName || (file.error ? 'Indexed file unavailable' : 'Loading filename…')}
       </p>
       {file.data?.deviceName && (
         <p className="truncate text-[11px] text-muted">
@@ -401,6 +403,7 @@ export function ProfileAssets({
       onChange((previous) => ({
         ...previous,
         assets: previous.assets.filter((a) => !(a.role === role && a.fileId === fileId && a.fileId !== replaceId)).map((a) => a.role === role && a.fileId === replaceId ? { ...a, fileId } : a),
+        assetNames: previous.assetNames?.filter((a) => a.role !== role || a.fileId !== fileId || a.fileId === replaceId).map((a) => a.role === role && a.fileId === replaceId ? { ...a, fileId } : a),
       }));
       setReplaceId(null);
       setRole(null);
@@ -408,6 +411,7 @@ export function ProfileAssets({
     }
     onChange((previous) => ({
       ...previous,
+      assetNames: previous.assetNames?.filter((a) => role !== 'AVATAR' || a.role !== role || a.fileId === fileId),
       assets: [
         ...previous.assets.filter((a) => !(a.role === role && (a.fileId === fileId || role === 'AVATAR'))),
         { role, fileId, instructions: '' },
@@ -433,7 +437,7 @@ export function ProfileAssets({
                 <h3 className="text-sm font-medium">{roleLabels[r]}</h3>
                 <span className="text-xs text-muted">{entries.length}</span>
               </div>
-              {entries.map((a) => (
+              {entries.map((a, index) => (
                 <div key={a.fileId} className="mt-2 space-y-1">
                   {kind === 'IMAGE' ? (
                     <div className="max-w-24">
@@ -447,7 +451,24 @@ export function ProfileAssets({
                       src={'/api/v1/files/' + a.fileId + '/stream'}
                     />
                   )}
-                  <ProfileFileLabel fileId={a.fileId} />
+                  <ProfileFileLabel fileId={a.fileId} displayName={value.assetNames?.find((n) => n.role === r && n.fileId === a.fileId)?.name || roleLabels[r] + (entries.length > 1 ? ' ' + (index + 1) : '')} />
+                  <Input
+                    aria-label={roleLabels[r] + ' display name'}
+                    placeholder="Friendly asset name"
+                    maxLength={120}
+                    value={value.assetNames?.find((n) => n.role === r && n.fileId === a.fileId)?.name ?? ''}
+                    disabled={disabled}
+                    onChange={(e) => {
+                      const name = e.target.value;
+                      onChange((previous) => ({
+                        ...previous,
+                        assetNames: [
+                          ...(previous.assetNames ?? []).filter((n) => n.role !== r || n.fileId !== a.fileId),
+                          ...(name.trim() ? [{ role: r, fileId: a.fileId, name }] : []),
+                        ],
+                      }));
+                    }}
+                  />
                   <Input
                     aria-label={roleLabels[r] + ' instructions'}
                     placeholder="Intended use"
@@ -472,6 +493,7 @@ export function ProfileAssets({
                         onChange({
                           ...value,
                           assets: value.assets.filter((x) => x.fileId !== a.fileId || x.role !== r),
+                          assetNames: value.assetNames?.filter((x) => x.fileId !== a.fileId || x.role !== r),
                         })
                       }
                     >

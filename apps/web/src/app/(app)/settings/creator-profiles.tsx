@@ -264,7 +264,7 @@ function ProfileEditor({
       setDraft(null);
       setBrandDraft(null);
       onBrandSaved();
-      void refresh('/ai/profile/effective', '/ai/profile/readiness').catch(() => {});
+      void refresh('/ai/profile/effective', '/ai/profile/readiness', '/ai/profile/history').catch(() => {});
       if (brandId) void effective.mutate();
       setMessage('Saved creator profile.');
     } catch (e) {
@@ -398,7 +398,7 @@ function ProfileEditor({
       </div>
       {advanced && (
         <div className="flex flex-wrap gap-1">
-          {['Production', 'Identity sharing', 'JSON'].map((t) => <Button key={t} size="sm" variant={advancedTab === t ? 'primary' : undefined} onClick={() => setAdvancedTab(t)}>{t}</Button>)}
+          {['Production', 'Identity sharing', 'JSON', ...(owner ? ['History'] : [])].map((t) => <Button key={t} size="sm" variant={advancedTab === t ? 'primary' : undefined} onClick={() => setAdvancedTab(t)}>{t}</Button>)}
         </div>
       )}
       {brand && !advanced && tab === 'Profile' && (
@@ -771,6 +771,7 @@ function ProfileEditor({
       {!brandId && !advanced && tab === 'Audio' && (
         <Notice>Select a specific creator to configure assets or voice.</Notice>
       )}
+      {advanced && advancedTab === 'History' && owner && <CreatorProfileHistory brandId={brandId} />}
       {advanced && advancedTab === 'JSON' && (
         <Card>
           <CardTitle>Import / export creator profile</CardTitle>
@@ -975,5 +976,37 @@ function ProfileEditor({
         </Card>
       )}
     </div>
+  );
+}
+
+function CreatorProfileHistory({ brandId }: { brandId: string | null }) {
+  const history = useApi<{ id: string; at: string; before: unknown; after: unknown }[]>('/ai/profile/history', {
+    query: { brandId },
+    keepPreviousData: false,
+  });
+  return (
+    <Card>
+      <div className="flex items-center justify-between gap-2">
+        <CardTitle>Configuration history</CardTitle>
+        <Button size="sm" disabled={history.isValidating} onClick={() => void history.mutate()}>Refresh</Button>
+      </div>
+      <p className="text-xs text-muted">Latest 50 saved revisions, including redacted before and after snapshots. History starts with the first save after this feature is deployed. It never modifies an existing workflow.</p>
+      {history.error && <Notice tone="bad">{history.error.message}</Notice>}
+      {!history.data && !history.error && <p className="text-xs text-muted">Loading history…</p>}
+      {history.data?.length === 0 && <p className="text-sm text-muted">No saved revisions yet.</p>}
+      {history.data?.map((entry) => (
+        <details key={entry.id} className="mt-2 rounded-md border border-border p-2">
+          <summary className="cursor-pointer text-sm font-medium">{new Date(entry.at).toLocaleString()}</summary>
+          <div className="mt-2 grid gap-2 md:grid-cols-2">
+            {([['Before', entry.before], ['After', entry.after]] as const).map(([label, snapshot]) => (
+              <div key={label} className="min-w-0">
+                <p className="text-xs font-medium">{label}</p>
+                <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words text-xs">{JSON.stringify(snapshot, null, 2)}</pre>
+              </div>
+            ))}
+          </div>
+        </details>
+      ))}
+    </Card>
   );
 }

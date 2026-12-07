@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { post, refresh, useApi } from '@/lib/api';
 import { useBrands, useRoots } from '@/lib/options';
+import { useWorkspace } from '@/lib/workspace';
 import { LibraryImage } from '@/components/library-image';
 import { Button, Card, CardTitle, Field, Input, Notice, Select } from '@/components/ui';
 
@@ -22,6 +23,8 @@ type Job = {
   progress?: { phase: string; detail: string };
   face: {
     sourceName: string;
+    creatorId?: string;
+    referenceFileId?: string;
     source: { width: number; height: number; fps: string; duration: number };
     index: number;
     chunks: unknown[];
@@ -38,6 +41,24 @@ type Job = {
 };
 type Studio = { workers: { id: string; label: string; vram: number | null }[]; jobs: Job[] };
 const endpoint = '/comfy/face-refinement';
+type IdentityProfile = {
+  creatorId: string;
+  sourceName: string;
+  references: { fileId: string; fileName: string | null; available: boolean }[];
+};
+type IdentityChoice = { workspaceId: string; creatorId: string; referenceId: string };
+const identityStorageKey = (workspaceId: string) => `cos-face-identity:${workspaceId}`;
+function restoreIdentity(workspaceId: string): IdentityChoice {
+  const initial = { workspaceId, creatorId: workspaceId, referenceId: '' };
+  try {
+    const raw = sessionStorage.getItem(identityStorageKey(workspaceId));
+    if (!raw) return initial;
+    const saved = JSON.parse(raw) as Partial<IdentityChoice>;
+    if (saved.workspaceId === workspaceId && typeof saved.creatorId === 'string' && typeof saved.referenceId === 'string')
+      return { workspaceId, creatorId: saved.creatorId, referenceId: saved.referenceId };
+  } catch { /* storage unavailable */ }
+  return initial;
+}
 function MediaPicker({
   kind,
   worker,
@@ -127,14 +148,34 @@ export function FaceRefinement() {
   const [worker, setWorker] = useState('');
   const [source, setSource] = useState<Media | null>(null);
   const [reference, setReference] = useState<Media | null>(null);
-  const [creatorId, setCreatorId] = useState('');
+  const workspace = useWorkspace();
+  const workspaceId = workspace.id ?? '';
+  const [choice, setChoice] = useState<IdentityChoice | null>(null);
   const [rootId, setRootId] = useState('');
   const brands = useBrands().filter((b) => b.active !== false);
   const roots = (useRoots().data ?? []).filter((r) => r.state === 'ACTIVE' && r.deviceState === 'ONLINE');
-  const profile = useApi<{ referenceFileIds: string[]; sourceName: string }>(
-    creatorId ? '/ai/profile/effective' : null,
-    { query: { brandId: creatorId }, keepPreviousData: false },
-  );
+  const choiceReady = choice?.workspaceId === workspaceId && workspace.ready;
+  const creatorId = choiceReady ? choice.creatorId : workspaceId;
+  useEffect(() => {
+    if (!workspace.ready) return;
+    setChoice(restoreIdentity(workspaceId));
+    setRootId('');
+    setReference(null);
+  }, [workspaceId, workspace.ready]);
+  function changeIdentity(creator: string, referenceId = '') {
+    const next = { workspaceId, creatorId: creator, referenceId };
+    setChoice(next);
+    try { sessionStorage.setItem(identityStorageKey(workspaceId), JSON.stringify(next)); } catch { /* storage unavailable */ }
+  }
+  const profile = useApi<IdentityProfile>(choiceReady && creatorId ? `${endpoint}/identity` : null, {
+    query: { creatorId }, keepPreviousData: false,
+  });
+  const currentProfile = profile.data?.creatorId === creatorId ? profile.data : undefined;
+  const refs = currentProfile?.references ?? [];
+  const requestedReference = choiceReady ? choice.referenceId : '';
+  const selectedReference = requestedReference ? refs.find((item) => item.fileId === requestedReference) : refs[0];
+  const identityReady = choiceReady && !profile.error && Boolean(selectedReference?.available);
+
   useEffect(() => {
     try {
       const raw = sessionStorage.getItem('cos-face-source');
@@ -202,7 +243,8 @@ export function FaceRefinement() {
     if (
       !source ||
       !worker ||
-      (mode !== 'upscale' && (creatorId ? !profile.data?.referenceFileIds.length : !reference))
+      !choiceReady ||
+      (mode !== 'upscale' && (creatorId ? !identityReady : !reference))
     )
       return;
     setBusy(true);
@@ -213,6 +255,7 @@ export function FaceRefinement() {
         source: cleanMedia(source),
         reference: mode !== 'upscale' && !creatorId && reference ? cleanMedia(reference) : undefined,
         creatorId: creatorId || undefined,
+        identityFileId: mode !== 'upscale' && creatorId ? selectedReference?.fileId : undefined,
         seed: seed.trim() ? Number(seed) : undefined,
         library: rootId && creatorId ? { rootId, brandId: creatorId } : undefined,
         options: {
@@ -304,12 +347,15 @@ export function FaceRefinement() {
               <Select
                 value={creatorId}
                 onChange={(e) => {
-                  setCreatorId(e.target.value);
+                  changeIdentity(e.target.value);
+                  setReference(null);
                   setRootId('');
+                  setError(null);
                 }}
-                disabled={busy}
+                disabled={busy || !choiceReady}
               >
                 <option value="">Custom reference / no creator</option>
+                {creatorId && !brands.some((brand) => brand.id === creatorId) ? <option value={creatorId}>Selected creator (unavailable)</option> : null}
                 {brands.map((brand) => (
                   <option key={brand.id} value={brand.id}>
                     {brand.name}
@@ -333,19 +379,38 @@ export function FaceRefinement() {
             </Field>
           </div>
           {creatorId && mode !== 'upscale' ? (
-            profile.data?.referenceFileIds[0] ? (
-              <div className="flex items-center gap-3 text-sm">
-                <LibraryImage
-                  fileId={profile.data.referenceFileIds[0]}
-                  alt="Primary canonical reference"
-                  className="h-16 w-16 rounded"
-                  contain
-                />
-                Primary identity from {profile.data.sourceName}
+            <div className="space-y-2 rounded-md border p-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="font-medium">Canonical identity references</p>
+                <Button size="sm" variant="ghost" disabled={busy || profile.isValidating} onClick={() => void profile.mutate()}>Reload images</Button>
               </div>
-            ) : (
-              <Notice>Loading identity, or no canonical image configured in Creator Profiles.</Notice>
-            )
+              {profile.error ? (
+                <Notice tone="bad">Could not load creator identity: {profile.error.message}</Notice>
+              ) : !currentProfile ? (
+                <p className="text-sm text-muted">Loading approved identity images…</p>
+              ) : !refs.length ? (
+                <Notice>No canonical identity images configured. Add them in Settings → Creator Profiles, then reload images.</Notice>
+              ) : (
+                <>
+                  <p className="text-sm text-muted">{refs.length} approved image{refs.length === 1 ? '' : 's'} from {currentProfile.sourceName}. Select one image for refinement.</p>
+                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-8">
+                    {refs.map((item, index) => (
+                      <div key={item.fileId} className={`min-w-0 rounded-md border p-1.5 ${selectedReference?.fileId === item.fileId ? 'ring-2 ring-current' : ''}`}>
+                        {item.available ? <LibraryImage fileId={item.fileId} alt={`Canonical reference ${index + 1}`} className="aspect-square w-full rounded" contain /> : <div className="grid aspect-square place-items-center rounded bg-panel2 px-1 text-center text-xs text-muted">File unavailable</div>}
+                        <label className="mt-1 flex items-center gap-1 text-xs">
+                          <input type="radio" name="face-canonical-reference" checked={selectedReference?.fileId === item.fileId} disabled={busy || !item.available} onChange={() => changeIdentity(creatorId, item.fileId)} />
+                          {index === 0 ? 'Primary' : `Reference ${index + 1}`}
+                        </label>
+                        {item.fileName ? <p className="truncate text-xs text-muted" title={item.fileName}>{item.fileName}</p> : null}
+                      </div>
+                    ))}
+                  </div>
+                  {requestedReference && !selectedReference ? <Notice tone="bad">The previously selected image is no longer approved. Select another approved reference.</Notice> : null}
+                  {selectedReference && !selectedReference.available ? <Notice tone="bad">The selected identity image is unavailable. Reconnect its storage or select another approved image.</Notice> : null}
+                  {identityReady ? <p className="text-sm font-medium">Using: {selectedReference?.fileName ?? 'Selected canonical image'}</p> : null}
+                </>
+              )}
+            </div>
           ) : null}
           <div className="grid gap-3 md:grid-cols-2">
             <MediaPicker kind="video" worker={worker} value={source} onChange={setSource} disabled={busy} />
@@ -562,7 +627,8 @@ export function FaceRefinement() {
               busy ||
               !worker ||
               !source ||
-              (mode !== 'upscale' && (creatorId ? !profile.data?.referenceFileIds.length : !reference))
+              !choiceReady ||
+              (mode !== 'upscale' && (creatorId ? !identityReady : !reference))
             }
             onClick={() => void start()}
           >

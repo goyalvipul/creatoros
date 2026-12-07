@@ -50,7 +50,12 @@ describe('agent face media transfer', () => {
         }
         expect(url.pathname).toBe('/v1/face-media');
         return staged
-          ? Response.json({ ok: true, name: 'kk_face_' + job + '_source.mp4', sha256: expected, size: bytes.length })
+          ? Response.json({
+              ok: true,
+              name: 'kk_face_' + job + '_source.mp4',
+              sha256: expected,
+              size: bytes.length,
+            })
           : new Response('not found', { status: 404 });
       });
       vi.stubGlobal('fetch', fetcher);
@@ -102,13 +107,25 @@ describe('agent face media transfer', () => {
       });
       const tx = {
         insert: () => ({ values }),
-        execute: vi.fn().mockResolvedValueOnce({ rows: [{ id: 'indexed-file' }] }).mockResolvedValueOnce({ rows: [{ id: 'existing-asset' }] }),
+        execute: vi
+          .fn()
+          .mockResolvedValueOnce({ rows: [{ id: 'indexed-file' }] })
+          .mockResolvedValueOnce({ rows: [{ id: 'existing-asset' }] }),
       };
       const db = {
-        execute: vi.fn().mockResolvedValueOnce({ rows: [{ id: 'creator' }] }).mockResolvedValueOnce({ rows: [root] }),
+        execute: vi
+          .fn()
+          .mockResolvedValueOnce({ rows: [{ id: 'creator' }] })
+          .mockResolvedValueOnce({ rows: [root] }),
         transaction: async (fn: (transaction: typeof tx) => unknown) => fn(tx),
       };
-      const ctx = { db, orgId: org, env: { processEnv: {} }, now: () => new Date(), userId: null } as unknown as Ctx;
+      const ctx = {
+        db,
+        orgId: org,
+        env: { processEnv: {} },
+        now: () => new Date(),
+        userId: null,
+      } as unknown as Ctx;
       const result = await saveVerifiedFaceLibrary(
         ctx,
         job,
@@ -118,7 +135,9 @@ describe('agent face media transfer', () => {
         { width: 1504, height: 832, durationMs: 10000, hasAudio: true },
       );
       expect(result).toEqual({ fileId: 'indexed-file' });
-      expect(values).toHaveBeenCalledWith(expect.objectContaining({ size, fileType: 'VIDEO', rootId: root.id }));
+      expect(values).toHaveBeenCalledWith(
+        expect.objectContaining({ size, fileType: 'VIDEO', rootId: root.id }),
+      );
       expect(fetcher).toHaveBeenCalledTimes(3);
     } finally {
       await rm(dir, { recursive: true, force: true });

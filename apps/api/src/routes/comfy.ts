@@ -31,6 +31,7 @@ import {
   saveFaceToLibrary,
   cleanupFaceIntermediates,
   queueFaceRefine,
+  uploadFaceSource,
   faceControl,
   openFaceVideo,
   getFaceExecution,
@@ -763,6 +764,18 @@ export async function comfyRoutes(app: FastifyInstance, deps: AppDeps): Promise<
     reply.header('content-disposition', `inline; filename*=UTF-8''${encodeURIComponent(filename)}`);
     reply.status(upstream.status);
     return reply.send(Readable.fromWeb(upstream.body as import('stream/web').ReadableStream));
+  });
+
+  app.post('/comfy/face-refinement/upload/:id', { bodyLimit: 260 * 1024 * 1024 }, async (req, reply) => {
+    if (!req.session) throw unauthorized();
+    if (req.session.role !== 'OWNER') throw forbidden();
+    if (req.headers['x-requested-with'] !== 'creatoros' || !originAllowed(req,deps)) throw forbidden('Cross-site request blocked (CSRF protection).');
+    const { id } = idParam.parse(req.params);
+    const kind = z.enum(['video','image']).parse((req.query as {kind?:string}).kind);
+    const incoming = await req.file();
+    if (!incoming) throw new AppError(400,'BAD_REQUEST','Choose a file to upload.');
+    const saved = await uploadFaceSource(ctxFor(deps,req),id,kind,{bytes:await incoming.toBuffer(),name:incoming.filename});
+    return reply.send({data:saved,meta:{requestId:req.correlationId},error:null});
   });
 
   app.post('/comfy/workers/:id/upload', { bodyLimit: 260 * 1024 * 1024 }, async (req, reply) => {

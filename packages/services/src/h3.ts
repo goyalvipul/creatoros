@@ -1140,7 +1140,7 @@ export async function submitH3Job(db: Db, env: ServiceEnv, jobId: string) {
       .limit(1);
     if (!worker?.enabled) throw badRequest('The PC for this job is no longer in the list.');
     const facePrompt = settings.faceRefine
-      ? await prepareFaceChunk(env, claimed, worker.baseUrl, uploadBytes)
+      ? await prepareFaceChunk(db, env, claimed, worker.baseUrl, uploadBytes)
       : null;
     const segments = settings.longVideoMedia
       ? await prepareLongVideoMedia(

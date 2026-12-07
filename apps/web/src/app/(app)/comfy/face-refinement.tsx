@@ -63,7 +63,7 @@ function MediaPicker({
     try {
       const body = new FormData();
       body.append('file', file);
-      const response = await fetch(`/api/v1/comfy/workers/${worker}/upload?kind=${kind}`, {
+      const response = await fetch(`/api/v1/comfy/face-refinement/upload/${worker}?kind=${kind}`, {
         method: 'POST',
         body,
         headers: { 'x-requested-with': 'creatoros' },

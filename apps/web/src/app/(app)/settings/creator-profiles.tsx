@@ -216,7 +216,6 @@ function ProfileEditor({
   const [tab, setTab] = useState('Profile');
   const [advanced, setAdvanced] = useState(false);
   const [advancedTab, setAdvancedTab] = useState('Production');
-  const [readinessOpen, setReadinessOpen] = useState(false);
   const [referenceSource, setReferenceSource] = useState<'LIBRARY' | 'UPLOAD' | null>(null);
   const dirty = draft !== null || brandDraft !== null;
   useEffect(() => {
@@ -225,6 +224,9 @@ function ProfileEditor({
   if (profile.error) return <Notice tone="bad">{profile.error.message}</Notice>;
   if (profile.data === undefined) return <p className="text-sm text-muted">Loading profile…</p>;
   const value = draft ?? normalize(profile.data, brandId);
+  const canonicalCount = value.productionDefaults.sharedIdentity
+    ? (effective.data?.referenceFileIds.length ?? 0)
+    : value.referenceFileIds.length;
   const brandValue = brandDraft ?? {
     description: brand?.description ?? '',
     pillars: (brand?.contentPillars ?? []).join('\n'),
@@ -332,9 +334,7 @@ function ProfileEditor({
             {
               label: 'Identity',
               detail:
-                (value.productionDefaults.sharedIdentity
-                  ? (effective.data?.referenceFileIds.length ?? 0)
-                  : value.referenceFileIds.length) + ' canonical images',
+                canonicalCount + ' canonical images',
               target: 'Visuals',
             },
             {
@@ -379,13 +379,14 @@ function ProfileEditor({
       {error && <Notice tone="bad">{error}</Notice>}
       {message && <Notice>{message}</Notice>}
       {brandId && owner && (
-        <div className="rounded-lg border border-border bg-panel p-2">
-          <button type="button" className="flex w-full items-center justify-between gap-2 text-left text-sm" aria-expanded={readinessOpen} onClick={() => setReadinessOpen(!readinessOpen)}>
-            <span className="font-medium">Production readiness</span>
-            <span className="text-xs text-muted">{dirty ? 'Unsaved changes · checks use saved configuration' : readinessOpen ? 'Hide checks' : 'View checks'}</span>
-          </button>
-          {readinessOpen && <ProfileReadiness brandId={brandId} onNavigate={(target) => { setAdvanced(false); setTab(target); setReadinessOpen(false); }} />}
-        </div>
+        <ProfileReadiness
+          brandId={brandId}
+          dirty={dirty}
+          onNavigate={(target) => {
+            setAdvanced(false);
+            setTab(target);
+          }}
+        />
       )}
       <div className="flex flex-wrap items-center gap-1 rounded-lg border border-border bg-panel p-1.5">
         {['Profile', 'Visuals', 'Audio', 'Instructions'].map((t) => (

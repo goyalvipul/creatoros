@@ -30,6 +30,7 @@ type Recipe = {
   fps?: string;
   rate?: number;
   audio?: boolean;
+  reuse?: boolean;
   width?: number;
   height?: number;
   rawWidth?: number;

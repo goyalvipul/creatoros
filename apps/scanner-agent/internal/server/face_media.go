@@ -39,6 +39,7 @@ type faceRequest struct {
 	FPS        string `json:"fps,omitempty"`
 	Rate       float64 `json:"rate,omitempty"`
 	Audio      bool   `json:"audio,omitempty"`
+	Reuse bool `json:"reuse,omitempty"`
 	Width      int    `json:"width,omitempty"`
 	Height     int    `json:"height,omitempty"`
 	RawWidth   int    `json:"rawWidth,omitempty"`
@@ -68,38 +69,59 @@ func (s *Server) faceRoot(id string) (string, error) {
 	return "", errors.New("face media root is not granted or active")
 }
 
-func (s *Server) faceRead(rootID, file string) (string, error) {
-	root, err := s.faceRoot(rootID)
-	if err != nil {
-		return "", err
+// Open the selected file through the granted directory handle. os.Root enforces
+// confinement even when a symlink or Windows junction changes during lookup.
+func (s *Server) faceRead(rootID, file string) (*os.File, error) {
+	for _, config := range s.P.Roots() {
+		if config.RootID != rootID || config.State != "ACTIVE" { continue }
+		relative, err := filepath.Rel(config.DisplayPath, file)
+		if err != nil || !filepath.IsLocal(relative) || relative == "." {
+			return nil, errors.New("face media path is outside its root")
+		}
+		root, err := os.OpenRoot(config.DisplayPath)
+		if err != nil { return nil, err }
+		defer root.Close()
+		return faceOpen(root, relative)
 	}
-	real, err := filepath.EvalSymlinks(file)
-	if err != nil {
-		return "", err
-	}
-	real, err = filepath.Abs(real)
-	if err != nil || !InsideRoot(root, real) || root == real {
-		return "", errors.New("face media path is outside its root")
-	}
-	info, err := os.Stat(real)
-	if err != nil || !info.Mode().IsRegular() || info.Size() <= 0 || info.Size() > maxUploadBytes {
-		return "", errors.New("invalid face media file")
-	}
-	return real, nil
+	return nil, errors.New("face media root is not granted or active")
 }
 
-func faceHash(file string) (string, int64, error) {
-	f, err := os.Open(file)
-	if err != nil {
-		return "", 0, err
+func faceOpen(root *os.Root, name string) (*os.File, error) {
+	if !filepath.IsLocal(name) || name == "." { return nil, errors.New("invalid local media name") }
+	f, err := root.Open(name)
+	if err != nil { return nil, err }
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Size() <= 0 || info.Size() > maxUploadBytes {
+		f.Close()
+		return nil, errors.New("invalid face media file")
 	}
-	defer f.Close()
+	return f, nil
+}
+func faceDigest(f *os.File) (string, int64, error) {
+	if _, err := f.Seek(0, io.SeekStart); err != nil { return "", 0, err }
 	h := sha256.New()
 	n, err := io.Copy(h, io.LimitReader(f, maxUploadBytes+1))
-	if err != nil || n <= 0 || n > maxUploadBytes {
-		return "", 0, errors.New("invalid face media size")
-	}
+	if err != nil || n <= 0 || n > maxUploadBytes { return "", 0, errors.New("invalid face media size") }
 	return hex.EncodeToString(h.Sum(nil)), n, nil
+}
+func faceHash(root *os.Root, name string) (string, int64, error) {
+	f, err := faceOpen(root, name)
+	if err != nil { return "", 0, err }
+	defer f.Close()
+	return faceDigest(f)
+}
+// FFmpeg takes a path, not a rooted Go file handle. Snapshot the already-open,
+// authorized file into a generated private temporary filename before passing it
+// to FFmpeg. This also prevents a source pathname replacement during decoding.
+func faceSnapshot(root *os.Root, in *os.File) (string, func(), error) {
+	temp, err := os.CreateTemp(root.Name(), ".kk-face-read-*.mp4")
+	if err != nil { return "", func(){}, err }
+	cleanup := func(){ temp.Close(); _ = root.Remove(filepath.Base(temp.Name())) }
+	if _, err := in.Seek(0, io.SeekStart); err != nil { cleanup(); return "", func(){}, err }
+	n, err := io.Copy(temp, io.LimitReader(in, maxUploadBytes+1))
+	closeErr := temp.Close()
+	if err != nil || closeErr != nil || n <= 0 || n > maxUploadBytes { cleanup(); return "", func(){}, errors.New("local media snapshot failed") }
+	return temp.Name(), cleanup, nil
 }
 
 func faceCommand(ctx context.Context, args ...string) error {
@@ -152,35 +174,20 @@ func faceColors(values []string) ([]string, error) {
 	return args, nil
 }
 
-func faceAtomic(root, name string, build func(string) error) (string, error) {
-	dest := filepath.Join(root, name)
-	if st, err := os.Lstat(dest); err == nil && !st.Mode().IsRegular() {
-		return "", errors.New("face media destination is not a regular file")
-	} else if err != nil && !os.IsNotExist(err) {
-		return "", err
-	}
-	temp, err := os.CreateTemp(root, ".kk-face-*.mp4")
-	if err != nil {
-		return "", err
-	}
+func faceAtomic(root *os.Root, name string, build func(string) error) (string, error) {
+	if !filepath.IsLocal(name) || filepath.Base(name) != name { return "", errors.New("invalid scratch filename") }
+	if st, err := root.Lstat(name); err == nil && !st.Mode().IsRegular() { return "", errors.New("face media destination is not a regular file") } else if err != nil && !os.IsNotExist(err) { return "", err }
+	temp, err := os.CreateTemp(root.Name(), ".kk-face-*.mp4")
+	if err != nil { return "", err }
 	file := temp.Name()
+	tempName := filepath.Base(file)
 	temp.Close()
-	defer os.Remove(file)
-	if err := build(file); err != nil {
-		return "", err
-	}
-	if _, _, err := faceHash(file); err != nil {
-		return "", err
-	}
-	// Replace only job-private scratch after the new file passes validation.
-	if st, err := os.Lstat(dest); err == nil {
-		if !st.Mode().IsRegular() { return "", errors.New("invalid scratch destination") }
-		if err := os.Remove(dest); err != nil { return "", err }
-	} else if !os.IsNotExist(err) { return "", err }
-	if err := os.Link(file, dest); err != nil {
-		return "", err
-	}
-	return dest, nil
+	defer root.Remove(tempName)
+	if err := build(file); err != nil { return "", err }
+	if _, _, err := faceHash(root, tempName); err != nil { return "", err }
+	// The file is generated scratch; publication uses a rooted, same-volume rename.
+	if err := root.Rename(tempName, name); err != nil { return "", err }
+	return name, nil
 }
 
 func (s *Server) faceMedia(w http.ResponseWriter, r *http.Request) {
@@ -207,11 +214,14 @@ func (s *Server) faceMedia(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Explicit local opt-in: only the operator-configured ComfyUI input root may be used for job scratch.
-	root, err := s.faceRoot(p.Root)
+	rootPath, err := s.faceRoot(p.Root)
 	if err != nil || os.Getenv("KEMOKEM_FACE_INPUT_ROOT_ID") != p.Root {
 		fail(w, http.StatusForbidden, "face media input root is not configured on this agent")
 		return
 	}
+	root, err := os.OpenRoot(rootPath)
+	if err != nil { fail(w,http.StatusBadRequest,"cannot open configured input root"); return }
+	defer root.Close()
 	if !faceMediaLock.TryLock() {
 		fail(w, http.StatusConflict, "another local face media operation is running")
 		return
@@ -220,42 +230,33 @@ func (s *Server) faceMedia(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 12*time.Minute)
 	defer cancel()
 	prefix := "kk_face_" + p.Job + "_"
-	source := filepath.Join(root, prefix+"source.mp4")
+	source := prefix+"source.mp4"
 	chunk := prefix + fmt.Sprintf("chunk_%d_%d_%d_%d.mp4", p.Index, p.Start, p.Count, p.Padded)
 	part := prefix + fmt.Sprintf("part_%d.mp4", p.Index)
 	final := prefix + "final.mp4"
 	var file string
+	receiptRoot := root
 	switch p.Action {
 	case "source":
 		if !faceSHA.MatchString(p.SHA) {
 			err = errors.New("invalid source checksum")
 			break
 		}
-		if _, e := os.Stat(source); e == nil {
-			file, err = s.faceRead(p.Root, source)
-		} else {
-			var input string
+		if _, e := root.Stat(source); e == nil {
+			file = source
+		} else if !os.IsNotExist(e) { err = e } else {
+			var input *os.File
 			input, err = s.faceRead(p.SourceRoot, p.SourcePath)
 			if err == nil {
-				file, err = faceAtomic(root, prefix+"source.mp4", func(temp string) error {
-					in, e := os.Open(input)
-					if e != nil {
-						return e
-					}
-					defer in.Close()
-					out, e := os.OpenFile(temp, os.O_WRONLY|os.O_TRUNC, 0600)
-					if e != nil {
-						return e
-					}
-					n, e := io.Copy(out, io.LimitReader(in, maxUploadBytes+1))
+				defer input.Close()
+				file, err = faceAtomic(root, source, func(temp string) error {
+					out, e := root.OpenFile(filepath.Base(temp), os.O_WRONLY|os.O_TRUNC, 0600)
+					if e != nil { return e }
+					n, e := io.Copy(out, io.LimitReader(input, maxUploadBytes+1))
 					closeErr := out.Close()
-					if e != nil || closeErr != nil || n > maxUploadBytes {
-						return errors.New("local source copy failed")
-					}
-					hash, _, e := faceHash(temp)
-					if e != nil || hash != p.SHA {
-						return errors.New("source changed since selection")
-					}
+					if e != nil || closeErr != nil || n > maxUploadBytes { return errors.New("local source copy failed") }
+					hash, _, e := faceHash(root, filepath.Base(temp))
+					if e != nil || hash != p.SHA { return errors.New("source changed since selection") }
 					return nil
 				})
 			}
@@ -265,12 +266,10 @@ func (s *Server) faceMedia(w http.ResponseWriter, r *http.Request) {
 			err = errors.New("invalid source frame range")
 			break
 		}
-		var verified string
-		verified, err = s.faceRead(p.Root, source)
-		if err != nil {
-			break
-		}
-		h, _, e := faceHash(verified)
+		input, e := faceOpen(root, source)
+		if e != nil { err = e; break }
+		defer input.Close()
+		h, _, e := faceDigest(input)
 		if e != nil || h != p.SHA {
 			err = errors.New("source checksum changed")
 			break
@@ -280,11 +279,14 @@ func (s *Server) faceMedia(w http.ResponseWriter, r *http.Request) {
 			err = e
 			break
 		}
+		verified, cleanup, e := faceSnapshot(root, input)
+		if e != nil { err = e; break }
+		defer cleanup()
 		// Reuse an existing valid file only for the whole, already compatible source. The caller
 		// selects this path only after checking frame count, cadence and audio.
-		if p.Start == 0 && p.Parts == p.Count && p.Count == p.Padded && p.Rate == 24 && p.Audio {
+		if p.Reuse && p.Start == 0 && p.Parts == p.Count && p.Count == p.Padded && p.Rate == 24 && p.Audio {
 			if e := faceValidate(ctx, verified, p.Count, p.Width, p.Height, "24/1"); e != nil { err = e; break }
-			file = verified
+			file = source
 			break
 		}
 		file, err = faceAtomic(root, chunk, func(temp string) error {
@@ -310,11 +312,13 @@ func (s *Server) faceMedia(w http.ResponseWriter, r *http.Request) {
 			err = errors.New("invalid source root for refined part")
 			break
 		}
-		var raw string
-		raw, err = s.faceRead(p.SourceRoot, p.SourcePath)
-		if err != nil {
-			break
-		}
+		if p.SourceRoot != p.Root && (filepath.Base(filepath.Dir(p.SourcePath)) != "face-refine" || !strings.HasPrefix(filepath.Base(p.SourcePath),p.Job+"_"+strconv.Itoa(p.Index)+"_") || !strings.EqualFold(filepath.Ext(p.SourcePath),".mp4")) { err = errors.New("unexpected refinement output name"); break }
+		input, e := s.faceRead(p.SourceRoot,p.SourcePath)
+		if e != nil { err = e; break }
+		defer input.Close()
+		raw, cleanup, e := faceSnapshot(root,input)
+		if e != nil { err = e; break }
+		defer cleanup()
 		if e := faceValidate(ctx, raw, p.Padded, p.RawWidth, p.RawHeight, "24/1"); e != nil { err = e; break }
 		colors, e := faceColors(p.Color)
 		if e != nil {
@@ -332,12 +336,10 @@ func (s *Server) faceMedia(w http.ResponseWriter, r *http.Request) {
 			err = errors.New("invalid assembly recipe")
 			break
 		}
-		original, e := s.faceRead(p.Root, source)
-		if e != nil {
-			err = e
-			break
-		}
-		h, _, e := faceHash(original)
+		input, e := faceOpen(root, source)
+		if e != nil { err = e; break }
+		defer input.Close()
+		h, _, e := faceDigest(input)
 		if e != nil || h != p.SHA {
 			err = errors.New("source checksum changed")
 			break
@@ -347,18 +349,22 @@ func (s *Server) faceMedia(w http.ResponseWriter, r *http.Request) {
 			err = e
 			break
 		}
+		original, cleanup, e := faceSnapshot(root,input)
+		if e != nil { err = e; break }
+		defer cleanup()
 		file, err = faceAtomic(root, final, func(temp string) error {
-			manifest, e := os.CreateTemp(root, ".kk-face-*.txt")
+			manifest, e := os.CreateTemp(root.Name(), ".kk-face-*.txt")
 			if e != nil {
 				return e
 			}
 			defer os.Remove(manifest.Name())
 			for i := 0; i < p.Parts; i++ {
 				name := prefix + fmt.Sprintf("part_%d.mp4", i)
-				if _, e := s.faceRead(p.Root, filepath.Join(root, name)); e != nil {
-					manifest.Close()
-					return e
-				}
+				partFile, e := faceOpen(root, name)
+				if e != nil { manifest.Close(); return e }
+				partFile.Close()
+				st, e := root.Lstat(name)
+				if e != nil || !st.Mode().IsRegular() { manifest.Close(); return errors.New("invalid part file") }
 				if _, e := fmt.Fprintf(manifest, "file '%s'\n", name); e != nil {
 					manifest.Close()
 					return e
@@ -375,72 +381,52 @@ func (s *Server) faceMedia(w http.ResponseWriter, r *http.Request) {
 			err = errors.New("invalid publish checksum")
 			break
 		}
-		var original, destRoot string
-		original, err = s.faceRead(p.Root, filepath.Join(root, final))
-		if err != nil {
-			break
-		}
-		destRoot, err = s.faceRoot(p.DestRoot)
-		if err != nil {
-			break
-		}
-		h, _, e := faceHash(original)
-		if e != nil || h != p.SHA {
-			err = errors.New("verified final checksum changed")
-			break
-		}
-		// Copy bytes, never rename the source or overwrite an unrelated file. The destination name
-		// is generated from the authenticated job, not supplied as an arbitrary path.
+		original,e := faceOpen(root, final)
+		if e != nil { err=e; break }
+		defer original.Close()
+		destPath,e := s.faceRoot(p.DestRoot)
+		if e != nil { err=e; break }
+		destRoot,e := os.OpenRoot(destPath)
+		if e != nil { err=e; break }
+		defer destRoot.Close()
+		h,_,e := faceDigest(original)
+		if e != nil || h != p.SHA { err=errors.New("verified final checksum changed"); break }
 		name := "refined-"+p.Job+".mp4"
-		dest := filepath.Join(destRoot, name)
-		if _, e := os.Lstat(dest); e == nil {
-			file, err = s.faceRead(p.DestRoot, dest)
+		receiptRoot = destRoot
+		if _,e := destRoot.Lstat(name); e == nil {
+			file = name
 			break
-		} else if !os.IsNotExist(e) {
-			err = e
-			break
-		}
-		temp, e := os.CreateTemp(destRoot, ".kk-face-publish-*.mp4")
-		if e != nil {
-			err = e
-			break
-		}
-		defer os.Remove(temp.Name())
-		in, e := os.Open(original)
-		if e != nil {
-			temp.Close()
-			err = e
-			break
-		}
-		_, e = io.Copy(temp, io.LimitReader(in, maxUploadBytes+1))
-		in.Close()
+		} else if !os.IsNotExist(e) { err=e; break }
+		temp,e := os.CreateTemp(destRoot.Name(),".kk-face-publish-*.mp4")
+		if e != nil { err=e; break }
+		tempName := filepath.Base(temp.Name())
+		defer destRoot.Remove(tempName)
+		if _,e = original.Seek(0,io.SeekStart); e != nil { temp.Close(); err=e; break }
+		n,e := io.Copy(temp,io.LimitReader(original,maxUploadBytes+1))
 		closeErr := temp.Close()
-		h, _, hashErr := faceHash(temp.Name())
-		if e != nil || closeErr != nil || hashErr != nil || h != p.SHA {
-			err = errors.New("verified final copy failed")
-			break
-		}
-		if e := os.Link(temp.Name(), dest); e != nil {
-			err = e
-			break
-		}
-		file = dest
+		h,_,hashErr := faceHash(destRoot,tempName)
+		if e != nil || closeErr != nil || n > maxUploadBytes || hashErr != nil || h != p.SHA { err=errors.New("verified final copy failed"); break }
+		if e := destRoot.Link(tempName,name); e != nil { err=e; break }
+		file = name
 	case "inspect":
 		// Only job-private scratch can be inspected with this operation.
 		if !strings.HasPrefix(filepath.Base(p.SourcePath), prefix) {
 			err = errors.New("invalid scratch filename")
 			break
 		}
-		file, err = s.faceRead(p.Root, p.SourcePath)
+		file = filepath.Base(p.SourcePath)
 	case "cleanup":
-		entries, e := os.ReadDir(root)
+		dir, e := root.Open(".")
+		if e != nil { err=e; break }
+		entries, e := dir.ReadDir(-1)
+		dir.Close()
 		if e != nil {
 			err = e
 			break
 		}
 		for _, entry := range entries {
 			if strings.HasPrefix(entry.Name(), prefix) && strings.HasSuffix(entry.Name(), ".mp4") && !entry.IsDir() && entry.Type().IsRegular() {
-				if e := os.Remove(filepath.Join(root, entry.Name())); e != nil {
+				if e := root.Remove(entry.Name()); e != nil {
 					err = e
 					break
 				}
@@ -458,7 +444,7 @@ func (s *Server) faceMedia(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	hash, size, err := faceHash(file)
+	hash, size, err := faceHash(receiptRoot, file)
 	if err != nil || ((p.Action == "source" || p.Action == "publish") && hash != p.SHA) {
 		fail(w, http.StatusConflict, "face media checksum verification failed")
 		return

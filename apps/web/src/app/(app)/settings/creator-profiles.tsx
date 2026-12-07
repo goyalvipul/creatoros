@@ -104,6 +104,7 @@ export function CreatorProfiles({ initialBrandId }: { initialBrandId: string | n
   const catalog = useCatalog();
   const owner = useMe().data?.user.role === 'OWNER';
   const [selected, setSelected] = useState(initialBrandId ?? '');
+  const [search, setSearch] = useState('');
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
   const brands = catalog.data ?? [];
@@ -132,8 +133,9 @@ export function CreatorProfiles({ initialBrandId }: { initialBrandId: string | n
       <div className="grid items-start gap-4 lg:grid-cols-[220px_minmax(0,1fr)]">
         <aside className="min-w-0 rounded-xl border border-border bg-panel p-2 lg:sticky lg:top-3">
           <p className="px-2 py-2 text-xs font-medium text-muted">CREATORS</p>
+          <Input aria-label="Search creators" placeholder="Search creators…" value={search} onChange={(e) => setSearch(e.target.value)} />
           <nav aria-label="Creators" className="flex gap-1 overflow-x-auto lg:flex-col">
-            {[{ id: '', name: 'Workspace default' }, ...brands.filter((b) => b.active !== false)].map((b) => (
+            {[{ id: '', name: 'Workspace default' }, ...brands.filter((b) => b.active !== false)].filter((b) => b.id === selected || b.name.toLowerCase().includes(search.trim().toLowerCase())).map((b) => (
               <button
                 type="button"
                 key={b.id}
@@ -211,7 +213,10 @@ function ProfileEditor({
   const [raw, setRaw] = useState('');
   const [preview, setPreview] = useState<ProfilePreview | null>(null);
   const [previewBasis, setPreviewBasis] = useState('');
-  const [tab, setTab] = useState('Overview');
+  const [tab, setTab] = useState('Profile');
+  const [advanced, setAdvanced] = useState(false);
+  const [advancedTab, setAdvancedTab] = useState('Production');
+  const [readinessOpen, setReadinessOpen] = useState(false);
   const [referenceSource, setReferenceSource] = useState<'LIBRARY' | 'UPLOAD' | null>(null);
   const dirty = draft !== null || brandDraft !== null;
   useEffect(() => {
@@ -224,7 +229,7 @@ function ProfileEditor({
     description: brand?.description ?? '',
     pillars: (brand?.contentPillars ?? []).join('\n'),
   };
-  const update = (key: string, next: unknown) => setDraft({ ...value, [key]: next });
+  const update = (key: string, next: unknown) => setDraft((previous) => ({ ...(previous ?? value), [key]: next }));
   const updateProduction = (
     next: ProductionDefaults | ((previous: ProductionDefaults) => ProductionDefaults),
   ) =>
@@ -258,6 +263,7 @@ function ProfileEditor({
       setBrandDraft(null);
       onBrandSaved();
       void refresh('/ai/profile/effective', '/ai/profile/readiness').catch(() => {});
+      if (brandId) void effective.mutate();
       setMessage('Saved creator profile.');
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not save creator profile.');
@@ -268,9 +274,9 @@ function ProfileEditor({
   }
   return (
     <div className="space-y-3">
-      <header className="rounded-xl border border-border bg-panel p-4">
+      <header className="sticky top-0 z-10 rounded-xl border border-border bg-panel p-3">
         <div className="flex flex-wrap items-center gap-3">
-          <div className="w-16 shrink-0">
+          <div className="w-12 shrink-0">
             {value.productionDefaults.assets.find((a) => a.role === 'AVATAR')?.fileId ||
             effective.data?.referenceFileIds[0] ||
             value.referenceFileIds[0] ? (
@@ -329,7 +335,7 @@ function ProfileEditor({
                 (value.productionDefaults.sharedIdentity
                   ? (effective.data?.referenceFileIds.length ?? 0)
                   : value.referenceFileIds.length) + ' canonical images',
-              target: 'Images',
+              target: 'Visuals',
             },
             {
               label: 'Voice',
@@ -340,12 +346,12 @@ function ProfileEditor({
               )
                 ? 'Configured'
                 : 'Not configured',
-              target: 'VoiceStudio',
+              target: 'Audio',
             },
             {
               label: 'Assets',
               detail: value.productionDefaults.assets.length + ' attached',
-              target: 'Images',
+              target: 'Visuals',
             },
             {
               label: 'Engine',
@@ -355,13 +361,13 @@ function ProfileEditor({
                   : value.productionDefaults.preferredEngine === 'H3_SHORT'
                     ? 'MiniMax H3'
                     : 'Workflow decides',
-              target: 'Production',
+              target: 'Advanced',
             },
           ].map((item) => (
             <button
               type="button"
               key={item.label}
-              onClick={() => setTab(item.target)}
+              onClick={() => { if (item.target === 'Advanced') { setAdvanced(true); setAdvancedTab('Production'); } else { setAdvanced(false); setTab(item.target); } }}
               className="min-w-0 rounded-lg border border-border p-2 text-left hover:bg-panel2"
             >
               <span className="block text-xs text-muted">{item.label}</span>
@@ -372,50 +378,29 @@ function ProfileEditor({
       </header>
       {error && <Notice tone="bad">{error}</Notice>}
       {message && <Notice>{message}</Notice>}
-      <div className="flex gap-1 overflow-x-auto rounded-lg border border-border bg-panel p-1.5">
-        {[
-          'Overview',
-          'Identity',
-          'Images',
-          'Sounds',
-          'VoiceStudio',
-          'Production',
-          'Instructions',
-          ...(owner && brandId ? ['Readiness'] : []),
-          'JSON',
-        ].map((t) => (
-          <Button key={t} size="sm" variant={tab === t ? 'primary' : undefined} onClick={() => setTab(t)}>
+      {brandId && owner && (
+        <div className="rounded-lg border border-border bg-panel p-2">
+          <button type="button" className="flex w-full items-center justify-between gap-2 text-left text-sm" aria-expanded={readinessOpen} onClick={() => setReadinessOpen(!readinessOpen)}>
+            <span className="font-medium">Production readiness</span>
+            <span className="text-xs text-muted">{dirty ? 'Unsaved changes · checks use saved configuration' : readinessOpen ? 'Hide checks' : 'View checks'}</span>
+          </button>
+          {readinessOpen && <ProfileReadiness brandId={brandId} onNavigate={(target) => { setAdvanced(false); setTab(target); setReadinessOpen(false); }} />}
+        </div>
+      )}
+      <div className="flex flex-wrap items-center gap-1 rounded-lg border border-border bg-panel p-1.5">
+        {['Profile', 'Visuals', 'Audio', 'Instructions'].map((t) => (
+          <Button key={t} size="sm" variant={!advanced && tab === t ? 'primary' : undefined} onClick={() => { setAdvanced(false); setTab(t); }}>
             {t}
           </Button>
         ))}
+        <Button className="ml-auto" size="sm" variant={advanced ? 'primary' : undefined} onClick={() => setAdvanced(!advanced)}>Advanced</Button>
       </div>
-      {tab === 'Overview' && (
-        <Card>
-          <CardTitle>Creator setup</CardTitle>
-          <div className="grid gap-2 sm:grid-cols-2">
-            {[
-              ['Identity', 'Public name, description and content pillars'],
-              ['Images', 'Canonical identity, wardrobe, locations and props'],
-              ['Sounds', 'Reusable audio assets'],
-              ['VoiceStudio', 'Approved voice and sample generation'],
-              ['Production', 'Video engine and scene generation policy'],
-              ['Instructions', 'Creative direction and publishing context'],
-            ].map(([name, detail]) => (
-              <button
-                type="button"
-                key={name}
-                className="rounded-lg border border-border p-3 text-left hover:bg-panel2"
-                onClick={() => setTab(name!)}
-              >
-                <strong className="block text-sm">{name}</strong>
-                <span className="text-xs text-muted">{detail}</span>
-              </button>
-            ))}
-          </div>
-        </Card>
+      {advanced && (
+        <div className="flex flex-wrap gap-1">
+          {['Production', 'Identity sharing', 'JSON'].map((t) => <Button key={t} size="sm" variant={advancedTab === t ? 'primary' : undefined} onClick={() => setAdvancedTab(t)}>{t}</Button>)}
+        </div>
       )}
-      {brandId && owner && tab === 'Overview' && <ProfileReadiness brandId={brandId} />}
-      {brand && tab === 'Identity' && (
+      {brand && !advanced && tab === 'Profile' && (
         <Card>
           <CardTitle>Brand details</CardTitle>
           <div className="grid gap-3 md:grid-cols-2">
@@ -452,11 +437,29 @@ function ProfileEditor({
           </p>
         </Card>
       )}
+      {!advanced && tab === 'Instructions' && owner && (
+        <Card>
+          <CardTitle>Instruction templates</CardTitle>
+          <p className="text-xs text-muted">Fill empty instruction fields only. Existing identity and voice rules are preserved.</p>
+          <div className="flex flex-wrap gap-2">
+            {[
+              { name: 'Music & performance', tone: 'Expressive, grounded, confident.', visualNotes: 'Natural motion, coherent lighting and intentional performance framing.' },
+              { name: 'Spoken content', tone: 'Warm, conversational and candid.', visualNotes: 'Natural expressions, stable framing and believable delivery.' },
+              { name: 'Animated series', tone: 'Consistent character personality and age-appropriate delivery.', visualNotes: 'Maintain established character proportions, continuity and readable staging.' },
+            ].map((template) => (
+              <Button key={template.name} size="sm" disabled={busy} onClick={() => setDraft((previous) => {
+                const current = previous ?? value;
+                return { ...current, tone: current.tone || template.tone, visualNotes: current.visualNotes || template.visualNotes };
+              })}>{template.name}</Button>
+            ))}
+          </div>
+        </Card>
+      )}
       {sections
         .filter((section) =>
-          tab === 'Identity'
+          !advanced && tab === 'Profile'
             ? section.title === 'Identity'
-            : tab === 'Instructions' && section.title !== 'Identity',
+            : !advanced && tab === 'Instructions' && section.title !== 'Identity',
         )
         .map((section) => (
           <Card key={section.title}>
@@ -489,8 +492,8 @@ function ProfileEditor({
             </div>
           </Card>
         ))}
-      {brandId && tab === 'Identity' && (
-        <details className="rounded-xl border border-border bg-panel p-3">
+      {brandId && advanced && advancedTab === 'Identity sharing' && (
+        <details open className="rounded-xl border border-border bg-panel p-3">
           <summary className="cursor-pointer text-sm font-medium">
             Shared identity and profile duplication
           </summary>
@@ -545,7 +548,7 @@ function ProfileEditor({
           </div>
         </details>
       )}
-      {brandId && tab === 'Images' && value.productionDefaults.sharedIdentity && (
+      {brandId && !advanced && tab === 'Visuals' && value.productionDefaults.sharedIdentity && (
         <Card>
           <CardTitle>Inherited canonical references</CardTitle>
           {effective.error && <Notice tone="bad">{effective.error.message}</Notice>}
@@ -574,7 +577,7 @@ function ProfileEditor({
           </a>
         </Card>
       )}
-      {tab === 'Images' && (
+      {!advanced && tab === 'Visuals' && (
         <Card>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <CardTitle>Canonical identity ({value.referenceFileIds.length}/8)</CardTitle>
@@ -604,6 +607,16 @@ function ProfileEditor({
             Verify source to check the actual image supplied to the executor. Wardrobe, locations and props
             belong in creative assets.
           </p>
+          {owner && !value.productionDefaults.sharedIdentity && value.productionDefaults.assets.some((a) => a.role === 'AVATAR' && !value.referenceFileIds.includes(a.fileId)) && (
+            <Button size="sm" disabled={busy || value.referenceFileIds.length >= 8} onClick={() => {
+              const avatar = value.productionDefaults.assets.find((a) => a.role === 'AVATAR');
+              if (!avatar || !window.confirm('Approve this profile picture as a canonical identity reference?')) return;
+              setDraft((previous) => {
+                const current = previous ?? value;
+                return { ...current, referenceFileIds: [...new Set([...current.referenceFileIds, avatar.fileId])].slice(0, 8) };
+              });
+            }}>Use profile picture as canonical identity</Button>
+          )}
           {!value.referenceFileIds.length && (
             <div className="rounded-lg border border-dashed border-border p-5 text-center">
               <p className="text-sm font-medium">No canonical references selected</p>
@@ -612,7 +625,7 @@ function ProfileEditor({
               </p>
             </div>
           )}
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-4">
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-5">
             {value.referenceFileIds.map((id, index) => (
               <div key={id} className="min-w-0 rounded-lg border border-border p-2">
                 <CreatorThumb fileId={id} label={'Identity reference ' + (index + 1)} />
@@ -622,6 +635,7 @@ function ProfileEditor({
                 <ProfileFileLabel fileId={id} verify={owner} />
                 {owner && (
                   <div className="mt-2 flex flex-wrap gap-1">
+                    {index > 0 && <Button size="sm" disabled={busy} onClick={() => update('referenceFileIds', [id, ...value.referenceFileIds.filter((ref) => ref !== id)])}>Make primary</Button>}
                     <Button size="sm" disabled={busy || index === 0} onClick={() => move(index, -1)}>
                       ↑
                     </Button>
@@ -699,7 +713,7 @@ function ProfileEditor({
           )}
         </Card>
       )}
-      {brandId && tab === 'Images' && (
+      {brandId && !advanced && tab === 'Visuals' && (
         <ProfileAssets
           brandId={brandId}
           kind="IMAGE"
@@ -708,16 +722,7 @@ function ProfileEditor({
           onChange={updateProduction}
         />
       )}
-      {brandId && tab === 'Sounds' && (
-        <ProfileAssets
-          brandId={brandId}
-          kind="AUDIO"
-          value={value.productionDefaults}
-          disabled={!owner || busy}
-          onChange={updateProduction}
-        />
-      )}
-      {brandId && tab === 'VoiceStudio' && (
+      {brandId && !advanced && tab === 'Audio' && (
         <>
           {value.productionDefaults.sharedIdentity?.shareVoice ? (
             <Card>
@@ -727,7 +732,7 @@ function ProfileEditor({
                 {effective.data?.sourceName ?? 'Save changes to resolve source'}
               </p>
               <p className="text-xs text-muted">
-                Turn off shared voice under Identity to configure an independent default.
+                Turn off shared voice under Advanced → Identity sharing to configure an independent default.
               </p>
             </Card>
           ) : (
@@ -746,18 +751,26 @@ function ProfileEditor({
           {owner && dirty && <Notice>Save the profile before testing the resolved voice.</Notice>}
         </>
       )}
-      {brandId && owner && tab === 'Readiness' && <ProfileReadiness brandId={brandId} />}
-      {tab === 'Production' && (
+      {brandId && !advanced && tab === 'Audio' && (
+        <ProfileAssets
+          brandId={brandId}
+          kind="AUDIO"
+          value={value.productionDefaults}
+          disabled={!owner || busy}
+          onChange={updateProduction}
+        />
+      )}
+      {advanced && advancedTab === 'Production' && (
         <ProfileProduction
           value={value.productionDefaults}
           disabled={!owner || busy}
           onChange={updateProduction}
         />
       )}
-      {!brandId && ['Sounds', 'VoiceStudio'].includes(tab) && (
+      {!brandId && !advanced && tab === 'Audio' && (
         <Notice>Select a specific creator to configure assets or voice.</Notice>
       )}
-      {tab === 'JSON' && (
+      {advanced && advancedTab === 'JSON' && (
         <Card>
           <CardTitle>Import / export creator profile</CardTitle>
           <p className="text-sm text-muted">
@@ -926,7 +939,7 @@ function ProfileEditor({
                       onClick={() => {
                         if (
                           !window.confirm(
-                            'Apply validated fields to the current creator draft? Review Images and VoiceStudio, then Save.',
+                            'Apply validated fields to the current creator draft? Review Visuals and Audio, then Save.',
                           )
                         )
                           return;
@@ -944,7 +957,8 @@ function ProfileEditor({
                         setPreview(null);
                         setRaw('');
                         setMessage('Imported into draft. Review changes and save when ready.');
-                        setTab('Identity');
+                        setAdvanced(false);
+                        setTab('Profile');
                       }}
                     >
                       Apply to draft

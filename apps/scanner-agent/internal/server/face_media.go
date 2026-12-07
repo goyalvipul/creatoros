@@ -29,6 +29,7 @@ type faceRequest struct {
 	Job        string `json:"job"`
 	Root       string `json:"root"`
 	SourceRoot string `json:"sourceRoot,omitempty"`
+	DestRoot string `json:"destRoot,omitempty"`
 	SourcePath string `json:"sourcePath,omitempty"`
 	SHA        string `json:"sha,omitempty"`
 	Index      int    `json:"index,omitempty"`
@@ -369,6 +370,61 @@ func (s *Server) faceMedia(w http.ResponseWriter, r *http.Request) {
 			args := []string{"-v", "error", "-y", "-protocol_whitelist", "file,pipe", "-f", "concat", "-safe", "1", "-i", manifest.Name(), "-protocol_whitelist", "file,pipe", "-i", original, "-map", "0:v:0", "-map", "1:a?", "-vf", "settb=expr=1/("+p.FPS+"),setpts=N", "-r", p.FPS, "-c:v", "libx264", "-preset", "medium", "-crf", strconv.Itoa(p.CRF), "-pix_fmt", "yuv420p", "-c:a", "copy", "-movflags", "+faststart"}
 			return faceCommand(ctx, append(append(args, colors...), temp)...)
 		})
+	case "publish":
+		if !faceSHA.MatchString(p.SHA) {
+			err = errors.New("invalid publish checksum")
+			break
+		}
+		var original, destRoot string
+		original, err = s.faceRead(p.Root, filepath.Join(root, final))
+		if err != nil {
+			break
+		}
+		destRoot, err = s.faceRoot(p.DestRoot)
+		if err != nil {
+			break
+		}
+		h, _, e := faceHash(original)
+		if e != nil || h != p.SHA {
+			err = errors.New("verified final checksum changed")
+			break
+		}
+		// Copy bytes, never rename the source or overwrite an unrelated file. The destination name
+		// is generated from the authenticated job, not supplied as an arbitrary path.
+		name := "refined-"+p.Job+".mp4"
+		dest := filepath.Join(destRoot, name)
+		if _, e := os.Lstat(dest); e == nil {
+			file, err = s.faceRead(p.DestRoot, dest)
+			break
+		} else if !os.IsNotExist(e) {
+			err = e
+			break
+		}
+		temp, e := os.CreateTemp(destRoot, ".kk-face-publish-*.mp4")
+		if e != nil {
+			err = e
+			break
+		}
+		defer os.Remove(temp.Name())
+		in, e := os.Open(original)
+		if e != nil {
+			temp.Close()
+			err = e
+			break
+		}
+		_, e = io.Copy(temp, io.LimitReader(in, maxUploadBytes+1))
+		in.Close()
+		closeErr := temp.Close()
+		h, _, hashErr := faceHash(temp.Name())
+		if e != nil || closeErr != nil || hashErr != nil || h != p.SHA {
+			err = errors.New("verified final copy failed")
+			break
+		}
+		if e := os.Link(temp.Name(), dest); e != nil {
+			err = e
+			break
+		}
+		file = dest
 	case "inspect":
 		// Only job-private scratch can be inspected with this operation.
 		if !strings.HasPrefix(filepath.Base(p.SourcePath), prefix) {
@@ -403,7 +459,7 @@ func (s *Server) faceMedia(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	hash, size, err := faceHash(file)
-	if err != nil || (p.Action == "source" && hash != p.SHA) {
+	if err != nil || ((p.Action == "source" || p.Action == "publish") && hash != p.SHA) {
 		fail(w, http.StatusConflict, "face media checksum verification failed")
 		return
 	}

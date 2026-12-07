@@ -17,11 +17,12 @@ import {
   faceScratch,
   retrieveFaceAgentFile,
   checkFaceComfyInput,
+  saveVerifiedFaceLibrary,
+  faceFileHash,
   type FaceAgentBinding,
 } from './face-agent-media';
 import { effectiveCreatorProduction } from './creator-identity';
 import { openLongVideoFile } from './long-videos';
-import { importReferenceVideo } from './gateway-media';
 import { systemCtx } from './types';
 import {
   buildFaceRefineGraph,
@@ -100,6 +101,7 @@ export type FaceState = {
   graphVersion?: string;
   agent?: FaceAgentBinding;
   sourceFileId?: string;
+  finalHash?: string;
 };
 type Job = {
   id: string;
@@ -865,6 +867,7 @@ export async function finishFaceChunk(
     if ((await fingerprint(original)) !== (await fingerprint(temporary)))
       throw badRequest('The final audio stream differs from the original.');
   }
+  next.finalHash = await faceFileHash(temporary);
   await rename(temporary, join(dir, 'final.mp4'));
   await db.execute(sql`update generation_jobs set status='SUCCEEDED',finished_at=now(),updated_at=now(),error=null,
     settings=(settings-'faceFinalizeAt')||${JSON.stringify({ faceRefine: next })}::jsonb
@@ -874,9 +877,9 @@ export async function finishFaceChunk(
   await rm(raw, { force: true });
   await rm(join(dir, 'chunk-input.mp4'), { force: true });
   await rm(manifest, { force: true });
-  if (agent) await faceAgentCall(agent, { action: 'cleanup', job: job.id }).catch(() => undefined);
   if (next.library)
     await saveFaceToLibrary(systemCtx({ db, env }, job.orgId), job.id, next.library).catch(() => undefined);
+  if (agent) await faceAgentCall(agent, { action: 'cleanup', job: job.id }).catch(() => undefined);
 }
 export async function retryFaceChunkAfterOom(db: Db, job: Job) {
   const state = job.settings.faceRefine;
@@ -973,20 +976,10 @@ export async function saveFaceToLibrary(ctx: Ctx, id: string, destination: Libra
   if (!locked.length) throw conflict('Library save is already in progress or completed.');
   const file = join(folder(ctx.env, job!.orgId, job!.id), 'final.mp4');
   try {
-    if ((await stat(file)).size > 50 * 1024 * 1024)
-      throw badRequest(
-        'This Library import supports up to 50 MB. Download the original-quality result instead.',
-      );
-    const saved = await importReferenceVideo(
-      ctx,
-      {
-        ...destination,
-        fileName: 'refined-' + id.slice(0, 8) + '.mp4',
-        mime: 'video/mp4',
-      },
-      id,
-      await readFile(file),
-    );
+    const info = await probe(file);
+    const expected = faceOutputSize(state.source.width, state.source.height, state.options);
+    if (info.width !== expected.width || info.height !== expected.height || info.frames !== state.source.frames || info.audio !== state.source.audio || Math.abs(info.rate-state.source.rate)>0.0001) throw badRequest('Final video failed Library validation.');
+    const saved = await saveVerifiedFaceLibrary(ctx, job!.id, destination, file, state.finalHash ?? await faceFileHash(file), {width:info.width,height:info.height,durationMs:Math.round(info.duration*1000),hasAudio:info.audio>0},state.agent);
     await dbFaceLibraryStatus(ctx, id, {
       ...state,
       library: destination,

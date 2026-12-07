@@ -3,10 +3,11 @@ import { createReadStream, createWriteStream } from 'node:fs';
 import { stat, rename, rm } from 'node:fs/promises';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { sql, type Db } from '@creatoros/db';
+import { sql, fileInstances, logicalAssets, assetVersions, assetFileLinks, eq, type Db } from '@creatoros/db';
+import { canonicalPath, type PathOs } from '@creatoros/domain';
 import { getDeviceSigningKey, signAgentFetch } from './devices';
 import { reachableScannerEndpoint, scannerEndpoints } from './scanner-endpoints';
-import { badRequest, type ServiceEnv } from './types';
+import { badRequest, conflict, notFound, type Ctx, type ServiceEnv } from './types';
 
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 const MAX = 4 * 1024 ** 3;
@@ -15,10 +16,11 @@ export type FaceAgentBinding = { inputRoot: string; outputRoot: string };
 export type FaceAgent = { input: Root; output: Root; base: string; key: string };
 type Result = { ok: true; name: string; sha256: string; size: number };
 type Recipe = {
-  action: 'source' | 'prepare' | 'part' | 'assemble' | 'inspect' | 'cleanup';
+  action: 'source' | 'prepare' | 'part' | 'assemble' | 'inspect' | 'cleanup' | 'publish';
   job: string;
   root: string;
   sourceRoot?: string;
+  destRoot?: string;
   sourcePath?: string;
   sha?: string;
   index?: number;
@@ -123,20 +125,20 @@ export async function faceAgentCall(agent: FaceAgent, recipe: Omit<Recipe, 'root
       !Number.isSafeInteger(result.size) ||
       result.size <= 0 ||
       result.size > MAX ||
-      !result.name.startsWith('kk_face_' + recipe.job.toLowerCase() + '_'))
+      (recipe.action === 'publish' ? result.name !== 'refined-' + recipe.job.toLowerCase() + '.mp4' : !result.name.startsWith('kk_face_' + recipe.job.toLowerCase() + '_')))
   )
     throw badRequest('Invalid local face media receipt.');
   return result;
 }
-function signedFile(agent: FaceAgent, route: 'upload' | 'stream', name: string) {
-  const path = faceAgentPath(agent.input, name);
+function signedFile(agent: FaceAgent, route: 'upload' | 'stream', name: string, target = agent.input) {
+  const path = faceAgentPath(target, name);
   const exp = Math.floor(Date.now() / 1000) + 300;
   const url = new URL('/v1/' + route, agent.base);
   url.search = new URLSearchParams({
-    root: agent.input.id,
+    root: target.id,
     path,
     exp: String(exp),
-    sig: signAgentFetch(agent.key, agent.input.id, path, exp),
+    sig: signAgentFetch(agent.key, target.id, path, exp),
   }).toString();
   return url;
 }
@@ -234,4 +236,88 @@ export async function checkFaceComfyInput(origin: string, name: string) {
     throw badRequest(
       'Mapped input root is not visible to this ComfyUI worker. Verify the GPU-to-agent mapping.',
     );
+}
+
+export async function faceFileHash(file: string) {
+  const hash = createHash('sha256');
+  for await (const part of createReadStream(file)) hash.update(part);
+  return hash.digest('hex');
+}
+
+/** Only called after final face media validation. The final MP4 is not a user-supplied path. */
+export async function saveVerifiedFaceLibrary(
+  ctx: Ctx,
+  job: string,
+  destination: { rootId: string; brandId: string },
+  file: string,
+  expected: string,
+  tech: { width: number; height: number; durationMs: number; hasAudio: boolean },
+  binding?: FaceAgentBinding,
+) {
+  if (!UUID.test(job) || !/^[a-f0-9]{64}$/.test(expected)) throw badRequest('Invalid verified output receipt.');
+  const creator = await ctx.db.execute(sql`select id from brands where id=${destination.brandId} and org_id=${ctx.orgId} and active and deleted_at is null`);
+  if (!creator.rows.length) throw notFound('Creator');
+  const target = await root(ctx.db, ctx.orgId, destination.rootId);
+  const key = await getDeviceSigningKey(ctx.env, target.deviceId, ctx.db);
+  const base = await reachableScannerEndpoint(scannerEndpoints(target.urls, target.hint, ctx.env.processEnv.AGENT_LOOPBACK_HOST));
+  if (!base || !key) throw badRequest('Destination Library agent is not reachable or paired.');
+  const targetAgent: FaceAgent = { input: target, output: target, key, base };
+  const name = 'refined-' + job.toLowerCase() + '.mp4';
+  const displayPath = faceAgentPath(target, name);
+  const canonical = canonicalPath(displayPath, (target.os === 'windows' ? 'windows' : 'posix') as PathOs);
+  const size = (await stat(file)).size;
+  if (size < 1 || size > MAX || await faceFileHash(file) !== expected) throw badRequest('Verified output changed or is outside the 4 GiB transfer limit.');
+  // An existing deterministic filename is accepted only if its bytes are identical. This also
+  // repairs an uncertain previous upload or scanner indexing race without overwriting anything.
+  async function remoteVerified() {
+    const response = await fetch(signedFile(targetAgent, 'stream', name), {redirect: 'error',signal: AbortSignal.timeout(10*60_000)});
+    if (response.status === 404) return false;
+    if (!response.ok || !response.body) throw badRequest('Could not verify the destination Library file.');
+    const reader = response.body.getReader();
+    const hash = createHash('sha256');
+    let read = 0;
+    try {
+      for (;;) {
+        const next = await reader.read();
+        if (next.done) break;
+        read += next.value.byteLength;
+        if (read > size) throw conflict('Existing Library file differs from the verified refinement.');
+        hash.update(next.value);
+      }
+    } finally { await reader.cancel().catch(()=>undefined); }
+    if (read !== size || hash.digest('hex') !== expected) throw conflict('Existing Library file differs from the verified refinement.');
+    return true;
+  }
+  let ready = false;
+  if (binding) {
+    const agent = await resolveFaceAgent(ctx.db,ctx.env,ctx.orgId,binding).catch(()=>null);
+    if (agent?.input.deviceId === target.deviceId) {
+      const local = await faceAgentCall(agent,{action:'inspect',job,sourcePath:faceAgentPath(agent.input,faceScratch(job,'final.mp4'))}).catch(()=>null);
+      if (local) {
+        if (local.sha256 !== expected || local.size !== size) throw badRequest('Local final differs from verified refinement.');
+        const published = await faceAgentCall(agent,{action:'publish',job,destRoot:target.id,sha:expected});
+        if (published.sha256 !== expected || published.size !== size) throw badRequest('Published file checksum mismatch.');
+        ready = true;
+      }
+    }
+  }
+  if (!ready && !(await remoteVerified())) {
+    const response = await fetch(signedFile(targetAgent,'upload',name), {method:'POST',headers:{'content-type':'application/octet-stream','content-length':String(size)},body:Readable.toWeb(createReadStream(file)) as unknown as BodyInit,duplex:'half',redirect:'error',signal:AbortSignal.timeout(10*60_000)} as RequestInit);
+    if (!response.ok && response.status !== 409) throw badRequest('Library agent refused the verified output ('+response.status+').');
+    if (!(await remoteVerified())) throw badRequest('Library destination did not confirm the verified output.');
+  }
+  return ctx.db.transaction(async (tx) => {
+    const [inserted] = await tx.insert(fileInstances).values({orgId:ctx.orgId,rootId:target.id,deviceId:target.deviceId,displayPath,canonicalPath:canonical,fileName:name,ext:'mp4',mime:'video/mp4',size,mtime:ctx.now(),availability:'AVAILABLE',fileType:'VIDEO',probeState:'PENDING',tech,stableObservations:2}).onConflictDoNothing().returning({id:fileInstances.id});
+    const existing = await tx.execute(sql`select id from file_instances where org_id=${ctx.orgId} and root_id=${target.id} and canonical_path=${canonical} and archived_at is null and size=${size} and file_type::text='VIDEO' limit 1`);
+    const fileId = inserted?.id ?? (existing.rows[0] as {id:string}|undefined)?.id;
+    if (!fileId) throw conflict('Verified file could not be indexed.');
+    const linked = await tx.execute(sql`select a.id from asset_file_links l join asset_versions v on v.id=l.asset_version_id and v.org_id=l.org_id join logical_assets a on a.id=v.asset_id and a.org_id=v.org_id where l.org_id=${ctx.orgId} and l.file_instance_id=${fileId} and a.brand_id=${destination.brandId} limit 1`);
+    if (!linked.rows.length) {
+      const [asset] = await tx.insert(logicalAssets).values({orgId:ctx.orgId,brandId:destination.brandId,kind:'VIDEO',title:name,source:'gateway-upload'}).returning({id:logicalAssets.id});
+      const [version] = await tx.insert(assetVersions).values({orgId:ctx.orgId,assetId:asset!.id,isMaster:true,createdBy:ctx.userId}).returning({id:assetVersions.id});
+      await tx.insert(assetFileLinks).values({orgId:ctx.orgId,assetVersionId:version!.id,fileInstanceId:fileId,primaryPreference:true,linkReason:'gateway-upload'});
+      await tx.update(logicalAssets).set({selectedVersionId:version!.id}).where(eq(logicalAssets.id,asset!.id));
+    }
+    return {fileId};
+  });
 }

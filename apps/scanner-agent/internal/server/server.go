@@ -47,6 +47,7 @@ func (s *Server) Handler() http.Handler {
 	})
 	mux.HandleFunc("/v1/stream", s.stream)
 	mux.HandleFunc("/v1/upload", s.upload)
+	mux.HandleFunc("/v1/face-media", s.faceMedia)
 	return mux
 }
 

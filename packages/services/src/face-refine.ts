@@ -7,10 +7,22 @@ import { pipeline } from 'node:stream/promises';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { generationJobs, gpuWorkers, sql, type Db } from '@creatoros/db';
 import { readAgentFileBytes } from './agent-file';
-import { listGpuWorkers, readComfyInputCopy } from './comfy';
+import { keepComfyInputCopy, listGpuWorkers, readComfyInputCopy } from './comfy';
+import {
+  faceAgentBinding,
+  resolveFaceAgent,
+  faceStageSource,
+  faceAgentCall,
+  faceAgentPath,
+  faceScratch,
+  retrieveFaceAgentFile,
+  checkFaceComfyInput,
+  saveVerifiedFaceLibrary,
+  faceFileHash,
+  type FaceAgentBinding,
+} from './face-agent-media';
 import { effectiveCreatorProduction } from './creator-identity';
 import { openLongVideoFile } from './long-videos';
-import { importReferenceVideo } from './gateway-media';
 import { systemCtx } from './types';
 import {
   buildFaceRefineGraph,
@@ -87,6 +99,9 @@ export type FaceState = {
   seed: number;
   oomRetries?: number;
   graphVersion?: string;
+  agent?: FaceAgentBinding;
+  sourceFileId?: string;
+  finalHash?: string;
 };
 type Job = {
   id: string;
@@ -279,6 +294,30 @@ export async function faceStudio(ctx: Ctx) {
     })),
   };
 }
+/** Browser uploads for this tab are kept as original bytes, never posted to ComfyUI on selection. */
+export async function uploadFaceSource(
+  ctx: Ctx,
+  workerId: string,
+  kind: 'video' | 'image',
+  file: { bytes: Buffer; name: string },
+) {
+  const [worker] = await ctx.db
+    .select()
+    .from(gpuWorkers)
+    .where(sql`${gpuWorkers.id}=${workerId} and ${gpuWorkers.orgId}=${ctx.orgId}`)
+    .limit(1);
+  if (!worker?.enabled) throw badRequest('Choose an enabled GPU.');
+  const ext = /\.([a-z0-9]+)$/i.exec(file.name)?.[1]?.toLowerCase() ?? '';
+  if (
+    !(kind === 'video' ? ['mp4', 'mov', 'webm', 'mkv'] : ['png', 'jpg', 'jpeg', 'webp']).includes(ext) ||
+    !file.bytes.length ||
+    file.bytes.length > (kind === 'video' ? MAX_BYTES : 20 * 1024 * 1024)
+  )
+    throw badRequest('Invalid source file or file size.');
+  const name = 'face-source-' + hash(file.bytes) + '.' + ext;
+  await keepComfyInputCopy(ctx.env.attachmentsDir, ctx.orgId, workerId, name, file.bytes);
+  return { name, workerId, label: worker.label };
+}
 export async function queueFaceRefine(
   ctx: Ctx,
   input: {
@@ -362,6 +401,8 @@ export async function queueFaceRefine(
     }
     const face: FaceState = {
       sourceName: source.name,
+      sourceFileId: input.source.fileId,
+      agent: faceAgentBinding(ctx.env, worker.id) ?? undefined,
       sourceHash: hash(source.bytes),
       referenceHash: ref ? hash(ref.bytes) : null,
       source: info,
@@ -413,7 +454,7 @@ async function verifiedUpload(origin: string, upload: Upload, bytes: Buffer, nam
     throw badRequest('GPU input checksum mismatch.');
   return stored;
 }
-export async function prepareFaceChunk(env: ServiceEnv, job: Job, origin: string, upload: Upload) {
+export async function prepareFaceChunk(db: Db, env: ServiceEnv, job: Job, origin: string, upload: Upload) {
   const state = job.settings.faceRefine!;
   const dir = folder(env, job.orgId, job.id);
   const chunk = state.chunks[state.index];
@@ -426,6 +467,39 @@ export async function prepareFaceChunk(env: ServiceEnv, job: Job, origin: string
   const padded = options.mode === 'upscale' ? contextCount : h3PaddedFrames(contextCount);
   const start = contextStart / state.source.rate;
   const duration = padded / 24;
+  const binding =
+    state.agent ??
+    (state.index === 0 && job.settings.workerId ? faceAgentBinding(env, job.settings.workerId) : null);
+  let agentVideo: string | null = null;
+  if (binding) {
+    const agent = await resolveFaceAgent(db, env, job.orgId, binding);
+    await faceStageSource(db, job.orgId, agent, job.id, original, state.sourceHash, state.sourceFileId);
+    const result = await faceAgentCall(agent, {
+      action: 'prepare',
+      job: job.id,
+      sha: state.sourceHash,
+      index: state.index,
+      start: contextStart,
+      count: contextCount,
+      padded,
+      rate: state.source.rate,
+      audio: Boolean(state.source.audio && options.mode !== 'upscale'),
+      parts: state.source.frames,
+      width: state.source.width,
+      height: state.source.height,
+      color: [
+        state.source.colorSpace ?? '',
+        state.source.colorRange ?? '',
+        state.source.colorPrimaries ?? '',
+        state.source.colorTransfer ?? '',
+      ],
+    });
+    await checkFaceComfyInput(origin, result.name);
+    agentVideo = result.name;
+    await db.execute(
+      sql`update generation_jobs set settings=jsonb_set(settings,'{faceRefine,agent}',${JSON.stringify(binding)}::jsonb),updated_at=now() where id=${job.id} and org_id=${job.orgId} and status='RUNNING'`,
+    );
+  }
   // Frame-index selection avoids keyframe seek rounding. Retiming is temporary and reversed at assembly.
   const videoFilter = `trim=start_frame=${contextStart}:end_frame=${contextStart + contextCount},setpts=N/(24*TB),fps=24,tpad=stop_mode=clone:stop=${padded - contextCount}`;
   const audio =
@@ -446,55 +520,76 @@ export async function prepareFaceChunk(env: ServiceEnv, job: Job, origin: string
   // atempo supports 0.5–100 on modern FFmpeg; lower ratios are outside the initial supported FPS.
   if (state.source.rate > 48 && state.options.mode !== 'upscale')
     throw badRequest('Face refinement currently supports up to 48 FPS.');
-  await command('ffmpeg', [
-    '-v',
-    'error',
-    '-y',
-    '-protocol_whitelist',
-    'file,pipe',
-    '-i',
-    original,
-    ...audio.slice(0, audio.indexOf('-map')),
-    '-map',
-    '0:v:0',
-    ...audio.slice(audio.indexOf('-map')),
-    '-vf',
-    videoFilter,
-    '-r',
-    '24',
-    '-frames:v',
-    String(padded),
-    '-t',
-    String(duration),
-    '-c:v',
-    'libx264',
-    '-preset',
-    'ultrafast',
-    '-crf',
-    '0',
-    '-pix_fmt',
-    'yuv420p',
-    '-c:a',
-    'aac',
-    '-b:a',
-    '192k',
-    ...colorArgs(state.source),
-    input,
-  ]);
-  const actual = await probe(input);
-  if (
-    actual.frames !== padded ||
-    actual.width !== state.source.width ||
-    actual.height !== state.source.height
-  )
-    throw badRequest('Chunk preparation changed source dimensions or lost frames.');
-  const video = await verifiedUpload(
-    origin,
-    upload,
-    await readFile(input),
-    `face_${job.id}_${state.index}.mp4`,
-    'video/mp4',
-  );
+  if (!agentVideo) {
+    // Compatible whole-source input does not need any lossy or lossless re-encode.
+    if (
+      contextStart === 0 &&
+      contextCount === state.source.frames &&
+      padded === contextCount &&
+      state.source.rate === 24 &&
+      state.source.audio &&
+      options.mode !== 'upscale' &&
+      /\.mp4$/i.test(state.sourceName)
+    ) {
+      await writeFile(input, await readFile(original));
+    } else
+      await command('ffmpeg', [
+        '-v',
+        'error',
+        '-y',
+        '-protocol_whitelist',
+        'file,pipe',
+        '-i',
+        original,
+        ...audio.slice(0, audio.indexOf('-map')),
+        '-map',
+        '0:v:0',
+        ...audio.slice(audio.indexOf('-map')),
+        '-vf',
+        videoFilter,
+        '-r',
+        '24',
+        '-frames:v',
+        String(padded),
+        '-t',
+        String(duration),
+        '-c:v',
+        'libx264',
+        '-preset',
+        'fast',
+        '-crf',
+        '0',
+        '-pix_fmt',
+        'yuv420p',
+        '-c:a',
+        'aac',
+        '-b:a',
+        '192k',
+        ...colorArgs(state.source),
+        input,
+      ]);
+    const actual = await probe(input);
+    if (
+      actual.frames !== padded ||
+      actual.width !== state.source.width ||
+      actual.height !== state.source.height
+    )
+      throw badRequest('Chunk preparation changed source dimensions or lost frames.');
+  }
+  const video =
+    agentVideo ??
+    (await (async () => {
+      const bytes = await readFile(input);
+      try {
+        return await verifiedUpload(origin, upload, bytes, `face_${job.id}_${state.index}.mp4`, 'video/mp4');
+      } catch (err) {
+        if (err instanceof Error && /413/.test(err.message))
+          throw badRequest(
+            `ComfyUI rejected the ${(bytes.length / 1024 ** 2).toFixed(1)} MiB prepared video (413). Configure the local face media agent or check the upload limit. No quality settings were reduced.`,
+          );
+        throw err;
+      }
+    })());
   const reference =
     options.mode !== 'upscale' && state.referenceHash
       ? await (async () => {
@@ -563,54 +658,97 @@ export async function finishFaceChunk(
     await db.execute(sql`update generation_jobs
     set settings=settings||${JSON.stringify({ faceFinalizeAt: Date.now() })}::jsonb,updated_at=now()
     where id=${job.id} and org_id=${job.orgId} and status='RUNNING' and prompt_id=${job.promptId}
-    and coalesce((settings->>'faceFinalizeAt')::float8,0)<${Date.now() - 600_000}
+    and coalesce((settings->>'faceFinalizeAt')::float8,0)<${Date.now() - 40 * 60_000}
     returning id`),
   );
   if (!lease.length) return;
   const dir = folder(env, job.orgId, job.id);
   const raw = join(dir, bypass ? 'chunk-input.mp4' : 'chunk-output.mp4');
-  if (output && !bypass) await downloadChunk(origin, output, raw);
-  const actual = await probe(raw);
+  const agent = state.agent ? await resolveFaceAgent(db, env, job.orgId, state.agent) : null;
+  if (!agent && output && !bypass) await downloadChunk(origin, output, raw);
+  const actual = agent ? null : await probe(raw);
   const scale = state.options.mode === 'face' ? 1 : 2;
   const contextCount = chunk.contextCount ?? chunk.count;
   const trimStart = chunk.start - (chunk.contextStart ?? chunk.start);
   const expectedFrames =
     state.options.mode === 'upscale' || state.upscaleFallback ? contextCount : h3PaddedFrames(contextCount);
   if (
-    actual.frames !== expectedFrames ||
-    actual.width !== state.source.width * scale ||
-    actual.height !== state.source.height * scale
+    actual &&
+    (actual.frames !== expectedFrames ||
+      actual.width !== state.source.width * scale ||
+      actual.height !== state.source.height * scale)
   )
     throw badRequest('Refinement changed dimensions unexpectedly or dropped source frames.');
   const target = faceOutputSize(state.source.width, state.source.height, state.options);
   const part = join(dir, `part-${state.index}.mp4`);
-  await command('ffmpeg', [
-    '-v',
-    'error',
-    '-y',
-    '-i',
-    raw,
-    '-an',
-    '-vf',
-    `trim=start_frame=${trimStart}:end_frame=${trimStart + chunk.count},settb=expr=1/(${state.source.fps}),setpts=N,scale=${target.width}:${target.height}:flags=lanczos,setsar=1`,
-    '-r',
-    state.source.fps,
-    '-frames:v',
-    String(chunk.count),
-    '-c:v',
-    'libx264',
-    '-preset',
-    'ultrafast',
-    '-crf',
-    '0',
-    '-pix_fmt',
-    'yuv420p',
-    ...colorArgs(state.source),
-    part,
-  ]);
-  const checked = await probe(part);
-  if (checked.frames !== chunk.count || checked.width !== target.width || checked.height !== target.height)
-    throw badRequest('Refined chunk failed frame/dimension verification.');
+  if (agent) {
+    const start = chunk.contextStart ?? chunk.start;
+    const direct =
+      start === 0 &&
+      contextCount === state.source.frames &&
+      expectedFrames === contextCount &&
+      state.source.rate === 24 &&
+      state.source.audio &&
+      state.options.mode !== 'upscale';
+    const rawName = direct
+      ? faceScratch(job.id, 'source.mp4')
+      : faceScratch(job.id, `chunk_${state.index}_${start}_${contextCount}_${expectedFrames}.mp4`);
+    const outputName = output ? [output.subfolder, output.filename].filter(Boolean).join('/') : '';
+    if (
+      !bypass &&
+      (!outputName.startsWith(`face-refine/${job.id}_${state.index}`) || !/\.mp4$/i.test(outputName))
+    )
+      throw badRequest('Unexpected refinement output path.');
+    await faceAgentCall(agent, {
+      action: 'part',
+      job: job.id,
+      index: state.index,
+      sourceRoot: bypass ? agent.input.id : agent.output.id,
+      sourcePath: faceAgentPath(bypass ? agent.input : agent.output, bypass ? rawName : outputName),
+      start: trimStart,
+      count: chunk.count,
+      padded: expectedFrames,
+      rawWidth: state.source.width * scale,
+      rawHeight: state.source.height * scale,
+      fps: state.source.fps,
+      width: target.width,
+      height: target.height,
+      color: [
+        state.source.colorSpace ?? '',
+        state.source.colorRange ?? '',
+        state.source.colorPrimaries ?? '',
+        state.source.colorTransfer ?? '',
+      ],
+    });
+  } else {
+    await command('ffmpeg', [
+      '-v',
+      'error',
+      '-y',
+      '-i',
+      raw,
+      '-an',
+      '-vf',
+      `trim=start_frame=${trimStart}:end_frame=${trimStart + chunk.count},settb=expr=1/(${state.source.fps}),setpts=N,scale=${target.width}:${target.height}:flags=lanczos,setsar=1`,
+      '-r',
+      state.source.fps,
+      '-frames:v',
+      String(chunk.count),
+      '-c:v',
+      'libx264',
+      '-preset',
+      'ultrafast',
+      '-crf',
+      '0',
+      '-pix_fmt',
+      'yuv420p',
+      ...colorArgs(state.source),
+      part,
+    ]);
+    const checked = await probe(part);
+    if (checked.frames !== chunk.count || checked.width !== target.width || checked.height !== target.height)
+      throw badRequest('Refined chunk failed frame/dimension verification.');
+  }
   const next: FaceState = {
     ...state,
     index: state.index + 1,
@@ -633,49 +771,66 @@ export async function finishFaceChunk(
   if (hash(await readFile(original)) !== state.sourceHash)
     throw badRequest('Original source checksum changed.');
   const temporary = join(dir, 'final.tmp.mp4');
-  await command(
-    'ffmpeg',
-    [
-      '-v',
-      'error',
-      '-y',
-      '-protocol_whitelist',
-      'file,pipe',
-      '-f',
-      'concat',
-      '-safe',
-      '1',
-      '-i',
-      manifest,
-      '-protocol_whitelist',
-      'file,pipe',
-      '-i',
-      original,
-      '-map',
-      '0:v:0',
-      '-map',
-      '1:a?',
-      '-vf',
-      `settb=expr=1/(${state.source.fps}),setpts=N`,
-      '-r',
-      state.source.fps,
-      '-c:v',
-      'libx264',
-      '-preset',
-      'medium',
-      '-crf',
-      String(state.options.crf),
-      '-pix_fmt',
-      'yuv420p',
-      '-c:a',
-      'copy',
-      '-movflags',
-      '+faststart',
-      ...colorArgs(state.source),
-      temporary,
-    ],
-    600_000,
-  );
+  if (agent) {
+    const assembled = await faceAgentCall(agent, {
+      action: 'assemble',
+      job: job.id,
+      sha: state.sourceHash,
+      fps: state.source.fps,
+      parts: state.chunks.length,
+      crf: state.options.crf,
+      color: [
+        state.source.colorSpace ?? '',
+        state.source.colorRange ?? '',
+        state.source.colorPrimaries ?? '',
+        state.source.colorTransfer ?? '',
+      ],
+    });
+    await retrieveFaceAgentFile(agent, assembled, temporary);
+  } else
+    await command(
+      'ffmpeg',
+      [
+        '-v',
+        'error',
+        '-y',
+        '-protocol_whitelist',
+        'file,pipe',
+        '-f',
+        'concat',
+        '-safe',
+        '1',
+        '-i',
+        manifest,
+        '-protocol_whitelist',
+        'file,pipe',
+        '-i',
+        original,
+        '-map',
+        '0:v:0',
+        '-map',
+        '1:a?',
+        '-vf',
+        `settb=expr=1/(${state.source.fps}),setpts=N`,
+        '-r',
+        state.source.fps,
+        '-c:v',
+        'libx264',
+        '-preset',
+        'medium',
+        '-crf',
+        String(state.options.crf),
+        '-pix_fmt',
+        'yuv420p',
+        '-c:a',
+        'copy',
+        '-movflags',
+        '+faststart',
+        ...colorArgs(state.source),
+        temporary,
+      ],
+      600_000,
+    );
   const final = await probe(temporary);
   if (
     final.frames !== state.source.frames ||
@@ -712,6 +867,7 @@ export async function finishFaceChunk(
     if ((await fingerprint(original)) !== (await fingerprint(temporary)))
       throw badRequest('The final audio stream differs from the original.');
   }
+  next.finalHash = await faceFileHash(temporary);
   await rename(temporary, join(dir, 'final.mp4'));
   await db.execute(sql`update generation_jobs set status='SUCCEEDED',finished_at=now(),updated_at=now(),error=null,
     settings=(settings-'faceFinalizeAt')||${JSON.stringify({ faceRefine: next })}::jsonb
@@ -723,6 +879,7 @@ export async function finishFaceChunk(
   await rm(manifest, { force: true });
   if (next.library)
     await saveFaceToLibrary(systemCtx({ db, env }, job.orgId), job.id, next.library).catch(() => undefined);
+  if (agent) await faceAgentCall(agent, { action: 'cleanup', job: job.id }).catch(() => undefined);
 }
 export async function retryFaceChunkAfterOom(db: Db, job: Job) {
   const state = job.settings.faceRefine;
@@ -819,19 +976,29 @@ export async function saveFaceToLibrary(ctx: Ctx, id: string, destination: Libra
   if (!locked.length) throw conflict('Library save is already in progress or completed.');
   const file = join(folder(ctx.env, job!.orgId, job!.id), 'final.mp4');
   try {
-    if ((await stat(file)).size > 50 * 1024 * 1024)
-      throw badRequest(
-        'This Library import supports up to 50 MB. Download the original-quality result instead.',
-      );
-    const saved = await importReferenceVideo(
+    const info = await probe(file);
+    const expected = faceOutputSize(state.source.width, state.source.height, state.options);
+    if (
+      info.width !== expected.width ||
+      info.height !== expected.height ||
+      info.frames !== state.source.frames ||
+      info.audio !== state.source.audio ||
+      Math.abs(info.rate - state.source.rate) > 0.0001
+    )
+      throw badRequest('Final video failed Library validation.');
+    const saved = await saveVerifiedFaceLibrary(
       ctx,
+      job!.id,
+      destination,
+      file,
+      state.finalHash ?? (await faceFileHash(file)),
       {
-        ...destination,
-        fileName: 'refined-' + id.slice(0, 8) + '.mp4',
-        mime: 'video/mp4',
+        width: info.width,
+        height: info.height,
+        durationMs: Math.round(info.duration * 1000),
+        hasAudio: info.audio > 0,
       },
-      id,
-      await readFile(file),
+      state.agent,
     );
     await dbFaceLibraryStatus(ctx, id, {
       ...state,

@@ -165,7 +165,7 @@ function MediaPicker({
                 className={'flex w-full min-w-0 items-center gap-2 rounded-lg border p-1.5 text-left text-xs disabled:opacity-50 ' + (value?.fileId === item.id ? 'border-accent bg-accent/10' : 'border-border hover:bg-panel2')}
                 onClick={() => onChange({ fileId: item.id, label: item.fileName })}
               >
-                <div className="w-14 shrink-0 overflow-hidden rounded bg-panel2">
+                <div className="relative aspect-video w-14 shrink-0 overflow-hidden rounded bg-panel2">
                   {kind === 'video' ? <VideoThumb fileId={item.id} interactive={false} compact className="aspect-video w-full" /> : <LibraryImage fileId={item.id} alt="" className="aspect-square rounded" contain />}
                 </div>
                 <span className="min-w-0 flex-1 break-words font-medium">{item.fileName}</span>
@@ -174,7 +174,7 @@ function MediaPicker({
           </div>
         </>
       )}
-      {value && <div className="rounded-lg border border-ok/30 bg-ok/10 p-2 text-xs"><span className="font-semibold text-ok">Selected</span><p className="mt-1 break-all">{value.label}</p>{value.uploadWorkerId && value.uploadWorkerId !== worker && <p className="mt-1 text-warn">Uploaded for a different GPU. Upload again or select its original worker.</p>}</div>}
+      {value && <div className="rounded-lg border border-ok/30 bg-ok/10 p-2 text-xs"><span className="font-semibold text-ok">Selected</span><p className="mt-1 break-all">{value.label}</p>{value.uploadWorkerId && value.uploadWorkerId !== worker && <p className="mt-1 text-muted">Previously uploaded through another GPU; the server will resolve the staged original.</p>}</div>}
       {error && <Notice tone="bad">{error}</Notice>}
     </div>
   );
@@ -280,10 +280,6 @@ export function FaceRefinement() {
     (historyFilter === 'failed' && ['FAILED', 'CANCELLED'].includes(item.status)),
   );
   const canQueue = Boolean(worker && source && choiceReady && (mode === 'upscale' || (creatorId ? identityReady : reference)));
-  const workerMismatch = Boolean(
-    (source?.uploadWorkerId && source.uploadWorkerId !== worker) ||
-    (mode !== 'upscale' && !creatorId && reference?.uploadWorkerId && reference.uploadWorkerId !== worker),
-  );
   const cleanMedia = (m: Media) =>
     m.longVideoId && m.sceneId
       ? { longVideoId: m.longVideoId, sceneId: m.sceneId }
@@ -298,7 +294,6 @@ export function FaceRefinement() {
       !source ||
       !worker ||
       !choiceReady ||
-      workerMismatch ||
       (mode !== 'upscale' && (creatorId ? !identityReady : !reference))
     )
       return;
@@ -369,9 +364,9 @@ export function FaceRefinement() {
     }
   }
   return (
-    <div className="grid min-w-0 items-start gap-3 p-3 xl:grid-cols-[minmax(320px,390px)_minmax(0,1fr)]">
-      <Card className="min-w-0 !p-0">
-        <div className="space-y-3 p-3">
+    <div className="grid min-w-0 items-start gap-3 p-3 lg:grid-cols-[minmax(300px,365px)_minmax(0,1fr)] 2xl:grid-cols-[minmax(320px,420px)_minmax(0,1fr)]">
+      <Card className="flex min-w-0 flex-col !p-0 lg:sticky lg:top-3 lg:max-h-[calc(100dvh-10rem)]">
+        <div className="min-h-0 space-y-3 p-3 lg:overflow-y-auto [&_select]:min-h-9 [&_select]:py-1.5 [&_select]:text-xs [&_input[type=number]]:min-h-8 [&_input[type=number]]:py-1 [&_input[type=number]]:text-xs [&_input[type=checkbox]]:accent-[#183d2d]">
           <div className="flex items-center justify-between gap-2"><h2 className="text-sm font-semibold">Refinement setup</h2><Badge tone="warn">Experimental</Badge></div>
           <p className="text-sm text-muted">
             Improve a finished video without regenerating its motion. Original files stay unchanged. Supports
@@ -544,7 +539,7 @@ export function FaceRefinement() {
           ) : null}
           {mode !== 'upscale' ? (
             <div className="grid gap-3">
-              <Field label="Refinement strength (denoise)">
+              <div className="space-y-1"><Field label="Refinement strength (denoise)">
                 <Input
                   type="number"
                   min="0.1"
@@ -556,9 +551,10 @@ export function FaceRefinement() {
                     setPreset('custom');
                   }}
                 />
-                <input aria-label="Denoise slider" type="range" min="0.1" max="0.65" step="0.05" value={denoise} onChange={(e) => { setDenoise(e.target.value); setPreset('custom'); }} className="w-full accent-[#183d2d] dark:accent-[#8fd1ad]" />
               </Field>
-              <Field label="Face blend">
+                <input aria-label="Denoise slider" type="range" min="0.1" max="0.65" step="0.05" value={denoise} onChange={(e) => { setDenoise(e.target.value); setPreset('custom'); }} className="w-full accent-[#183d2d] dark:accent-[#8fd1ad]" />
+              </div>
+              <div className="space-y-1"><Field label="Face blend">
                 <Input
                   type="number"
                   min="0.3"
@@ -570,8 +566,9 @@ export function FaceRefinement() {
                     setPreset('custom');
                   }}
                 />
-                <input aria-label="Face blend slider" type="range" min="0.3" max="1" step="0.05" value={blend} onChange={(e) => { setBlend(e.target.value); setPreset('custom'); }} className="w-full accent-[#183d2d] dark:accent-[#8fd1ad]" />
               </Field>
+                <input aria-label="Face blend slider" type="range" min="0.3" max="1" step="0.05" value={blend} onChange={(e) => { setBlend(e.target.value); setPreset('custom'); }} className="w-full accent-[#183d2d] dark:accent-[#8fd1ad]" />
+              </div>
               <div className="rounded-lg border border-border bg-panel2/50 p-3 space-y-3"><h3 className="text-sm font-semibold">Output &amp; enhancement</h3>
               <Field label="Face crop">
                 <Select
@@ -605,6 +602,7 @@ export function FaceRefinement() {
               Advanced refinement and processing
             </summary>
             <div className="mt-3 grid gap-3">
+              <p className="rounded-md border border-border bg-panel px-2 py-1 text-xs text-muted">Existing engine options. Mode-specific controls stay available when applicable.</p>
               {mode !== 'upscale' ? (
                 <>
                   <label className="flex items-center gap-2 text-sm">
@@ -735,19 +733,18 @@ export function FaceRefinement() {
             workflow is experimental.
           </p>
         </div>
-        <div className="sticky bottom-0 z-10 space-y-2 rounded-b-xl border-t border-border bg-panel p-3 shadow-sm">
+        <div className="sticky bottom-0 z-10 shrink-0 space-y-2 rounded-b-xl border-t border-border bg-panel p-3 shadow-sm">
           {studio.error && <Notice tone="bad">{studio.error.message}</Notice>}
-          {workerMismatch && <Notice tone="warn" dismissible={false}>Selected upload belongs to another GPU. Re-upload on the selected worker.</Notice>}
           {error ? <Notice tone="bad">{error}</Notice> : null}
           <div className="flex flex-wrap items-center justify-between gap-1 text-xs text-muted">
             <span>{workers.find((w) => w.id === worker)?.label ?? 'No GPU selected'} · {mode === 'face' ? 'Face only' : mode === 'both' ? 'Face + upscale' : 'Upscale only'}</span>
-            <Badge tone={canQueue && !workerMismatch ? 'ok' : 'warn'}>{canQueue && !workerMismatch ? 'Inputs selected' : 'Setup required'}</Badge>
+            <Badge tone={canQueue ? 'ok' : 'warn'}>{canQueue ? 'Inputs selected' : 'Setup required'}</Badge>
           </div>
           <Button
             className="w-full !bg-[#183d2d] !text-white hover:!bg-[#112b20]"
             variant="primary"
             disabled={
-              busy || !canQueue || workerMismatch
+              busy || !canQueue
             }
             onClick={() => void start()}
           >

@@ -392,9 +392,20 @@ export function ProfileAssets({
 }) {
   const roles = kind === 'IMAGE' ? imageRoles : soundRoles;
   const [role, setRole] = useState<Role | null>(null);
+  const [filter, setFilter] = useState<Role | ''>('');
+  const [replaceId, setReplaceId] = useState<string | null>(null);
   const [source, setSource] = useState<'LIBRARY' | 'UPLOAD'>('LIBRARY');
   const add = (fileId: string) => {
     if (!role) return;
+    if (replaceId) {
+      onChange((previous) => ({
+        ...previous,
+        assets: previous.assets.filter((a) => !(a.role === role && a.fileId === fileId && a.fileId !== replaceId)).map((a) => a.role === role && a.fileId === replaceId ? { ...a, fileId } : a),
+      }));
+      setReplaceId(null);
+      setRole(null);
+      return;
+    }
     onChange((previous) => ({
       ...previous,
       assets: [
@@ -407,8 +418,14 @@ export function ProfileAssets({
     <Card>
       <CardTitle>{kind === 'IMAGE' ? 'Creative assets' : 'Sound library'}</CardTitle>
       <p className="mb-3 text-xs text-muted">Optional references. New scenes can still be generated.</p>
-      <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
-        {roles.map((r) => {
+      <Field label="Filter assets">
+        <Select value={filter} onChange={(e) => setFilter(e.target.value as Role | '')}>
+          <option value="">All assets</option>
+          {roles.map((r) => <option key={r} value={r}>{roleLabels[r]}</option>)}
+        </Select>
+      </Field>
+      <div className="mt-2 grid items-start gap-2 sm:grid-cols-2 xl:grid-cols-3">
+        {roles.filter((r) => !filter || r === filter).map((r) => {
           const entries = value.assets.filter((a) => a.role === r);
           return (
             <section key={r} className="min-w-0 rounded-lg border border-border p-3">
@@ -419,7 +436,7 @@ export function ProfileAssets({
               {entries.map((a) => (
                 <div key={a.fileId} className="mt-2 space-y-1">
                   {kind === 'IMAGE' ? (
-                    <div className="max-w-32">
+                    <div className="max-w-24">
                       <CreatorThumb fileId={a.fileId} label={roleLabels[r]} />
                     </div>
                   ) : (
@@ -447,6 +464,8 @@ export function ProfileAssets({
                     }
                   />
                   {!disabled && (
+                    <div className="flex flex-wrap gap-1">
+                    <Button size="sm" onClick={() => { setRole(r); setReplaceId(a.fileId); setSource('LIBRARY'); }}>Replace</Button>
                     <Button
                       size="sm"
                       onClick={() =>
@@ -458,6 +477,7 @@ export function ProfileAssets({
                     >
                       Remove
                     </Button>
+                    </div>
                   )}
                 </div>
               ))}
@@ -468,6 +488,7 @@ export function ProfileAssets({
                   className="mt-2"
                   onClick={() => {
                     setRole(r);
+                    setReplaceId(null);
                     setSource('LIBRARY');
                   }}
                 >
@@ -481,7 +502,7 @@ export function ProfileAssets({
       {role && !disabled && (
         <div className="mt-3 space-y-2 rounded-xl border border-border p-3">
           <div className="flex items-center justify-between">
-            <strong className="text-sm">Add to {roleLabels[role]}</strong>
+            <strong className="text-sm">{replaceId ? 'Replace in ' : 'Add to '}{roleLabels[role]}</strong>
             <Button size="sm" onClick={() => setRole(null)}>
               Close
             </Button>
@@ -507,15 +528,15 @@ export function ProfileAssets({
               key={role}
               brandId={brandId}
               kind={kind}
-              disabled={value.assets.length >= 80 && role !== 'AVATAR'}
-              maxFiles={role === 'AVATAR' ? 1 : 80 - value.assets.length}
+              disabled={!replaceId && value.assets.length >= 80 && role !== 'AVATAR'}
+              maxFiles={replaceId || role === 'AVATAR' ? 1 : 80 - value.assets.length}
               onAdded={add}
             />
           ) : (
             <ProfileLibraryPicker
               key={role}
               kind={kind}
-              disabled={value.assets.length >= 80 && role !== 'AVATAR'}
+              disabled={!replaceId && value.assets.length >= 80 && role !== 'AVATAR'}
               selectedIds={value.assets.filter((a) => a.role === role).map((a) => a.fileId)}
               onAdded={add}
             />
@@ -575,6 +596,7 @@ export function ProfileVoice({
             }}
           >
             <option value="">Choose worker</option>
+            {worker && !workers.data?.some((w) => w.id === worker) && <option value={worker}>Saved worker (not currently listed)</option>}
             {(workers.data ?? []).map((w) => (
               <option key={w.id} value={w.id} disabled={!w.available}>
                 {w.label}
@@ -585,6 +607,7 @@ export function ProfileVoice({
         <Field label="Locked profile">
           <Select value={profile} disabled={disabled} onChange={(e) => setProfile(e.target.value)}>
             <option value="">Choose locked voice</option>
+            {profile && !chosen?.profiles.some((p) => p.id === profile && p.locked) && <option value={profile}>Saved profile ({profile})</option>}
             {(chosen?.profiles ?? [])
               .filter((p) => p.locked)
               .map((p) => (
@@ -641,7 +664,7 @@ export function ProfileVoice({
                   });
               }}
             >
-              Set default
+              Apply voice to draft
             </Button>
             <Button disabled={!saved} onClick={() => onChange({ ...value, voiceStudio: null })}>
               Remove default

@@ -1292,6 +1292,8 @@ function LtxStudio({
   const [audioSeconds, setAudioSeconds] = useState<number | null>(null);
   const [result, setResult] = useState<CheckResult | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  const [stopBusy, setStopBusy] = useState(false);
+  const [stopNotice, setStopNotice] = useState<{ error: boolean; message: string } | null>(null);
   const [loras, setLoras] = useState<string[]>([]);
   const [queues, setQueues] = usePcQueue(
     (studio.data?.workers ?? []).map((worker) => worker.id),
@@ -1642,7 +1644,8 @@ function LtxStudio({
   }
 
   async function run(kind: 'validate' | 'generate' | 'draft') {
-    if (!form) return;
+    if (!form || busy || stopBusy) return;
+    setStopNotice(null);
     setBusy(kind);
     setResult(null);
     try {
@@ -1682,6 +1685,52 @@ function LtxStudio({
     }
   }
 
+  async function stopRender() {
+    const workerId = form?.workerId;
+    if (!workerId || stopBusy) return;
+    setStopBusy(true);
+    setStopNotice(null);
+    try {
+      const target = await api<{ workerId: string; workerLabel: string; promptId: string | null; pending: number }>(`/comfy/workers/${workerId}/current-render`);
+      if (!target.promptId) {
+        setStopNotice({ error: false, message: `${target.workerLabel}: no active ComfyUI render. Queued jobs were not changed.` });
+        return;
+      }
+      if (!window.confirm(`Stop the current ComfyUI render on ${target.workerLabel}? This can interrupt a render started outside LTX. Pending jobs are not deleted and may start next. The other PC is unaffected.`)) return;
+      const response = await post<{ workerLabel: string; stillRunning: boolean | null }>(`/comfy/workers/${workerId}/current-render/interrupt`, { promptId: target.promptId });
+      setStopNotice({ error: false, message: response.stillRunning === false ? `${response.workerLabel}: interrupt accepted; target left the running queue. Check history for its final status.` : `${response.workerLabel}: interrupt requested. Waiting for ComfyUI to finish stopping; check history.` });
+      await refresh('/comfy/ltx');
+    } catch (err) {
+      setStopNotice({ error: true, message: err instanceof Error ? err.message : 'Could not confirm the interrupt. Check the selected PC before retrying.' });
+    } finally {
+      setStopBusy(false);
+    }
+  }
+  function renderActions(machine: Worker | undefined, queue: Worker['queue'] | undefined, includeValidate = false) {
+    const label = queue === 'busy' ? 'Rendering / queued' : queue === 'offline' ? 'Offline' : machine ? 'Ready' : 'No PC';
+    return (
+      <div className="min-h-24 md:min-h-20">
+        {active ? (
+          <div className="fixed inset-x-2 bottom-[calc(4.75rem+env(safe-area-inset-bottom,0px))] z-30 rounded-xl border border-border bg-panel p-2 shadow-xl md:inset-x-auto md:bottom-5 md:right-5 md:max-w-[calc(100vw-2rem)]">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-2 px-1 text-xs text-muted" aria-live="polite">
+                <GpuDot status={queue} />
+                {machine ? gpuTitle(machine) : 'No PC'} · {label}
+              </span>
+              <div className="flex flex-wrap gap-1.5">
+                <Button variant="danger" size="sm" busy={stopBusy} disabled={!machine || busy === 'generate'} onClick={() => void stopRender()} title="Interrupt the current render on the selected PC, not the other GPU">Stop render</Button>
+                <Button size="sm" busy={busy === 'draft'} disabled={Boolean(busy) || stopBusy} onClick={() => void run('draft')} title="Save form to server without rendering">Save draft</Button>
+                {includeValidate ? <Button size="sm" busy={busy === 'validate'} disabled={Boolean(busy) || stopBusy} onClick={() => void run('validate')}>Validate</Button> : null}
+                <Button variant="primary" size="sm" busy={busy === 'generate'} disabled={Boolean(busy) || stopBusy || !machine} onClick={() => void run('generate')}>Generate</Button>
+              </div>
+            </div>
+            {stopNotice ? <p role={stopNotice.error ? 'alert' : 'status'} className={`mt-1 max-w-lg text-xs ${stopNotice.error ? 'text-bad' : 'text-muted'}`}>{stopNotice.message}</p> : null}
+          </div>
+        ) : null}
+      </div>
+    );
+  }
+
   return (
     <Async res={studio}>
       {(data) => {
@@ -1702,8 +1751,6 @@ function LtxStudio({
               : null;
           const machine = workers.find((worker) => worker.id === form.workerId);
           const queue = form.workerId ? (queues[form.workerId] ?? machine?.queue) : undefined;
-          const queueLabel =
-            queue === 'busy' ? 'Rendering' : queue === 'offline' ? 'Offline' : machine ? 'Ready' : 'No PC';
           const applyJob = (job: Studio['jobs'][number]) => {
             const s = job.settings;
             set({
@@ -2063,20 +2110,7 @@ function LtxStudio({
                       onTimeUpdate={() => enforceClip()}
                     />
                   ) : null}
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3">
-                    <span className="inline-flex items-center gap-2 text-xs text-muted">
-                      <GpuDot status={queue} />
-                      {machine ? gpuTitle(machine) : 'No PC'} · {queueLabel}
-                    </span>
-                    <div className="flex gap-2">
-                      <Button busy={busy === 'draft'} onClick={() => run('draft')}>
-                        Save
-                      </Button>
-                      <Button variant="primary" busy={busy === 'generate'} onClick={() => run('generate')}>
-                        Generate
-                      </Button>
-                    </div>
-                  </div>
+                  {renderActions(machine, queue)}
                   {result ? <ResultLines result={result} /> : null}
                 </div>
               }
@@ -2373,17 +2407,7 @@ function LtxStudio({
                     kind="video"
                   />
                 )}
-                <div className="mt-4 flex flex-wrap gap-2">
-                  <Button busy={busy === 'draft'} onClick={() => run('draft')}>
-                    Save draft
-                  </Button>
-                  <Button busy={busy === 'validate'} onClick={() => run('validate')}>
-                    Validate
-                  </Button>
-                  <Button variant="primary" busy={busy === 'generate'} onClick={() => run('generate')}>
-                    Generate
-                  </Button>
-                </div>
+                {renderActions(workers.find((worker) => worker.id === form.workerId), form.workerId ? queues[form.workerId] ?? workers.find((worker) => worker.id === form.workerId)?.queue : undefined, true)}
                 {result ? (
                   <div className="mt-3 space-y-1 text-sm">
                     {result.prompted ? (

@@ -4670,7 +4670,14 @@ function H3Tab({ onHistory = () => {}, active = true }: { onHistory?: () => void
         workers.find((w) => w.role === 'primary')?.id ??
         null,
       view: 'individual',
-      render: renderDraft({ ...LONG_VIDEO_H3_DEFAULTS, ...data.draft, aspect: h3AspectRatio(data.draft?.aspectRatio || '') ?? '9:16 (Portrait Widescreen)', megapixels: data.draft?.megapixels ?? 1.5, resolution: data.draft?.resolution ?? LONG_VIDEO_H3_DEFAULTS.resolution, samplingMode: data.draft?.samplingMode ?? LONG_VIDEO_H3_DEFAULTS.samplingMode }),
+      render: renderDraft({
+        ...LONG_VIDEO_H3_DEFAULTS,
+        ...data.draft,
+        aspect: h3AspectRatio(data.draft?.aspectRatio || '') ?? '9:16 (Portrait Widescreen)',
+        megapixels: data.draft?.megapixels ?? 1.5,
+        resolution: data.draft?.resolution ?? LONG_VIDEO_H3_DEFAULTS.resolution,
+        samplingMode: data.draft?.samplingMode ?? LONG_VIDEO_H3_DEFAULTS.samplingMode,
+      }),
       audioLocked: data.draft?.audioLocked !== false,
       shareAudio: data.draft?.shareAudio === true,
       videoLocked: data.draft?.videoLocked !== false,
@@ -4982,7 +4989,12 @@ function H3Tab({ onHistory = () => {}, active = true }: { onHistory?: () => void
             </div>
             <div className="mb-3 rounded-lg border border-border p-3">
               <h3 className="mb-2 text-sm font-semibold">Render settings</h3>
-              <RenderFields standalone value={form.render} onChange={(render) => setForm((current) => current ? { ...current, render } : current)} disabled={busy === 'save' || busy === 'generate'} />
+              <RenderFields
+                standalone
+                value={form.render}
+                onChange={(render) => setForm((current) => (current ? { ...current, render } : current))}
+                disabled={busy === 'save' || busy === 'generate'}
+              />
             </div>
             <div className="mt-3 grid gap-3 lg:grid-cols-[240px_1fr]">
               <div className="rounded-lg border border-border bg-black p-2">

@@ -691,7 +691,8 @@ export async function finishFaceChunk(
       expectedFrames === contextCount &&
       state.source.rate === 24 &&
       state.source.audio &&
-      state.options.mode !== 'upscale' && /\.mp4$/i.test(state.sourceName);
+      state.options.mode !== 'upscale' &&
+      /\.mp4$/i.test(state.sourceName);
     const rawName = direct
       ? faceScratch(job.id, 'source.mp4')
       : faceScratch(job.id, `chunk_${state.index}_${start}_${contextCount}_${expectedFrames}.mp4`);
@@ -1044,21 +1045,49 @@ export async function cleanupFaceIntermediates(ctx: Ctx, id: string) {
 /** Expire only job-owned scratch after seven days. Keep original, identity and final output.
  * Lock terminal row against Retry while cleaning; reset progress so an expired job can be rerun. */
 export async function expireFaceScratch(db: Db, env: ServiceEnv) {
-  const stale = rows<{id:string;orgId:string}>(await db.execute(sql`select id,org_id as "orgId" from generation_jobs where provider='comfyui-h3' and status in ('FAILED','CANCELLED') and settings ? 'faceRefine' and coalesce(settings->'faceRefine'->>'scratchExpired','false')<>'true' and coalesce(settings->>'longVideoStopPending','false')<>'true' and finished_at < now()-interval '7 days' order by finished_at limit 5`));
+  const stale = rows<{ id: string; orgId: string }>(
+    await db.execute(
+      sql`select id,org_id as "orgId" from generation_jobs where provider='comfyui-h3' and status in ('FAILED','CANCELLED') and settings ? 'faceRefine' and coalesce(settings->'faceRefine'->>'scratchExpired','false')<>'true' and coalesce(settings->>'longVideoStopPending','false')<>'true' and finished_at < now()-interval '7 days' order by finished_at limit 5`,
+    ),
+  );
   for (const candidate of stale) {
-    await db.transaction(async (tx) => {
-      const [job] = rows<Job>(await tx.execute(sql`select id,org_id as "orgId",prompt_id as "promptId",settings from generation_jobs where id=${candidate.id} and org_id=${candidate.orgId} and status in ('FAILED','CANCELLED') and coalesce(settings->'faceRefine'->>'scratchExpired','false')<>'true' and coalesce(settings->>'longVideoStopPending','false')<>'true' and finished_at < now()-interval '7 days' for update skip locked`));
-      if (!job?.settings.faceRefine) return;
-      const state = job.settings.faceRefine;
-      if (state.agent) {
-        const agent = await resolveFaceAgent(db,env,job.orgId,state.agent);
-        await faceAgentCall(agent,{action:'cleanup',job:job.id});
-      }
-      const dir = folder(env,job.orgId,job.id);
-      for (const name of ['chunk-input.mp4','chunk-output.mp4','final.tmp.mp4','final.tmp.mp4.agent.part','parts.txt',...state.chunks.map((_,i)=>`part-${i}.mp4`)]) await rm(join(dir,name),{force:true});
-      const next: FaceState = {...state,index:0,oomRetries:0,noFaceChunks:[],upscaleFallback:false,scratchExpired:true,phase:'Expired intermediates removed; Retry starts from original'};
-      await tx.execute(sql`update generation_jobs set settings=(settings-'faceFinalizeAt')||${JSON.stringify({faceRefine:next})}::jsonb,updated_at=now() where id=${job.id} and org_id=${job.orgId}`);
-    }).catch(()=>undefined); // unreachable agent: leave the job eligible for next maintenance pass.
+    await db
+      .transaction(async (tx) => {
+        const [job] = rows<Job>(
+          await tx.execute(
+            sql`select id,org_id as "orgId",prompt_id as "promptId",settings from generation_jobs where id=${candidate.id} and org_id=${candidate.orgId} and status in ('FAILED','CANCELLED') and coalesce(settings->'faceRefine'->>'scratchExpired','false')<>'true' and coalesce(settings->>'longVideoStopPending','false')<>'true' and finished_at < now()-interval '7 days' for update skip locked`,
+          ),
+        );
+        if (!job?.settings.faceRefine) return;
+        const state = job.settings.faceRefine;
+        if (state.agent) {
+          const agent = await resolveFaceAgent(db, env, job.orgId, state.agent);
+          await faceAgentCall(agent, { action: 'cleanup', job: job.id });
+        }
+        const dir = folder(env, job.orgId, job.id);
+        for (const name of [
+          'chunk-input.mp4',
+          'chunk-output.mp4',
+          'final.tmp.mp4',
+          'final.tmp.mp4.agent.part',
+          'parts.txt',
+          ...state.chunks.map((_, i) => `part-${i}.mp4`),
+        ])
+          await rm(join(dir, name), { force: true });
+        const next: FaceState = {
+          ...state,
+          index: 0,
+          oomRetries: 0,
+          noFaceChunks: [],
+          upscaleFallback: false,
+          scratchExpired: true,
+          phase: 'Expired intermediates removed; Retry starts from original',
+        };
+        await tx.execute(
+          sql`update generation_jobs set settings=(settings-'faceFinalizeAt')||${JSON.stringify({ faceRefine: next })}::jsonb,updated_at=now() where id=${job.id} and org_id=${job.orgId}`,
+        );
+      })
+      .catch(() => undefined); // unreachable agent: leave the job eligible for next maintenance pass.
   }
 }
 

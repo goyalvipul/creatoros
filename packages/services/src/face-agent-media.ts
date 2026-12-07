@@ -386,15 +386,13 @@ export async function saveVerifiedFaceLibrary(
         .insert(assetVersions)
         .values({ orgId: ctx.orgId, assetId: asset!.id, isMaster: true, createdBy: ctx.userId })
         .returning({ id: assetVersions.id });
-      await tx
-        .insert(assetFileLinks)
-        .values({
-          orgId: ctx.orgId,
-          assetVersionId: version!.id,
-          fileInstanceId: fileId,
-          primaryPreference: true,
-          linkReason: 'gateway-upload',
-        });
+      await tx.insert(assetFileLinks).values({
+        orgId: ctx.orgId,
+        assetVersionId: version!.id,
+        fileInstanceId: fileId,
+        primaryPreference: true,
+        linkReason: 'gateway-upload',
+      });
       await tx
         .update(logicalAssets)
         .set({ selectedVersionId: version!.id })

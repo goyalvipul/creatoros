@@ -96,7 +96,7 @@ export async function jobLtx(d: WorkerDeps) {
   const h3 = await pollRunningH3(d.db, d.env);
   const { reconcileLongVideos, runDueAiJobs, expireFaceScratch } = await import('@creatoros/services');
   await reconcileLongVideos(d.db, d.env);
-  await expireFaceScratch(d.db,d.env);
+  await expireFaceScratch(d.db, d.env);
   try {
     await runDueAiJobs(d.db, d.env);
   } catch (e) {

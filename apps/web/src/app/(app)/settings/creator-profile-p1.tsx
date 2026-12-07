@@ -420,7 +420,7 @@ type Readiness = {
   checkedAt: string;
   checks: { label: string; status: 'PASS' | 'WARNING' | 'BLOCKED'; detail: string }[];
 };
-export function ProfileReadiness({ brandId }: { brandId: string }) {
+export function ProfileReadiness({ brandId, onNavigate }: { brandId: string; onNavigate?: (target: 'Profile' | 'Visuals' | 'Audio') => void }) {
   const result = useApi<Readiness>('/ai/profile/readiness', { query: { brandId }, keepPreviousData: false });
   return (
     <Card>
@@ -436,7 +436,9 @@ export function ProfileReadiness({ brandId }: { brandId: string }) {
       </p>
       {result.error && <Notice tone="bad">{result.error.message}</Notice>}
       {!result.data && !result.error && <p className="text-sm text-muted">Checking configuration…</p>}
-      {result.data?.checks.map((check) => (
+      {result.data?.checks.map((check) => {
+        const target = /canonical|identity|reusable assets/i.test(check.label) ? 'Visuals' : /voice/i.test(check.label) ? 'Audio' : /creator profile/i.test(check.label) ? 'Profile' : null;
+        return (
         <div key={check.label} className="flex items-start gap-2 border-b border-border py-3">
           <span
             aria-label={check.status}
@@ -451,9 +453,10 @@ export function ProfileReadiness({ brandId }: { brandId: string }) {
               <span className="text-xs text-muted">{check.status}</span>
             </div>
             <p className="text-xs text-muted">{check.detail}</p>
+            {target && onNavigate && check.status !== 'PASS' && <Button size="sm" onClick={() => onNavigate(target)}>Review configuration</Button>}
           </div>
         </div>
-      ))}
+      ); })}
       {result.data && (
         <p className="mt-2 text-xs text-muted">Checked {new Date(result.data.checkedAt).toLocaleString()}</p>
       )}

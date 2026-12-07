@@ -1,6 +1,15 @@
 'use client';
 
-import { H3_ASPECTS, H3_MEGAPIXEL_MODE, LONG_VIDEO_H3_ASPECTS, LONG_VIDEO_H3_MEGAPIXELS, longVideoH3Resolutions, longVideoH3Settings, h3Canvas, h3AspectRatio } from '@creatoros/domain';
+import {
+  H3_ASPECTS,
+  H3_MEGAPIXEL_MODE,
+  LONG_VIDEO_H3_ASPECTS,
+  LONG_VIDEO_H3_MEGAPIXELS,
+  longVideoH3Resolutions,
+  longVideoH3Settings,
+  h3Canvas,
+  h3AspectRatio,
+} from '@creatoros/domain';
 import { Field, Input, Select } from '@/components/ui';
 
 export type RenderDraft = {
@@ -205,7 +214,9 @@ export function RenderFields({
           : value.samplingMode === 'dual'
             ? 'Dual pass increases GPU memory and render time. Test one short segment first.'
             : ''}{' '}
-        {standalone ? 'These settings apply to every segment in this execution.' : 'These settings apply to every new segment in the project.'}
+        {standalone
+          ? 'These settings apply to every segment in this execution.'
+          : 'These settings apply to every new segment in the project.'}
       </p>
     </div>
   );

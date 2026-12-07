@@ -129,7 +129,7 @@ func (a *Agent) streamLoop(ctx context.Context) {
 			continue
 		}
 		gate := &transferGate{}
-		s := &server.Server{P: a, Log: a.Log, Version: a.Version, Now: a.Now}
+		s := &server.Server{P: a, Log: a.Log, Version: a.Version, Now: a.Now, FFmpeg: a.tools.FFmpeg, FFprobe: a.tools.FFprobe}
 		srv := &http.Server{
 			Handler: gate.wrap(s.Handler()), ReadHeaderTimeout: 10 * time.Second,
 			IdleTimeout: 2 * time.Minute,

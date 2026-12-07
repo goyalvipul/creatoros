@@ -102,6 +102,7 @@ export type FaceState = {
   agent?: FaceAgentBinding;
   sourceFileId?: string;
   finalHash?: string;
+  scratchExpired?: boolean;
 };
 type Job = {
   id: string;
@@ -473,6 +474,10 @@ export async function prepareFaceChunk(db: Db, env: ServiceEnv, job: Job, origin
   let agentVideo: string | null = null;
   if (binding) {
     const agent = await resolveFaceAgent(db, env, job.orgId, binding);
+    // Persist the binding before staging so an interrupted preparation can be cleaned/retried.
+    await db.execute(
+      sql`update generation_jobs set settings=jsonb_set(settings,'{faceRefine,agent}',${JSON.stringify(binding)}::jsonb),updated_at=now() where id=${job.id} and org_id=${job.orgId} and status='RUNNING'`,
+    );
     await faceStageSource(db, job.orgId, agent, job.id, original, state.sourceHash, state.sourceFileId);
     const result = await faceAgentCall(agent, {
       action: 'prepare',
@@ -484,6 +489,7 @@ export async function prepareFaceChunk(db: Db, env: ServiceEnv, job: Job, origin
       padded,
       rate: state.source.rate,
       audio: Boolean(state.source.audio && options.mode !== 'upscale'),
+      reuse: /\.mp4$/i.test(state.sourceName),
       parts: state.source.frames,
       width: state.source.width,
       height: state.source.height,
@@ -496,12 +502,9 @@ export async function prepareFaceChunk(db: Db, env: ServiceEnv, job: Job, origin
     });
     await checkFaceComfyInput(origin, result.name);
     agentVideo = result.name;
-    await db.execute(
-      sql`update generation_jobs set settings=jsonb_set(settings,'{faceRefine,agent}',${JSON.stringify(binding)}::jsonb),updated_at=now() where id=${job.id} and org_id=${job.orgId} and status='RUNNING'`,
-    );
   }
   // Frame-index selection avoids keyframe seek rounding. Retiming is temporary and reversed at assembly.
-  const videoFilter = `trim=start_frame=${contextStart}:end_frame=${contextStart + contextCount},setpts=N/(24*TB),fps=24,tpad=stop_mode=clone:stop=${padded - contextCount}`;
+  const videoFilter = `trim=start_frame=${contextStart}:end_frame=${contextStart + contextCount},settb=expr=1/24,setpts=N,tpad=stop_mode=clone:stop=${padded - contextCount}`;
   const audio =
     state.source.audio && options.mode !== 'upscale'
       ? [
@@ -689,14 +692,15 @@ export async function finishFaceChunk(
       expectedFrames === contextCount &&
       state.source.rate === 24 &&
       state.source.audio &&
-      state.options.mode !== 'upscale';
+      state.options.mode !== 'upscale' &&
+      /\.mp4$/i.test(state.sourceName);
     const rawName = direct
       ? faceScratch(job.id, 'source.mp4')
       : faceScratch(job.id, `chunk_${state.index}_${start}_${contextCount}_${expectedFrames}.mp4`);
     const outputName = output ? [output.subfolder, output.filename].filter(Boolean).join('/') : '';
     if (
       !bypass &&
-      (!outputName.startsWith(`face-refine/${job.id}_${state.index}`) || !/\.mp4$/i.test(outputName))
+      (!outputName.startsWith(`face-refine/${job.id}_${state.index}_`) || !/\.mp4$/i.test(outputName))
     )
       throw badRequest('Unexpected refinement output path.');
     await faceAgentCall(agent, {
@@ -1039,6 +1043,55 @@ export async function cleanupFaceIntermediates(ctx: Ctx, id: string) {
   });
 }
 
+/** Expire only job-owned scratch after seven days. Keep original, identity and final output.
+ * Lock terminal row against Retry while cleaning; reset progress so an expired job can be rerun. */
+export async function expireFaceScratch(db: Db, env: ServiceEnv) {
+  const stale = rows<{ id: string; orgId: string }>(
+    await db.execute(
+      sql`select id,org_id as "orgId" from generation_jobs where provider='comfyui-h3' and status in ('FAILED','CANCELLED') and settings ? 'faceRefine' and coalesce(settings->'faceRefine'->>'scratchExpired','false')<>'true' and coalesce(settings->>'longVideoStopPending','false')<>'true' and finished_at < now()-interval '7 days' order by finished_at limit 5`,
+    ),
+  );
+  for (const candidate of stale) {
+    await db
+      .transaction(async (tx) => {
+        const [job] = rows<Job>(
+          await tx.execute(
+            sql`select id,org_id as "orgId",prompt_id as "promptId",settings from generation_jobs where id=${candidate.id} and org_id=${candidate.orgId} and status in ('FAILED','CANCELLED') and coalesce(settings->'faceRefine'->>'scratchExpired','false')<>'true' and coalesce(settings->>'longVideoStopPending','false')<>'true' and finished_at < now()-interval '7 days' for update skip locked`,
+          ),
+        );
+        if (!job?.settings.faceRefine) return;
+        const state = job.settings.faceRefine;
+        if (state.agent) {
+          const agent = await resolveFaceAgent(db, env, job.orgId, state.agent);
+          await faceAgentCall(agent, { action: 'cleanup', job: job.id });
+        }
+        const dir = folder(env, job.orgId, job.id);
+        for (const name of [
+          'chunk-input.mp4',
+          'chunk-output.mp4',
+          'final.tmp.mp4',
+          'final.tmp.mp4.agent.part',
+          'parts.txt',
+          ...state.chunks.map((_, i) => `part-${i}.mp4`),
+        ])
+          await rm(join(dir, name), { force: true });
+        const next: FaceState = {
+          ...state,
+          index: 0,
+          oomRetries: 0,
+          noFaceChunks: [],
+          upscaleFallback: false,
+          scratchExpired: true,
+          phase: 'Expired intermediates removed; Retry starts from original',
+        };
+        await tx.execute(
+          sql`update generation_jobs set settings=(settings-'faceFinalizeAt')||${JSON.stringify({ faceRefine: next })}::jsonb,updated_at=now() where id=${job.id} and org_id=${job.orgId}`,
+        );
+      })
+      .catch(() => undefined); // unreachable agent: leave the job eligible for next maintenance pass.
+  }
+}
+
 export async function faceControl(ctx: Ctx, id: string, action: 'retry' | 'cancel') {
   const [job] = rows<{ status: string; promptId: string | null; settings: Job['settings'] }>(
     await ctx.db.execute(sql`select status,prompt_id as "promptId",settings from generation_jobs
@@ -1050,7 +1103,7 @@ export async function faceControl(ctx: Ctx, id: string, action: 'retry' | 'cance
       throw conflict('Only a failed or cancelled job can be retried.');
     await ctx.db
       .execute(sql`update generation_jobs set status='QUEUED',error=null,prompt_id=null,external_job_id=null,
-      started_at=null,finished_at=null,updated_at=now(),settings=settings-'faceFinalizeAt'-'cancelRequested'
+      started_at=null,finished_at=null,updated_at=now(),settings=jsonb_set(settings-'faceFinalizeAt'-'cancelRequested','{faceRefine,scratchExpired}','false'::jsonb)
       where id=${id} and org_id=${ctx.orgId} and status in ('FAILED','CANCELLED')`);
   } else {
     // Do not interrupt an unrelated ComfyUI prompt. A running chunk finishes, then the job stops.

@@ -68,3 +68,19 @@ The worker picker lists only agents reporting VoiceStudio capability; a single e
 Every completed VoiceStudio job (Creative Studio, owner API and Agent Studio narration) now runs the fixed CPU-only FFmpeg gentle-v1 filter in the shared API completion path, after valid WAV and confirmed GPU cleanup and before the output is made available. Filter: `highpass=f=80,afftdn=nr=8:nf=-45:tn=1`, PCM 16-bit WAV. No agent prompt, scanner update, additional GPU or user flag is needed. The API image already includes FFmpeg. Original and enhanced WAVs are retained separately for successful jobs; only the enhanced output is attached to the project and served through the normal audio endpoint. The job stores `noiseReduction`, original and enhanced checksums, and measured enhanced duration; the UI reports completion. Filtering is bounded by 30 seconds and the existing audio size limit; failure is terminal after confirmed GPU release, never silently publishes unfiltered audio. Previously completed jobs, reference audio and Qwen/music generation are unchanged.
 
 Deployment: rebuild/redeploy API and web. Validate UI and agent narration with the same approved profile, playback/download/project attachment, unchanged duration, filter failure handling and result replay. Listening review remains required: noise reduction is not a guarantee of artifact-free audio.
+
+
+## Standalone voice design (manual Creative Studio)
+
+Select **Design a voice from a description** in VoiceStudio, choose a compatible paired Windows worker, enter the voice description (up to 1000 characters) and script (up to 4000 characters), set speed, confirm authorization and Generate audio. Creator and project are not required or modified. The standalone owner history keeps the description, script, speed, progress and downloadable WAV. Reuse script also restores the description. The saved-profile mode and creator-bound automated narration remain unchanged.
+
+The new agent checks the installed VoiceStudio OpenAPI request schema for the fixed /v1/audio/speech JSON route's instruct or instructions property, reports capability, and dispatches VoxCPM2 with the documented default voice alias and the separate description field. No temporary profile, profile overwrite or external endpoint is allowed. An old agent does not advertise design capability. Discovery is a schema compatibility check, not proof of model behavior; verify the installed backend before enabling production. Generated voices are not identity locked and repeated synthesis may vary.
+
+Deployment: rebuild API and web first, then update the paired Windows scanner agent. No database migration. Before merge/release, run CI and the scanner tests and perform a live test on the installed VoiceStudio version:
+- Confirm the local OpenAPI schema supports the chosen instruction field and default voice alias with VoxCPM2; compare clearly different descriptions without any saved profile.
+- Generate without a creator/project; confirm WAV playback, download, separate history and reuse after refresh. Check no profile or project was modified.
+- Verify a saved profile still generates exactly as before and automated narration retains its approved profile requirement.
+- Check unsupported/old agents block new design jobs, same-GPU video contention queues speech, and successful speech unloads sidecars and recovers measured VRAM before the existing denoise/validation path publishes the WAV.
+- Check timeout/ambiguous response retains the reservation, queued cancellation, and no silent provider fallback.
+
+Upstream references: https://github.com/debpalash/VoiceStudio/blob/main/docs/engines/voxcpm2.md and https://github.com/debpalash/VoiceStudio/blob/main/docs/agentic-voice.md.

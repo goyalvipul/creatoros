@@ -126,7 +126,17 @@ export async function comfyRoutes(app: FastifyInstance, deps: AppDeps): Promise<
     },
     ({ ctx }) => faceStudio(ctx),
   );
-  route({method:'GET',url:'/comfy/face-refinement/ltx/:id',tag:'ComfyUI',summary:'Completed LTX source and linked refinements',role:'OWNER',params:idParam},({ctx,params})=>ltxFaceSource(ctx,params.id));
+  route(
+    {
+      method: 'GET',
+      url: '/comfy/face-refinement/ltx/:id',
+      tag: 'ComfyUI',
+      summary: 'Completed LTX source and linked refinements',
+      role: 'OWNER',
+      params: idParam,
+    },
+    ({ ctx, params }) => ltxFaceSource(ctx, params.id),
+  );
   route(
     {
       method: 'GET',

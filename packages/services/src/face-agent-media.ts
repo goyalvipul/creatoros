@@ -180,12 +180,32 @@ export async function faceStageSource(
     }
   }
   if (localOutputPath) {
-    const sourcePath = (() => { try { return faceAgentPath(agent.output,localOutputPath); } catch { return null; } })();
+    const sourcePath = (() => {
+      try {
+        return faceAgentPath(agent.output, localOutputPath);
+      } catch {
+        return null;
+      }
+    })();
     if (sourcePath) {
-      const copied = await faceAgentCall(agent,{action:'source',job,sourceRoot:agent.output.id,sourcePath,sha:expectedHash}).catch(()=>null);
-      if (copied) { if (copied.sha256 !== expectedHash) throw badRequest('Local LTX output checksum mismatch.'); return; }
-      const recovered = await faceAgentCall(agent,{action:'inspect',job,sourcePath:dest}).catch(()=>null);
-      if (recovered) { if (recovered.sha256 !== expectedHash) throw badRequest('Staged LTX source checksum mismatch.'); return; }
+      const copied = await faceAgentCall(agent, {
+        action: 'source',
+        job,
+        sourceRoot: agent.output.id,
+        sourcePath,
+        sha: expectedHash,
+      }).catch(() => null);
+      if (copied) {
+        if (copied.sha256 !== expectedHash) throw badRequest('Local LTX output checksum mismatch.');
+        return;
+      }
+      const recovered = await faceAgentCall(agent, { action: 'inspect', job, sourcePath: dest }).catch(
+        () => null,
+      );
+      if (recovered) {
+        if (recovered.sha256 !== expectedHash) throw badRequest('Staged LTX source checksum mismatch.');
+        return;
+      }
     }
   }
   const size = (await stat(local)).size;

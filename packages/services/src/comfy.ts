@@ -1769,7 +1769,11 @@ export async function openLtxVideo(db: Db, orgId: string, jobId: string, range?:
   url.searchParams.set('type', video.type || 'output');
   let upstream: Response;
   try {
-    upstream = await fetch(url, { headers: range ? { range } : {}, redirect:'error', signal: AbortSignal.timeout(60_000) });
+    upstream = await fetch(url, {
+      headers: range ? { range } : {},
+      redirect: 'error',
+      signal: AbortSignal.timeout(60_000),
+    });
   } catch {
     throw badRequest('Creator OS could not reach the PC that has this video.');
   }

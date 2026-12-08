@@ -2540,7 +2540,7 @@ function LtxStudio({
                   jobs={data.jobs.filter((job) => inWorkspace(job, scope))}
                   workerId={form.workerId}
                   kind="video"
-                    allowFaceRefine
+                  allowFaceRefine
                 />
                 <div className="flex flex-wrap gap-2">
                   <Link
@@ -3357,7 +3357,9 @@ function LastOnMachine({
               </p>
             )
           ) : null}
-          {allowFaceRefine && kind === 'video' && job.status === 'SUCCEEDED' ? <LtxFaceLink jobId={job.id} /> : null}
+          {allowFaceRefine && kind === 'video' && job.status === 'SUCCEEDED' ? (
+            <LtxFaceLink jobId={job.id} />
+          ) : null}
           {file?.fileId ? (
             <a className="text-accent" href={`/library?file=${file.fileId}`}>
               Open {file.fileName ?? 'file'} in the library

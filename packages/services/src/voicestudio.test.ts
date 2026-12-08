@@ -38,6 +38,26 @@ describe('VoiceStudio agent contract', () => {
     expect(voiceStudioInput.safeParse({ ...input, profileId: '../secret' }).success).toBe(false);
     expect(voiceStudioInput.safeParse({ ...input, rightsConfirmed: false }).success).toBe(false);
   });
+  it('accepts standalone original voice design and rejects mixed or invalid requests', () => {
+    const input = {
+      requestId: '00000000-0000-4000-8000-000000000001',
+      workerId: '00000000-0000-4000-8000-000000000002',
+      mode: 'design',
+      voiceDescription: '  Deep, warm narrator with a measured pace.  ',
+      text: 'Hello.',
+      speed: 1,
+      rightsConfirmed: true,
+    };
+    expect(voiceStudioInput.parse(input).voiceDescription).toBe('Deep, warm narrator with a measured pace.');
+    expect(voiceStudioInput.safeParse({ ...input, voiceDescription: '   ' }).success).toBe(false);
+    expect(voiceStudioInput.safeParse({ ...input, voiceDescription: 'x'.repeat(1001) }).success).toBe(false);
+    expect(voiceStudioInput.safeParse({ ...input, profileId: 'test-voice' }).success).toBe(false);
+    expect(voiceStudioInput.safeParse({ ...input, profileRevision: 'a'.repeat(64) }).success).toBe(false);
+    expect(voiceStudioInput.safeParse({ ...input, brandId: input.workerId }).success).toBe(false);
+    expect(voiceStudioInput.safeParse({ ...input, projectId: input.workerId }).success).toBe(false);
+    expect(voiceStudioInput.safeParse({ ...input, mode: 'saved' }).success).toBe(false);
+    expect(voiceStudioInput.safeParse({ ...input, rightsConfirmed: false }).success).toBe(false);
+  });
   it('rejects invalid or truncated WAVs', () => {
     expect(() => validateVoiceStudioWav(Buffer.from('not a wav'))).toThrow();
     const wav = Buffer.alloc(48044);

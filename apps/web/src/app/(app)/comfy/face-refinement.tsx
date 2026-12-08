@@ -235,11 +235,11 @@ export function FaceRefinement() {
     return ()=>window.removeEventListener('hashchange',read);
   }, []);
   useEffect(() => {
-    if (!workspace.ready || !ltx || appliedHandoff === ltx.id) return;
+    if (!workspace.ready || !ltx || appliedHandoff === `${workspaceId}:${ltx.id}:${ltx.target?.id ?? ''}`) return;
     setSource({ltxJobId:ltx.id,label:ltx.filename});
     setWorker(ltx.target?.id ?? '');
     setChoice({workspaceId,creatorId:ltx.brandId ?? workspaceId,referenceId:''});
-    setRootId('');setReference(null);setAppliedHandoff(ltx.id);
+    setRootId('');setReference(null);setAppliedHandoff(`${workspaceId}:${ltx.id}:${ltx.target?.id ?? ''}`);
   },[ltx,appliedHandoff,workspace.ready,workspaceId]);
   useEffect(() => {
     if (new URLSearchParams(window.location.hash.split('?')[1] ?? '').has('ltxJobId')) return;
@@ -301,7 +301,7 @@ export function FaceRefinement() {
     (historyFilter === 'succeeded' && item.status === 'SUCCEEDED') ||
     (historyFilter === 'failed' && ['FAILED', 'CANCELLED'].includes(item.status)),
   );
-  const ltxReady = !handoffJob || Boolean(ltx && appliedHandoff === ltx.id && source?.ltxJobId === ltx.id && ltx.target?.id === worker && (!ltx.brandId || creatorId === ltx.brandId || mode === 'upscale'));
+  const ltxReady = !handoffJob || Boolean(ltx && appliedHandoff === `${workspaceId}:${ltx.id}:${ltx.target?.id ?? ''}` && source?.ltxJobId === ltx.id && ltx.target?.id === worker && (!ltx.brandId || creatorId === ltx.brandId || mode === 'upscale'));
   const canQueue = Boolean(ltxReady && worker && source && choiceReady && (mode === 'upscale' || (creatorId ? identityReady : reference)));
   const cleanMedia = (m: Media) =>
     m.ltxJobId ? {ltxJobId:m.ltxJobId} : m.longVideoId && m.sceneId
@@ -547,6 +547,7 @@ export function FaceRefinement() {
                 <p className="text-xs text-muted">{ltx.sourceWorkerLabel} → {ltx.target?.label ?? 'RTX 3090 unavailable'}</p>
                 {!ltx.target ? <Notice tone="bad">Configure exactly one enabled RTX 3090 with 24 GB VRAM.</Notice> : ltx.target.lastOk === false ? <Notice tone="warn">RTX 3090 last reported offline.</Notice> : null}
               </>}
+              <Button size="sm" variant="ghost" disabled={busy} onClick={()=>void handoff.mutate()}>Reload source / GPU</Button>
               <Button size="sm" variant="ghost" disabled={busy} onClick={()=>{setHandoffJob(null);setAppliedHandoff(null);setSource(null);window.history.replaceState(null,'','#face');}}>Choose another source</Button>
             </div> : <MediaPicker kind="video" worker={worker} value={source} onChange={setSource} disabled={busy} />}
             {mode !== 'upscale' && !creatorId ? (

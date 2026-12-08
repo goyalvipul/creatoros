@@ -2481,6 +2481,7 @@ function LtxStudio({
                     jobs={data.jobs.filter((job) => inWorkspace(job, scope))}
                     workerId={form.workerId}
                     kind="video"
+                    allowFaceRefine
                   />
                 )}
                 {renderActions(
@@ -2539,6 +2540,7 @@ function LtxStudio({
                   jobs={data.jobs.filter((job) => inWorkspace(job, scope))}
                   workerId={form.workerId}
                   kind="video"
+                    allowFaceRefine
                 />
                 <div className="flex flex-wrap gap-2">
                   <Link
@@ -3308,10 +3310,12 @@ function LastOnMachine({
   jobs,
   workerId,
   kind,
+  allowFaceRefine = false,
 }: {
   jobs: Studio['jobs'];
   workerId: string | null;
   kind: 'video' | 'audio';
+  allowFaceRefine?: boolean;
 }) {
   const job = jobs.find((j) => (j.settings as { workerId?: string }).workerId === workerId);
   if (!workerId) return null;
@@ -3353,7 +3357,7 @@ function LastOnMachine({
               </p>
             )
           ) : null}
-          {kind === 'video' && job.status === 'SUCCEEDED' ? <LtxFaceLink jobId={job.id} /> : null}
+          {allowFaceRefine && kind === 'video' && job.status === 'SUCCEEDED' ? <LtxFaceLink jobId={job.id} /> : null}
           {file?.fileId ? (
             <a className="text-accent" href={`/library?file=${file.fileId}`}>
               Open {file.fileName ?? 'file'} in the library

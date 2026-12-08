@@ -31,8 +31,8 @@ export async function ltxFaceSource(ctx: Ctx, id: string) {
 
 export async function readLtxFaceSource(ctx: Ctx, id: string, limit: number) {
   const source = await resolveLtxFaceSource(ctx,id);
-  const { upstream, filename } = await openLtxVideo(ctx.db,ctx.orgId,id);
-  if (upstream.status !== 200 || !upstream.body || filename !== source.filename) {
+  const { upstream, filename, video, workerId } = await openLtxVideo(ctx.db,ctx.orgId,id);
+  if (upstream.status !== 200 || !upstream.body || filename !== source.filename || workerId !== source.sourceWorkerId || video.subfolder !== source.video.subfolder || video.node !== source.video.node || video.type !== source.video.type) {
     await upstream.body?.cancel().catch(()=>undefined);
     throw badRequest('The completed LTX output is unavailable on its rendering PC.');
   }

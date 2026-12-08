@@ -1147,10 +1147,19 @@ export async function faceControl(ctx: Ctx, id: string, action: 'retry' | 'cance
   if (action === 'retry') {
     if (!['FAILED', 'CANCELLED'].includes(job.status))
       throw conflict('Only a failed or cancelled job can be retried.');
-    await ctx.db
-      .execute(sql`update generation_jobs set status='QUEUED',error=null,prompt_id=null,external_job_id=null,
+    await ctx.db.transaction(async(tx)=>{
+      const sourceId=job.settings.faceRefine?.sourceLtxJobId;
+      if(sourceId){
+        await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${ctx.orgId + ':ltx-face:' + sourceId},0))`);
+        const existing=rows<{id:string}>(await tx.execute(sql`select id from generation_jobs where org_id=${ctx.orgId} and provider='comfyui-h3' and status in ('QUEUED','RUNNING') and settings->'faceRefine'->>'sourceLtxJobId'=${sourceId} and id<>${id} limit 1`))[0];
+        if(existing) throw conflict('Another refinement of this LTX video is already active.');
+        const target=ltxFaceTarget(await listGpuWorkers(ctx));
+        if(!target || target.id!==job.settings.workerId) throw badRequest('The original RTX 3090 is no longer available; start a new handoff.');
+      }
+      await tx.execute(sql`update generation_jobs set status='QUEUED',error=null,prompt_id=null,external_job_id=null,
       started_at=null,finished_at=null,updated_at=now(),settings=jsonb_set(settings-'faceFinalizeAt'-'cancelRequested','{faceRefine,scratchExpired}','false'::jsonb)
       where id=${id} and org_id=${ctx.orgId} and status in ('FAILED','CANCELLED')`);
+    });
   } else {
     // Do not interrupt an unrelated ComfyUI prompt. A running chunk finishes, then the job stops.
     await ctx.db.execute(sql`update generation_jobs set status='CANCELLED',finished_at=now(),updated_at=now()

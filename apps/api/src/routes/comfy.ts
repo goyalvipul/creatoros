@@ -512,6 +512,16 @@ export async function comfyRoutes(app: FastifyInstance, deps: AppDeps): Promise<
   route(
     {
       method: 'GET',
+      url: '/comfy/voicestudio/standalone/jobs',
+      tag: 'ComfyUI',
+      summary: 'VoiceStudio standalone designed voice history',
+      role: 'OWNER',
+    },
+    ({ ctx }) => voiceStudioJobs(ctx, null),
+  );
+  route(
+    {
+      method: 'GET',
       url: '/comfy/voicestudio/creators/:id/jobs',
       tag: 'ComfyUI',
       summary: 'VoiceStudio job history for a creator',

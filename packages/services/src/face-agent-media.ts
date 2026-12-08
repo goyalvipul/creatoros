@@ -153,6 +153,7 @@ export async function faceStageSource(
   local: string,
   expectedHash: string,
   fileId?: string,
+  localOutputPath?: string,
 ) {
   const name = faceScratch(job, 'source.mp4');
   const dest = faceAgentPath(agent.input, name);
@@ -176,6 +177,35 @@ export async function faceStageSource(
       });
       if (copied.sha256 !== expectedHash) throw badRequest('Local source checksum mismatch.');
       return;
+    }
+  }
+  if (localOutputPath) {
+    const sourcePath = (() => {
+      try {
+        return faceAgentPath(agent.output, localOutputPath);
+      } catch {
+        return null;
+      }
+    })();
+    if (sourcePath) {
+      const copied = await faceAgentCall(agent, {
+        action: 'source',
+        job,
+        sourceRoot: agent.output.id,
+        sourcePath,
+        sha: expectedHash,
+      }).catch(() => null);
+      if (copied) {
+        if (copied.sha256 !== expectedHash) throw badRequest('Local LTX output checksum mismatch.');
+        return;
+      }
+      const recovered = await faceAgentCall(agent, { action: 'inspect', job, sourcePath: dest }).catch(
+        () => null,
+      );
+      if (recovered) {
+        if (recovered.sha256 !== expectedHash) throw badRequest('Staged LTX source checksum mismatch.');
+        return;
+      }
     }
   }
   const size = (await stat(local)).size;

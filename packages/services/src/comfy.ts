@@ -1736,6 +1736,17 @@ export async function pollRunningLtx(db: Db, env: ServiceEnv) {
 }
 
 /** Streams the finished video from the PC that rendered it. The browser never sees that address. */
+export function selectLtxPlaybackOutput(outputs: SavedVideo[]) {
+  return (
+    outputs.find((o) => o.node === '25' && /\.mp4$/i.test(o.filename)) ??
+    outputs.find((o) => o.node === '610' && /-audio\.mp4$/i.test(o.filename)) ??
+    outputs.find((o) => o.node === '610' && /\.mp4$/i.test(o.filename)) ??
+    outputs.find((o) => o.node === '400' && /\.mp4$/i.test(o.filename)) ??
+    outputs.find((o) => /-audio\.mp4$/i.test(o.filename)) ??
+    outputs.find((o) => /\.mp4$/i.test(o.filename))
+  );
+}
+
 export async function openLtxVideo(db: Db, orgId: string, jobId: string, range?: string) {
   const [job] = rowsOf<{ settings: LtxSettings; status: string }>(
     await db.execute(sql`
@@ -1744,13 +1755,7 @@ export async function openLtxVideo(db: Db, orgId: string, jobId: string, range?:
   );
   if (!job) throw notFound('Video');
   const outputs = job.settings?.outputs ?? [];
-  const video =
-    outputs.find((o) => o.node === '25' && /\.mp4$/i.test(o.filename)) ??
-    outputs.find((o) => o.node === '610' && /-audio\.mp4$/i.test(o.filename)) ??
-    outputs.find((o) => o.node === '610' && /\.mp4$/i.test(o.filename)) ??
-    outputs.find((o) => o.node === '400' && /\.mp4$/i.test(o.filename)) ??
-    outputs.find((o) => /-audio\.mp4$/i.test(o.filename)) ??
-    outputs.find((o) => /\.mp4$/i.test(o.filename));
+  const video = selectLtxPlaybackOutput(outputs);
   if (!video) throw notFound('Video');
   const [worker] = await db
     .select()
@@ -1764,9 +1769,13 @@ export async function openLtxVideo(db: Db, orgId: string, jobId: string, range?:
   url.searchParams.set('type', video.type || 'output');
   let upstream: Response;
   try {
-    upstream = await fetch(url, { headers: range ? { range } : {}, signal: AbortSignal.timeout(60_000) });
+    upstream = await fetch(url, {
+      headers: range ? { range } : {},
+      redirect: 'error',
+      signal: AbortSignal.timeout(60_000),
+    });
   } catch {
     throw badRequest('Creator OS could not reach the PC that has this video.');
   }
-  return { upstream, filename: video.filename };
+  return { upstream, filename: video.filename, video, workerId: worker.id };
 }

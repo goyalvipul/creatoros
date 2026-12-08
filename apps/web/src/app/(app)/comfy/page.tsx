@@ -51,6 +51,7 @@ import { useWorkspace } from '@/lib/workspace';
 import { LongVideos } from './long-videos';
 import { RenderFields, renderDraft, parseRenderDraft, type RenderDraft } from './h3-render-settings';
 import { FaceRefinement } from './face-refinement';
+import { LtxFaceLink } from './ltx-face-link';
 import { LiveStudio } from './live-studio';
 import { AutoGen } from './autogen';
 import { AiPromptTools, AiSwitch } from '@/components/ai-tools';
@@ -829,6 +830,7 @@ function HistoryTab({ onUse }: { onUse: (clip: SavedClip) => void }) {
                     />
                   </div>
                 ) : null}
+                {job.kind === 'LTX' && job.status === 'SUCCEEDED' ? <LtxFaceLink jobId={job.id} /> : null}
                 {job.files?.some((f) => f.fileId) ? (
                   <div className="mt-2 flex flex-wrap items-center gap-2">
                     {job.files
@@ -2479,6 +2481,7 @@ function LtxStudio({
                     jobs={data.jobs.filter((job) => inWorkspace(job, scope))}
                     workerId={form.workerId}
                     kind="video"
+                    allowFaceRefine
                   />
                 )}
                 {renderActions(
@@ -2537,6 +2540,7 @@ function LtxStudio({
                   jobs={data.jobs.filter((job) => inWorkspace(job, scope))}
                   workerId={form.workerId}
                   kind="video"
+                  allowFaceRefine
                 />
                 <div className="flex flex-wrap gap-2">
                   <Link
@@ -2904,6 +2908,7 @@ function StudioResult({
           Compare
         </button>
       </div>
+      {tag === 'LTX' && ready && job ? <LtxFaceLink jobId={job.id} /> : null}
       {trim && fileId ? (
         <VideoTrim fileId={fileId} projectId={job?.projectId ?? null} onClose={() => setTrim(false)} />
       ) : null}
@@ -3305,10 +3310,12 @@ function LastOnMachine({
   jobs,
   workerId,
   kind,
+  allowFaceRefine = false,
 }: {
   jobs: Studio['jobs'];
   workerId: string | null;
   kind: 'video' | 'audio';
+  allowFaceRefine?: boolean;
 }) {
   const job = jobs.find((j) => (j.settings as { workerId?: string }).workerId === workerId);
   if (!workerId) return null;
@@ -3349,6 +3356,9 @@ function LastOnMachine({
                 This voice was only a preview on the PC and is no longer there. Generate it again.
               </p>
             )
+          ) : null}
+          {allowFaceRefine && kind === 'video' && job.status === 'SUCCEEDED' ? (
+            <LtxFaceLink jobId={job.id} />
           ) : null}
           {file?.fileId ? (
             <a className="text-accent" href={`/library?file=${file.fileId}`}>

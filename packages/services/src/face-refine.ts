@@ -25,6 +25,8 @@ import { effectiveCreatorProduction } from './creator-identity';
 import { faceIdentityProfile, selectFaceIdentity } from './face-identity';
 export { faceIdentityProfile } from './face-identity';
 import { openLongVideoFile } from './long-videos';
+import { ltxFaceTarget, readLtxFaceSource, resolveLtxFaceSource } from './ltx-face-source';
+export { ltxFaceSource } from './ltx-face-source';
 import { systemCtx } from './types';
 import {
   buildFaceRefineGraph,
@@ -67,6 +69,7 @@ type Media = {
   uploadWorkerId?: string;
   longVideoId?: string;
   sceneId?: string;
+  ltxJobId?: string;
 };
 type LibraryDestination = { brandId: string; rootId: string };
 type Probe = {
@@ -105,6 +108,9 @@ export type FaceState = {
   graphVersion?: string;
   agent?: FaceAgentBinding;
   sourceFileId?: string;
+  sourceLtxJobId?: string;
+  sourceLtxWorkerId?: string;
+  sourceLtxOutputPath?: string;
   finalHash?: string;
   scratchExpired?: boolean;
 };
@@ -229,6 +235,10 @@ function colorArgs(source: Probe) {
   return flags;
 }
 async function media(ctx: Ctx, item: Media, kind: 'video' | 'image') {
+  if (item.ltxJobId) {
+    if (kind !== 'video' || item.fileId || item.uploadName || item.uploadWorkerId || item.longVideoId || item.sceneId) throw badRequest('Choose exactly one LTX video source.');
+    return readLtxFaceSource(ctx,item.ltxJobId,MAX_BYTES);
+  }
   if (kind === 'video' && item.longVideoId && item.sceneId) {
     const source = await openLongVideoFile(ctx, item.longVideoId, 'take', item.sceneId);
     if ((await stat(source.abs)).size > MAX_BYTES) throw badRequest('Scene exceeds 250 MB.');
@@ -344,6 +354,14 @@ export async function queueFaceRefine(
   if (!worker?.enabled) throw badRequest('Choose an enabled GPU.');
   if ((worker.reportedVramGb ?? worker.expectedVramGb ?? 24) < 24)
     throw badRequest('Use a 24 GB GPU for this initial release.');
+  const ltx = input.source.ltxJobId ? await resolveLtxFaceSource(ctx,input.source.ltxJobId) : null;
+  if (ltx) {
+    const target = ltxFaceTarget(await listGpuWorkers(ctx));
+    if (!target || worker.id !== target.id) throw badRequest('LTX refinement requires the enabled 24 GB RTX 3090.');
+    if (ltx.brandId && input.creatorId !== ltx.brandId && input.options.mode !== 'upscale') throw badRequest('Select the original LTX project creator.');
+    const existing = rows<{id:string}>(await ctx.db.execute(sql`select id from generation_jobs where org_id=${ctx.orgId} and provider='comfyui-h3' and status in ('QUEUED','RUNNING') and settings->'faceRefine'->>'sourceLtxJobId'=${ltx.id} limit 1`))[0];
+    if (existing) return {id:existing.id,reused:true};
+  }
   const preflight = await facePreflight(ctx, worker.id, input.options);
   if (!preflight.ready) throw badRequest(preflight.issues.join('; '));
   if (input.identityFileId && (!input.creatorId || input.options.mode === 'upscale' || input.reference))
@@ -414,6 +432,9 @@ export async function queueFaceRefine(
     const face: FaceState = {
       sourceName: source.name,
       sourceFileId: input.source.fileId,
+      sourceLtxJobId: ltx?.id,
+      sourceLtxWorkerId: ltx?.sourceWorkerId,
+      sourceLtxOutputPath: ltx && (ltx.video.type || 'output') === 'output' ? [ltx.video.subfolder,ltx.video.filename].filter(Boolean).join('/') : undefined,
       agent: faceAgentBinding(ctx.env, worker.id) ?? undefined,
       sourceHash: hash(source.bytes),
       referenceHash: ref ? hash(ref.bytes) : null,
@@ -432,15 +453,24 @@ export async function queueFaceRefine(
       library: input.library,
       libraryStatus: input.library ? 'PENDING' : undefined,
     };
-    await ctx.db.insert(generationJobs).values({
+    const queued = await ctx.db.transaction(async (tx) => {
+      if (ltx) {
+        await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${ctx.orgId + ':ltx-face:' + ltx.id},0))`);
+        const existing = rows<{id:string}>(await tx.execute(sql`select id from generation_jobs where org_id=${ctx.orgId} and provider='comfyui-h3' and status in ('QUEUED','RUNNING') and settings->'faceRefine'->>'sourceLtxJobId'=${ltx.id} limit 1`))[0];
+        if (existing) return {id:existing.id,reused:true};
+      }
+      await tx.insert(generationJobs).values({
       id,
       orgId: ctx.orgId,
       provider: 'comfyui-h3',
       status: 'QUEUED',
       settings: { workerId: worker.id, workerLabel: worker.label, faceRefine: face },
       workflow: { format: 'api', source: FACE_GRAPH_VERSION, executions: [] },
+      });
+      return {id,reused:false};
     });
-    return { id };
+    if (queued.reused) await rm(dir,{recursive:true,force:true});
+    return queued;
   } catch (err) {
     await rm(dir, { recursive: true, force: true });
     throw err;
@@ -491,7 +521,7 @@ export async function prepareFaceChunk(db: Db, env: ServiceEnv, job: Job, origin
     await db.execute(
       sql`update generation_jobs set settings=jsonb_set(settings,'{faceRefine,agent}',${JSON.stringify(binding)}::jsonb),updated_at=now() where id=${job.id} and org_id=${job.orgId} and status='RUNNING'`,
     );
-    await faceStageSource(db, job.orgId, agent, job.id, original, state.sourceHash, state.sourceFileId);
+    await faceStageSource(db, job.orgId, agent, job.id, original, state.sourceHash, state.sourceFileId, state.sourceLtxWorkerId === job.settings.workerId ? state.sourceLtxOutputPath : undefined);
     const result = await faceAgentCall(agent, {
       action: 'prepare',
       job: job.id,
@@ -949,6 +979,7 @@ export async function getFaceExecution(ctx: Ctx, id: string, attempt?: number) {
     referenceHash: state.referenceHash,
     creatorId: state.creatorId,
     referenceFileId: state.referenceFileId,
+    sourceLtxJobId: state.sourceLtxJobId,
     source: state.source,
     options: state.options,
     seed: state.seed,

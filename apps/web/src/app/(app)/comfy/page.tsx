@@ -51,6 +51,7 @@ import { useWorkspace } from '@/lib/workspace';
 import { LongVideos } from './long-videos';
 import { RenderFields, renderDraft, parseRenderDraft, type RenderDraft } from './h3-render-settings';
 import { FaceRefinement } from './face-refinement';
+import { LtxFaceLink } from './ltx-face-link';
 import { LiveStudio } from './live-studio';
 import { AutoGen } from './autogen';
 import { AiPromptTools, AiSwitch } from '@/components/ai-tools';
@@ -829,6 +830,7 @@ function HistoryTab({ onUse }: { onUse: (clip: SavedClip) => void }) {
                     />
                   </div>
                 ) : null}
+                {job.kind === 'LTX' && job.status === 'SUCCEEDED' ? <LtxFaceLink jobId={job.id} /> : null}
                 {job.files?.some((f) => f.fileId) ? (
                   <div className="mt-2 flex flex-wrap items-center gap-2">
                     {job.files
@@ -2904,6 +2906,7 @@ function StudioResult({
           Compare
         </button>
       </div>
+      {tag === 'LTX' && ready && job ? <LtxFaceLink jobId={job.id} /> : null}
       {trim && fileId ? (
         <VideoTrim fileId={fileId} projectId={job?.projectId ?? null} onClose={() => setTrim(false)} />
       ) : null}
@@ -3350,6 +3353,7 @@ function LastOnMachine({
               </p>
             )
           ) : null}
+          {kind === 'video' && job.status === 'SUCCEEDED' ? <LtxFaceLink jobId={job.id} /> : null}
           {file?.fileId ? (
             <a className="text-accent" href={`/library?file=${file.fileId}`}>
               Open {file.fileName ?? 'file'} in the library

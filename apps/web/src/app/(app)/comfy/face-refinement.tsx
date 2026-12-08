@@ -8,6 +8,7 @@ import { LibraryImage } from '@/components/library-image';
 import { Badge, Button, Card, CardTitle, Field, Input, Notice, Select } from '@/components/ui';
 import { VideoThumb } from '@/components/video-thumb';
 import { FaceComparison } from './face-refinement-comparison';
+import type { LtxFaceInfo } from './ltx-face-link';
 
 type Media = {
   fileId?: string;
@@ -15,6 +16,7 @@ type Media = {
   uploadWorkerId?: string;
   longVideoId?: string;
   sceneId?: string;
+  ltxJobId?: string;
   label: string;
 };
 type Mode = 'face' | 'both' | 'upscale';
@@ -184,6 +186,10 @@ export function FaceRefinement() {
   const studio = useApi<Studio>(endpoint, { refreshInterval: 4000 });
   const [worker, setWorker] = useState('');
   const [source, setSource] = useState<Media | null>(null);
+  const [handoffJob,setHandoffJob] = useState<string|null>(null);
+  const handoff = useApi<LtxFaceInfo>(handoffJob ? `${endpoint}/ltx/${handoffJob}` : null,{keepPreviousData:false});
+  const ltx = handoff.data?.id === handoffJob ? handoff.data : undefined;
+  const [appliedHandoff,setAppliedHandoff] = useState<string|null>(null);
   const [reference, setReference] = useState<Media | null>(null);
   const workspace = useWorkspace();
   const workspaceId = workspace.id ?? '';
@@ -221,6 +227,22 @@ export function FaceRefinement() {
   const identityReady = choiceReady && !profile.error && Boolean(selectedReference?.available);
 
   useEffect(() => {
+    const read = () => {
+      const id = new URLSearchParams(window.location.hash.split('?')[1] ?? '').get('ltxJobId');
+      if (id && /^[0-9a-f-]{36}$/i.test(id)) {setHandoffJob(id);setAppliedHandoff(null);setSource(null);}
+    };
+    read();window.addEventListener('hashchange',read);
+    return ()=>window.removeEventListener('hashchange',read);
+  }, []);
+  useEffect(() => {
+    if (!workspace.ready || !ltx || appliedHandoff === ltx.id) return;
+    setSource({ltxJobId:ltx.id,label:ltx.filename});
+    setWorker(ltx.target?.id ?? '');
+    setChoice({workspaceId,creatorId:ltx.brandId ?? workspaceId,referenceId:''});
+    setRootId('');setReference(null);setAppliedHandoff(ltx.id);
+  },[ltx,appliedHandoff,workspace.ready,workspaceId]);
+  useEffect(() => {
+    if (new URLSearchParams(window.location.hash.split('?')[1] ?? '').has('ltxJobId')) return;
     try {
       const raw = sessionStorage.getItem('cos-face-source');
       if (!raw) return;
@@ -266,11 +288,11 @@ export function FaceRefinement() {
   const [historyFilter, setHistoryFilter] = useState<'all' | 'active' | 'succeeded' | 'failed'>('all');
   const workers = studio.data?.workers ?? [];
   useEffect(() => {
-    if (!worker) {
+    if (!worker && !handoffJob) {
       const preferred = studio.data?.workers.find((w) => (w.vram ?? 0) >= 24);
       if (preferred) setWorker(preferred.id);
     }
-  }, [studio.data, worker]);
+  }, [studio.data, worker, handoffJob]);
   const jobs = studio.data?.jobs ?? [];
   const job = jobs.find((j) => j.id === selected) ?? jobs[0];
   const filteredJobs = jobs.filter((item) =>
@@ -279,9 +301,10 @@ export function FaceRefinement() {
     (historyFilter === 'succeeded' && item.status === 'SUCCEEDED') ||
     (historyFilter === 'failed' && ['FAILED', 'CANCELLED'].includes(item.status)),
   );
-  const canQueue = Boolean(worker && source && choiceReady && (mode === 'upscale' || (creatorId ? identityReady : reference)));
+  const ltxReady = !handoffJob || Boolean(ltx && appliedHandoff === ltx.id && source?.ltxJobId === ltx.id && ltx.target?.id === worker && (!ltx.brandId || creatorId === ltx.brandId || mode === 'upscale'));
+  const canQueue = Boolean(ltxReady && worker && source && choiceReady && (mode === 'upscale' || (creatorId ? identityReady : reference)));
   const cleanMedia = (m: Media) =>
-    m.longVideoId && m.sceneId
+    m.ltxJobId ? {ltxJobId:m.ltxJobId} : m.longVideoId && m.sceneId
       ? { longVideoId: m.longVideoId, sceneId: m.sceneId }
       : m.fileId
         ? { fileId: m.fileId }
@@ -291,6 +314,7 @@ export function FaceRefinement() {
           };
   async function start() {
     if (
+      !ltxReady ||
       !source ||
       !worker ||
       !choiceReady ||
@@ -381,7 +405,7 @@ export function FaceRefinement() {
               </Select>
             </Field>
             <Field label="GPU machine">
-              <Select value={worker} onChange={(e) => setWorker(e.target.value)} disabled={busy}>
+              <Select value={worker} onChange={(e) => setWorker(e.target.value)} disabled={busy || Boolean(handoffJob)}>
                 <option value="">Choose a 24 GB GPU</option>
                 {workers.map((w) => (
                   <option key={w.id} value={w.id} disabled={w.vram !== null && w.vram < 24}>
@@ -402,7 +426,7 @@ export function FaceRefinement() {
                   setRootId('');
                   setError(null);
                 }}
-                disabled={busy || !choiceReady}
+                disabled={busy || !choiceReady || Boolean(ltx?.brandId)}
               >
                 <option value="">Custom reference / no creator</option>
                 {creatorId && !brands.some((brand) => brand.id === creatorId) ? (
@@ -515,7 +539,16 @@ export function FaceRefinement() {
             </div>
           ) : null}
           <div className="grid gap-2">
-            <MediaPicker kind="video" worker={worker} value={source} onChange={setSource} disabled={busy} />
+            {handoffJob ? <div className="space-y-2 rounded-lg border border-border p-3">
+              <p className="font-semibold text-sm">LTX source video</p>
+              {handoff.error ? <Notice tone="bad">{handoff.error.message}</Notice> : !ltx ? <p className="text-xs text-muted">Resolving LTX output…</p> : <>
+                <VideoThumb src={`/api/v1/comfy/jobs/${ltx.id}/video`} className="w-full" />
+                <p className="break-all text-xs">{ltx.filename}</p>
+                <p className="text-xs text-muted">{ltx.sourceWorkerLabel} → {ltx.target?.label ?? 'RTX 3090 unavailable'}</p>
+                {!ltx.target ? <Notice tone="bad">Configure exactly one enabled RTX 3090 with 24 GB VRAM.</Notice> : ltx.target.lastOk === false ? <Notice tone="warn">RTX 3090 last reported offline.</Notice> : null}
+              </>}
+              <Button size="sm" variant="ghost" disabled={busy} onClick={()=>{setHandoffJob(null);setAppliedHandoff(null);setSource(null);window.history.replaceState(null,'','#face');}}>Choose another source</Button>
+            </div> : <MediaPicker kind="video" worker={worker} value={source} onChange={setSource} disabled={busy} />}
             {mode !== 'upscale' && !creatorId ? (
               <MediaPicker
                 kind="image"

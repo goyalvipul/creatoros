@@ -29,6 +29,7 @@ import {
   getH3Studio,
   faceStudio,
   faceIdentityProfile,
+  ltxFaceSource,
   saveFaceToLibrary,
   cleanupFaceIntermediates,
   queueFaceRefine,
@@ -112,6 +113,7 @@ export async function comfyRoutes(app: FastifyInstance, deps: AppDeps): Promise<
       uploadWorkerId: uuid.optional(),
       longVideoId: uuid.optional(),
       sceneId: uuid.optional(),
+      ltxJobId: uuid.optional(),
     })
     .strict();
   route(
@@ -124,6 +126,7 @@ export async function comfyRoutes(app: FastifyInstance, deps: AppDeps): Promise<
     },
     ({ ctx }) => faceStudio(ctx),
   );
+  route({method:'GET',url:'/comfy/face-refinement/ltx/:id',tag:'ComfyUI',summary:'Completed LTX source and linked refinements',role:'OWNER',params:idParam},({ctx,params})=>ltxFaceSource(ctx,params.id));
   route(
     {
       method: 'GET',

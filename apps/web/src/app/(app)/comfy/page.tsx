@@ -3386,6 +3386,10 @@ function VoiceStudioTab() {
       label: string;
       available: boolean;
       voiceDesign?: boolean;
+      agentVersion?: string | null;
+      voiceStudioVersion?: string | null;
+      designProtocol?: number | null;
+      designReason?: string | null;
       ready: boolean;
       freeMiB: number | null;
       reason?: string | null;
@@ -3393,6 +3397,8 @@ function VoiceStudioTab() {
       profiles: { id: string; name: string; locked: boolean; revision: string }[];
     }[]
   >('/comfy/voicestudio/workers', { refreshInterval: 10000 });
+  const [checkingConnection, setCheckingConnection] = useState(false);
+  const [connectionMessage, setConnectionMessage] = useState('');
   const [chosenWorker, setWorker] = useState('');
   const capableWorkers = (workers.data ?? []).filter((w) => w.available && (mode === 'saved' || w.voiceDesign));
   const worker = chosenWorker
@@ -3439,7 +3445,7 @@ function VoiceStudioTab() {
   const canGenerate =
     !!worker?.available &&
     (mode === 'design'
-      ? !!worker.voiceDesign && !!voiceDescription.trim() && voiceDescription.length <= 1000
+      ? !!worker.voiceDesign && !!voiceDescription.trim()
       : !!brandId && !!voice) &&
     !!script.trim() &&
     script.length <= 4000 &&
@@ -3491,6 +3497,18 @@ function VoiceStudioTab() {
       setMessage(e instanceof Error ? e.message : 'Could not queue audio.');
     } finally {
       setBusy(false);
+    }
+  }
+  async function checkConnection() {
+    setCheckingConnection(true);
+    setConnectionMessage('');
+    try {
+      await workers.mutate();
+      setConnectionMessage('Latest agent diagnostics requested. Review the report timestamp below; no audio job was submitted.');
+    } catch (e) {
+      setConnectionMessage(e instanceof Error ? e.message : 'Could not refresh connection diagnostics.');
+    } finally {
+      setCheckingConnection(false);
     }
   }
   async function cancel(id: string) {
@@ -3564,17 +3582,30 @@ function VoiceStudioTab() {
           {workers.isLoading ? <Spinner /> : null}
           {!workers.isLoading && capableWorkers.length === 0 ? (
             <Notice tone="warn">
-              <div className="space-y-2">
-                <p>{mode === 'design' ? 'No agent has confirmed voice design support. Update the Windows scanner agent and check the local VoiceStudio API.' : 'No compatible VoiceStudio agent has reported in. Check the machine diagnostics:'}</p>
-                {(workers.data ?? []).map((w) => (
-                  <p key={w.id}>
-                    {w.label}: {w.reason ?? (mode === 'design' && !w.voiceDesign ? 'Voice design not reported' : 'No capability report')}
-                    {w.reportedAt ? ' (last report: ' + new Date(w.reportedAt).toLocaleString() + ')' : ''}
-                  </p>
-                ))}
-              </div>
+              No compatible machine confirmed for the selected mode. Review the connection diagnostics below.
             </Notice>
           ) : null}
+          <Button busy={checkingConnection} disabled={checkingConnection} onClick={() => void checkConnection()}>
+            Check connection (no generation)
+          </Button>
+          <p className="text-xs text-muted">
+            The paired agent checks the local API periodically without loading a speech model. This button refreshes its latest report; it does not start synthesis or force a new agent poll.
+          </p>
+          {connectionMessage ? <p role="status" className="text-xs">{connectionMessage}</p> : null}
+          <div className="space-y-2">
+            {(workers.data ?? []).map((w) => (
+              <div key={w.id} className="rounded-lg border border-border p-3 text-xs space-y-1">
+                <p className="font-medium text-sm">{w.label}</p>
+                <p>Saved voices: {w.available ? 'Connected' : 'Unavailable'}</p>
+                <p>Voice design: {w.voiceDesign ? 'API schema compatible (live synthesis not verified)' : w.reason ?? w.designReason ?? 'Not confirmed'}</p>
+                {w.reason && w.designReason && w.reason !== w.designReason ? <p>{w.designReason}</p> : null}
+                <p>Scanner version: {w.agentVersion ?? 'Not reported'} · Design protocol: {w.designProtocol ?? 'Not reported'}</p>
+                <p>VoiceStudio API version: {w.voiceStudioVersion ?? 'Not reported'}</p>
+                <p>GPU: {w.ready ? 'Ready' : w.available ? 'Busy or awaiting cleanup' : 'Unknown'}{w.freeMiB !== null ? ' · ' + w.freeMiB + ' MiB free' : ''}</p>
+                <p>Last report: {w.reportedAt ? new Date(w.reportedAt).toLocaleString() : 'Never'}</p>
+              </div>
+            ))}
+          </div>
           {!worker && chosenWorker && capableWorkers.length === 1 ? (
             <Button
               onClick={() => {
@@ -3617,10 +3648,9 @@ function VoiceStudioTab() {
             </Notice>
           ) : null}
           </> : (
-            <Field label="Describe the voice" hint={voiceDescription.length + ' / 1000 characters'}>
+            <Field label="Describe the voice" hint={voiceDescription.length + ' characters'}>
               <Textarea
                 rows={5}
-                maxLength={1000}
                 value={voiceDescription}
                 onChange={(e) => { setVoiceDescription(e.target.value); setRights(false); }}
                 placeholder="Deep, warm adult male narrator, natural North American accent, measured pace, cinematic suspense, subtle emotion."

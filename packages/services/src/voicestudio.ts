@@ -46,13 +46,21 @@ export const voiceStudioInput = z
     workerId: z.uuid(),
     projectId: z.uuid().nullable().default(null),
     brandId: z.uuid().nullable().default(null),
-    profileId: voiceStudioProfileSchema.shape.id,
-    profileRevision: revision,
+    mode: z.enum(['saved', 'design']).optional(),
+    profileId: voiceStudioProfileSchema.shape.id.optional(),
+    profileRevision: revision.optional(),
+    voiceDescription: z.string().trim().min(1).max(1000).optional(),
     text: z.string().trim().min(1).max(4000),
     speed: z.number().min(0.75).max(1.25).default(1),
     rightsConfirmed: z.literal(true),
   })
-  .strict();
+  .strict()
+  .superRefine((p, ctx) => {
+    const valid = p.mode === 'design'
+      ? !!p.voiceDescription && !p.profileId && !p.profileRevision && !p.brandId && !p.projectId
+      : !!p.profileId && !!p.profileRevision && p.voiceDescription === undefined;
+    if (!valid) ctx.addIssue({ code: 'custom', message: 'Choose a saved profile or standalone voice design, not both.' });
+  });
 type VoiceStudioInput = z.infer<typeof voiceStudioInput>;
 
 export const voiceStudioPollInput = z
@@ -63,6 +71,7 @@ export const voiceStudioPollInput = z
     resident: z.boolean(),
     freeMiB: mib.nullable(),
     profiles: z.array(voiceStudioProfileSchema).max(500),
+    voiceDesign: z.boolean().optional(),
   })
   .strict();
 
@@ -174,6 +183,7 @@ export async function voiceStudioWorkers(ctx: Ctx) {
         label: worker.label,
         available: true,
         profiles: report.profiles,
+        voiceDesign: report.voiceDesign === true,
         ready: voiceStudioGpuReady(report),
         freeMiB: report.freeMiB,
         reason: null,
@@ -185,6 +195,7 @@ export async function voiceStudioWorkers(ctx: Ctx) {
         label: worker.label,
         available: false,
         profiles: [],
+        voiceDesign: false,
         ready: false,
         freeMiB: null,
         reason: error instanceof Error ? error.message : 'VoiceStudio discovery unavailable.',
@@ -221,6 +232,7 @@ export async function verifyVoiceStudioSelection(
 
 export async function queueVoiceStudio(ctx: Ctx, raw: VoiceStudioInput, narrationRunId?: string) {
   const p = voiceStudioInput.parse(raw);
+  if (p.mode === 'design' && narrationRunId) throw badRequest('Voice design is available for manual standalone audio only.');
   const fingerprint = createHash('sha256')
     .update(JSON.stringify([p, narrationRunId ?? null]))
     .digest('hex');
@@ -254,7 +266,13 @@ export async function queueVoiceStudio(ctx: Ctx, raw: VoiceStudioInput, narratio
     throw notFound('Creator');
   const { device, report } = await resolveVoiceWorker(ctx, p.workerId);
   const profile = report.profiles.find((v) => v.id === p.profileId && v.revision === p.profileRevision);
-  if (!profile) throw badRequest('The selected voice changed or was removed. Refresh voice profiles.');
+  if (p.mode === 'design' && !report.voiceDesign)
+    throw badRequest('This Windows agent or VoiceStudio version does not report voice design support.');
+  if (p.mode !== 'design' && !profile)
+    throw badRequest('The selected voice changed or was removed. Refresh voice profiles.');
+  const voiceSettings = p.mode === 'design'
+    ? { mode: 'design', voiceDescription: p.voiceDescription!, profileName: 'Designed voice', speed: p.speed }
+    : { profileId: profile!.id, profileName: profile!.name, profileRevision: profile!.revision, speed: p.speed };
   const [inserted] = await ctx.db
     .insert(generationJobs)
     .values({
@@ -270,12 +288,7 @@ export async function queueVoiceStudio(ctx: Ctx, raw: VoiceStudioInput, narratio
         originalText: p.text,
         targetText: p.text,
         narrationRunId: narrationRunId ?? null,
-        voiceStudio: {
-          profileId: profile.id,
-          profileName: profile.name,
-          profileRevision: profile.revision,
-          speed: p.speed,
-        },
+        voiceStudio: voiceSettings,
         presetFingerprint: fingerprint,
         rightsConfirmed: true,
         progress: { phase: 'waiting', detail: 'Waiting for Windows agent and free GPU.' },
@@ -287,7 +300,7 @@ export async function queueVoiceStudio(ctx: Ctx, raw: VoiceStudioInput, narratio
   if (inserted)
     await audit(ctx, 'voicestudio.queue', { type: 'generation_job', id: inserted.id }, undefined, {
       workerId: p.workerId,
-      profileId: profile.id,
+      ...(profile ? { profileId: profile.id } : { mode: 'design' }),
     });
   const saved = await existing();
   if (!saved || saved.fingerprint !== fingerprint)
@@ -332,8 +345,10 @@ export async function pollVoiceStudioAgent(db: Db, agent: AuthedAgent, input: Po
         targetText: string;
         narrationRunId?: string;
         voiceStudio: {
-          profileId: string;
-          profileRevision: string;
+          mode?: 'saved' | 'design';
+          voiceDescription?: string;
+          profileId?: string;
+          profileRevision?: string;
           speed: number;
         };
       };
@@ -387,7 +402,9 @@ export async function pollVoiceStudioAgent(db: Db, agent: AuthedAgent, input: Po
       return wait('Waiting for the existing video queue to be reachable and idle.');
     if (!voiceStudioGpuReady(report)) return wait(waitingDetail(report));
     const voice = job.settings.voiceStudio;
-    if (!report.profiles.some((p) => p.id === voice.profileId && p.revision === voice.profileRevision)) {
+    if (voice.mode === 'design' && !report.voiceDesign)
+      return wait('Waiting for a VoiceStudio agent that supports voice design.');
+    if (voice.mode !== 'design' && !report.profiles.some((p) => p.id === voice.profileId && p.revision === voice.profileRevision)) {
       await tx.execute(sql`update generation_jobs set status='FAILED',finished_at=now(),updated_at=now(),
         error='VoiceStudio voice changed before dispatch. Select the approved profile again.' where id=${job.id}`);
       return { job: null };
@@ -662,20 +679,23 @@ export async function finishVoiceStudioAgent(db: Db, env: ServiceEnv, agent: Aut
 }
 
 /** Read-only owner history exposes neither device claim tokens nor local filesystem paths. */
-export async function voiceStudioJobs(ctx: Ctx, brandId: string) {
+export async function voiceStudioJobs(ctx: Ctx, brandId: string | null) {
   return rows(
     await ctx.db.execute(sql`select j.id,j.status,j.error,j.created_at as "createdAt",
     j.started_at as "startedAt",j.finished_at as "finishedAt",j.project_id as "projectId",p.title as "projectTitle",
     j.settings->>'workerId' as "workerId",j.settings->>'targetText' as text,
     j.settings->'voiceStudio'->>'profileName' as "profileName",j.settings->'voiceStudio'->>'profileId' as "profileId",
     j.settings->'voiceStudio'->'speed' as speed,
+    j.settings->'voiceStudio'->>'mode' as mode,
+    j.settings->'voiceStudio'->>'voiceDescription' as "voiceDescription",
     j.settings->'progress' as progress,j.settings->'audioDurationMs' as "durationMs",
     j.settings->>'noiseReduction' as "noiseReduction",
     j.settings->'afterMiB' as "afterMiB",j.settings->'beforeMiB' as "beforeMiB",
     j.settings->>'narrationRunId' as "narrationRunId"
     from generation_jobs j left join creative_projects p on p.id=j.project_id and p.org_id=j.org_id
     where j.org_id=${ctx.orgId} and j.provider=${VOICESTUDIO_PROVIDER}
-      and coalesce(j.settings->>'brandId',p.brand_id::text)=${brandId}
+      and coalesce(j.settings->>'brandId',p.brand_id::text) is not distinct from ${brandId}::text
+      and (${brandId}::text is not null or j.settings->'voiceStudio'->>'mode'='design')
     order by case when j.status in ('QUEUED','RUNNING') then 0 else 1 end,j.created_at desc limit 100`),
   );
 }

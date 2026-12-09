@@ -3377,12 +3377,15 @@ function LastOnMachine({
 
 function VoiceStudioTab() {
   const workspace = useWorkspace();
+  const [mode, setMode] = useState<'saved' | 'design'>('saved');
+  const [voiceDescription, setVoiceDescription] = useState('');
   const brandId = workspace.id;
   const workers = useApi<
     {
       id: string;
       label: string;
       available: boolean;
+      voiceDesign?: boolean;
       ready: boolean;
       freeMiB: number | null;
       reason?: string | null;
@@ -3391,7 +3394,7 @@ function VoiceStudioTab() {
     }[]
   >('/comfy/voicestudio/workers', { refreshInterval: 10000 });
   const [chosenWorker, setWorker] = useState('');
-  const capableWorkers = (workers.data ?? []).filter((w) => w.available);
+  const capableWorkers = (workers.data ?? []).filter((w) => w.available && (mode === 'saved' || w.voiceDesign));
   const worker = chosenWorker
     ? capableWorkers.find((w) => w.id === chosenWorker)
     : capableWorkers.length === 1
@@ -3413,7 +3416,9 @@ function VoiceStudioTab() {
     projectTitle: string | null;
     text: string;
     profileName: string;
-    profileId: string;
+    profileId: string | null;
+    mode?: 'saved' | 'design' | null;
+    voiceDescription?: string | null;
     speed: number;
     workerId: string;
     createdAt: string;
@@ -3424,16 +3429,18 @@ function VoiceStudioTab() {
     noiseReduction?: string | null;
     progress?: { phase: string; detail: string };
   };
-  const jobs = useApi<VoiceJob[]>(brandId ? '/comfy/voicestudio/creators/' + brandId + '/jobs' : null, {
+  const jobs = useApi<VoiceJob[]>(
+    mode === 'design' ? '/comfy/voicestudio/standalone/jobs' : brandId ? '/comfy/voicestudio/creators/' + brandId + '/jobs' : null, {
     keepPreviousData: false,
     refreshInterval: 3000,
   });
   const current = jobs.data?.find((j) => j.id === selectedJob) ?? jobs.data?.[0];
   const voice = worker?.profiles.find((p) => p.id === profileId);
   const canGenerate =
-    !!brandId &&
     !!worker?.available &&
-    !!voice &&
+    (mode === 'design'
+      ? !!worker.voiceDesign && !!voiceDescription.trim() && voiceDescription.length <= 1000
+      : !!brandId && !!voice) &&
     !!script.trim() &&
     script.length <= 4000 &&
     rights &&
@@ -3447,14 +3454,22 @@ function VoiceStudioTab() {
     setSelectedJob('');
     setScript('');
   }, [brandId]);
+  function changeMode(next: 'saved' | 'design') {
+    setMode(next);
+    setWorker('');
+    setProfileId('');
+    setProjectId(null);
+    setSelectedJob('');
+    setRights(false);
+    setMessage('');
+  }
   async function generate() {
-    if (!canGenerate || !worker || !voice || !brandId || busy) return;
+    if (!canGenerate || !worker || busy || (mode === 'saved' && (!voice || !brandId))) return;
     const body = {
-      brandId,
-      projectId,
+      ...(mode === 'design'
+        ? { mode: 'design', brandId: null, projectId: null, voiceDescription: voiceDescription.trim() }
+        : { brandId, projectId, profileId: voice!.id, profileRevision: voice!.revision }),
       workerId: worker.id,
-      profileId: voice.id,
-      profileRevision: voice.revision,
       text: script,
       speed,
       rightsConfirmed: true,
@@ -3501,6 +3516,13 @@ function VoiceStudioTab() {
           agent-generated audio.
         </Notice>
         <div className="space-y-4">
+          <Field label="Voice generation mode">
+            <Select value={mode} disabled={busy} onChange={(e) => changeMode(e.target.value as 'saved' | 'design')}>
+              <option value="saved">Saved voice profile</option>
+              <option value="design">Design a voice from a description</option>
+            </Select>
+          </Field>
+          {mode === 'saved' ? <>
           <Field label="Creator">
             <Select value={brandId ?? ''} onChange={(e) => workspace.select(e.target.value)} disabled={busy}>
               <option value="">Choose a creator</option>
@@ -3512,6 +3534,9 @@ function VoiceStudioTab() {
             </Select>
           </Field>
           <ProjectPick key={brandId} value={projectId} onChange={setProjectId} />
+          </> : (
+            <Notice>Standalone audio — no creator, project or saved voice required. This does not change any locked voice or publishing record.</Notice>
+          )}
           <Field label="VoiceStudio machine">
             {capableWorkers.length > 1 ? (
               <Select
@@ -3540,10 +3565,10 @@ function VoiceStudioTab() {
           {!workers.isLoading && capableWorkers.length === 0 ? (
             <Notice tone="warn">
               <div className="space-y-2">
-                <p>No compatible VoiceStudio agent has reported in. Check the machine diagnostics:</p>
+                <p>{mode === 'design' ? 'No agent has confirmed voice design support. Update the Windows scanner agent and check the local VoiceStudio API.' : 'No compatible VoiceStudio agent has reported in. Check the machine diagnostics:'}</p>
                 {(workers.data ?? []).map((w) => (
                   <p key={w.id}>
-                    {w.label}: {w.reason ?? 'No capability report'}
+                    {w.label}: {w.reason ?? (mode === 'design' && !w.voiceDesign ? 'Voice design not reported' : 'No capability report')}
                     {w.reportedAt ? ' (last report: ' + new Date(w.reportedAt).toLocaleString() + ')' : ''}
                   </p>
                 ))}
@@ -3567,6 +3592,7 @@ function VoiceStudioTab() {
               {worker.freeMiB !== null ? ' · ' + worker.freeMiB + ' MiB free (last report)' : ''}
             </p>
           ) : null}
+          {mode === 'saved' ? <>
           <Field label="Saved voice profile">
             <Select
               value={profileId}
@@ -3590,6 +3616,18 @@ function VoiceStudioTab() {
               This profile is unlocked. Confirm the generated voice matches your approved identity.
             </Notice>
           ) : null}
+          </> : (
+            <Field label="Describe the voice" hint={voiceDescription.length + ' / 1000 characters'}>
+              <Textarea
+                rows={5}
+                maxLength={1000}
+                value={voiceDescription}
+                onChange={(e) => { setVoiceDescription(e.target.value); setRights(false); }}
+                placeholder="Deep, warm adult male narrator, natural North American accent, measured pace, cinematic suspense, subtle emotion."
+              />
+              <p className="text-xs text-muted">Describe age, pitch, accent, tone and delivery. A new generation may sound different; this is not a locked voice.</p>
+            </Field>
+          )}
           <Field label="Script" hint={script.length + ' / 4000 characters'}>
             <Textarea
               rows={9}
@@ -3610,8 +3648,8 @@ function VoiceStudioTab() {
             />
           </Field>
           <label className="flex items-start gap-2 text-sm">
-            <input type="checkbox" checked={rights} onChange={(e) => setRights(e.target.checked)} />I approve
-            this voice for this creator and have permission to generate this speech.
+            <input type="checkbox" checked={rights} onChange={(e) => setRights(e.target.checked)} />
+            {mode === 'design' ? 'I confirm this is authorized original speech and voice design.' : 'I approve this voice for this creator and have permission to generate this speech.'}
           </label>
           <Button
             variant="primary"
@@ -3676,6 +3714,7 @@ function VoiceStudioTab() {
               <Button
                 onClick={() => {
                   setScript(current.text ?? '');
+                  if (current.mode === 'design') setVoiceDescription(current.voiceDescription ?? '');
                   setSpeed(current.speed ?? 1);
                   setRights(false);
                 }}
@@ -3688,7 +3727,7 @@ function VoiceStudioTab() {
           )}
         </Card>
         <Card>
-          <CardTitle>Creator audio history</CardTitle>
+          <CardTitle>{mode === 'design' ? 'Designed voice history' : 'Creator audio history'}</CardTitle>
           {jobs.error ? <Notice tone="warn">{jobs.error.message}</Notice> : null}
           {jobs.isLoading ? <Spinner /> : null}
           {(jobs.data ?? []).map((job) => (
@@ -3707,12 +3746,13 @@ function VoiceStudioTab() {
                 </span>
                 <span>{jobLabel(job.status, job.progress)}</span>
               </div>
+              {job.voiceDescription ? <p className="truncate text-xs text-muted">{job.voiceDescription}</p> : null}
               <p className="truncate text-xs text-muted">{job.text}</p>
               <p className="text-xs text-muted">{ago(job.createdAt)}</p>
             </button>
           ))}
           {!jobs.isLoading && !jobs.data?.length ? (
-            <p className="text-sm text-muted">No audio generated for this creator yet.</p>
+            <p className="text-sm text-muted">{mode === 'design' ? 'No standalone designed audio yet.' : 'No audio generated for this creator yet.'}</p>
           ) : null}
         </Card>
       </div>

@@ -46,12 +46,15 @@ type voiceReport struct {
 	Resident bool `json:"resident"`
 	FreeMiB *int `json:"freeMiB"`
 	Profiles []voiceProfile `json:"profiles"`
+	VoiceDesign bool `json:"voiceDesign,omitempty"`
 }
 
 type voiceJob struct {
 	ID string `json:"id"`
 	ClaimToken string `json:"claimToken"`
 	Text string `json:"text"`
+	Mode string `json:"mode"`
+	VoiceDescription string `json:"voiceDescription"`
 	ProfileID string `json:"profileId"`
 	ProfileRevision string `json:"profileRevision"`
 	Speed float64 `json:"speed"`
@@ -196,6 +199,44 @@ func voiceProfiles(ctx context.Context) ([]voiceProfile, error) {
 	return profiles, nil
 }
 
+// Inspect only the fixed local speech route; do not infer support from a model name.
+func voiceDesignInstructionField(ctx context.Context) string {
+	var spec struct {
+		Paths map[string]struct {
+			Post struct {
+				RequestBody struct {
+					Content map[string]struct {
+						Schema struct {
+							Ref string `json:"$ref"`
+							Properties map[string]json.RawMessage `json:"properties"`
+						} `json:"schema"`
+					} `json:"content"`
+				} `json:"requestBody"`
+			} `json:"post"`
+		} `json:"paths"`
+		Components struct {
+			Schemas map[string]struct {
+				Properties map[string]json.RawMessage `json:"properties"`
+			} `json:"schemas"`
+		} `json:"components"`
+	}
+	if err := voiceJSON(ctx, http.MethodGet, "/openapi.json", &spec); err != nil {
+		return ""
+	}
+	schema := spec.Paths["/v1/audio/speech"].Post.RequestBody.Content["application/json"].Schema
+	properties := schema.Properties
+	const prefix = "#/components/schemas/"
+	if strings.HasPrefix(schema.Ref, prefix) {
+		properties = spec.Components.Schemas[strings.TrimPrefix(schema.Ref, prefix)].Properties
+	}
+	for _, key := range []string{"instruct", "instructions"} {
+		if _, ok := properties[key]; ok {
+			return key
+		}
+	}
+	return ""
+}
+
 func voiceDiscover(ctx context.Context, blocked bool) voiceReport {
 	r := voiceReport{Operation: "voicestudio.poll", Blocked: blocked, Resident: true, Profiles: []voiceProfile{}}
 	profiles, err := voiceProfiles(ctx)
@@ -204,6 +245,7 @@ func voiceDiscover(ctx context.Context, blocked bool) voiceReport {
 	}
 	r.Available = true
 	r.Profiles = profiles
+	r.VoiceDesign = voiceDesignInstructionField(ctx) != ""
 	r.Resident, err = voiceResident(ctx)
 	if err != nil {
 		r.Resident = true
@@ -238,6 +280,14 @@ func voiceExecute(ctx context.Context, job voiceJob) voiceResult {
 			found = true
 		}
 	}
+	designField := ""
+	if job.Mode == "design" {
+		designField = voiceDesignInstructionField(ctx)
+		found = report.VoiceDesign && designField != "" && job.ProfileID == "" && job.ProfileRevision == "" &&
+			len(strings.TrimSpace(job.VoiceDescription)) > 0 && len([]rune(job.VoiceDescription)) <= 1000
+	} else if job.Mode != "" && job.Mode != "saved" {
+		found = false
+	}
 	if !found || len(strings.TrimSpace(job.Text)) == 0 || len([]rune(job.Text)) > 4000 || job.Speed < .75 || job.Speed > 1.25 {
 		r.Error = "Voice profile or script changed before dispatch; no synthesis started."
 		return r
@@ -245,6 +295,11 @@ func voiceExecute(ctx context.Context, job voiceJob) voiceResult {
 	r.BeforeMiB = report.FreeMiB
 	r.Outcome = "blocked"
 	payload := map[string]any{"model": "voxcpm2", "voice": job.ProfileID, "input": job.Text, "response_format": "wav", "speed": job.Speed}
+	if job.Mode == "design" {
+		// The documented default alias does not select a saved profile.
+		payload["voice"] = "default"
+		payload[designField] = strings.TrimSpace(job.VoiceDescription)
+	}
 	audio, err := voiceRequest(ctx, http.MethodPost, "/v1/audio/speech", payload, 10*time.Minute, voiceStudioMaxAudio)
 	if err != nil {
 		r.Error = "Speech request failed or completion is uncertain. GPU reservation retained."

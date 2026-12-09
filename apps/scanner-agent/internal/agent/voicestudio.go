@@ -46,7 +46,10 @@ type voiceReport struct {
 	Resident bool `json:"resident"`
 	FreeMiB *int `json:"freeMiB"`
 	Profiles []voiceProfile `json:"profiles"`
-	VoiceDesign bool `json:"voiceDesign,omitempty"`
+	VoiceDesign bool `json:"voiceDesign"`
+	DesignProtocol int `json:"designProtocol"`
+	DesignStatus string `json:"designStatus"`
+	VoiceStudioVersion string `json:"voiceStudioVersion,omitempty"`
 }
 
 type voiceJob struct {
@@ -200,52 +203,100 @@ func voiceProfiles(ctx context.Context) ([]voiceProfile, error) {
 }
 
 // Inspect only the fixed local speech route; do not infer support from a model name.
-func voiceDesignInstructionField(ctx context.Context) string {
-	var spec struct {
-		Paths map[string]struct {
-			Post struct {
-				RequestBody struct {
-					Content map[string]struct {
-						Schema struct {
-							Ref string `json:"$ref"`
-							Properties map[string]json.RawMessage `json:"properties"`
-						} `json:"schema"`
-					} `json:"content"`
-				} `json:"requestBody"`
-			} `json:"post"`
-		} `json:"paths"`
-		Components struct {
-			Schemas map[string]struct {
-				Properties map[string]json.RawMessage `json:"properties"`
-			} `json:"schemas"`
-		} `json:"components"`
+type voiceSpeechSchema struct {
+	Ref string `json:"$ref"`
+	Properties map[string]json.RawMessage `json:"properties"`
+	AllOf []voiceSpeechSchema `json:"allOf"`
+}
+
+type voiceOpenAPI struct {
+	Info struct {
+		Version string `json:"version"`
+	} `json:"info"`
+	Paths map[string]struct {
+		Post struct {
+			RequestBody struct {
+				Content map[string]struct {
+					Schema voiceSpeechSchema `json:"schema"`
+				} `json:"content"`
+			} `json:"requestBody"`
+		} `json:"post"`
+	} `json:"paths"`
+	Components struct {
+		Schemas map[string]voiceSpeechSchema `json:"schemas"`
+	} `json:"components"`
+}
+
+// Require the explicit VoxCPM2 description field, not generic style instructions.
+// Resolve local references and allOf wrappers only; never follow external URLs.
+func voiceHasDescription(schema voiceSpeechSchema, schemas map[string]voiceSpeechSchema, depth int) bool {
+	if depth > 8 {
+		return false
 	}
-	if err := voiceJSON(ctx, http.MethodGet, "/openapi.json", &spec); err != nil {
-		return ""
+	if _, ok := schema.Properties["description"]; ok {
+		return true
 	}
-	schema := spec.Paths["/v1/audio/speech"].Post.RequestBody.Content["application/json"].Schema
-	properties := schema.Properties
 	const prefix = "#/components/schemas/"
 	if strings.HasPrefix(schema.Ref, prefix) {
-		properties = spec.Components.Schemas[strings.TrimPrefix(schema.Ref, prefix)].Properties
-	}
-	for _, key := range []string{"instruct", "instructions"} {
-		if _, ok := properties[key]; ok {
-			return key
+		if target, ok := schemas[strings.TrimPrefix(schema.Ref, prefix)]; ok && voiceHasDescription(target, schemas, depth+1) {
+			return true
 		}
 	}
-	return ""
+	for _, part := range schema.AllOf {
+		if voiceHasDescription(part, schemas, depth+1) {
+			return true
+		}
+	}
+	return false
+}
+
+func voiceDesignCompatibility(ctx context.Context) (string, string) {
+	var spec voiceOpenAPI
+	if err := voiceJSON(ctx, http.MethodGet, "/openapi.json", &spec); err != nil {
+		return "schema_unavailable", ""
+	}
+	version := strings.TrimSpace(spec.Info.Version)
+	if len(version) > 100 {
+		version = ""
+	}
+	route, ok := spec.Paths["/v1/audio/speech"]
+	if !ok {
+		return "speech_route_missing", version
+	}
+	body, ok := route.Post.RequestBody.Content["application/json"]
+	if !ok {
+		return "speech_route_missing", version
+	}
+	if !voiceHasDescription(body.Schema, spec.Components.Schemas, 0) {
+		return "description_missing", version
+	}
+	return "compatible", version
+}
+
+// Explicitly use the reserved default alias with a description and no reference
+// audio. Never retry via a saved profile, generic instructions or bare speech.
+func voiceSpeechPayload(job voiceJob) map[string]any {
+	payload := map[string]any{"model": "voxcpm2", "voice": job.ProfileID, "input": job.Text, "response_format": "wav", "speed": job.Speed}
+	if job.Mode == "design" {
+		payload["voice"] = "default"
+		payload["description"] = strings.TrimSpace(job.VoiceDescription)
+	}
+	return payload
 }
 
 func voiceDiscover(ctx context.Context, blocked bool) voiceReport {
-	r := voiceReport{Operation: "voicestudio.poll", Blocked: blocked, Resident: true, Profiles: []voiceProfile{}}
+	r := voiceReport{Operation: "voicestudio.poll", Blocked: blocked, Resident: true, Profiles: []voiceProfile{}, DesignProtocol: 2, DesignStatus: "discovery_failed"}
+	r.DesignStatus, r.VoiceStudioVersion = voiceDesignCompatibility(ctx)
 	profiles, err := voiceProfiles(ctx)
 	if err != nil {
+		if r.DesignStatus == "compatible" {
+			r.DesignStatus = "discovery_failed"
+		}
 		return r
 	}
 	r.Available = true
 	r.Profiles = profiles
-	r.VoiceDesign = voiceDesignInstructionField(ctx) != ""
+	r.VoiceDesign = r.DesignStatus == "compatible"
 	r.Resident, err = voiceResident(ctx)
 	if err != nil {
 		r.Resident = true
@@ -280,11 +331,9 @@ func voiceExecute(ctx context.Context, job voiceJob) voiceResult {
 			found = true
 		}
 	}
-	designField := ""
 	if job.Mode == "design" {
-		designField = voiceDesignInstructionField(ctx)
-		found = report.VoiceDesign && designField != "" && job.ProfileID == "" && job.ProfileRevision == "" &&
-			len(strings.TrimSpace(job.VoiceDescription)) > 0 && len([]rune(job.VoiceDescription)) <= 1000
+		found = report.VoiceDesign && report.DesignProtocol == 2 && job.ProfileID == "" && job.ProfileRevision == "" &&
+			len(strings.TrimSpace(job.VoiceDescription)) > 0
 	} else if job.Mode != "" && job.Mode != "saved" {
 		found = false
 	}
@@ -294,12 +343,7 @@ func voiceExecute(ctx context.Context, job voiceJob) voiceResult {
 	}
 	r.BeforeMiB = report.FreeMiB
 	r.Outcome = "blocked"
-	payload := map[string]any{"model": "voxcpm2", "voice": job.ProfileID, "input": job.Text, "response_format": "wav", "speed": job.Speed}
-	if job.Mode == "design" {
-		// The documented default alias does not select a saved profile.
-		payload["voice"] = "default"
-		payload[designField] = strings.TrimSpace(job.VoiceDescription)
-	}
+	payload := voiceSpeechPayload(job)
 	audio, err := voiceRequest(ctx, http.MethodPost, "/v1/audio/speech", payload, 10*time.Minute, voiceStudioMaxAudio)
 	if err != nil {
 		r.Error = "Speech request failed or completion is uncertain. GPU reservation retained."

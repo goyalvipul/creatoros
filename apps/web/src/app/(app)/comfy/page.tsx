@@ -3406,6 +3406,14 @@ function VoiceStudioTab() {
     : capableWorkers.length === 1
       ? capableWorkers[0]
       : undefined;
+  // Keep an already configured, connected machine visible even if the
+  // selected mode is not supported yet. Unconfigured workers are not listed.
+  const connectedWorkers = (workers.data ?? []).filter((w) => w.available);
+  const reportedWorkers = (workers.data ?? []).filter((w) => !!w.reportedAt);
+  const statusWorker = worker ?? (connectedWorkers.length === 1
+    ? connectedWorkers[0]
+    : reportedWorkers.length === 1 ? reportedWorkers[0] : undefined);
+  const modeConnected = !!statusWorker?.available && (mode === 'saved' || !!statusWorker.voiceDesign);
   const [projectId, setProjectId] = useState<string | null>(null);
   const [profileId, setProfileId] = useState('');
   const [script, setScript] = useState('');
@@ -3504,7 +3512,7 @@ function VoiceStudioTab() {
     setConnectionMessage('');
     try {
       await workers.mutate();
-      setConnectionMessage('Latest agent diagnostics requested. Review the report timestamp below; no audio job was submitted.');
+      setConnectionMessage('Connection status refreshed.');
     } catch (e) {
       setConnectionMessage(e instanceof Error ? e.message : 'Could not refresh connection diagnostics.');
     } finally {
@@ -3556,73 +3564,55 @@ function VoiceStudioTab() {
             <Notice>Standalone audio — no creator, project or saved voice required. This does not change any locked voice or publishing record.</Notice>
           )}
           <Field label="VoiceStudio machine">
-            {capableWorkers.length > 1 ? (
-              <Select
-                value={worker?.id ?? ''}
-                onChange={(e) => {
-                  setWorker(e.target.value);
-                  setProfileId('');
-                  setRights(false);
-                }}
-              >
-                <option value="">Choose a VoiceStudio machine</option>
-                {capableWorkers.map((w) => (
-                  <option key={w.id} value={w.id}>
-                    {w.label}
-                  </option>
-                ))}
-              </Select>
-            ) : worker ? (
-              <p className="text-sm font-medium">{worker.label} — VoiceStudio connected (automatic)</p>
-            ) : (
-              <p className="text-sm text-muted">No VoiceStudio machine confirmed.</p>
-            )}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              {capableWorkers.length > 1 ? (
+                <Select
+                  value={worker?.id ?? ''}
+                  onChange={(e) => {
+                    setWorker(e.target.value);
+                    setProfileId('');
+                    setRights(false);
+                  }}
+                >
+                  <option value="">Choose a VoiceStudio machine</option>
+                  {capableWorkers.map((w) => (
+                    <option key={w.id} value={w.id}>{w.label}</option>
+                  ))}
+                </Select>
+              ) : null}
+              <p className="flex items-center gap-2 text-sm font-medium" role="status">
+                <span
+                  aria-hidden="true"
+                  className={'h-2.5 w-2.5 shrink-0 rounded-full ' + (
+                    workers.isLoading ? 'bg-gray-400' :
+                    modeConnected && !workers.error ? 'bg-green-500' :
+                    statusWorker?.available && !workers.error ? 'bg-amber-500' : 'bg-red-500'
+                  )}
+                />
+                {statusWorker?.label ?? 'VoiceStudio'} — {workers.isLoading ? 'Checking' :
+                  workers.error ? 'Connection unavailable' :
+                  modeConnected ? 'Connected' :
+                  statusWorker?.available ? 'Voice design unavailable' : 'Not connected'}
+              </p>
+              <button type="button" className="text-xs text-muted underline" disabled={checkingConnection}
+                onClick={() => void checkConnection()}>
+                {checkingConnection ? 'Checking…' : 'Refresh'}
+              </button>
+            </div>
+            {modeConnected && statusWorker && !statusWorker.ready && !workers.error ? (
+              <p className="text-xs text-muted">GPU busy — new jobs will queue.</p>
+            ) : null}
+            {!modeConnected && statusWorker?.available && mode === 'design' ? (
+              <p className="text-xs text-muted">{statusWorker.designReason ?? 'Voice design compatibility is not confirmed.'}</p>
+            ) : null}
+            {workers.error ? <p className="text-xs text-bad">{workers.error.message}</p> : null}
+            {!worker && chosenWorker && capableWorkers.length === 1 ? (
+              <Button onClick={() => { setWorker(''); setProfileId(''); setRights(false); }}>
+                Use detected machine
+              </Button>
+            ) : null}
+            {connectionMessage ? <p role="status" className="text-xs text-muted">{connectionMessage}</p> : null}
           </Field>
-          {workers.error ? <Notice tone="warn">{workers.error.message}</Notice> : null}
-          {workers.isLoading ? <Spinner /> : null}
-          {!workers.isLoading && capableWorkers.length === 0 ? (
-            <Notice tone="warn">
-              No compatible machine confirmed for the selected mode. Review the connection diagnostics below.
-            </Notice>
-          ) : null}
-          <Button busy={checkingConnection} disabled={checkingConnection} onClick={() => void checkConnection()}>
-            Check connection (no generation)
-          </Button>
-          <p className="text-xs text-muted">
-            The paired agent checks the local API periodically without loading a speech model. This button refreshes its latest report; it does not start synthesis or force a new agent poll.
-          </p>
-          {connectionMessage ? <p role="status" className="text-xs">{connectionMessage}</p> : null}
-          <div className="space-y-2">
-            {(workers.data ?? []).map((w) => (
-              <div key={w.id} className="rounded-lg border border-border p-3 text-xs space-y-1">
-                <p className="font-medium text-sm">{w.label}</p>
-                <p>Saved voices: {w.available ? 'Connected' : 'Unavailable'}</p>
-                <p>Voice design: {w.voiceDesign ? 'API schema compatible (live synthesis not verified)' : w.reason ?? w.designReason ?? 'Not confirmed'}</p>
-                {w.reason && w.designReason && w.reason !== w.designReason ? <p>{w.designReason}</p> : null}
-                <p>Scanner version: {w.agentVersion ?? 'Not reported'} · Design protocol: {w.designProtocol ?? 'Not reported'}</p>
-                <p>VoiceStudio API version: {w.voiceStudioVersion ?? 'Not reported'}</p>
-                <p>GPU: {w.ready ? 'Ready' : w.available ? 'Busy or awaiting cleanup' : 'Unknown'}{w.freeMiB !== null ? ' · ' + w.freeMiB + ' MiB free' : ''}</p>
-                <p>Last report: {w.reportedAt ? new Date(w.reportedAt).toLocaleString() : 'Never'}</p>
-              </div>
-            ))}
-          </div>
-          {!worker && chosenWorker && capableWorkers.length === 1 ? (
-            <Button
-              onClick={() => {
-                setWorker('');
-                setProfileId('');
-                setRights(false);
-              }}
-            >
-              Use detected VoiceStudio machine
-            </Button>
-          ) : null}
-          {worker?.available ? (
-            <p className="text-xs text-muted">
-              {worker.ready ? 'GPU preflight ready' : 'GPU busy or awaiting cleanup; new jobs will queue'}
-              {worker.freeMiB !== null ? ' · ' + worker.freeMiB + ' MiB free (last report)' : ''}
-            </p>
-          ) : null}
           {mode === 'saved' ? <>
           <Field label="Saved voice profile">
             <Select

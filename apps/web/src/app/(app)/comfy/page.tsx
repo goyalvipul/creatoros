@@ -3530,8 +3530,8 @@ function VoiceStudioTab() {
   }
   const src = current?.status === 'SUCCEEDED' ? '/api/v1/comfy/jobs/' + current.id + '/audio' : null;
   return (
-    <div className="grid gap-4 p-4 lg:grid-cols-2">
-      <Card>
+    <div data-testid="voicestudio-panel" className="grid w-full min-w-0 grid-cols-1 gap-3 p-2 sm:gap-4 sm:p-4 lg:grid-cols-2">
+      <Card className="min-w-0 [overflow-wrap:anywhere] [&_select]:min-w-0 [&_select]:max-w-full [&_textarea]:min-w-0 [&_textarea]:max-w-full [&_input]:min-w-0 [&_input]:max-w-full">
         <CardTitle>VoiceStudio</CardTitle>
         <p className="mb-4 text-sm text-muted">
           Generate original speech with VoxCPM2 on your paired Windows GPU. Video jobs have exclusive access
@@ -3564,7 +3564,7 @@ function VoiceStudioTab() {
             <Notice>Standalone audio — no creator, project or saved voice required. This does not change any locked voice or publishing record.</Notice>
           )}
           <Field label="VoiceStudio machine">
-            <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
               {capableWorkers.length > 1 ? (
                 <Select
                   value={worker?.id ?? ''}
@@ -3580,7 +3580,7 @@ function VoiceStudioTab() {
                   ))}
                 </Select>
               ) : null}
-              <p className="flex items-center gap-2 text-sm font-medium" role="status">
+              <p className="flex min-w-0 flex-1 items-center gap-2 text-sm font-medium" role="status">
                 <span
                   aria-hidden="true"
                   className={'h-2.5 w-2.5 shrink-0 rounded-full ' + (
@@ -3594,7 +3594,7 @@ function VoiceStudioTab() {
                   modeConnected ? 'Connected' :
                   statusWorker?.available ? 'Voice design unavailable' : 'Not connected'}
               </p>
-              <button type="button" className="text-xs text-muted underline" disabled={checkingConnection}
+              <button type="button" className="shrink-0 text-xs text-muted underline" disabled={checkingConnection}
                 onClick={() => void checkConnection()}>
                 {checkingConnection ? 'Checking…' : 'Refresh'}
               </button>
@@ -3667,8 +3667,8 @@ function VoiceStudioTab() {
               onChange={(e) => setSpeed(Number(e.target.value))}
             />
           </Field>
-          <label className="flex items-start gap-2 text-sm">
-            <input type="checkbox" checked={rights} onChange={(e) => setRights(e.target.checked)} />
+          <label className="flex min-w-0 items-start gap-2 text-sm">
+            <input className="mt-1 shrink-0" type="checkbox" checked={rights} onChange={(e) => setRights(e.target.checked)} />
             {mode === 'design' ? 'I confirm this is authorized original speech and voice design.' : 'I approve this voice for this creator and have permission to generate this speech.'}
           </label>
           <Button
@@ -3686,8 +3686,8 @@ function VoiceStudioTab() {
           ) : null}
         </div>
       </Card>
-      <div className="space-y-4">
-        <Card>
+      <div className="min-w-0 space-y-4 [overflow-wrap:anywhere]">
+        <Card className="min-w-0">
           <CardTitle>Audio preview</CardTitle>
           {current ? (
             <div className="space-y-3">
@@ -3703,7 +3703,7 @@ function VoiceStudioTab() {
                   GPU reservation retained. Do not start a new workload on this machine until recovery.
                 </Notice>
               ) : current.status === 'RUNNING' ? (
-                <div className="flex items-center gap-2">
+                <div className="flex min-w-0 items-center gap-2">
                   <Spinner /> Generating / unloading model / reducing noise / saving audio
                 </div>
               ) : current.status === 'QUEUED' ? (
@@ -3712,7 +3712,7 @@ function VoiceStudioTab() {
               {current.error ? <p className="text-sm text-bad">{current.error}</p> : null}
               {src ? (
                 <>
-                  <audio className="w-full" controls src={src} />
+                  <audio className="w-full min-w-0 max-w-full" controls src={src} />
                   {current.noiseReduction === 'gentle-v1' ? (
                     <p className="text-xs text-muted">Automatic noise reduction applied (gentle).</p>
                   ) : null}
@@ -3746,7 +3746,7 @@ function VoiceStudioTab() {
             <p className="text-sm text-muted">Your generated audio and progress appear here.</p>
           )}
         </Card>
-        <Card>
+        <Card className="min-w-0">
           <CardTitle>{mode === 'design' ? 'Designed voice history' : 'Creator audio history'}</CardTitle>
           {jobs.error ? <Notice tone="warn">{jobs.error.message}</Notice> : null}
           {jobs.isLoading ? <Spinner /> : null}
@@ -3756,15 +3756,15 @@ function VoiceStudioTab() {
               type="button"
               onClick={() => setSelectedJob(job.id)}
               className={
-                'block w-full rounded-lg border p-3 mb-2 text-left ' +
+                'block w-full min-w-0 rounded-lg border p-3 mb-2 text-left ' +
                 (job.id === current?.id ? 'border-accent' : 'border-border')
               }
             >
-              <div className="flex justify-between gap-2 text-sm">
-                <span>
+              <div className="flex min-w-0 flex-wrap justify-between gap-2 text-sm">
+                <span className="min-w-0">
                   {job.profileName} · {job.projectTitle ?? 'No project'}
                 </span>
-                <span>{jobLabel(job.status, job.progress)}</span>
+                <span className="min-w-0">{jobLabel(job.status, job.progress)}</span>
               </div>
               {job.voiceDescription ? <p className="truncate text-xs text-muted">{job.voiceDescription}</p> : null}
               <p className="truncate text-xs text-muted">{job.text}</p>

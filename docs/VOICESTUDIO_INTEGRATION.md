@@ -88,3 +88,9 @@ Release gates:
 - The physical compatibility and listening checks are not completed by static tests.
 
 References: https://voicestudio.sh/docs/api-reference/audio and https://github.com/debpalash/VoiceStudio/blob/main/backend/api/routers/openai_compat.py.
+
+
+## Project WAV export (candidate)
+
+VoiceStudio project export candidate: new project-linked completed WAVs are automatically exported by the worker to the unique active Windows scanner root `D:\\VoiceStudio\\sounds`, in `project-<project UUID>` directories. The signed scanner upload can create only one generated WAV project directory; no existing file is overwritten. The enhanced WAV is registered as a project-linked Library asset and verified by checksum after reading it back. Production → Assets lists project recordings, playback, export state and Library links. Offline/missing/ambiguous roots wait; uncertain transfers require review, never blindly retry. Original and server playback copies are retained pending explicit retention migration; locked voice profiles and existing records remain untouched. Rebuild API, worker and web and update the scanner agent before acceptance. No deployment or live transfer claimed.
+

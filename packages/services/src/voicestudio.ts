@@ -685,6 +685,7 @@ export async function finishVoiceStudioAgent(db: Db, env: ServiceEnv, agent: Aut
       settings=settings||${JSON.stringify({
         resultFingerprint: fingerprint,
         localAudio: rel,
+        voiceLibraryState: job.projectId ? 'PENDING' : 'NOT_PROJECT_LINKED',
         audioSha256: sha256,
         originalAudio: originalRel,
         originalAudioSha256: originalSha256,
@@ -709,7 +710,7 @@ export async function finishVoiceStudioAgent(db: Db, env: ServiceEnv, agent: Aut
 }
 
 /** Read-only owner history exposes neither device claim tokens nor local filesystem paths. */
-export async function voiceStudioJobs(ctx: Ctx, brandId: string | null) {
+export async function voiceStudioJobs(ctx: Ctx, brandId: string | null, projectId?: string) {
   return rows(
     await ctx.db.execute(sql`select j.id,j.status,j.error,j.created_at as "createdAt",
     j.started_at as "startedAt",j.finished_at as "finishedAt",j.project_id as "projectId",p.title as "projectTitle",
@@ -721,11 +722,16 @@ export async function voiceStudioJobs(ctx: Ctx, brandId: string | null) {
     j.settings->'progress' as progress,j.settings->'audioDurationMs' as "durationMs",
     j.settings->>'noiseReduction' as "noiseReduction",
     j.settings->'afterMiB' as "afterMiB",j.settings->'beforeMiB' as "beforeMiB",
-    j.settings->>'narrationRunId' as "narrationRunId"
+    j.settings->>'narrationRunId' as "narrationRunId",
+    j.settings->>'voiceLibraryState' as "voiceLibraryState",
+    j.settings->>'voiceLibraryError' as "voiceLibraryError",
+    j.settings->>'voiceLibraryFileId' as "voiceLibraryFileId"
     from generation_jobs j left join creative_projects p on p.id=j.project_id and p.org_id=j.org_id
     where j.org_id=${ctx.orgId} and j.provider=${VOICESTUDIO_PROVIDER}
-      and coalesce(j.settings->>'brandId',p.brand_id::text) is not distinct from ${brandId}::text
-      and (${brandId}::text is not null or j.settings->'voiceStudio'->>'mode'='design')
+      and ${projectId
+        ? sql`p.id=${projectId} and p.deleted_at is null`
+        : sql`coalesce(j.settings->>'brandId',p.brand_id::text) is not distinct from ${brandId}::text
+          and (${brandId}::text is not null or j.settings->'voiceStudio'->>'mode'='design')`}
     order by case when j.status in ('QUEUED','RUNNING') then 0 else 1 end,j.created_at desc limit 100`),
   );
 }

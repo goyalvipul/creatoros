@@ -185,3 +185,29 @@ func TestUploadWritesNewFileAndRefusesOverwrite(t *testing.T) {
 		t.Fatalf("bad signature status %d", res.StatusCode)
 	}
 }
+
+func TestUploadCreatesOnlySignedProjectWavFolder(t *testing.T) {
+	ts, root, now := setup(t)
+	exp := now.Add(2 * time.Minute).Unix()
+	dir := filepath.Join(root, "project-00000000-0000-4000-8000-000000000001")
+	dest := filepath.Join(dir, "kk_00000000-0000-4000-8000-000000000002_voice.wav")
+	if res := postUpload(t, ts, dest, "wrong-key", exp, "wav"); res.StatusCode != http.StatusForbidden {
+		t.Fatalf("unsigned project upload status %d", res.StatusCode)
+	}
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Fatal("unsigned upload created a directory")
+	}
+	if res := postUpload(t, ts, dest, "device-key", exp, "wav"); res.StatusCode != http.StatusOK {
+		t.Fatalf("project WAV status %d", res.StatusCode)
+	}
+	if data, err := os.ReadFile(dest); err != nil || string(data) != "wav" {
+		t.Fatalf("project WAV = %q, err %v", data, err)
+	}
+	if res := postUpload(t, ts, dest, "device-key", exp, "replacement"); res.StatusCode != http.StatusConflict {
+		t.Fatalf("overwrite status %d", res.StatusCode)
+	}
+	ordinary := filepath.Join(root, "unknown", "file.wav")
+	if res := postUpload(t, ts, ordinary, "device-key", exp, "wav"); res.StatusCode != http.StatusBadRequest {
+		t.Fatalf("ordinary missing folder status %d", res.StatusCode)
+	}
+}

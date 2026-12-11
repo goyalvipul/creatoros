@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -26,6 +27,65 @@ import (
 
 // An owner upload is one new file. It is not an edit of a file already on disk.
 const maxUploadBytes = 4 << 30
+
+var voiceProjectDir = regexp.MustCompile(`^project-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}// Package server is the agent's small inbound HTTP surface. The API streams original files to the owner's
+// browser, and receives one owner-chosen upload into a folder this agent already indexes. Both require a
+// short-lived HMAC signature. Scanning never writes. Upload creates one new file and does not overwrite.
+package server
+
+import (
+	"crypto/hmac"
+	"encoding/json"
+	"errors"
+	"io"
+	"io/fs"
+	"log/slog"
+	"mime"
+	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/creatoros/scanner-agent/internal/client"
+	"github.com/creatoros/scanner-agent/internal/protocol"
+	"github.com/creatoros/scanner-agent/internal/scan"
+)
+
+// An owner upload is one new file. It is not an edit of a file already on disk.
+)
+var voiceProjectWav = regexp.MustCompile(`^kk_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}_[a-zA-Z0-9 _.-]+\.wav// Package server is the agent's small inbound HTTP surface. The API streams original files to the owner's
+// browser, and receives one owner-chosen upload into a folder this agent already indexes. Both require a
+// short-lived HMAC signature. Scanning never writes. Upload creates one new file and does not overwrite.
+package server
+
+import (
+	"crypto/hmac"
+	"encoding/json"
+	"errors"
+	"io"
+	"io/fs"
+	"log/slog"
+	"mime"
+	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/creatoros/scanner-agent/internal/client"
+	"github.com/creatoros/scanner-agent/internal/protocol"
+	"github.com/creatoros/scanner-agent/internal/scan"
+)
+
+// An owner upload is one new file. It is not an edit of a file already on disk.
+)
 
 type Provider interface {
 	Roots() []protocol.RootConfig
@@ -194,6 +254,17 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 	}
 	parent := filepath.Dir(clean)
 	realRoot, err1 := filepath.EvalSymlinks(scan.LongPath(root.DisplayPath))
+	// Only a signed generated project WAV may create one direct child directory.
+	// Ordinary uploads still require an existing parent. Never create through a link.
+	if err1 == nil && filepath.Dir(parent) == filepath.Clean(root.DisplayPath) &&
+		voiceProjectDir.MatchString(filepath.Base(parent)) && voiceProjectWav.MatchString(filepath.Base(clean)) {
+		if _, err := os.Lstat(scan.LongPath(parent)); errors.Is(err, fs.ErrNotExist) {
+			if err := os.Mkdir(scan.LongPath(parent), 0o755); err != nil && !errors.Is(err, fs.ErrExist) {
+				fail(w, http.StatusBadRequest, "could not create project audio folder")
+				return
+			}
+		}
+	}
 	realParent, err2 := filepath.EvalSymlinks(scan.LongPath(parent))
 	if err1 != nil || err2 != nil {
 		fail(w, http.StatusBadRequest, "folder is not on this PC")

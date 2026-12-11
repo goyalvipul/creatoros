@@ -358,6 +358,10 @@ export const JOB_TABLE = {
   'drive-sync': jobDriveSync,
   'publish-due': jobDuePublishes,
   ltx: jobLtx,
+  'voicestudio-export': async (d: WorkerDeps) => {
+    const { exportPendingVoiceStudioAudio } = await import('@creatoros/services');
+    return exportPendingVoiceStudioAudio(d.db, d.env);
+  },
   production: async (d: WorkerDeps) => {
     const services = await import('@creatoros/services');
     await services.runDueLocalImages(d.db, d.env);

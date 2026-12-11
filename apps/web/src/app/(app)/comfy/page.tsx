@@ -3441,6 +3441,9 @@ function VoiceStudioTab() {
     beforeMiB?: number;
     narrationRunId?: string;
     noiseReduction?: string | null;
+    voiceLibraryState?: string;
+    voiceLibraryError?: string;
+    voiceLibraryFileId?: string;
     progress?: { phase: string; detail: string };
   };
   const jobs = useApi<VoiceJob[]>(
@@ -3719,6 +3722,21 @@ function VoiceStudioTab() {
                   <a className="text-sm underline" href={src} download={'voicestudio-' + current.id + '.wav'}>
                     Download WAV
                   </a>
+                  {current.voiceLibraryState ? (
+                    <div className="space-y-1 text-xs text-muted">
+                      <p>
+                        {current.voiceLibraryState === 'SAVED'
+                          ? 'Saved in the project folder on the indexed VoiceStudio machine.'
+                          : 'Library export: ' + current.voiceLibraryState.replaceAll('_', ' ')}
+                      </p>
+                      {current.voiceLibraryError ? <p className="text-warn">{current.voiceLibraryError}</p> : null}
+                      {current.voiceLibraryFileId ? (
+                        <Link className="text-accent underline" href={`/library?file=${current.voiceLibraryFileId}`}>
+                          Open audio in Library
+                        </Link>
+                      ) : null}
+                    </div>
+                  ) : null}
                   <p className="text-xs text-muted">
                     Duration:{' '}
                     {current.durationMs === undefined

@@ -23,6 +23,7 @@ import {
 } from '@/components/ui';
 import { ImageThumb, VideoThumb, cardWidth, isImageName } from '@/components/video-thumb';
 import { ThumbnailPicker } from '@/components/publish-cover';
+import { FileDownload } from '@/components/file-download';
 import { SocialThumbnailStudio } from '@/components/social-thumbnail-studio';
 import { VideoTrim } from '@/components/video-trim';
 import { ApiError, del, patch, post, refresh, useApi } from '@/lib/api';
@@ -786,7 +787,10 @@ function ProjectPublish({
   return (
     <div className="space-y-3">
       {mode === 'assets' ? (
-        <ProjectDriveWorkflow projectId={projectId} tz={tz} variantIds={variants.map((v) => v.id)} />
+        <>
+          <ProjectVoiceAudio projectId={projectId} />
+          <ProjectDriveWorkflow projectId={projectId} tz={tz} variantIds={variants.map((v) => v.id)} />
+        </>
       ) : null}
       {variants.length === 0 && (
         <Card>
@@ -836,6 +840,72 @@ function ProjectPublish({
         />
       ))}
     </div>
+  );
+}
+
+function ProjectVoiceAudio({ projectId }: { projectId: string }) {
+  const audio = useApi<{
+    id: string;
+    status: string;
+    profileName: string;
+    durationMs?: number;
+    voiceLibraryState?: string;
+    voiceLibraryError?: string;
+    voiceLibraryFileId?: string;
+  }[]>(`/comfy/voicestudio/projects/${projectId}/jobs`, { refreshInterval: 10000 });
+  return (
+    <Card className="min-w-0 [overflow-wrap:anywhere]">
+      <CardTitle>VoiceStudio audio</CardTitle>
+      {audio.error ? <Notice tone="warn">{audio.error.message}</Notice> : null}
+      {audio.isLoading ? <p className="text-sm text-muted">Loading project audio…</p> : null}
+      {!audio.isLoading && !audio.error && !audio.data?.length ? (
+        <p className="text-sm text-muted">Generate speech in VoiceStudio with this project selected.</p>
+      ) : null}
+      <div className="space-y-3">
+        {(audio.data ?? []).map((job) => (
+          <div key={job.id} className="min-w-0 rounded-lg border border-border p-3">
+            <p className="text-sm font-semibold">{job.profileName} · {titleCase(job.status)}</p>
+            {job.durationMs != null ? (
+              <p className="text-xs text-muted">{(job.durationMs / 1000).toFixed(1)} seconds</p>
+            ) : null}
+            {job.status === 'SUCCEEDED' ? (
+              <>
+                <audio
+                  className="mt-2 w-full min-w-0 max-w-full"
+                  controls
+                  preload="none"
+                  src={`/api/v1/comfy/jobs/${job.id}/audio`}
+                />
+                <p className="mt-2 text-xs text-muted">
+                  {job.voiceLibraryState === 'SAVED'
+                    ? 'Saved on the indexed VoiceStudio machine'
+                    : job.voiceLibraryState
+                      ? 'Library export: ' + titleCase(job.voiceLibraryState)
+                      : 'Existing server recording'}
+                </p>
+                {job.voiceLibraryError ? <p className="text-xs text-warn">{job.voiceLibraryError}</p> : null}
+                <div className="mt-2 flex flex-wrap items-center gap-2">
+                  <FileDownload
+                    href={
+                      job.voiceLibraryFileId
+                        ? `/api/v1/files/${job.voiceLibraryFileId}/stream?download=1`
+                        : `/api/v1/comfy/jobs/${job.id}/audio`
+                    }
+                    name={'voicestudio-' + job.id + '.wav'}
+                    label="Download WAV"
+                  />
+                  {job.voiceLibraryFileId ? (
+                    <Link className="text-sm text-accent" href={`/library?file=${job.voiceLibraryFileId}`}>
+                      Open in Library
+                    </Link>
+                  ) : null}
+                </div>
+              </>
+            ) : null}
+          </div>
+        ))}
+      </div>
+    </Card>
   );
 }
 

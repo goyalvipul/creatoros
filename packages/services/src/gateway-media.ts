@@ -209,6 +209,8 @@ type UploadInput = {
   fileName: string;
   mime: string;
   base64: string;
+  /** Internal generated WAV export only; never accepted from gateway input schemas. */
+  voiceProjectFolder?: boolean;
 };
 export async function uploadGatewayMedia(
   ctx: Ctx,
@@ -311,7 +313,10 @@ async function storeGatewayMedia(
   if (!root) throw badRequest('Select an active indexed folder on an online scanner.');
   const os: PathOs = root.path_os === 'windows' ? 'windows' : 'posix';
   const name = 'kk_' + requestId + '_' + input.fileName;
-  const displayPath = root.display_path.replace(/[\\/]+$/, '') + pathSeparator(os) + name;
+  if (input.voiceProjectFolder && (kind !== 'AUDIO' || ext !== 'wav' || !input.projectId))
+    throw badRequest('Project WAV export requires a project and WAV.');
+  const folder = input.voiceProjectFolder ? 'project-' + input.projectId + pathSeparator(os) : '';
+  const displayPath = root.display_path.replace(/[\\/]+$/, '') + pathSeparator(os) + folder + name;
   const canonical = canonicalPath(displayPath, os);
   if (!isInsideRoot(canonicalPath(root.display_path, os), canonical, os))
     throw badRequest('Destination outside indexed root.');

@@ -532,6 +532,17 @@ export async function comfyRoutes(app: FastifyInstance, deps: AppDeps): Promise<
   );
   route(
     {
+      method: 'GET',
+      url: '/comfy/voicestudio/projects/:id/jobs',
+      tag: 'ComfyUI',
+      summary: 'VoiceStudio audio for a production project',
+      role: 'OWNER',
+      params: idParam,
+    },
+    ({ ctx, params }) => voiceStudioJobs(ctx, null, params.id),
+  );
+  route(
+    {
       method: 'POST',
       url: '/comfy/voicestudio/jobs/:id/cancel',
       tag: 'ComfyUI',

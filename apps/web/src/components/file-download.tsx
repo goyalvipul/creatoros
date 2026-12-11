@@ -94,3 +94,76 @@ export function FileDownload({
     </a>
   );
 }
+
+/** Prepare the WAV first, then share from a fresh tap (iOS requires user activation). */
+export function VoiceWavDownload({ href, name }: { href: string; name: string }) {
+  const [file, setFile] = useState<File | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const downloadHref = href + '?download=1';
+
+  async function prepare() {
+    setBusy(true);
+    setError(null);
+    try {
+      const response = await fetch(href, { credentials: 'same-origin', cache: 'no-store' });
+      if (response.status !== 200) throw new Error('Could not download the complete WAV. Try again.');
+      const blob = await response.blob();
+      const type = blob.type.split(';')[0]?.toLowerCase();
+      if (!blob.size || !['audio/wav', 'audio/x-wav', 'audio/wave'].includes(type ?? ''))
+        throw new Error('The server did not return a WAV file. Try again.');
+      setFile(new File([blob], name, { type: 'audio/wav' }));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not prepare the WAV. Try again.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function shareFile() {
+    if (!file || busy) return;
+    setError(null);
+    if (!navigator.share || !navigator.canShare?.({ files: [file] })) {
+      setError('File sharing is unavailable. Try the direct download below.');
+      return;
+    }
+    setBusy(true);
+    // Call share synchronously from this tap, not after a network request.
+    void navigator
+      .share({ files: [file] })
+      .catch((err: unknown) => {
+        if (!(err instanceof DOMException && err.name === 'AbortError'))
+          setError('Could not open the share sheet. Try again or use direct download.');
+      })
+      .finally(() => setBusy(false));
+  }
+
+  if (!installedApp()) return <FileDownload href={downloadHref} name={name} label="Download WAV" />;
+
+  return (
+    <div className="min-w-0 space-y-2">
+      <button
+        type="button"
+        disabled={busy}
+        className="inline-flex min-h-11 max-w-full items-center gap-2 rounded-lg border border-border px-3 py-2 text-sm font-medium"
+        onClick={() => (file ? shareFile() : void prepare())}
+      >
+        <Download className="size-4 shrink-0" aria-hidden />
+        {busy ? 'Preparing…' : file ? 'Save / Share WAV' : 'Download WAV'}
+      </button>
+      {file && !busy && !error ? (
+        <p className="text-xs text-muted">Tap Save / Share WAV, then choose Save to Files.</p>
+      ) : null}
+      {error ? (
+        <p role="alert" className="text-xs text-bad">
+          {error}
+        </p>
+      ) : null}
+      {file || error ? (
+        <a className="block text-xs text-muted underline" href={downloadHref} download={name}>
+          Direct download
+        </a>
+      ) : null}
+    </div>
+  );
+}

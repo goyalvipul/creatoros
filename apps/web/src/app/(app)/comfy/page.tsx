@@ -13,7 +13,7 @@ import {
   type RefObject,
 } from 'react';
 import { ApiError, api, del, post, put, refresh, useApi } from '@/lib/api';
-import { FileDownload } from '@/components/file-download';
+import { FileDownload, VoiceWavDownload } from '@/components/file-download';
 import { VideoTrim } from '@/components/video-trim';
 import { VideoThumb, SizedFrame } from '@/components/video-thumb';
 import {
@@ -3716,9 +3716,7 @@ function VoiceStudioTab() {
                   {current.noiseReduction === 'gentle-v1' ? (
                     <p className="text-xs text-muted">Automatic noise reduction applied (gentle).</p>
                   ) : null}
-                  <a className="text-sm underline" href={src} download={'voicestudio-' + current.id + '.wav'}>
-                    Download WAV
-                  </a>
+                  <VoiceWavDownload key={current.id} href={src} name={'voicestudio-' + current.id + '.wav'} />
                   <p className="text-xs text-muted">
                     Duration:{' '}
                     {current.durationMs === undefined

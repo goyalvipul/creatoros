@@ -185,7 +185,11 @@ test('360px: project publishing covers scroll within the card, not the page', as
     }),
   );
   await page.route('**/api/v1/publish-items/' + itemId + '/social-covers/**', (route) =>
-    route.fulfill({ status: 200, contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="90" height="160"/>' }),
+    route.fulfill({
+      status: 200,
+      contentType: 'image/svg+xml',
+      body: '<svg xmlns="http://www.w3.org/2000/svg" width="90" height="160"/>',
+    }),
   );
   await page.goto('/production/' + projectId);
   await expect(page.getByRole('heading', { name: 'Mobile publishing fixture' })).toBeVisible();
@@ -215,4 +219,68 @@ test('360px: project publishing covers scroll within the card, not the page', as
     'true',
   );
   await expectNoHorizontalOverflow(page);
+});
+
+test('360px: installed VoiceStudio prepares the WAV and shares it on a second tap', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'standalone', { configurable: true, value: true });
+    Object.defineProperty(navigator, 'canShare', {
+      configurable: true,
+      value: (data: ShareData) => data.files?.[0]?.type === 'audio/wav',
+    });
+    Object.defineProperty(navigator, 'share', {
+      configurable: true,
+      value: async (data: ShareData) => {
+        const file = data.files?.[0];
+        document.documentElement.dataset.sharedWav = file?.name + ':' + file?.size + ':' + file?.type;
+      },
+    });
+  });
+  const jobId = 'wav-fixture';
+  await page.route('**/api/v1/comfy/voicestudio/**/jobs', (route) =>
+    route.fulfill({
+      json: {
+        data: [
+          {
+            id: jobId,
+            status: 'SUCCEEDED',
+            error: null,
+            profileName: 'Test voice',
+            projectTitle: 'Test project',
+            text: 'Test speech',
+            speed: 1,
+            createdAt: '2026-01-01T00:00:00.000Z',
+          },
+        ],
+      },
+    }),
+  );
+  const wav = Buffer.alloc(46);
+  wav.write('RIFF', 0);
+  wav.writeUInt32LE(38, 4);
+  wav.write('WAVEfmt ', 8);
+  wav.writeUInt32LE(16, 16);
+  wav.writeUInt16LE(1, 20);
+  wav.writeUInt16LE(1, 22);
+  wav.writeUInt32LE(8000, 24);
+  wav.writeUInt32LE(16000, 28);
+  wav.writeUInt16LE(2, 32);
+  wav.writeUInt16LE(16, 34);
+  wav.write('data', 36);
+  wav.writeUInt32LE(2, 40);
+  await page.route('**/api/v1/comfy/jobs/' + jobId + '/audio', (route) =>
+    route.fulfill({ status: 200, contentType: 'audio/wav', body: wav }),
+  );
+  await page.goto('/comfy#voicestudio');
+  await page.getByLabel('Voice generation mode').selectOption('design');
+  await page.getByRole('button', { name: 'Download WAV', exact: true }).click();
+  const save = page.getByRole('button', { name: 'Save / Share WAV', exact: true });
+  await expect(save).toBeVisible();
+  await expect(page.locator('html')).not.toHaveAttribute('data-shared-wav', /.+/);
+  await save.click();
+  await expect(page.locator('html')).toHaveAttribute(
+    'data-shared-wav',
+    'voicestudio-' + jobId + '.wav:46:audio/wav',
+  );
+  await expect(page).toHaveURL(/\/comfy#voicestudio$/);
 });

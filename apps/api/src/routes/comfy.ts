@@ -874,9 +874,14 @@ export async function comfyRoutes(app: FastifyInstance, deps: AppDeps): Promise<
     const playable = toPlayableAudio(filename, bytes);
     const range = typeof req.headers.range === 'string' ? req.headers.range : undefined;
     const sliced = sliceAudioRange(playable.body, range);
-    reply.header('content-type', playable.type);
+    const download = (req.query as { download?: string }).download === '1';
+    if (download) {
+      for (const [key, value] of Object.entries(attachmentHeaders(filename))) reply.header(key, value);
+    } else {
+      reply.header('content-type', playable.type);
+      reply.header('cache-control', 'private, max-age=3600');
+    }
     reply.header('accept-ranges', 'bytes');
-    reply.header('cache-control', 'private, max-age=3600');
     if (sliced.contentRange) reply.header('content-range', sliced.contentRange);
     reply.header('content-length', String(sliced.body.length));
     return reply.status(sliced.status).send(sliced.body);

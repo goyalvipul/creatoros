@@ -2,7 +2,12 @@ import { describe, expect, it } from 'vitest';
 import { voiceStudioExportName, voiceStudioOutputRoot } from './voicestudio-export';
 
 describe('VoiceStudio project export destination', () => {
-  const root = { id: 'root', displayPath: String.raw`D:\VoiceStudio\sounds`, state: 'ACTIVE', deviceState: 'ONLINE' };
+  const root = {
+    id: 'root',
+    displayPath: String.raw`D:\VoiceStudio\sounds`,
+    state: 'ACTIVE',
+    deviceState: 'ONLINE',
+  };
   it('selects the exact indexed Windows output folder', () => {
     expect(voiceStudioOutputRoot([root]).root).toEqual(root);
     expect(voiceStudioOutputRoot([{ ...root, displayPath: 'd:/voicestudio/sounds/' }]).root).not.toBeNull();

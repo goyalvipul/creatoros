@@ -22,7 +22,7 @@ type ExportJob = {
 };
 
 const normalized = (value: string) =>
-  value.replaceAll('/', String.fromCharCode(92)).replace(new RegExp(String.fromCharCode(92, 92) + '+$'), '').toLowerCase();
+  value.replaceAll('/', '\\').replace(/\\+$/, '').toLowerCase();
 
 export function voiceStudioOutputRoot(roots: Root[]) {
   const matches = roots.filter((root) => normalized(root.displayPath) === normalized(OUTPUT_ROOT));
@@ -39,11 +39,12 @@ export function voiceStudioExportName(projectTitle: string) {
   return 'voice-' + (safe || 'project') + '.wav';
 }
 
-async function setState(db: Db, job: ExportJob, state: string, error: string | null) {
+async function setState(db: Db, job: ExportJob, state: 'WAITING' | 'NEEDS_REVIEW', error: string) {
+  const allowed = state === 'WAITING' ? sql`('PENDING','WAITING')` : sql`('EXPORTING')`;
   await db.execute(sql`update generation_jobs set
     settings=settings||${JSON.stringify({ voiceLibraryState: state, voiceLibraryError: error })}::jsonb,
     updated_at=now() where id=${job.id} and org_id=${job.orgId} and provider=${PROVIDER}
-    and settings->>'voiceLibraryState' in ('PENDING','WAITING','EXPORTING')`);
+    and settings->>'voiceLibraryState' in ${allowed}`);
 }
 
 /** Durable post-completion export. Never holds a GPU reservation or deletes the source. */
@@ -75,7 +76,7 @@ export async function exportPendingVoiceStudioAudio(db: Db, env: ServiceEnv) {
       where r.org_id=${job.orgId} and r.retired_at is null and r.path_os='windows'`));
     const target = voiceStudioOutputRoot(roots);
     if (!target.root) {
-      await setState(db, job, 'WAITING', target.reason);
+      await setState(db, job, 'WAITING', target.reason ?? 'Output folder is unavailable.');
       continue;
     }
     const claimed = rows<{ id: string }>(await db.execute(sql`update generation_jobs set

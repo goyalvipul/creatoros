@@ -138,14 +138,14 @@ export function ThumbnailPicker({
   }
 
   return (
-    <div className="space-y-2">
-      <div className="flex items-center justify-between gap-2">
+    <div className="min-w-0 space-y-2">
+      <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
         <p className="text-sm font-semibold">Thumbnail</p>
         {activeHasCover ? (
           <button
             type="button"
             disabled={busy}
-            className="text-xs font-semibold text-muted underline"
+            className="max-w-full text-left text-xs font-semibold text-muted underline"
             onClick={() => void applyAutomaticFrame()}
           >
             Use video/default cover
@@ -154,14 +154,17 @@ export function ThumbnailPicker({
       </div>
       <video
         ref={videoRef}
-        className="pointer-events-none fixed top-0 -left-[120vw] max-w-none opacity-0"
+        className="pointer-events-none fixed top-0 left-0 size-px opacity-0"
         muted
         playsInline
         preload="auto"
         src={online ? `/api/v1/files/${fileId}/stream` : undefined}
         onLoadedMetadata={(e) => void grab(e.currentTarget.duration || durationMs / 1000)}
       />
-      <div className="flex gap-2 overflow-x-auto pb-1">
+      <div
+        data-testid="thumbnail-strip"
+        className="flex min-w-0 max-w-full gap-2 overflow-x-auto px-0.5 py-1"
+      >
         {accountCovers.map((cover) => (
           <button
             type="button"

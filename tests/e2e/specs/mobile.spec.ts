@@ -128,3 +128,91 @@ test('360px: VoiceStudio cards and form controls stay inside the viewport in bot
   await expectPanelFits();
   await expect(panel.getByRole('button', { name: 'Generate audio' })).toBeDisabled();
 });
+
+test('360px: project publishing covers scroll within the card, not the page', async ({ page }) => {
+  const projectId = 'mobile-project-fixture';
+  const variantId = 'mobile-variant-fixture';
+  const itemId = 'mobile-video-fixture';
+  const accounts = ['youtube', 'instagram', 'facebook', 'tiktok', 'threads', 'snapchat'].map(
+    (platform, index) => ({
+      id: 'account-' + index,
+      platform,
+      handle: '@' + ('mobilecreator' + index).repeat(3),
+      canPublish: true,
+    }),
+  );
+  await page.route('**/api/v1/projects/' + projectId, (route) =>
+    route.fulfill({
+      json: {
+        data: {
+          id: projectId,
+          title: 'Mobile publishing fixture',
+          stage: 'READY',
+          type: 'OTHER',
+          progress: { total: 0, pct: 0 },
+          checklist: [],
+          scenes: [],
+          variants: [{ id: variantId, titleMaster: 'Mobile cover test', fileName: 'fixture.mp4' }],
+        },
+      },
+    }),
+  );
+  await page.route('**/api/v1/variants/' + variantId + '/publish', (route) =>
+    route.fulfill({
+      json: {
+        data: {
+          title: 'Mobile cover test',
+          items: [
+            {
+              id: itemId,
+              fileInstanceId: 'mobile-file-fixture',
+              fileName: 'fixture.mp4',
+              durationMs: 10000,
+              deviceState: 'OFFLINE',
+              deviceName: 'Fixture machine',
+              hasCover: false,
+            },
+          ],
+          accounts,
+          drafts: [],
+        },
+      },
+    }),
+  );
+  await page.route('**/api/v1/projects/' + projectId + '/social-covers/' + itemId + '/status', (route) =>
+    route.fulfill({
+      json: { data: { itemId, covers: accounts.map((a) => ({ accountId: a.id, saved: true })) } },
+    }),
+  );
+  await page.route('**/api/v1/publish-items/' + itemId + '/social-covers/**', (route) =>
+    route.fulfill({ status: 200, contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="90" height="160"/>' }),
+  );
+  await page.goto('/production/' + projectId);
+  await expect(page.getByRole('heading', { name: 'Mobile publishing fixture' })).toBeVisible();
+  test.skip((await page.locator('html').getAttribute('data-ux')) !== 'v5', 'Requires the v5 PWA build');
+  await page.getByRole('tab', { name: 'Publishing', exact: true }).click();
+  const desk = page.getByTestId('project-publish-desk');
+  const strip = desk.getByTestId('thumbnail-strip');
+  await expect(strip.getByRole('button', { name: /^Show saved/ })).toHaveCount(accounts.length);
+  await expectNoHorizontalOverflow(page);
+  const bounds = await desk.evaluate((el) => {
+    const strip = el.querySelector<HTMLElement>('[data-testid="thumbnail-strip"]')!;
+    const rect = el.getBoundingClientRect();
+    return {
+      left: rect.left,
+      right: rect.right,
+      stripRight: strip.getBoundingClientRect().right,
+      scrollable: strip.scrollWidth > strip.clientWidth,
+    };
+  });
+  expect(bounds.left).toBeGreaterThanOrEqual(0);
+  expect(bounds.right).toBeLessThanOrEqual(361);
+  expect(bounds.stripRight).toBeLessThanOrEqual(bounds.right + 1);
+  expect(bounds.scrollable).toBe(true);
+  await strip.getByRole('button', { name: /^Show saved snapchat/ }).click();
+  await expect(strip.getByRole('button', { name: /^Show saved snapchat/ })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  await expectNoHorizontalOverflow(page);
+});

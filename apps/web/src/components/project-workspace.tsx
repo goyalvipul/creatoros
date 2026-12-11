@@ -784,7 +784,7 @@ function ProjectPublish({
   const allAssets = useApi<any[]>(variants.length === 0 ? '/assets' : null, { query: { limit: 100 } });
   const choices = (assets.data?.length ? assets.data : allAssets.data) ?? [];
   return (
-    <div className="space-y-3">
+    <div className="min-w-0 space-y-3">
       {mode === 'assets' ? (
         <ProjectDriveWorkflow projectId={projectId} tz={tz} variantIds={variants.map((v) => v.id)} />
       ) : null}
@@ -870,7 +870,7 @@ function VariantPanel({
     await onChange();
   };
   return (
-    <Card>
+    <Card className="min-w-0 [overflow-wrap:anywhere]">
       <CardTitle
         action={
           mode === 'assets' ? (
@@ -1009,10 +1009,13 @@ function PublishDesk({
     setPreviewAccountId(null);
   }, [current?.fileInstanceId]);
   return (
-    <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1.2fr)_minmax(240px,0.8fr)]">
-      <div>
+    <div
+      data-testid="project-publish-desk"
+      className="grid min-w-0 grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,1.2fr)_minmax(240px,0.8fr)]"
+    >
+      <div className="min-w-0">
         {items.length > 1 && (
-          <ul className="mb-3 flex gap-2 overflow-x-auto pb-1">
+          <ul className="mb-3 flex min-w-0 max-w-full gap-2 overflow-x-auto pb-1">
             {items.map((item) => {
               const on = item.id === current.id;
               return (
@@ -1040,7 +1043,7 @@ function PublishDesk({
         {savedAccounts.size > 0 ? (
           <div className="mb-2 space-y-2">
             <p className="text-xs font-semibold">Custom cover preview — select a social platform</p>
-            <div className="flex flex-wrap gap-2">
+            <div className="flex min-w-0 flex-wrap gap-2">
               {accounts
                 .filter((account) => savedAccounts.has(account.id))
                 .map((account) => (
@@ -1049,7 +1052,7 @@ function PublishDesk({
                     type="button"
                     aria-pressed={selectedCoverAccount === account.id}
                     className={clsx(
-                      'flex items-center gap-1.5 rounded-lg border px-2 py-1 text-xs',
+                      'flex min-w-0 max-w-full items-center gap-1.5 rounded-lg border px-2 py-1 text-left text-xs',
                       selectedCoverAccount === account.id
                         ? 'border-[#1d5748] bg-[#e5f6ea] text-[#1d5748]'
                         : 'border-border',
@@ -1059,8 +1062,8 @@ function PublishDesk({
                       onSelect(current.id);
                     }}
                   >
-                    <PlatformLogo platform={account.platform} className="size-3.5" />
-                    {account.handle}
+                    <PlatformLogo platform={account.platform} className="size-3.5 shrink-0" />
+                    <span className="min-w-0 [overflow-wrap:anywhere]">{account.handle}</span>
                   </button>
                 ))}
             </div>
@@ -1086,7 +1089,7 @@ function PublishDesk({
           />
         </div>
         {isVideoFile(current.fileName) ? (
-          <div className="mt-3">
+          <div className="mt-3 min-w-0">
             <ThumbnailPicker
               variantId={variantId}
               projectId={projectId}
@@ -1153,7 +1156,7 @@ function PublishDesk({
           />
         ) : null}
       </div>
-      <ul className="space-y-2">
+      <ul className="min-w-0 space-y-2">
         {accounts.length === 0 && (
           <li className="text-sm text-muted">No social accounts yet. Add them in Channels.</li>
         )}
@@ -1171,12 +1174,12 @@ function PublishDesk({
           const posted =
             account.platform === 'instagram' ? sent.has('REEL') && sent.has('TRIAL') : state === 'PUBLISHED';
           return (
-            <li key={account.id} className="rounded-xl border border-border p-3">
+            <li key={account.id} className="min-w-0 rounded-xl border border-border p-3">
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
-                  <div className="flex items-center gap-1.5 truncate text-sm font-semibold">
-                    <PlatformLogo platform={account.platform} className="size-4" />
-                    {account.handle}
+                  <div className="flex min-w-0 items-center gap-1.5 text-sm font-semibold">
+                    <PlatformLogo platform={account.platform} className="size-4 shrink-0" />
+                    <span className="min-w-0 [overflow-wrap:anywhere]">{account.handle}</span>
                   </div>
                 </div>
                 <span
@@ -1212,7 +1215,7 @@ function PublishDesk({
                 </a>
               )}
               {!account.canPublish && <p className="mt-1 text-xs text-muted">{account.reason}</p>}
-              <div className="mt-2 flex gap-2">
+              <div className="mt-2 flex flex-wrap gap-2">
                 <Button
                   size="sm"
                   variant="primary"

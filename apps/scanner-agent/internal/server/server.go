@@ -28,64 +28,8 @@ import (
 // An owner upload is one new file. It is not an edit of a file already on disk.
 const maxUploadBytes = 4 << 30
 
-var voiceProjectDir = regexp.MustCompile(`^project-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}// Package server is the agent's small inbound HTTP surface. The API streams original files to the owner's
-// browser, and receives one owner-chosen upload into a folder this agent already indexes. Both require a
-// short-lived HMAC signature. Scanning never writes. Upload creates one new file and does not overwrite.
-package server
-
-import (
-	"crypto/hmac"
-	"encoding/json"
-	"errors"
-	"io"
-	"io/fs"
-	"log/slog"
-	"mime"
-	"net/http"
-	"os"
-	"path/filepath"
-	"regexp"
-	"runtime"
-	"strconv"
-	"strings"
-	"time"
-
-	"github.com/creatoros/scanner-agent/internal/client"
-	"github.com/creatoros/scanner-agent/internal/protocol"
-	"github.com/creatoros/scanner-agent/internal/scan"
-)
-
-// An owner upload is one new file. It is not an edit of a file already on disk.
-)
-var voiceProjectWav = regexp.MustCompile(`^kk_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}_[a-zA-Z0-9 _.-]+\.wav// Package server is the agent's small inbound HTTP surface. The API streams original files to the owner's
-// browser, and receives one owner-chosen upload into a folder this agent already indexes. Both require a
-// short-lived HMAC signature. Scanning never writes. Upload creates one new file and does not overwrite.
-package server
-
-import (
-	"crypto/hmac"
-	"encoding/json"
-	"errors"
-	"io"
-	"io/fs"
-	"log/slog"
-	"mime"
-	"net/http"
-	"os"
-	"path/filepath"
-	"regexp"
-	"runtime"
-	"strconv"
-	"strings"
-	"time"
-
-	"github.com/creatoros/scanner-agent/internal/client"
-	"github.com/creatoros/scanner-agent/internal/protocol"
-	"github.com/creatoros/scanner-agent/internal/scan"
-)
-
-// An owner upload is one new file. It is not an edit of a file already on disk.
-)
+var voiceProjectDir = regexp.MustCompile(`^project-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+var voiceProjectWav = regexp.MustCompile(`^kk_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}_[a-zA-Z0-9 _.-]+\.wav$`)
 
 type Provider interface {
 	Roots() []protocol.RootConfig

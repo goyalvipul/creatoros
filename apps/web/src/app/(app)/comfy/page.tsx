@@ -49,6 +49,7 @@ import { ago } from '@/lib/format';
 import { uxV5 } from '@/components/ux-v5-flag';
 import { useWorkspace } from '@/lib/workspace';
 import { LongVideos } from './long-videos';
+import { UgcStudio } from './ugc-studio';
 import { RenderFields, renderDraft, parseRenderDraft, type RenderDraft } from './h3-render-settings';
 import { FaceRefinement } from './face-refinement';
 import { LtxFaceLink } from './ltx-face-link';
@@ -513,6 +514,7 @@ const STUDIO_TABS = [
   'audio',
   'voicestudio',
   'h3',
+  'ugc',
   'long',
   'face',
   'live',
@@ -552,6 +554,7 @@ export default function ComfyPage() {
   const studioTabs = [
     { id: 'ltx' as const, label: v5 ? 'LTX Video' : 'LTX' },
     { id: 'h3' as const, label: 'MiniMax H3' },
+    { id: 'ugc' as const, label: 'UGC Studio' },
     { id: 'long' as const, label: 'Long Videos' },
     { id: 'face' as const, label: 'Face Refinement' },
     { id: 'live' as const, label: 'Live Studio' },
@@ -640,6 +643,7 @@ function StudioBody({
         <LtxStudio recall={recall} onHistory={onHistory} active={tab === 'ltx'} />
       </div>
       {tab === 'voicestudio' ? <VoiceStudioTab /> : null}
+      {tab === 'ugc' ? <UgcStudio /> : null}
       <div hidden={tab !== 'audio'}>
         <AudioTab onHistory={onHistory} active={tab === 'audio'} />
       </div>

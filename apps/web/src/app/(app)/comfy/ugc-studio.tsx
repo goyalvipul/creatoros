@@ -5,6 +5,8 @@ import { post, useApi } from '@/lib/api';
 import { useWorkspace } from '@/lib/workspace';
 import { Button, Card, CardTitle, Field, Input, Notice, Select, Textarea } from '@/components/ui';
 import { LibraryImage } from '@/components/library-image';
+import { ProfileFileLabel } from '../settings/creator-production-assets';
+import { UgcReferencePicker, type ReferenceSource } from './ugc-reference-picker';
 import { importUgc, mergeUgc, speechFits, type UgcCampaign, type UgcSegment } from './ugc-model';
 
 type Voice = { id: string; name: string; revision: string };
@@ -35,7 +37,8 @@ function UgcWorkspace({ brandId, brandName }: { brandId: string; brandName: stri
   const [activeId, setActiveId] = useState('');
   const [segment, setSegment] = useState(0);
   const [search, setSearch] = useState('');
-  const [imageQuery, setImageQuery] = useState('');
+  const [referencePicker, setReferencePicker] = useState<{ campaignId: string; slot: number; source: ReferenceSource } | null>(null);
+  const [referenceUploading, setReferenceUploading] = useState(false);
   const [audioQuery, setAudioQuery] = useState('');
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
@@ -46,7 +49,6 @@ function UgcWorkspace({ brandId, brandName }: { brandId: string; brandName: stri
   const voiceJobs = useApi<VoiceJob[]>('/comfy/voicestudio/creators/' + brandId + '/jobs', { refreshInterval: 3000, keepPreviousData: false });
   const h3 = useApi<{ ready: boolean; blockReason?: string; workers: { id: string; label: string; enabled: boolean }[]; jobs: H3Job[] }>('/comfy/h3', { refreshInterval: 5000 });
   const projects = useApi<{ id: string; title: string }[]>('/projects', { query: { brandId }, keepPreviousData: false });
-  const images = useApi<{ items: LibraryFile[] }>(activeId ? '/library' : null, { query: { kind: 'IMAGE', q: imageQuery, limit: 40 }, keepPreviousData: false });
   const audioFiles = useApi<{ items: LibraryFile[] }>(activeId ? '/library' : null, { query: { kind: 'AUDIO', q: audioQuery, limit: 40 }, keepPreviousData: false });
   useEffect(() => {
     try {
@@ -75,7 +77,7 @@ function UgcWorkspace({ brandId, brandName }: { brandId: string; brandName: stri
     patch(id, { segments: c.segments.map((s, i) => i === index ? { ...s, ...update } : s) });
   }
   async function action(label: string, run: () => Promise<void>) {
-    if (lock.current) return;
+    if (lock.current || referenceUploading || referencePicker) return;
     lock.current = true;
     setBusy(label); setError(''); setMessage('');
     try { await run(); }
@@ -217,6 +219,7 @@ function UgcWorkspace({ brandId, brandName }: { brandId: string; brandName: stri
     if (problems.length) setError(problems.join('\n'));
   }
   const active = campaigns.find(c => c.id === activeId);
+  const pickerCampaign = campaigns.find(c => c.id === referencePicker?.campaignId);
   const s = active?.segments[segment];
   const selectedVoice = active ? chosenVoice(active) : undefined;
   const filtered = campaigns.filter(c => (c.brand + ' ' + c.product).toLowerCase().includes(search.toLowerCase()));
@@ -257,7 +260,7 @@ function UgcWorkspace({ brandId, brandName }: { brandId: string; brandName: stri
             const job = h3.data?.jobs.find(j => j.id === c.renderId);
             return <div key={c.id} className="flex flex-wrap items-center gap-3 py-3 text-sm">
               <input aria-label={'Select ' + c.title} type="checkbox" checked={selected.includes(c.id)} disabled={!!busy} onChange={e => setSelected(old => e.target.checked ? [...old,c.id] : old.filter(x => x !== c.id))} />
-              <button type="button" className="min-w-0 flex-1 text-left" onClick={() => {setActiveId(c.id);setSegment(0);setImageQuery('');}}><b>{c.brand}</b><p className="text-xs text-muted">{c.product}</p></button>
+              <button type="button" className="min-w-0 flex-1 text-left" onClick={() => {setActiveId(c.id);setSegment(0);}}><b>{c.brand}</b><p className="text-xs text-muted">{c.product}</p></button>
               <span>{c.segments.reduce((n,s) => n+s.durationSec,0)}s · {c.segments.filter(ready).length}/{c.segments.length} audio ready</span>
               <span className="text-xs text-muted">{job?.status ?? (c.renderPending ? 'Admission uncertain' : c.renderId ? 'Queued (check history)' : 'Draft')}</span>
             </div>;
@@ -291,13 +294,35 @@ function UgcWorkspace({ brandId, brandName }: { brandId: string; brandName: stri
             <Field label="Upscale"><Select value={active.upscaleBy ?? 1.5} onChange={e => patch(active.id,{upscaleBy:Number(e.target.value)})}>{[1,1.5,2].map(n => <option key={n}>{n}</option>)}</Select></Field>
           </div>
           <CardTitle>Shared references</CardTitle>
-          <Input value={imageQuery} placeholder="Search indexed original product or scene images" onChange={e => setImageQuery(e.target.value)} />
-          <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
-            <div className="min-w-0"><p className="text-sm">P1 · Creator identity</p>{profile.data?.referenceFileIds?.[0] ? <LibraryImage fileId={profile.data.referenceFileIds[0]} alt="Creator identity" className="aspect-square rounded-lg" contain /> : <p className="text-xs text-bad">No canonical reference configured.</p>}</div>
-            {active.refs.map((id,i) => <div key={i} className="min-w-0"><p className="text-sm">P{i+2} · {slotLabels[i]}</p>{id && <LibraryImage fileId={id} alt={slotLabels[i]!} className="aspect-square rounded-lg" contain />}
-              <p className="break-all text-xs text-muted">{active.referenceNames[i]}</p>
-              <Select aria-label={slotLabels[i]} value={id} onChange={e => patch(active.id,{refs:active.refs.map((x,j) => i===j?e.target.value:x)})}><option value="">Choose original image</option>{id && !images.data?.items.some(f => f.id===id) && <option value={id}>Selected image</option>}{images.data?.items.map(f => <option key={f.id} value={f.id}>{f.fileName}</option>)}</Select>
-            </div>)}
+          <p className="text-sm text-muted">Choose original images from the Library or upload them directly. These four references are shared by every H3 segment.</p>
+          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+            <div className="min-w-0 space-y-2 rounded-lg border border-border p-2">
+              <p className="text-sm font-medium">P1 · Creator identity</p>
+              {profile.data?.referenceFileIds?.[0] ? <LibraryImage fileId={profile.data.referenceFileIds[0]} alt="Creator identity" className="aspect-square rounded-lg" contain /> : <p className="text-xs text-bad">No canonical reference configured.</p>}
+              <p className="text-xs text-muted">Inherited from the creator profile.</p>
+            </div>
+            {active.refs.map((id, i) => (
+              <div key={i} className="min-w-0 space-y-2 rounded-lg border border-border p-2">
+                <p className="text-sm font-medium">P{i+2} · {slotLabels[i]}</p>
+                {id ? (
+                  <>
+                    <LibraryImage fileId={id} alt={slotLabels[i]!} className="aspect-square rounded-lg" contain />
+                    <ProfileFileLabel fileId={id} />
+                  </>
+                ) : (
+                  <button type="button" className="grid aspect-square w-full place-items-center rounded-lg border border-dashed border-border bg-panel2 text-sm text-muted"
+                    onClick={() => setReferencePicker({ campaignId: active.id, slot: i, source: 'library' })}>
+                    + Add image
+                  </button>
+                )}
+                <p className="break-all text-xs text-muted">Expected: {active.referenceNames[i]}</p>
+                <div className="flex flex-wrap gap-1">
+                  <Button type="button" size="sm" onClick={() => setReferencePicker({ campaignId: active.id, slot: i, source: 'library' })}>Library</Button>
+                  <Button type="button" size="sm" onClick={() => setReferencePicker({ campaignId: active.id, slot: i, source: 'upload' })}>Upload</Button>
+                  {id && <Button type="button" size="sm" variant="ghost" onClick={() => patch(active.id,{refs:active.refs.map((x,j) => i===j?'':x)})}>Remove</Button>}
+                </div>
+              </div>
+            ))}
           </div>
           <CardTitle>Campaign timeline</CardTitle>
           <div className="flex flex-wrap gap-2">
@@ -340,6 +365,23 @@ function UgcWorkspace({ brandId, brandName }: { brandId: string; brandName: stri
         </div>}
         <div className="mt-3 space-y-1">{active.segments.map((item,i)=>item.mode==='vo' && ready(item) ? <a key={i} className="block text-sm text-accent" href={item.audioFileId?'/api/v1/files/'+item.audioFileId+'/stream':'/api/v1/comfy/jobs/'+item.voiceJobId+'/audio'} target="_blank" rel="noreferrer">Narration S{i+1} · starts at {active.segments.slice(0,i).reduce((n,x)=>n+x.durationSec,0)}s</a>:null)}</div>
       </Card>}
+      {referencePicker && pickerCampaign && (
+        <UgcReferencePicker
+          key={referencePicker.campaignId + ':' + referencePicker.slot}
+          brandId={brandId}
+          label={'P' + (referencePicker.slot + 2) + ' · ' + slotLabels[referencePicker.slot]}
+          expectedName={pickerCampaign.referenceNames[referencePicker.slot] ?? 'Original image'}
+          initialSource={referencePicker.source}
+          value={pickerCampaign.refs[referencePicker.slot] ?? ''}
+          onBusyChange={setReferenceUploading}
+          onClose={() => setReferencePicker(null)}
+          onChange={(fileId) => {
+            const campaign = getCampaign(referencePicker.campaignId);
+            if (!editable(campaign)) throw new Error('Cannot change a submitted campaign.');
+            patch(campaign.id, { refs: campaign.refs.map((id, i) => i === referencePicker.slot ? fileId : id) });
+          }}
+        />
+      )}
     </div>
   );
 }

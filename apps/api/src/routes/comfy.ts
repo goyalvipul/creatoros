@@ -585,6 +585,31 @@ export async function comfyRoutes(app: FastifyInstance, deps: AppDeps): Promise<
   );
   route(
     {
+      method: 'POST',
+      url: '/comfy/ugc/h3/generate',
+      tag: 'ComfyUI',
+      summary: 'Queue a complete UGC H3 timeline without modifying the manual H3 draft',
+      role: 'OWNER',
+      body: h3Form,
+    },
+    async ({ ctx, body }) => {
+      if (!body.projectId) throw new AppError(400, 'BAD_REQUEST', 'Choose a production project.');
+      if (body.segments.some((segment) => !segment.durationSec || segment.durationSec > 10))
+        throw new AppError(400, 'BAD_REQUEST', 'UGC segments must be at most ten seconds.');
+      if (body.shareAudio) throw new AppError(400, 'BAD_REQUEST', 'UGC audio must be segment-specific.');
+      const result = await generateH3(ctx, body, { skipDraft: true });
+      if (deps.enqueue) {
+        try {
+          await deps.enqueue('requests', 'h3', { jobId: result.job.id });
+        } catch {
+          // Existing scheduler reconciles queued jobs.
+        }
+      }
+      return result;
+    },
+  );
+  route(
+    {
       method: 'PUT',
       url: '/comfy/ltx/draft',
       tag: 'ComfyUI',

@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { api, post, useApi } from '@/lib/api';
+import { post, useApi } from '@/lib/api';
 import { useWorkspace } from '@/lib/workspace';
 import { Button, Card, CardTitle, Field, Input, Notice, Select, Textarea } from '@/components/ui';
 import { LibraryImage } from '@/components/library-image';
@@ -97,15 +97,15 @@ function UgcWorkspace({ brandId, brandName }: { brandId: string; brandName: stri
   }
   async function ensureProject(id: string) {
     const c = getCampaign(id);
-    if (c.projectId) return c.projectId;
+    if (c.projectId && projects.data?.some(p => p.id === c.projectId)) return c.projectId;
     // Do not silently create duplicates if the project admission result is uncertain.
     throw new Error(c.title + ': select or create a production project before generating.');
   }
   function chosenVoice(c: UgcCampaign) {
     const def = profile.data?.productionDefaults?.voiceStudio;
-    const worker = (voices.data ?? []).find(w => w.id === (c.voiceWorkerId || def?.workerId));
-    const voice = worker?.profiles.find(v => v.id === (c.voiceId || def?.profileId)
-      && v.revision === (c.voiceRevision || def?.profileRevision));
+    const worker = (voices.data ?? []).find(w => w.id === (c.voiceWorkerId ?? def?.workerId));
+    const voice = worker?.profiles.find(v => v.id === (c.voiceId ?? def?.profileId)
+      && v.revision === (c.voiceRevision ?? def?.profileRevision));
     return { worker, voice, speed: c.speed ?? def?.speed ?? 1 };
   }
   const lookupJob = (s: UgcSegment) => voiceJobs.data?.find(j => j.id === s.voiceJobId);
@@ -176,10 +176,12 @@ function UgcWorkspace({ brandId, brandName }: { brandId: string; brandName: stri
     if (!h3.data?.ready || !h3.data.workers.some(w => w.id === c.videoWorkerId && w.enabled)) throw new Error(c.title + ': select a valid H3 worker.');
     const p1 = profile.data?.referenceFileIds?.[0];
     if (!p1 || c.refs.some(r => !r)) throw new Error(c.title + ': select all reference images.');
+    if (!rights) throw new Error('Confirm usage rights first.');
+    if (c.segments.some(s => !s.prompt.trim())) throw new Error('Every segment needs an H3 prompt.');
     if (!c.segments.every(ready)) throw new Error(c.title + ': all speech must be available and fit its segment.');
     const workerId = c.videoWorkerId!;
     const refs = [p1, ...c.refs].map(fileId => ({ fileId, uploadName: null, uploadWorkerId: null, shared: true }));
-    const segments = [];
+    const segments: Array<{ continuity: UgcSegment['continuity']; taskMode: 'ref'; refImageSize: 'max'; prompt: string; durationSec: number; images: typeof refs; audioFileId: string | null; audioUploadName: string | null; audioUploadWorkerId: string | null; audioLocked: boolean; audioTrim: boolean; audioStartSec: null; audioUseSec: null }> = [];
     for (let i = 0; i < c.segments.length; i++) {
       const s = c.segments[i]!;
       const dialogue = s.mode === 'dialogue';
@@ -225,6 +227,11 @@ function UgcWorkspace({ brandId, brandName }: { brandId: string; brandName: stri
     <div className="space-y-4 p-3 sm:p-5" data-testid="ugc-studio">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div><h2 className="text-xl font-semibold">UGC Studio</h2><p className="text-sm text-muted">{brandName} · audio-first commercial campaigns</p></div>
+        <Button disabled={!!busy} onClick={() => void action('Creating draft', async () => {
+          const id = crypto.randomUUID();
+          const draft: UgcCampaign = { id, brand: 'New brand', product: 'New product', title: 'New UGC campaign', projectId: '', refs: ['', '', ''], referenceNames: ['P2','P3','P4'], segments: [{ durationSec: 9, continuity: 'shot', mode: 'dialogue', script: '', prompt: '' }] };
+          persist([...current.current, draft]); setActiveId(id); setSegment(0);
+        })}>New campaign</Button>
         <label className="text-sm">Import JSON <input type="file" accept=".json,application/json" disabled={!!busy} onChange={e => {
           const file = e.target.files?.[0]; e.target.value = ''; if (file) void action('Importing', () => importFile(file));
         }} /></label>
@@ -263,6 +270,9 @@ function UgcWorkspace({ brandId, brandName }: { brandId: string; brandName: stri
         <p className="mb-3 text-xs text-muted">Creator inherited: {brandName}. All segments are submitted together as one H3 timeline.</p>
         <fieldset disabled={!!busy || !editable(active)} className="space-y-3">
           <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="Campaign name"><Input value={active.title} maxLength={200} onChange={e => patch(active.id,{title:e.target.value})}/></Field>
+            <Field label="Brand"><Input value={active.brand} maxLength={200} onChange={e => patch(active.id,{brand:e.target.value})}/></Field>
+            <Field label="Product"><Input value={active.product} maxLength={200} onChange={e => patch(active.id,{product:e.target.value})}/></Field>
             <Field label="Production project"><Select value={active.projectId} onChange={e => patch(active.id,{projectId:e.target.value})}><option value="">Select project</option>{projects.data?.map(p => <option key={p.id} value={p.id}>{p.title}</option>)}</Select></Field>
             <Button disabled={!!active.projectId} onClick={() => void action('Creating project',async () => {
               const p = await post<{id:string}>('/projects',{title:active.title,type:'OTHER',brandId});
@@ -283,13 +293,17 @@ function UgcWorkspace({ brandId, brandName }: { brandId: string; brandName: stri
           <CardTitle>Shared references</CardTitle>
           <Input value={imageQuery} placeholder="Search indexed original product or scene images" onChange={e => setImageQuery(e.target.value)} />
           <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
-            <div className="min-w-0"><p className="text-sm">P1 · Creator identity</p>{profile.data?.referenceFileIds[0] ? <LibraryImage fileId={profile.data.referenceFileIds[0]} alt="Creator identity" className="aspect-square rounded-lg" contain /> : <p className="text-xs text-bad">No canonical reference configured.</p>}</div>
+            <div className="min-w-0"><p className="text-sm">P1 · Creator identity</p>{profile.data?.referenceFileIds?.[0] ? <LibraryImage fileId={profile.data.referenceFileIds[0]} alt="Creator identity" className="aspect-square rounded-lg" contain /> : <p className="text-xs text-bad">No canonical reference configured.</p>}</div>
             {active.refs.map((id,i) => <div key={i} className="min-w-0"><p className="text-sm">P{i+2} · {slotLabels[i]}</p>{id && <LibraryImage fileId={id} alt={slotLabels[i]!} className="aspect-square rounded-lg" contain />}
               <p className="break-all text-xs text-muted">{active.referenceNames[i]}</p>
               <Select aria-label={slotLabels[i]} value={id} onChange={e => patch(active.id,{refs:active.refs.map((x,j) => i===j?e.target.value:x)})}><option value="">Choose original image</option>{id && !images.data?.items.some(f => f.id===id) && <option value={id}>Selected image</option>}{images.data?.items.map(f => <option key={f.id} value={f.id}>{f.fileName}</option>)}</Select>
             </div>)}
           </div>
           <CardTitle>Campaign timeline</CardTitle>
+          <div className="flex flex-wrap gap-2">
+            <Button disabled={active.segments.length>=8} onClick={() => {patch(active.id,{segments:[...active.segments,{durationSec:9,continuity:'context',mode:'nat',script:'',prompt:''}]});setSegment(active.segments.length);}}>Add segment</Button>
+            <Button disabled={active.segments.length<=1} onClick={() => {patch(active.id,{segments:active.segments.filter((_,i)=>i!==segment).map((item,i)=>i===0?{...item,continuity:'shot'}:item)});setSegment(0);}}>Remove selected segment</Button>
+          </div>
           <div className="flex flex-wrap gap-2">{active.segments.map((item,i) => <button type="button" key={i} onClick={() => setSegment(i)} className={'rounded-lg border p-2 text-left text-sm ' + (i===segment?'border-accent bg-panel2':'border-border')}>
             <span className="block font-semibold">S{i+1} · {item.durationSec}s · {item.continuity}</span><span className="block text-xs text-muted">{modes[item.mode]}</span><span className="text-xs">{ready(item)?'Audio ready':lookupJob(item)?.status ?? 'Needs audio'}</span>
           </button>)}</div>
@@ -319,6 +333,10 @@ function UgcWorkspace({ brandId, brandName }: { brandId: string; brandName: stri
           {selectedJob?.status==='SUCCEEDED' && <video className="max-h-96" controls preload="metadata" src={'/api/v1/comfy/jobs/'+active.renderId+'/video'}/>}
           <p className="text-xs text-muted">{selectedJob?.error} Rendered footage is not a reviewed final ad. Mix narration at its segment offset and review product and lip-sync before export.</p>
           <a className="text-accent" href="/comfy#h3">Open H3 history</a>
+          {selectedJob && ['SUCCEEDED','FAILED','CANCELLED'].includes(selectedJob.status) && <Button disabled={!!busy} onClick={() => void action('Creating revision',async () => {
+            const id=crypto.randomUUID();
+            persist([...current.current,{...active,id,title:active.title+' (revision)',renderId:undefined,renderPending:false}]);setActiveId(id);setSegment(0);
+          })}>Create revision, reuse audio</Button>}
         </div>}
         <div className="mt-3 space-y-1">{active.segments.map((item,i)=>item.mode==='vo' && ready(item) ? <a key={i} className="block text-sm text-accent" href={item.audioFileId?'/api/v1/files/'+item.audioFileId+'/stream':'/api/v1/comfy/jobs/'+item.voiceJobId+'/audio'} target="_blank" rel="noreferrer">Narration S{i+1} · starts at {active.segments.slice(0,i).reduce((n,x)=>n+x.durationSec,0)}s</a>:null)}</div>
       </Card>}

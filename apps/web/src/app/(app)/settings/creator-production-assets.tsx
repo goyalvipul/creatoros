@@ -251,11 +251,15 @@ export function ProfileUpload({
   disabled,
   onAdded,
   maxFiles = 80,
+  onBusyChange,
+  attachmentHint = 'Save the creator profile to attach them.',
 }: {
   brandId: string;
   kind: 'IMAGE' | 'AUDIO';
   disabled: boolean;
   maxFiles?: number;
+  onBusyChange?: (busy: boolean) => void;
+  attachmentHint?: string;
   onAdded: (id: string) => void;
 }) {
   const roots = useRoots();
@@ -274,6 +278,7 @@ export function ProfileUpload({
       return;
     }
     setBusy(true);
+    onBusyChange?.(true);
     setError('');
     setMessage('');
     let count = 0;
@@ -316,7 +321,7 @@ export function ProfileUpload({
         onAdded(result.fileId);
         count++;
       }
-      setMessage(count + ' file(s) indexed in Library. Save the creator profile to attach them.');
+      setMessage(count + ' file(s) indexed in Library. ' + attachmentHint);
     } catch (e) {
       setError(
         (count ? count + ' file(s) indexed. ' : '') +
@@ -325,6 +330,7 @@ export function ProfileUpload({
       );
     } finally {
       setBusy(false);
+      onBusyChange?.(false);
       await refresh('/library');
     }
   }

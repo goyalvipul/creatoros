@@ -27,6 +27,7 @@ export function UgcReferencePicker({
 }) {
   const [source, setSource] = useState(initialSource);
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
   const pending = useRef(false);
   const mounted = useRef(true);
   useEffect(() => {
@@ -58,14 +59,19 @@ export function UgcReferencePicker({
         {source === 'library' ? (
           <ProfileLibraryPicker kind="IMAGE" disabled={busy} selectedIds={value ? [value] : []} onAdded={(id) => {
             if (!mounted.current || pending.current) return;
-            onChange(id);
-            onClose();
+            try {
+              onChange(id);
+              onClose();
+            } catch (e) {
+              setError(e instanceof Error ? e.message : 'Could not save reference.');
+            }
           }} />
         ) : (
           <ProfileUpload brandId={brandId} kind="IMAGE" maxFiles={1} disabled={false} onBusyChange={updateBusy}
             attachmentHint="Selected for this campaign reference. The creator profile is unchanged."
             onAdded={(id) => { if (mounted.current) onChange(id); }} />
         )}
+        {error && <Notice tone="bad">{error}</Notice>}
         {busy && <Notice dismissible={false}>Keep this picker open until the original image has been uploaded and indexed.</Notice>}
         <div className="flex justify-end">
           <Button type="button" disabled={busy} onClick={close}>Done</Button>

@@ -4,7 +4,7 @@ Open Creative Studio → UGC Studio in the selected creator workspace. Import th
 
 ## First campaign
 1. Select the workspace, import the manifest, open YSL Libre, and create or select its production project.
-2. Select P2–P4 from the Media Library. The effective creator profile supplies P1; check the previews against the official product photos. The importer retains the expected filenames but does not upload or automatically match files.
+2. Select P2–P4 with each slot’s searchable visual Library picker or upload one original image directly to an online indexed folder. The stored file ID is attached to the campaign, not the creator profile. Existing images can be replaced or removed. The effective creator profile supplies P1; check the previews against the official product photos. The importer retains the expected filenames but does not upload or automatically match files.
 3. Choose the video worker, audio worker and saved voice (the effective creator's default is preselected if available). Confirm usage rights.
 4. Generate all audio. Each segment uses its own stable VoiceStudio request ID. Wait for all required speech to finish and listen to the previews. Speech exceeding the slot duration blocks H3; shorten the script or extend within 10 seconds, then regenerate. Natural-sound segments require no WAV.
 5. Generate full H3 video. The UI stages the generated dialogue WAVs through the existing authenticated worker upload endpoint. Existing indexed dialogue audio can be selected instead. The owner-only UGC H3 endpoint submits one complete timeline with per-segment locked dialogue, no shared audio, and skipDraft. Narration is not fed into H3 because unlocked audio is not a guaranteed no-lip-sync mode.

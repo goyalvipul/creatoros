@@ -715,6 +715,7 @@ export async function voiceStudioJobs(ctx: Ctx, brandId: string | null) {
     j.started_at as "startedAt",j.finished_at as "finishedAt",j.project_id as "projectId",p.title as "projectTitle",
     j.settings->>'workerId' as "workerId",j.settings->>'targetText' as text,
     j.settings->'voiceStudio'->>'profileName' as "profileName",j.settings->'voiceStudio'->>'profileId' as "profileId",
+    j.settings->'voiceStudio'->>'profileRevision' as "profileRevision",
     j.settings->'voiceStudio'->'speed' as speed,
     j.settings->'voiceStudio'->>'mode' as mode,
     j.settings->'voiceStudio'->>'voiceDescription' as "voiceDescription",

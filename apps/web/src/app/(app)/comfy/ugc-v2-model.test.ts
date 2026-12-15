@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseV2, matchAsset, renderReferences } from './ugc-v2-model';
+import { parseV2, matchAsset, renderReferences, defaultBinding, dialogueVerified } from './ugc-v2-model';
 const fixture=()=>({schema_version:'kemokem-ugc/2.0-proposed',campaigns:[{
  id:'mehak_ysl_libre_50ml_natural_v03',brand:'YSL Beauty',product:'Libre Eau de Parfum — original 50 mL spray',creator:'Mehak Thakur',aspectRatio:'9:16',final_duration_sec:32,
  asset_registry:Array.from({length:9},(_,i)=>({id:'A0'+(i+1),kind:i===0?'creator_reference':'generated_scene',path:'frames/a'+(i+1)+'.png'})),
@@ -26,4 +26,23 @@ describe('V2 production contract',()=>{
   expect(matchAsset(a,[{id:'1',fileName:'a1.png'}])).toBe('1');
   const f=fixture();f.campaigns[0]!.edit_inserts[0]!.startSec=8;expect(()=>parseV2(f)).toThrow('Timeline');
  });
+});
+
+describe('Automatic binding and audio evidence',()=>{
+  it('keeps all model references unless explicitly overridden',()=>{
+    const shot=parseV2(fixture())[0]!.shots[0]!;
+    expect(defaultBinding(shot)).toBe('ref');
+    expect(defaultBinding({...shot,binding:'i2v'})).toBe('i2v');
+  });
+  it('does not treat job success or a silent stream as verified dialogue',()=>{
+    const shot={...parseV2(fixture())[0]!.shots[0]!,job:'take-1'};
+    expect(dialogueVerified(shot)).toBe(false);
+    const signal={stream:true,peakDb:-10,signal:true};
+    const d={status:'SUCCEEDED',error:null,workerId:'worker',audioName:'speech.wav',audioFileId:null,uploadWorkerId:'worker',lockRequested:true,attached:true,source:signal,output:signal};
+    expect(dialogueVerified({...shot,diagnosticJob:'take-1',diagnostic:d})).toBe(true);
+    expect(dialogueVerified({...shot,diagnosticJob:'older-take',diagnostic:d})).toBe(false);
+    expect(dialogueVerified({...shot,diagnosticJob:'take-1',diagnostic:{...d,output:{stream:true,peakDb:-91,signal:false}}})).toBe(false);
+    expect(dialogueVerified({...shot,diagnosticJob:'take-1',diagnostic:{...d,attached:false}})).toBe(false);
+    expect(dialogueVerified({...shot,mode:'vo'})).toBe(true);
+  });
 });

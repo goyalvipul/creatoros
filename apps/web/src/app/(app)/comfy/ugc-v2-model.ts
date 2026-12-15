@@ -1,11 +1,19 @@
 export type Asset = { id: string; kind: string; path: string; fileId?: string; approved?: boolean };
 export type Ref = { asset_id: string; role: string; target: string; order: number };
+export type AudioSignal = { stream: boolean; peakDb: number | null; signal: boolean | null };
+export type AudioDiagnostic = {
+  status: string; error: string | null; workerId: string | null;
+  audioName: string | null; audioFileId: string | null; uploadWorkerId: string | null;
+  lockRequested: boolean | null; attached: boolean;
+  output: AudioSignal | null; source: AudioSignal | null;
+};
 export type Shot = {
   id: string; startSec: number; endSec: number; durationSec: number; type: 'h3' | 'photo';
   mode: 'dialogue' | 'vo' | 'nat'; script: string; prompt: string; references: Ref[];
   firstFrame?: string; targetFrame?: string; photo?: string; effect?: string; audioFile?: string;
   binding?: 'ref' | 'i2v'; voiceJob?: string; voiceRequest?: string;
   job?: string; pending?: boolean; accepted?: boolean; previousJobs?: string[];
+  diagnostic?: AudioDiagnostic; diagnosticJob?: string; audioReceipt?: { name: string; workerId: string; voiceJob: string };
 };
 export type Campaign = {
   id: string; brand: string; product: string; creator: string; duration: number; assets: Asset[];
@@ -63,7 +71,8 @@ export function parseV2(raw: unknown): Campaign[] {
       return {id:str(s.id,'shot ID',120),type,startSec,endSec,durationSec,mode,script:mode==='nat'?'':str(s.audio_script,'speech',4000),
         prompt:type==='h3'?str(s.h3_prompt,'H3 prompt'):'',references,firstFrame,targetFrame:s.target_frame_asset_id?asset(s.target_frame_asset_id):undefined,
         photo:type==='photo'?asset(s.asset_id):undefined,effect:typeof s.effect==='string'?s.effect:undefined,
-        audioFile:typeof s.audio_file==='string'?s.audio_file:undefined};
+        audioFile:typeof s.audio_file==='string'?s.audio_file:undefined,
+        binding:s.binding==='i2v'||s.binding==='ref'?s.binding:undefined};
     }
     shots.sort((a,b)=>a.startSec-b.startSec);
     const duration = num(c.final_duration_sec,'runtime');
@@ -86,4 +95,17 @@ export function renderReferences(c:Campaign,s:Shot,identity?:string) {
     if (!fileId||!a?.approved) throw Error('Approve and bind '+r.asset_id);
     return {fileId,role:r.role,target:r.target};
   });
+}
+
+/** Keep all planned model references by default. Never silently switch to a single image. */
+export function defaultBinding(s:Shot): 'ref'|'i2v' {
+  return s.binding ?? (s.references.filter(r=>r.target==='start_frame'||r.target==='model_reference').length===1?'i2v':'ref');
+}
+export function dialogueVerified(s:Shot) {
+  return s.mode!=='dialogue'||(!!s.job&&s.diagnosticJob===s.job&&s.diagnostic?.attached===true&&s.diagnostic.lockRequested===true&&s.diagnostic.source?.signal===true&&s.diagnostic.output?.signal===true);
+}
+export function shotName(s:Shot) {
+  if(s.type==='photo')return 'Product photo';
+  const label=s.references.find(r=>r.target==='start_frame')?.role;
+  return label?.replace(/[_-]/g,' ')||s.id;
 }

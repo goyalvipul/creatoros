@@ -70,7 +70,7 @@ import {
 } from '@creatoros/services';
 import type { AppDeps } from '../http';
 import { ctxFor, makeRouter, originAllowed } from '../http';
-import { assembleUgc, ugcAssemblyInput } from './ugc-assembly';
+import { assembleUgc, ugcAssemblyInput, inspectUgcAudio, ugcDiagnosticInput, ugcProjectJobs } from './ugc-assembly';
 
 const uuid = z.uuid();
 
@@ -583,6 +583,29 @@ export async function comfyRoutes(app: FastifyInstance, deps: AppDeps): Promise<
       }
       return result;
     },
+  );
+  route(
+    {
+      method: 'GET',
+      url: '/comfy/ugc/projects/:id/jobs',
+      tag: 'ComfyUI',
+      summary: 'List campaign project audio and render jobs',
+      role: 'OWNER',
+      params: idParam,
+    },
+    ({ctx,params})=>ugcProjectJobs(ctx,params.id),
+  );
+  route(
+    {
+      method: 'POST',
+      url: '/comfy/ugc/audio-diagnostics',
+      tag: 'ComfyUI',
+      summary: 'Inspect saved H3 audio routing and actual rendered signal',
+      role: 'OWNER',
+      body: ugcDiagnosticInput,
+      rateLimit: { max: 12, timeWindow: '1 minute' },
+    },
+    ({ctx,body})=>inspectUgcAudio(ctx,body),
   );
   route(
     {

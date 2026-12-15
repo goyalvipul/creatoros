@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ugcAssemblyInput, comparePcm } from './ugc-assembly';
+import { ugcAssemblyInput, comparePcm, savedAudioPurpose } from './ugc-assembly';
 
 const id = '11111111-1111-4111-8111-111111111111';
 const base = {
@@ -65,5 +65,16 @@ describe('Decoded waveform comparison',()=>{
   it('does not report identical waveform for unrelated audio or silence',()=>{
     expect(comparePcm(pcm(8000,7),pcm(8000,13),rate)?.correlation??0).toBeLessThan(0.2);
     expect(comparePcm(Buffer.alloc(16000),Buffer.alloc(16000),rate)).toBeNull();
+  });
+});
+
+describe('Routing receipt compatibility after PR65',()=>{
+  it('recovers the durable worker routing suffix as well as the legacy browser suffix',()=>{
+    expect(savedAudioPurpose('Scene AUDIO ROUTING OVERRIDE: One locked audio recording. Natural synchronized dialogue.')).toBe('dialogue');
+    expect(savedAudioPurpose('Scene AUDIO ROUTING OVERRIDE: No input; generate appropriate native audio. Natural non-speech sounds only; narration added separately.')).toBe('narration');
+    expect(savedAudioPurpose('Scene AUDIO ROUTING OVERRIDE (supersedes earlier audio directions only): One attached audio recording is locked. Speech is off-screen narration; no visible person speaks.')).toBe('narration');
+    expect(savedAudioPurpose('Scene AUDIO ROUTING OVERRIDE: One locked audio recording. Music, not dialogue.')).toBe('music');
+    expect(savedAudioPurpose('Scene AUDIO ROUTING OVERRIDE: No input; generate appropriate native audio. Natural sound; no invented speech.')).toBe('reference');
+    expect(savedAudioPurpose('Natural synchronized dialogue.')).toBeNull();
   });
 });

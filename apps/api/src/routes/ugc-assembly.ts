@@ -166,7 +166,12 @@ export async function inspectUgcAudio(ctx:Ctx,body:z.infer<typeof ugcDiagnosticI
 }
 
 export async function ugcProjectJobs(ctx:Ctx,projectId:string){
-  const result=await ctx.db.execute(sql`select id,status,error,provider,settings->'audioDurationMs' as "durationMs"
+  const result=await ctx.db.execute(sql`select id,status,error,provider,settings->'audioDurationMs' as "durationMs",
+    case when provider='comfyui-voicestudio-tts' then settings->>'workerId' end as "workerId",
+    case when provider='comfyui-voicestudio-tts' then settings->'voiceStudio'->>'profileName' end as "profileName",
+    case when provider='comfyui-voicestudio-tts' then settings->'voiceStudio'->>'profileId' end as "profileId",
+    case when provider='comfyui-voicestudio-tts' then settings->'voiceStudio'->>'profileRevision' end as "profileRevision",
+    case when provider='comfyui-voicestudio-tts' then settings->'voiceStudio'->'speed' end as speed
     from generation_jobs where org_id=${ctx.orgId} and project_id=${projectId}
     and provider in ('comfyui-h3','comfyui-voicestudio-tts') order by created_at desc limit 300`);
   return {jobs:result.rows};

@@ -6,6 +6,8 @@ export type AudioDiagnostic = {
   audioName: string | null; audioFileId: string | null; uploadWorkerId: string | null;
   lockRequested: boolean | null; attached: boolean;
   output: AudioSignal | null; source: AudioSignal | null;
+  dispatch?: {expectedName:string|null;expectedLock:boolean;inputs:{name:string|null;locked:boolean;startFrame:number;endFrame:number}[];matches:boolean}|null;
+  dispatchPromptId?: string|null;
 };
 export type AudioSource = 'native'|'voice'|'library';
 export type AudioPurpose = 'dialogue'|'narration'|'music'|'reference';
@@ -140,6 +142,7 @@ export function dialogueVerified(s:Shot) {
   const mustCheck=!!s.audioSource||a.source!=='native'||(a.purpose==='dialogue'&&a.edit!=='mute');
   if(!mustCheck)return true;
   if(!s.job||!d||d.status!=='SUCCEEDED')return false;
+  if(d.dispatch?.matches===false||s.audioSource&&!d.dispatch)return false;
   if(a.source==='native')return !d.attached&&d.lockRequested!==true&&!!d.output&&((a.purpose==='dialogue'||a.purpose==='narration'&&a.edit==='clip'||a.purpose==='music'&&a.edit==='clip')&&a.edit!=='mute'?d.output.signal===true:true);
   if(!d.attached||d.lockRequested!==a.lock||d.source?.signal!==true)return false;
   if(a.source==='library'&&d.audioFileId!==s.audioLibraryId)return false;

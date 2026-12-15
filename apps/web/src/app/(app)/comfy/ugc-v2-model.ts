@@ -1,0 +1,89 @@
+export type Asset = { id: string; kind: string; path: string; fileId?: string; approved?: boolean };
+export type Ref = { asset_id: string; role: string; target: string; order: number };
+export type Shot = {
+  id: string; startSec: number; endSec: number; durationSec: number; type: 'h3' | 'photo';
+  mode: 'dialogue' | 'vo' | 'nat'; script: string; prompt: string; references: Ref[];
+  firstFrame?: string; targetFrame?: string; photo?: string; effect?: string; audioFile?: string;
+  binding?: 'ref' | 'i2v'; voiceJob?: string; voiceRequest?: string;
+  job?: string; pending?: boolean; accepted?: boolean; previousJobs?: string[];
+};
+export type Campaign = {
+  id: string; brand: string; product: string; creator: string; duration: number; assets: Asset[];
+  shots: Shot[]; source: Record<string, unknown>; projectId?: string; projectPending?: boolean;
+  videoWorker?: string; voiceWorker?: string; voiceId?: string; voiceRevision?: string;
+  music?: string; roomtone?: string; sfx?: string; sfxAt?: number; review?: string[];
+};
+function obj(v: unknown): Record<string, unknown> {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) throw Error('Expected object');
+  return v as Record<string, unknown>;
+}
+function str(v: unknown, label: string, max = 30000): string {
+  if (typeof v !== 'string' || !v.trim() || v.length > max) throw Error('Invalid ' + label);
+  return v.trim();
+}
+function num(v: unknown, label: string): number {
+  if (typeof v !== 'number' || !Number.isFinite(v) || v < 0 || v > 600) throw Error('Invalid ' + label);
+  return v;
+}
+function arr(v: unknown, label: string, max = 200): Record<string, unknown>[] {
+  if (!Array.isArray(v) || v.length > max) throw Error('Invalid ' + label);
+  return v.map(obj);
+}
+export const filename = (p: string) => p.split(/[\\/]/).pop() ?? p;
+export function parseV2(raw: unknown): Campaign[] {
+  const root = obj(raw);
+  if (root.schema_version !== 'kemokem-ugc/2.0-proposed' && root.schema_version !== 'kemokem-ugc/2.0') throw Error('Expected Kemokem UGC V2 JSON');
+  const campaigns = arr(root.campaigns, 'campaigns', 100);
+  if (!campaigns.length) throw Error('No campaigns');
+  const seen = new Set<string>();
+  return campaigns.map(c => {
+    const id = str(c.id, 'campaign ID', 120);
+    if (seen.has(id)) throw Error('Duplicate campaign ID');
+    seen.add(id);
+    if (c.aspectRatio !== '9:16') throw Error('V2 currently supports 9:16 only');
+    const assets: Asset[] = arr(c.asset_registry, 'assets').map(a => ({id: str(a.id,'asset ID',120),kind: str(a.kind,'asset kind',80),path: str(a.path,'asset path',500)}));
+    const assetIds = new Set(assets.map(a => a.id));
+    if (assetIds.size !== assets.length) throw Error('Duplicate asset ID');
+    function asset(v: unknown) { const id = str(v,'asset ID',120); if (!assetIds.has(id)) throw Error('Unknown asset '+id); return id; }
+    const shared = arr(c.shared_references ?? [], 'shared references');
+    const shots: Shot[] = [...arr(c.segments,'segments',60).map(s => makeShot(s,'h3')), ...arr(c.edit_inserts ?? [],'edit inserts',60).map(s => makeShot(s,'photo'))];
+    function makeShot(s: Record<string,unknown>, type: Shot['type']): Shot {
+      const startSec = num(s.startSec,'start'), endSec = num(s.endSec,'end'), durationSec = endSec-startSec;
+      if (durationSec < 1 || durationSec > 10 || (s.durationSec !== undefined && s.durationSec !== durationSec)) throw Error('Shot length must be 1–10 seconds and match its interval');
+      const mode = s.audio_mode;
+      if (mode !== 'dialogue' && mode !== 'vo' && mode !== 'nat') throw Error('Unknown audio mode');
+      if (type === 'photo' && mode === 'dialogue') throw Error('Photo inserts cannot have lip-synced dialogue');
+      const references = type === 'h3' ? [...(s.inherit_shared === true ? shared : []), ...arr(s.references,'references')].map((r,i) => {
+        const target = str(r.target,'reference target',80);
+        if (!['start_frame','model_reference','image_generation_only','qa_only','edit_source'].includes(target)) throw Error('Unsupported reference role: '+target);
+        return {asset_id:asset(r.asset_id), role:str(r.role,'role',200),target,order:typeof r.order === 'number' ? r.order : i+1};
+      }).sort((a,b)=>a.order-b.order) : [];
+      const firstFrame = type === 'h3' ? asset(s.first_frame_asset_id) : undefined;
+      if (type === 'h3' && (s.continuity !== 'shot' || !references.some(r=>r.asset_id===firstFrame && r.target==='start_frame'))) throw Error('V2 independent shots require an explicit starting reference and shot continuity');
+      return {id:str(s.id,'shot ID',120),type,startSec,endSec,durationSec,mode,script:mode==='nat'?'':str(s.audio_script,'speech',4000),
+        prompt:type==='h3'?str(s.h3_prompt,'H3 prompt'):'',references,firstFrame,targetFrame:s.target_frame_asset_id?asset(s.target_frame_asset_id):undefined,
+        photo:type==='photo'?asset(s.asset_id):undefined,effect:typeof s.effect==='string'?s.effect:undefined,
+        audioFile:typeof s.audio_file==='string'?s.audio_file:undefined};
+    }
+    shots.sort((a,b)=>a.startSec-b.startSec);
+    const duration = num(c.final_duration_sec,'runtime');
+    if (!shots.length || new Set(shots.map(s=>s.id)).size!==shots.length || shots.some((s,i)=>s.startSec!==(i?shots[i-1]!.endSec:0)) || shots.at(-1)?.endSec!==duration) throw Error('Timeline has gaps, overlaps, duplicate IDs or incorrect runtime');
+    return {id,brand:str(c.brand,'brand',200),product:str(c.product,'product',200),creator:str(c.creator,'creator',200),duration,assets,shots,source:c};
+  });
+}
+export function matchAsset(a: Asset, files: {id:string;fileName:string}[]): string | undefined {
+  const matches=files.filter(f=>f.fileName.toLowerCase()===filename(a.path).toLowerCase());
+  return matches.length===1?matches[0]!.id:undefined;
+}
+export function renderReferences(c:Campaign,s:Shot,identity?:string) {
+  if (!s.binding) throw Error('Choose actual H3 binding: reference mode or one-image start-frame mode.');
+  const refs=s.references.filter(r=>r.target==='start_frame'||r.target==='model_reference');
+  const selected=s.binding==='i2v'?refs.filter(r=>r.target==='start_frame'&&r.asset_id===s.firstFrame):refs;
+  if (!selected.length || selected.length>8 || (s.binding==='i2v'&&selected.length!==1)) throw Error('Unsupported H3 input count. Current API limit is eight; revise binding explicitly.');
+  return selected.map(r=>{
+    const a=c.assets.find(a=>a.id===r.asset_id);
+    const fileId=a?.fileId||(a?.kind==='creator_reference'?identity:undefined);
+    if (!fileId||!a?.approved) throw Error('Approve and bind '+r.asset_id);
+    return {fileId,role:r.role,target:r.target};
+  });
+}

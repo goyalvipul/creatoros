@@ -27,7 +27,7 @@ export type Shot = {
   diagnostic?: AudioDiagnostic; diagnosticJob?: string; audioReceipt?: { name: string; workerId: string; voiceJob: string };
 };
 export type SmartRange={startFrame:number;endFrame:number};
-export type SmartShot={id:string;frames:number;startFrame:number;endFrame:number;protected:boolean;reason:string;activity:SmartRange[];black:SmartRange[];freeze:SmartRange[];contactSheet?:string;narrationOffsetFrames:number;meanMotion:number;};
+export type SmartShot={id:string;frames:number;startFrame:number;endFrame:number;protected:boolean;reason:string;activity:SmartRange[];speechActivity?:SmartRange[];speechDetector?:'webrtc-vad'|'energy-fallback'|'not-speech';black:SmartRange[];freeze:SmartRange[];contactSheet?:string;narrationOffsetFrames:number;meanMotion:number;};
 export type SmartPlan={version:1;fps:30;fingerprint:string;shots:SmartShot[];normalize:boolean;fade:boolean;};
 export type SmartReport={durationSec:number;black:SmartRange[];freeze:SmartRange[];quiet:SmartRange[];integratedLufs:number|null;truePeakDb:number|null;warnings:string[]};
 export type Campaign = {

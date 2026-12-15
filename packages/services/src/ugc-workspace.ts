@@ -20,7 +20,7 @@ const shot=z.object({id,startSec:z.number().min(0),endSec:z.number().positive(),
 const campaignsSchema=z.array(z.object({id,brand:z.string().min(1).max(200),product:z.string().min(1).max(200),creator:z.string().max(200),duration:z.number().min(1).max(600),assets:z.array(asset).max(200),shots:z.array(shot).min(1).max(120),source:z.record(z.string(),z.unknown()),projectId:uuid.optional(),videoWorker:uuid.optional(),rightsConfirmed:z.boolean().optional(),music:uuid.optional(),roomtone:uuid.optional(),sfx:uuid.optional()}).passthrough()).max(100);
 export const ugcSaveInput=z.object({revision:z.number().int().min(0),campaignsJson:z.string().max(5000000)}).strict();
 export const ugcStartInput=z.object({revision:z.number().int().positive(),campaignId:id,mode:z.enum(['complete','assemble','audio','videos','shot','retake']),shotId:id.optional(),defaultVoice:z.object({workerId:uuid,profileId:z.string().min(1).max(200),profileRevision:z.string().min(1).max(300),speed:z.number().min(0.75).max(1.25)}).optional()}).strict();
-type Run={id:string;campaignId:string;mode:'complete'|'assemble'|'audio'|'videos'|'shot'|'retake';shotId?:string;submitted?:boolean;status:'QUEUED'|'RUNNING'|'SUCCEEDED'|'FAILED'|'STOPPED';detail:string;defaultVoice?:VoiceSelection&{speed:number};exportId?:string;startedAt:string};
+type Run={id:string;campaignId:string;mode:'complete'|'assemble'|'audio'|'videos'|'shot'|'retake';shotId?:string;submitted?:boolean;checkedJobs?:string[];status:'QUEUED'|'RUNNING'|'SUCCEEDED'|'FAILED'|'STOPPED';detail:string;defaultVoice?:VoiceSelection&{speed:number};exportId?:string;startedAt:string};
 type Workspace={revision:number;campaigns:Campaign[];run:Run|null};
 const active=(r:Run|null)=>r?.status==='QUEUED'||r?.status==='RUNNING';
 function parseCampaigns(raw:string):Campaign[]{
@@ -183,9 +183,9 @@ async function advance(ctx:Ctx,brandId:string,w:Workspace){
     if(!j||j.provider!=='comfyui-h3')throw badRequest(s.id+' render receipt missing.');
     if(!terminal(j)){run.detail='Waiting for '+s.id+' video';return;}
     if(j.status!=='SUCCEEDED')throw badRequest(s.id+' render '+j.status+'; retry that shot.');
-    if(s.diagnosticJob!==s.job||!s.diagnostic){
+    if(!run.checkedJobs?.includes(s.job)||s.diagnosticJob!==s.job||!s.diagnostic){
       const d=await inspectUgcAudio(ctx,{projectId,jobId:s.job,voiceJobId:audioRoute(s).source==='voice'?s.voiceJob:undefined});
-      s.diagnostic=d;s.diagnosticJob=s.job;run.detail=s.id+' audio inspected';return;
+      s.diagnostic=d;s.diagnosticJob=s.job;run.checkedJobs=[...new Set([...(run.checkedJobs??[]),s.job])];run.detail=s.id+' audio inspected';return;
     }
     if(!dialogueVerified(s))throw badRequest(s.id+' audio validation failed; inspect or regenerate.');
   }

@@ -9,16 +9,19 @@ import { AppError, openLtxVideo, openQwenAudio, readAgentFileBytes, type Ctx } f
 
 const exec=promisify(execFile);
 const uuid=z.uuid();
+const gain=z.number().min(0).max(2);
+const editMode=z.enum(['clip','narration','mix','mute']);
 export const ugcAssemblyInput=z.object({
   projectId:uuid,
-  clips:z.array(z.object({id:z.string().min(1).max(120),duration:z.number().min(1).max(10),jobId:uuid.optional(),photoId:uuid.optional(),mode:z.enum(['dialogue','vo','nat']),voiceJobId:uuid.optional()}).strict()).min(1).max(16),
-  musicId:uuid.optional(),roomtoneId:uuid.optional(),sfxId:uuid.optional(),sfxAt:z.number().min(0).max(160),
+  clips:z.array(z.object({id:z.string().min(1).max(120),duration:z.number().min(1).max(10),jobId:uuid.optional(),photoId:uuid.optional(),mode:z.enum(['dialogue','vo','nat']),voiceJobId:uuid.optional(),editAudio:editMode.optional(),clipGain:gain.optional(),narrationGain:gain.optional()}).strict()).min(1).max(16),
+  musicId:uuid.optional(),roomtoneId:uuid.optional(),sfxId:uuid.optional(),sfxAt:z.number().min(0).max(160),musicGain:gain.optional(),roomtoneGain:gain.optional(),sfxGain:gain.optional(),
   disclosure:z.string().min(1).max(180),productLabel:z.string().min(1).max(200),
 }).strict().superRefine((v,c)=>{
   if(v.clips.reduce((n,s)=>n+s.duration,0)>120)c.addIssue({code:'custom',message:'Assembly limited to 120 seconds'});
   if(new Set(v.clips.map(s=>s.id)).size!==v.clips.length)c.addIssue({code:'custom',message:'Duplicate clip IDs'});
   for(const s of v.clips){
-    if(!!s.jobId===!!s.photoId||(!s.jobId&&s.mode==='dialogue')||(s.mode==='vo')!==!!s.voiceJobId)c.addIssue({code:'custom',message:'Invalid clip source or audio mode: '+s.id});
+    const edit=s.editAudio??(s.mode==='vo'?'narration':s.photoId?'mute':'clip');
+    if(!!s.jobId===!!s.photoId||(!s.jobId&&s.mode==='dialogue')||(['narration','mix'].includes(edit)!==!!s.voiceJobId)||(!!s.photoId&&['clip','mix'].includes(edit))||(s.mode==='dialogue'&&edit==='mix'))c.addIssue({code:'custom',message:'Invalid clip source or audio mode: '+s.id});
   }
   if(v.sfxId&&v.sfxAt>=v.clips.reduce((n,s)=>n+s.duration,0))c.addIssue({code:'custom',message:'SFX outside timeline'});
 });
@@ -64,6 +67,7 @@ export async function assembleUgc(ctx:Ctx,body:z.infer<typeof ugcAssemblyInput>)
     const parts:string[]=[];
     for(let i=0;i<body.clips.length;i++){
       const clip=body.clips[i]!,d=clip.duration,source=join(root,'source-'+i),out=join(root,'part-'+i+'.mp4');
+      const edit=clip.editAudio??(clip.mode==='vo'?'narration':clip.photoId?'mute':'clip');
       let audio=false;
       if(clip.photoId){
         const image=await readAgentFileBytes(ctx.db,ctx.env,ctx.orgId,clip.photoId,20*1024*1024);
@@ -75,19 +79,21 @@ export async function assembleUgc(ctx:Ctx,body:z.infer<typeof ugcAssemblyInput>)
         const info=await probe(source);
         if(!info.streams.some(s=>s.codec_type==='video')||Number(info.format.duration)<d-0.12)throw fail('Shot too short or missing video: '+clip.id);
         audio=info.streams.some(s=>s.codec_type==='audio');
-        if(clip.mode==='dialogue'){const check=await audioSignal(source);if(!check.stream||check.signal!==true)throw fail('Dialogue missing, silent or unverified: '+clip.id+'. Inspect output audio and regenerate if necessary.');}
+        if(edit==='clip'&&clip.mode!=='nat'){const check=await audioSignal(source);if(!check.stream||check.signal!==true)throw fail('Required clip audio missing, silent or unverified: '+clip.id+'. Inspect output audio and regenerate if necessary.');}
       }
       const args=clip.photoId?['-loop','1','-framerate','30',...input(source)]:input(source);
       let audioIndex=0;
-      if(clip.mode==='vo'){
+      const clipGain=clip.clipGain??1,voiceGain=clip.narrationGain??1;
+      let mix=false;
+      if(edit==='narration'||edit==='mix'){
         const wav=await openQwenAudio(ctx.db,ctx.env.attachmentsDir,ctx.orgId,clip.voiceJobId!);
         if(wav.bytes.length>30*1024*1024)throw fail('Narration exceeds size limit.');
         const voice=join(root,'voice-'+i);await writeFile(voice,wav.bytes,{mode:0o600});
         const info=await probe(voice);const seconds=Number(info.format.duration);
         if((await audioSignal(voice)).signal!==true)throw fail('Narration silent or unverified: '+clip.id);
         if(!Number.isFinite(seconds)||seconds>d+0.01||seconds<=0)throw fail('Narration does not fit: '+clip.id);
-        args.push(...input(voice));audioIndex=1;
-      }else if(!audio){args.push('-f','lavfi','-i','anullsrc=r=48000:cl=stereo');audioIndex=1;}
+        args.push(...input(voice));audioIndex=1;mix=edit==='mix'&&audio;
+      }else if(!audio||edit==='mute'){args.push('-f','lavfi','-i','anullsrc=r=48000:cl=stereo');audioIndex=1;}
       let vf='scale=1080:1920:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=1080:1920:(ow-iw)/2:(oh-ih)/2:color=white,setsar=1,fps=30';
       // Zoom only the existing raster, not an AI redrawing of product packaging.
       if(clip.photoId)vf+=",zoompan=z='1+0.06*min(on/"+Math.max(1,Math.round(d*30)-1)+",1)':x='iw/2-iw/zoom/2':y='ih/2-ih/zoom/2':d=1:s=1080x1920:fps=30";
@@ -95,7 +101,9 @@ export async function assembleUgc(ctx:Ctx,body:z.infer<typeof ugcAssemblyInput>)
       const caption=(file:string,until:number)=>',drawtext=fontfile='+font+':textfile='+file+":expansion=none:fontcolor=white:fontsize=31:box=1:boxcolor=black@0.65:boxborderw=10:x=(w-tw)/2:y=170:enable='lt(t,"+until+")'";
       if(i===0)vf+=caption(textFile,Math.min(3,d));
       if(clip.photoId)vf+=caption(productFile,d);
-      await ff([...args,'-t',String(d),'-map','0:v:0','-map',audioIndex+':a:0','-vf',vf,'-af','aresample=48000,apad','-c:v','libx264','-preset','ultrafast','-threads','2','-pix_fmt','yuv420p','-c:a','aac','-ar','48000','-ac','2','-b:a','192k',out]);
+      const normalize='aresample=48000,aformat=channel_layouts=stereo,apad';
+      const audioArgs=mix?['-filter_complex','[0:a:0]'+normalize+',volume='+clipGain+'[ambient];[1:a:0]'+normalize+',volume='+voiceGain+'[voice];[ambient][voice]amix=inputs=2:duration=longest:normalize=0,alimiter=limit=0.89[mixed]','-map','[mixed]']:['-map',audioIndex+':a:0','-af',normalize+',volume='+(edit==='mute'?0:edit==='narration'||edit==='mix'?voiceGain:clipGain)];
+      await ff([...args,'-t',String(d),'-map','0:v:0',...audioArgs,'-vf',vf,'-c:v','libx264','-preset','ultrafast','-threads','2','-pix_fmt','yuv420p','-c:a','aac','-ar','48000','-ac','2','-b:a','192k',out]);
       parts.push(out);
     }
     const list=join(root,'concat.txt'),base=join(root,'base.mp4');
@@ -111,9 +119,9 @@ export async function assembleUgc(ctx:Ctx,body:z.infer<typeof ugcAssemblyInput>)
       filters.push('['+index+':a]aresample=48000,volume='+gain+(delay?',adelay='+Math.round(delay*1000)+':all=1':'')+',atrim=0:'+duration+',apad=whole_dur='+duration+(kind==='music'?',afade=t=in:st=0:d=0.2,afade=t=out:st='+Math.max(0,duration-0.6)+':d=0.6':'')+'['+label+']');
       labels.push('['+label+']');
     }
-    if(body.musicId)await track(body.musicId,'music',0.12,true);
-    if(body.roomtoneId)await track(body.roomtoneId,'roomtone',0.05,true);
-    if(body.sfxId)await track(body.sfxId,'sfx',0.35,false,body.sfxAt);
+    if(body.musicId)await track(body.musicId,'music',body.musicGain??0.12,true);
+    if(body.roomtoneId)await track(body.roomtoneId,'roomtone',body.roomtoneGain??0.05,true);
+    if(body.sfxId)await track(body.sfxId,'sfx',body.sfxGain??0.35,false,body.sfxAt);
     filters.push(labels.length===1?'[0:a]alimiter=limit=0.89[a]':labels.join('')+'amix=inputs='+labels.length+':duration=first:normalize=0,alimiter=limit=0.89[a]');
     const final=join(root,'final.mp4');
     await ff([...args,'-filter_complex',filters.join(';'),'-map','0:v:0','-map','[a]','-t',String(duration),'-c:v','copy','-c:a','aac','-b:a','192k','-movflags','+faststart',final]);
@@ -128,13 +136,13 @@ export async function inspectUgcAudio(ctx:Ctx,body:z.infer<typeof ugcDiagnosticI
   busy.add(ctx.orgId);let dir:string|undefined;
   try{
     const result=await ctx.db.execute(sql`select status,error,settings from generation_jobs where id=${body.jobId} and org_id=${ctx.orgId} and project_id=${body.projectId} and provider='comfyui-h3'`);
-    const job=result.rows[0] as {status:string;error?:string;settings?:{workerId?:string;segments?:{audioUploadName?:string;audioUploadWorkerId?:string;audioFileId?:string;audioLocked?:boolean}[]}}|undefined;
+    const job=result.rows[0] as {status:string;error?:string;settings?:{workerId?:string;h3AudioDispatch?:{promptId?:string;segments?:{expectedName:string|null;expectedLock:boolean;inputs:{name:string|null;locked:boolean;startFrame:number;endFrame:number}[];matches:boolean}[]};segments?:{audioUploadName?:string;audioUploadWorkerId?:string;audioFileId?:string;audioLocked?:boolean}[]}}|undefined;
     if(!job)throw fail('H3 job not found in this project.');
     const segment=job.settings?.segments?.[0];
     const receipt={status:job.status,error:job.error??null,workerId:job.settings?.workerId??null,
       audioName:segment?.audioUploadName??null,audioFileId:segment?.audioFileId??null,
       uploadWorkerId:segment?.audioUploadWorkerId??null,lockRequested:segment?.audioLocked??null,
-      attached:!!(segment?.audioUploadName||segment?.audioFileId)};
+      attached:!!(segment?.audioUploadName||segment?.audioFileId),dispatch:job.settings?.h3AudioDispatch?.segments?.[0]??null,dispatchPromptId:job.settings?.h3AudioDispatch?.promptId??null};
     if(job.status!=='SUCCEEDED')return {...receipt,output:null,source:null};
     dir=await mkdtemp(join(tmpdir(),'kk-ugc-check-'));
     const {upstream}=await openLtxVideo(ctx.db,ctx.orgId,body.jobId);
@@ -142,8 +150,12 @@ export async function inspectUgcAudio(ctx:Ctx,body:z.infer<typeof ugcDiagnosticI
     await writeFile(file,await responseBytes(upstream,160*1024*1024),{mode:0o600});
     const output=await audioSignal(file);
     let source:null|Awaited<ReturnType<typeof audioSignal>>=null;
-    if(body.voiceJobId){
-      const valid=await ctx.db.execute(sql`select id from generation_jobs where id=${body.voiceJobId} and org_id=${ctx.orgId} and project_id=${body.projectId} and status='SUCCEEDED'`);
+    if(segment?.audioFileId){
+      const asset=await readAgentFileBytes(ctx.db,ctx.env,ctx.orgId,segment.audioFileId,40*1024*1024);
+      if(!asset.mime.startsWith('audio/'))throw fail('Saved H3 input is not an audio file.');
+      const inputFile=join(dir,'library-audio');await writeFile(inputFile,asset.bytes,{mode:0o600});source=await audioSignal(inputFile);
+    }else if(body.voiceJobId&&segment?.audioUploadName){
+      const valid=await ctx.db.execute(sql`select id from generation_jobs where id=${body.voiceJobId} and org_id=${ctx.orgId} and project_id=${body.projectId} and status='SUCCEEDED' and provider='comfyui-voicestudio-tts'`);
       if(!valid.rows.length)throw fail('Speech job not found in this project.');
       const wav=await openQwenAudio(ctx.db,ctx.env.attachmentsDir,ctx.orgId,body.voiceJobId);
       if(wav.bytes.length>30*1024*1024)throw fail('Speech exceeds diagnostic size limit.');

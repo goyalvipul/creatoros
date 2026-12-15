@@ -4,7 +4,7 @@ import { api, post, useApi } from '@/lib/api';
 import { Button, Card, CardTitle, Input, Field, Select, Notice, Textarea, Dialog } from '@/components/ui';
 import { LibraryImage } from '@/components/library-image';
 import { ProfileUpload, ProfileLibraryPicker } from '../settings/creator-production-assets';
-import { filename, matchAsset, parseV2, renderReferences, defaultBinding, dialogueVerified, type AudioDiagnostic, type Campaign, type Shot } from './ugc-v2-model';
+import { filename, matchAsset, parseV2, renderReferences, defaultBinding, dialogueVerified, audioRoute, needsVoice, routingError, type AudioSource, type AudioPurpose, type EditAudio, type AudioDiagnostic, type Campaign, type Shot } from './ugc-v2-model';
 
 type Job = {id:string;status:string;durationMs?:number;error?:string;provider?:string};
 type Voice = {id:string;name:string;revision:string};
@@ -54,6 +54,7 @@ export function UgcV2Studio({brandId,brandName}:{brandId:string;brandName:string
   function get(id:string){const c=current.current.find(c=>c.id===id);if(!c)throw Error('Campaign missing');return c;}
   function patch(id:string,p:Partial<Campaign>){if (!('review' in p)) {setPreview('');p={...p,review:[]};}save(current.current.map(c=>c.id===id?{...c,...p}:c));}
   function shot(id:string,sid:string,p:Partial<Shot>){const changed=['binding','references','prompt'].some(k=>k in p);patch(id,{shots:get(id).shots.map(s=>s.id===sid?{...s,...p,...(changed&&!p.pending?{accepted:false}: {})}:s)});}
+  function changeRoute(id:string,sid:string,p:Partial<Shot>){const s=get(id).shots.find(x=>x.id===sid);if(!s||s.pending||s.job&&!terminal(videoJob(s)))return;shot(id,sid,{...p,audioDirty:!!s.job,accepted:false});}
   function asset(id:string,aid:string,fileId:string){const c=get(id);if(c.shots.some(s=>s.pending||s.job))throw Error('Create a new campaign revision before replacing assets used by submitted jobs.');patch(id,{assets:c.assets.map(a=>a.id===aid?{...a,fileId,approved:false}:a)});}
   async function run(label:string,fn:()=>Promise<void>){if(lock.current||uploading)return;lock.current=true;stopRequested.current=false;setBusy(label);setError('');setNote('');try{await fn();}catch(e){setError(e instanceof Error?e.message:String(e));}finally{lock.current=false;setBusy('');setProgress('');liveJobs.current=[];void projectJobs.mutate();}}
   async function project(id:string){
@@ -65,12 +66,12 @@ export function UgcV2Studio({brandId,brandName}:{brandId:string;brandName:string
   }
   function voice(c:Campaign){const d=profile.data?.productionDefaults?.voiceStudio;const w=voices.data?.find(w=>w.id===(c.voiceWorker??d?.workerId));const v=w?.profiles.find(v=>v.id===(c.voiceId??d?.profileId)&&v.revision===(c.voiceRevision??d?.profileRevision));return {w,v,speed:d?.speed??1};}
   function audio(s:Shot){return liveJobs.current.find(j=>j.id===s.voiceJob)??projectJobs.data?.jobs.find(j=>j.id===s.voiceJob)??speech.data?.find(j=>j.id===s.voiceJob);}
-  function ready(s:Shot){const a=audio(s);return s.mode==='nat'||(a?.status==='SUCCEEDED'&&typeof a.durationMs==='number'&&a.durationMs>0&&a.durationMs<=s.durationSec*1000);}
+  function ready(s:Shot){const a=audio(s);return !needsVoice(s)||(a?.status==='SUCCEEDED'&&typeof a.durationMs==='number'&&a.durationMs>0&&a.durationMs<=s.durationSec*1000);}
   const videoJob=(s:Shot)=>liveJobs.current.find(j=>j.id===s.job)??projectJobs.data?.jobs.find(j=>j.id===s.job)??h3.data?.jobs.find(j=>j.id===s.job);
   async function generateAudio(id:string){
-    const c=get(id),{w,v,speed}=voice(c);if(c.shots.every(s=>s.mode==='nat'||s.voiceJob))return;if(!rights||!w?.available||!v)throw Error('Choose a saved voice and confirm rights.');
+    const c=get(id),{w,v,speed}=voice(c);if(c.shots.every(s=>!needsVoice(s)||s.voiceJob))return;if(!rights||!w?.available||!v)throw Error('Choose a saved voice and confirm rights.');
     const projectId=await project(id);
-    for(const s of c.shots){if(stopRequested.current)break;if(s.mode==='nat'||s.voiceJob)continue;
+    for(const s of c.shots){if(stopRequested.current)break;if(!needsVoice(s)||s.voiceJob)continue;
       const requestId=s.voiceRequest??crypto.randomUUID();shot(id,s.id,{voiceRequest:requestId});
       const res=await post<{job:{id:string}}>('/comfy/audio/voicestudio',{requestId,workerId:w.id,projectId,brandId,profileId:v.id,profileRevision:v.revision,text:s.script,speed,rightsConfirmed:true});
       shot(id,s.id,{voiceJob:res.job.id});
@@ -91,19 +92,22 @@ export function UgcV2Studio({brandId,brandName}:{brandId:string;brandName:string
     if(c.assets.some(a=>!a.approved||!a.fileId))throw Error('Bind and approve every campaign asset before the first render.');
     const bindings=renderReferences(c,s,profile.data?.referenceFileIds?.[0]);
     const projectId=await project(id),workerId=c.videoWorker;
-    const upload=s.mode==='dialogue'?await stage(workerId,s.voiceJob!):null;
+    const route=audioRoute(s),problem=routingError(s);
+    if(problem)throw Error(s.id+': '+problem);
+    const upload=route.source==='voice'?await stage(workerId,s.voiceJob!):null;
+    const audioFileId=route.source==='library'?s.audioLibraryId??null:null;
     if(stopRequested.current)throw Error('Stopped before H3 admission. Existing audio retained.');
     const images=bindings.map(b=>({fileId:b.fileId,uploadName:null,uploadWorkerId:null,shared:false}));
-    const prompt='Actual attached images: '+bindings.map((b,i)=>'<Picture '+(i+1)+'> '+b.role).join('; ')+'. '+(s.binding==='ref'?'Reference mode; first image is a visual guide, not a guaranteed literal first frame. ':'Image-to-video; only the approved starting image is attached. ')+s.prompt;
-    shot(id,sid,{binding:s.binding,audioReceipt:upload?{name:upload,workerId,voiceJob:s.voiceJob!}:undefined,diagnostic:undefined,diagnosticJob:undefined,pending:true,accepted:false,previousJobs:s.job?[...(s.previousJobs??[]),s.job]:s.previousJobs});
-    const res=await post<{job:{id:string}}>('/comfy/ugc/h3/generate',{projectId,workerId,imageFileId:images[0]!.fileId,imageUploadName:null,imageUploadWorkerId:null,prompt,aspectRatio:'9:16',megapixels:1,upscaleBy:1.5,audioLocked:!!upload,shareAudio:false,shareVideo:false,videoLocked:false,segments:[{continuity:'shot',taskMode:s.binding,refImageSize:'max',prompt,durationSec:s.durationSec,images,audioFileId:null,audioUploadName:upload,audioUploadWorkerId:upload?workerId:null,audioLocked:!!upload,audioTrim:false,audioStartSec:null,audioUseSec:null}]});
+    const prompt='Actual attached images: '+bindings.map((b,i)=>'<Picture '+(i+1)+'> '+b.role).join('; ')+'. '+(s.binding==='ref'?'Reference mode; first image is a visual guide, not a guaranteed literal first frame. ':'Image-to-video; only the approved starting image is attached. ')+s.prompt+ ' AUDIO ROUTING OVERRIDE (supersedes earlier audio directions only): '+(route.source==='native'?'No audio input; generate natural audio appropriate to the scene.':route.lock?'One attached audio recording is locked.':'One unlocked audio reference is supplied; generated audio may differ.')+' '+(route.purpose==='narration'?(route.source==='native'&&['narration','mix'].includes(route.edit)?'Generate only natural non-speech sounds. Narration is added separately in editing.':'Speech is off-screen narration; no visible person speaks.'):route.purpose==='dialogue'?'On-camera spoken dialogue, synchronized naturally to the speech.':route.purpose==='music'?'Use the audio as music, not spoken dialogue.':'Use sound appropriate to the visual action; no invented speech unless explicitly scripted.');
+    shot(id,sid,{binding:s.binding,audioSource:route.source,audioLock:route.lock,audioPurpose:route.purpose,audioDirty:undefined,audioReceipt:upload?{name:upload,workerId,voiceJob:s.voiceJob!}:undefined,diagnostic:undefined,diagnosticJob:undefined,pending:true,accepted:false,previousJobs:s.job?[...(s.previousJobs??[]),s.job]:s.previousJobs});
+    const res=await post<{job:{id:string}}>('/comfy/ugc/h3/generate',{projectId,workerId,imageFileId:images[0]!.fileId,imageUploadName:null,imageUploadWorkerId:null,prompt,aspectRatio:'9:16',megapixels:1,upscaleBy:1.5,audioLocked:route.lock,shareAudio:false,shareVideo:false,videoLocked:false,segments:[{continuity:'shot',taskMode:s.binding,refImageSize:'max',prompt,durationSec:s.durationSec,images,audioFileId,audioUploadName:upload,audioUploadWorkerId:upload?workerId:null,audioLocked:route.lock,audioTrim:false,audioStartSec:null,audioUseSec:null}]});
     shot(id,sid,{job:res.job.id,pending:false});await h3.mutate();
   }
   async function inspect(id:string,sid:string){
     const c=get(id),s=c.shots.find(x=>x.id===sid);
     if(!s?.job||!c.projectId||s.pending)throw Error('No confirmed H3 job to inspect.');
-    const d=await post<AudioDiagnostic>('/comfy/ugc/audio-diagnostics',{projectId:c.projectId,jobId:s.job,voiceJobId:s.voiceJob});
-    shot(id,sid,{diagnostic:d,diagnosticJob:s.job,...(s.mode==='dialogue'&&!dialogueVerified({...s,diagnostic:d,diagnosticJob:s.job})?{accepted:false}:{})});
+    const d=await post<AudioDiagnostic>('/comfy/ugc/audio-diagnostics',{projectId:c.projectId,jobId:s.job,voiceJobId:audioRoute(s).source==='voice'?s.voiceJob:undefined});
+    shot(id,sid,{diagnostic:d,diagnosticJob:s.job,...(!dialogueVerified({...s,diagnostic:d,diagnosticJob:s.job})?{accepted:false}:{})});
     return d;
   }
   function preflight(c:Campaign){
@@ -112,24 +116,26 @@ export function UgcV2Studio({brandId,brandName}:{brandId:string;brandName:string
     if(!h3.data?.ready||!h3.data.workers.some(w=>w.id===c.videoWorker&&w.enabled))problems.push('Select an available H3 worker.');
     if(c.assets.some(a=>!a.approved||!a.fileId))problems.push('Approve and bind all campaign assets.');
     if(c.shots.some(s=>!ready(s)))problems.push('Complete speech recordings and duration checks.');
+    for(const x of c.shots){const issue=routingError(x);if(issue)problems.push(x.id+': '+issue);}
     if(c.projectPending)problems.push('Reconcile project creation in Settings.');
-    for(const s of c.shots.filter(s=>s.type==='h3'&&!s.job&&!s.pending)){
+    for(const s of c.shots.filter(s=>s.type==='h3'&&(!s.job||s.audioDirty&&terminal(videoJob(s)))&&!s.pending)){
       try{renderReferences(c,{...s,binding:defaultBinding(s)},profile.data?.referenceFileIds?.[0]);}
       catch(e){problems.push(s.id+': '+String(e instanceof Error?e.message:e));}
     }
+    if(c.shots.some(s=>s.audioDirty&&s.job&&!terminal(videoJob(s))))problems.push('Wait for the previous take before rerendering changed audio.');
     if(c.shots.some(s=>s.pending))problems.push('A shot has uncertain admission; reconcile it before batch generation.');
     return problems;
   }
   async function renderAll(id:string){
     const c=get(id),problems=preflight(c);
     if(problems.length)throw Error(problems.join('\n'));
-    const missing=c.shots.filter(s=>s.type==='h3'&&!s.job&&!s.pending);
+    const missing=c.shots.filter(s=>s.type==='h3'&&(!s.job||s.audioDirty&&terminal(videoJob(s)))&&!s.pending);
     for(const s of missing){
       if(stopRequested.current)break;
       setProgress('Submitting '+s.id+' ('+(missing.indexOf(s)+1)+'/'+missing.length+')');
       await render(id,s.id);
     }
-    setProgress('');setNote(stopRequested.current?'Batch submission stopped. Check queue for cancellation status.':'All missing H3 shots submitted. Existing takes and speech preserved.');
+    setProgress('');setNote(stopRequested.current?'Batch submission stopped. Check queue for cancellation status.':'Missing and explicitly changed H3 shots submitted. Previous takes and speech preserved.');
     setTab('Queue');
   }
   async function stopCampaign(id:string){
@@ -158,20 +164,22 @@ export function UgcV2Studio({brandId,brandName}:{brandId:string;brandName:string
   const disabled=!!busy||uploading||stopping;
   const blockers=c?preflight(c):[];
   const approved=c?.assets.filter(a=>a.approved&&a.fileId).length??0;
-  const audioReady=c?.shots.filter(s=>s.mode!=='nat'&&ready(s)).length??0;
+  const audioReady=c?.shots.filter(s=>needsVoice(s)&&ready(s)).length??0;
   const h3Shots=c?.shots.filter(s=>s.type==='h3')??[];
-  const finished=h3Shots.filter(s=>videoJob(s)?.status==='SUCCEEDED').length;
-  const failed=h3Shots.filter(s=>videoJob(s)?.status==='FAILED'||(s.diagnosticJob===s.job&&s.mode==='dialogue'&&s.diagnostic?.output?.signal===false)).length;
+  const finished=h3Shots.filter(s=>!s.audioDirty&&videoJob(s)?.status==='SUCCEEDED').length;
+  const failed=h3Shots.filter(s=>videoJob(s)?.status==='FAILED'||(s.diagnosticJob===s.job&&!dialogueVerified(s)&&s.diagnostic?.output?.signal===false)).length;
   async function assemble(id:string,draft=false){
     const c=get(id);if(!rights||!c.projectId||!c.shots.every(ready))throw Error('Project, rights and all audio required');
     const clips=c.shots.map(s=>{
       const a=c.assets.find(a=>a.id===s.photo);
       if(s.type==='h3'&&((!draft&&!s.accepted)||s.pending||videoJob(s)?.status!=='SUCCEEDED'))throw Error('Approve successful shot '+s.id);
       if(s.type==='photo'&&(!a?.fileId||!a.approved))throw Error('Approve original photo '+s.id);
-      return {id:s.id,duration:s.durationSec,jobId:s.type==='h3'?s.job:undefined,photoId:a?.fileId,mode:s.mode,voiceJobId:s.mode==='vo'?s.voiceJob:undefined};
+      const route=audioRoute(s);if(s.audioDirty)throw Error(s.id+' audio routing changed; render a new take first.');
+      const problem=routingError(s);if(problem)throw Error(s.id+': '+problem);
+      return {id:s.id,duration:s.durationSec,jobId:s.type==='h3'?s.job:undefined,photoId:a?.fileId,mode:s.mode,editAudio:route.edit,voiceJobId:route.edit==='narration'||route.edit==='mix'?s.voiceJob:undefined,clipGain:s.clipGain,narrationGain:s.narrationGain};
     });
-    if(c.shots.some(s=>!dialogueVerified(s)))throw Error('Inspect and verify every dialogue output before assembly.');
-    const res=await fetch('/api/v1/comfy/ugc/assemble',{method:'POST',headers:{'content-type':'application/json','x-requested-with':'creatoros'},body:JSON.stringify({projectId:c.projectId,clips,musicId:c.music,roomtoneId:c.roomtone,sfxId:c.sfx,sfxAt:c.sfxAt??sfxAt,disclosure:'Independent AI-generated concept ad',productLabel:c.brand+' '+c.product})});
+    if(c.shots.some(s=>!dialogueVerified(s)))throw Error('Inspect and verify required audio outputs before assembly.');
+    const res=await fetch('/api/v1/comfy/ugc/assemble',{method:'POST',headers:{'content-type':'application/json','x-requested-with':'creatoros'},body:JSON.stringify({projectId:c.projectId,clips,musicId:c.music,roomtoneId:c.roomtone,sfxId:c.sfx,musicGain:c.musicGain,roomtoneGain:c.roomtoneGain,sfxGain:c.sfxGain,sfxAt:c.sfxAt??sfxAt,disclosure:'Independent AI-generated concept ad',productLabel:c.brand+' '+c.product})});
     if(!res.ok){const e=await res.json().catch(()=>null);throw Error(e?.error?.message??'Assembly failed');}
     patch(id,{review:[]});setPreview(URL.createObjectURL(await res.blob()));setNote('Assembled '+(draft?'unapproved draft':'MP4')+'. Review and download before leaving this page.');
   }
@@ -180,10 +188,11 @@ export function UgcV2Studio({brandId,brandName}:{brandId:string;brandName:string
     while(Date.now()<deadline){
       if(stopRequested.current)throw Error('Production stopped. Existing jobs and recordings retained.');
       const c=get(id);
+      if(kind==='speech'&&!c.shots.some(needsVoice))return;
       if(!c.projectId)throw Error('Production project missing.');
       const rows=await api<{jobs:Job[]}>('/comfy/ugc/projects/'+c.projectId+'/jobs');
       liveJobs.current=rows.jobs;
-      const targets=c.shots.filter(s=>kind==='speech'?s.mode!=='nat':s.type==='h3');
+      const targets=c.shots.filter(s=>kind==='speech'?needsVoice(s):s.type==='h3');
       const records=targets.map(s=>rows.jobs.find(j=>j.id===(kind==='speech'?s.voiceJob:s.job)));
       const bad=records.findIndex(j=>j&&['FAILED','CANCELLED'].includes(j.status));
       if(bad>=0)throw Error(targets[bad]!.id+' '+kind+' '+records[bad]!.status+': '+(records[bad]!.error??'Open Queue for recovery.'));
@@ -202,15 +211,15 @@ export function UgcV2Studio({brandId,brandName}:{brandId:string;brandName:string
     const initial=get(id);
     const first=preflight(initial).filter(p=>p!=='Complete speech recordings and duration checks.');
     if(first.length)throw Error(first.join('\n'));
-    if(initial.shots.some(s=>s.mode!=='nat'&&!s.voiceJob))await generateAudio(id);
+    if(initial.shots.some(s=>needsVoice(s)&&!s.voiceJob))await generateAudio(id);
     await waitForJobs(id,'speech');
     await renderAll(id);
     await waitForJobs(id,'video');
-    for(const s of get(id).shots.filter(s=>s.type==='h3'&&s.mode==='dialogue')){
+    for(const s of get(id).shots.filter(s=>s.type==='h3')){
       if(stopRequested.current)throw Error('Stopped before assembly.');
-      setProgress('Checking rendered speech '+s.id);
+      setProgress('Checking audio routing '+s.id);
       const d=await inspect(id,s.id);
-      if(!dialogueVerified({...s,diagnostic:d,diagnosticJob:s.job}))throw Error(s.id+' failed dialogue validation. Open the shot, inspect or regenerate it with the existing speech.');
+      if(!dialogueVerified({...s,diagnostic:d,diagnosticJob:s.job}))throw Error(s.id+' failed audio routing validation. Open the shot, inspect or regenerate it with the existing speech.');
     }
     if(stopRequested.current)throw Error('Stopped before assembly.');
     setProgress('Assembling unapproved draft');setTab('Final edit');await assemble(id,true);setProgress('');
@@ -228,11 +237,11 @@ export function UgcV2Studio({brandId,brandName}:{brandId:string;brandName:string
       <div className="sticky top-0 z-20 space-y-2 rounded-lg border border-border bg-panel p-3 shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div><h3 className="font-semibold">{c.brand} — {c.product}</h3><p className="text-xs text-muted">{c.duration}s · 9:16 · {c.shots.length} shots</p></div>
-          <div className="flex flex-wrap gap-2 text-xs"><span className="rounded bg-emerald-500/15 px-2 py-1 text-emerald-400">{approved}/{c.assets.length} assets</span><span className="rounded bg-sky-500/15 px-2 py-1 text-sky-400">{audioReady}/{c.shots.filter(s=>s.mode!=='nat').length} speech</span><span className="rounded bg-violet-500/15 px-2 py-1 text-violet-400">{finished}/{h3Shots.length} renders</span>{failed>0&&<span className="text-bad">{failed} need attention</span>}</div>
+          <div className="flex flex-wrap gap-2 text-xs"><span className="rounded bg-emerald-500/15 px-2 py-1 text-emerald-400">{approved}/{c.assets.length} assets</span><span className="rounded bg-sky-500/15 px-2 py-1 text-sky-400">{audioReady}/{c.shots.filter(s=>needsVoice(s)).length} speech</span><span className="rounded bg-violet-500/15 px-2 py-1 text-violet-400">{finished}/{h3Shots.length} renders</span>{failed>0&&<span className="text-bad">{failed} need attention</span>}</div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Button variant="primary" disabled={disabled||blockers.some(p=>p!=='Complete speech recordings and duration checks.')} onClick={()=>void run('Generating complete draft',()=>completeDraft(c.id))}>Generate complete draft</Button>
-          <Button disabled={disabled||!!blockers.length} onClick={()=>void run('Submitting videos',()=>renderAll(c.id))}>Generate all missing videos</Button>
+          <Button disabled={disabled||!!blockers.length} onClick={()=>void run('Submitting videos',()=>renderAll(c.id))}>Generate missing / changed shots</Button>
           <Button disabled={disabled||!rights} onClick={()=>void run('Submitting speech',()=>generateAudio(c.id))}>Generate audio</Button>
           <Button disabled={disabled||!rights} onClick={()=>{setTab('Final edit');void run('Assembling',()=>assemble(c.id));}}>Assemble</Button>
           <Button disabled={stopping||(!busy&&!h3Shots.some(s=>['QUEUED','RUNNING'].includes(videoJob(s)?.status??''))&&!c.shots.some(s=>audio(s)?.status==='QUEUED'))} onClick={()=>void stopCampaign(c.id)}>Stop production</Button>
@@ -245,16 +254,30 @@ export function UgcV2Studio({brandId,brandName}:{brandId:string;brandName:string
       <fieldset disabled={disabled} className="space-y-3">
       {tab==='Storyboard'&&<>
         <div className="grid gap-3 xl:grid-cols-[minmax(180px,1fr)_minmax(260px,1.4fr)_minmax(260px,1.1fr)]">
-          <Card><CardTitle>Storyboard</CardTitle><div className="mt-2 space-y-2">{c.shots.map(x=>{const a=c.assets.find(a=>a.id===(x.firstFrame??x.photo));return <div key={x.id} className={'rounded-lg border p-2 '+(x.id===s.id?'border-accent bg-panel2':'border-border')}><button type="button" className="flex w-full items-center gap-2 text-left" onClick={()=>{setShotId(x.id);setRefChoice('');}}>{a?.fileId&&<LibraryImage fileId={a.fileId} className="h-16 w-12 shrink-0 rounded" contain/>}<span className="min-w-0 flex-1"><b className="text-sm">{x.id} · {x.type==='photo'?'Product photo':x.mode==='dialogue'?'Dialogue':'B-roll'}</b><span className="block text-xs text-muted">{x.startSec}–{x.endSec}s · {x.references.length} refs</span><span className="block text-xs text-sky-400">{ready(x)?'Speech ready':'Speech pending'} · {x.type==='photo'?'Photo insert':videoJob(x)?.status??(x.pending?'Uncertain':'Not queued')}</span>{x.mode==='dialogue'&&x.job&&<span className="block text-xs text-amber-400">{dialogueVerified(x)?'Audio signal checked':'Audio needs verification'}</span>}</span></button></div>;})}</div></Card>
+          <Card><CardTitle>Storyboard</CardTitle><div className="mt-2 space-y-2">{c.shots.map(x=>{const a=c.assets.find(a=>a.id===(x.firstFrame??x.photo));return <div key={x.id} className={'rounded-lg border p-2 '+(x.id===s.id?'border-accent bg-panel2':'border-border')}><button type="button" className="flex w-full items-center gap-2 text-left" onClick={()=>{setShotId(x.id);setRefChoice('');}}>{a?.fileId&&<LibraryImage fileId={a.fileId} className="h-16 w-12 shrink-0 rounded" contain/>}<span className="min-w-0 flex-1"><b className="text-sm">{x.id} · {x.type==='photo'?'Product photo':x.mode==='dialogue'?'Dialogue':'B-roll'}</b><span className="block text-xs text-muted">{x.startSec}–{x.endSec}s · {x.references.length} refs</span><span className="block text-xs text-sky-400">{ready(x)?'Speech ready':'Speech pending'} · {x.type==='photo'?'Photo insert':videoJob(x)?.status??(x.pending?'Uncertain':'Not queued')}</span>{x.type==='h3'&&x.job&&<span className="block text-xs text-amber-400">{x.audioDirty?'Audio changed — rerender':dialogueVerified(x)?'Audio route ready':'Audio needs verification'}</span>}</span></button></div>;})}</div></Card>
           <Card><CardTitle>{s.id} · Preview</CardTitle><div className="mt-2 flex min-h-48 items-center justify-center rounded-lg bg-black/30 p-2">{videoJob(s)?.status==='SUCCEEDED'?<video key={s.job} controls playsInline className="max-h-[420px] w-full" src={'/api/v1/comfy/jobs/'+s.job+'/video'}/>:c.assets.find(a=>a.id===(s.firstFrame??s.photo))?.fileId?<LibraryImage fileId={c.assets.find(a=>a.id===(s.firstFrame??s.photo))!.fileId!} className="h-[320px] w-full rounded" contain/>:<p className="text-muted">No preview</p>}</div><p className="mt-2 text-xs text-muted">{videoJob(s)?.status==='SUCCEEDED'?'Raw H3 output — post-production narration and music are not included.':s.type==='photo'?'Original photo — no H3 render required.':'Prepared reference image — not generated footage.'}</p><div className="mt-2 flex flex-wrap gap-2">{s.type==='h3'&&<Button variant="primary" disabled={!!blockers.length||s.pending||!!s.job&&!terminal(videoJob(s))} onClick={()=>void run('Rendering '+s.id,()=>render(c.id,s.id))}>{s.job?'Regenerate shot':'Generate shot'}</Button>}{s.job&&<Button disabled={s.pending} onClick={()=>void run('Inspecting '+s.id,async()=>{await inspect(c.id,s.id);})}>Inspect audio</Button>}</div>{s.pending&&<Notice tone="warn">Admission uncertain; reconcile in job history before retrying.</Notice>}{s.job&&<p className="break-all text-xs text-muted">Job {s.job} · {videoJob(s)?.status??'Not in recent history'} {videoJob(s)?.error}</p>}{videoJob(s)?.status==='SUCCEEDED'&&<label className="mt-2 flex gap-2 text-xs"><input type="checkbox" checked={!!s.accepted&&dialogueVerified(s)} disabled={!dialogueVerified(s)} onChange={e=>shot(c.id,s.id,{accepted:e.target.checked})}/>Accept take after playback and lip-sync/handling review</label>}</Card>
           <Card><CardTitle>{s.id} · Audio routing</CardTitle><p className="mt-2 text-sm">{s.script||'No speech'}</p>{s.voiceJob&&<audio className="my-2 w-full" controls preload="none" src={'/api/v1/comfy/jobs/'+s.voiceJob+'/audio'}/>}<p className="text-xs text-muted">{audio(s)?.status??'No recording'} · {audio(s)?.durationMs??'—'} ms / {s.durationSec*1000} ms {audio(s)?.error}</p>
+          {s.type==='h3'&&<div className="mt-3 space-y-2 rounded-lg border border-border p-2">
+            <div className="flex items-center justify-between"><b className="text-sm">H3 audio input</b><span className="text-xs text-muted">Max 1 file</span></div>
+            <fieldset disabled={s.pending||!!s.job&&!terminal(videoJob(s))} className="space-y-2">
+              <Field label="Source"><Select value={audioRoute(s).source} onChange={e=>{const source=e.target.value as AudioSource;changeRoute(c.id,s.id,{audioSource:source,audioLock:source!=='native',...(source==='voice'&&s.mode==='vo'?{editAudio:'clip' as const}: {})});}}><option value="native">H3 native audio (no input)</option><option value="voice">VoiceStudio recording</option><option value="library">Media Library / upload</option></Select></Field>
+              {audioRoute(s).source!=='native'&&<label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={audioRoute(s).lock} onChange={e=>changeRoute(c.id,s.id,{audioLock:e.target.checked})}/>Audio Lock — preserve supplied recording</label>}
+              {needsVoice(s)&&!s.voiceJob&&<Field label="VoiceStudio script"><Textarea rows={3} value={s.script} disabled={!!s.voiceRequest} onChange={e=>shot(c.id,s.id,{script:e.target.value,accepted:false})}/></Field>}
+              <Field label="Audio purpose"><Select value={audioRoute(s).purpose} onChange={e=>changeRoute(c.id,s.id,{audioPurpose:e.target.value as AudioPurpose})}><option value="dialogue">On-camera dialogue</option><option value="narration">Off-screen narration</option><option value="music">Music</option><option value="reference">Natural sound / reference</option></Select></Field>
+              {audioRoute(s).source==='library'&&<><Button size="sm" onClick={()=>setPick('shot-audio:'+s.id)}>Choose audio file</Button>{s.audioLibraryId&&<audio controls className="w-full" src={'/api/v1/files/'+s.audioLibraryId+'/stream'}/>}
+              {pick==='shot-audio:'+s.id&&<div className="space-y-2"><Button size="sm" onClick={()=>setPick('')}>Close picker</Button><ProfileLibraryPicker kind="AUDIO" selectedIds={[]} disabled={false} onAdded={id=>{changeRoute(c.id,s.id,{audioLibraryId:id});setPick('');}}/><ProfileUpload brandId={brandId} kind="AUDIO" maxFiles={1} disabled={false} onBusyChange={setUploading} onAdded={id=>{changeRoute(c.id,s.id,{audioLibraryId:id});setPick('');}} attachmentHint="One audio file used as H3 input."/></div>}</>}
+            </fieldset>
+            <p className="text-xs text-muted">{audioRoute(s).source==='native'?'H3 generates its own soundtrack.':audioRoute(s).lock?'Locked audio conditioning; verify the actual rendered output.':'Unlocked reference; H3 may generate different speech or sounds.'}</p>
+            {s.audioDirty&&<Notice tone="warn">Audio settings changed. Regenerate this shot; existing take and speech are retained.</Notice>}
+            {routingError(s)&&<p className="text-xs text-bad">{routingError(s)}</p>}
+          </div>}
           <AudioRoute shot={s} ready={ready(s)}/>
           {s.type==='h3'&&<details className="mt-3 rounded-lg border border-border p-2"><summary className="cursor-pointer text-sm font-medium">Advanced shot settings · {s.references.length} refs</summary><div className="mt-3 space-y-2">        <Field label="H3 binding (automatic by default)"><Select value={defaultBinding(s)} disabled={s.pending||!!s.job&&!terminal(videoJob(s))} onChange={e=>shot(c.id,s.id,{binding:e.target.value==='ref'?'ref':e.target.value==='i2v'?'i2v':undefined})}><option value="ref">All model references (start image is guide only)</option><option value="i2v">One literal start image (other model refs not attached)</option></Select></Field>
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">{s.references.map((r,i)=>{const a=c.assets.find(a=>a.id===r.asset_id);return <div key={i} className="border border-border rounded p-2"><p className="text-xs">{r.order} · {r.asset_id} · {r.role} · {r.target}</p>{a?.fileId&&<LibraryImage fileId={a.fileId} className="h-20 w-full" contain/>}<p className="text-xs">{a?.approved?'Approved':'Needs approval'}</p>{!s.pending&&(!s.job||terminal(videoJob(s)))&&r.target!=='start_frame'&&<div className="space-y-1"><Select value={r.target} onChange={e=>shot(c.id,s.id,{references:s.references.map((x,j)=>j===i?{...x,target:e.target.value}:x)})}><option value="model_reference">Model reference</option><option value="image_generation_only">Image generation only</option><option value="qa_only">QA only</option><option value="edit_source">Edit source</option></Select><Input value={r.role} onChange={e=>shot(c.id,s.id,{references:s.references.map((x,j)=>j===i?{...x,role:e.target.value}:x)})}/><div className="flex gap-1"><Button size="sm" disabled={i<=1} onClick={()=>{const refs=[...s.references];[refs[i-1],refs[i]]=[refs[i]!,refs[i-1]!];shot(c.id,s.id,{references:refs.map((x,j)=>({...x,order:j+1}))});}}>Up</Button><Button size="sm" onClick={()=>shot(c.id,s.id,{references:s.references.filter((_,j)=>j!==i).map((x,j)=>({...x,order:j+1}))})}>Remove</Button></div></div>}</div>;})}</div>
         {!s.pending&&(!s.job||terminal(videoJob(s)))&&<div className="flex gap-2"><Select value={refChoice} onChange={e=>setRefChoice(e.target.value)}><option value="">Select another registered asset</option>{c.assets.filter(a=>!s.references.some(r=>r.asset_id===a.id)).map(a=><option key={a.id} value={a.id}>{filename(a.path)}</option>)}</Select><Button disabled={!refChoice||!c.assets.some(a=>a.id===refChoice)||s.references.some(r=>r.asset_id===refChoice)} onClick={()=>{shot(c.id,s.id,{references:[...s.references,{asset_id:refChoice,role:'additional reference',target:'model_reference',order:s.references.length+1}]});setRefChoice('');}}>Add reference</Button></div>}
         <Field label="H3 prompt"><Textarea rows={7} value={s.prompt} disabled={s.pending||!!s.job&&!terminal(videoJob(s))} onChange={e=>shot(c.id,s.id,{prompt:e.target.value})}/></Field>
 </div></details>}
-          {s.type==='photo'&&<p className="mt-2 text-xs text-muted">Original photo insert · {s.effect}. Narration is added in Final edit.</p>}
+          {s.type==='photo'&&<><p className="mt-2 text-xs text-muted">Original photo insert · {s.effect}. Narration is added in Final edit.</p>{needsVoice(s)&&!s.voiceJob&&<Field label="VoiceStudio script"><Textarea rows={3} value={s.script} disabled={!!s.voiceRequest} onChange={e=>shot(c.id,s.id,{script:e.target.value})}/></Field>}</>}
           </Card>
         </div>
         <Timeline campaign={c} selected={s.id} onSelect={setShotId}/>
@@ -269,10 +292,11 @@ export function UgcV2Studio({brandId,brandName}:{brandId:string;brandName:string
       {!c.shots.some(s=>s.job||s.pending)&&<div className="flex gap-2"><Input value={newAsset} placeholder="Additional reference filename" onChange={e=>setNewAsset(e.target.value)}/><Button disabled={!newAsset.trim()} onClick={()=>{const name=filename(newAsset.trim());if(c.assets.some(a=>filename(a.path).toLowerCase()===name.toLowerCase())){setError('Asset filename already exists.');return;}const id=crypto.randomUUID();patch(c.id,{assets:[...c.assets,{id,kind:'generated_scene',path:name}]});setNewAsset('');setPick(id);}}>Add asset</Button></div>}
       </Card>
 </>}
-      {tab==='Audio'&&<Card><CardTitle>VoiceStudio recordings</CardTitle><p className="text-xs text-muted">Dialogue is sent to H3 as one locked recording per shot. Narration stays separate until assembly.</p><div className="divide-y divide-border">{c.shots.map(x=><div key={x.id} className="grid gap-2 py-3 lg:grid-cols-[120px_1fr_260px]"><div><b>{x.id}</b><p className="text-xs text-muted">{x.mode} · {x.durationSec}s</p></div><p className="text-sm">{x.script}</p><div>{x.voiceJob&&<audio controls preload="none" className="w-full" src={'/api/v1/comfy/jobs/'+x.voiceJob+'/audio'}/>}<p className="text-xs">{audio(x)?.status??(x.mode==='nat'?'Not required':'Missing')} · {audio(x)?.durationMs??'—'} ms</p>{terminal(audio(x))&&!x.job&&!x.pending&&<Button size="sm" onClick={()=>shot(c.id,x.id,{voiceJob:undefined,voiceRequest:undefined})}>Clear speech for retry</Button>}</div></div>)}</div></Card>}
+      {tab==='Audio'&&<Card><CardTitle>VoiceStudio recordings</CardTitle><p className="text-xs text-muted">Each H3 shot has one optional audio input. Lock and purpose are independent; choose the route in Storyboard. Final Edit controls whether clip audio or additional narration is retained.</p><div className="divide-y divide-border">{c.shots.map(x=><div key={x.id} className="grid gap-2 py-3 lg:grid-cols-[120px_1fr_260px]"><div><b>{x.id}</b><p className="text-xs text-muted">{x.mode} · {x.durationSec}s</p></div><p className="text-sm">{x.script}</p><div>{x.voiceJob&&<audio controls preload="none" className="w-full" src={'/api/v1/comfy/jobs/'+x.voiceJob+'/audio'}/>}<p className="text-xs">{audio(x)?.status??(!needsVoice(x)?'Not required':'Missing')} · {audio(x)?.durationMs??'—'} ms</p>{terminal(audio(x))&&!x.job&&!x.pending&&<Button size="sm" onClick={()=>shot(c.id,x.id,{voiceJob:undefined,voiceRequest:undefined})}>Clear speech for retry</Button>}</div></div>)}</div></Card>}
       {tab==='Queue'&&<Card><CardTitle>Render queue and diagnostics</CardTitle><p className="text-xs text-muted">Real H3 job receipts; no inferred GPU progress. Audio signal is not proof of correct words or lip-sync.</p>{h3Shots.map(x=><div key={x.id} className="my-2 rounded border border-border p-3"><div className="flex flex-wrap items-center justify-between gap-2"><b>{x.id} · {videoJob(x)?.status??(x.pending?'Admission uncertain':'Not submitted')}</b><div className="flex gap-2"><Button size="sm" disabled={!x.job||x.pending} onClick={()=>void run('Inspecting '+x.id,async()=>{await inspect(c.id,x.id);})}>Inspect audio</Button><Button size="sm" onClick={()=>{setShotId(x.id);setTab('Storyboard');}}>Open shot</Button></div></div><p className="break-all text-xs text-muted">{x.job} {videoJob(x)?.error}</p><AudioRoute shot={x} ready={ready(x)}/>{!!x.previousJobs?.length&&<details><summary className="text-xs cursor-pointer">Previous takes ({x.previousJobs.length})</summary>{x.previousJobs.map(j=><a key={j} className="block break-all text-xs text-accent" href={'/api/v1/comfy/jobs/'+j+'/video'} target="_blank" rel="noreferrer">{j}</a>)}</details>}</div>)}</Card>}
-      {tab==='Final edit'&&<><Timeline campaign={c} selected={s.id} onSelect={id=>{setShotId(id);setTab('Storyboard');}}/>{c.shots.some(x=>!dialogueVerified(x))&&<Notice tone="warn">Verify every dialogue render in Queue before assembly. A successful video job alone does not establish audible speech.</Notice>}      <Card><CardTitle>Final edit · audio tracks</CardTitle><p>Keep rendered locked dialogue, mix narration only on VO shots, and optionally add continuous music. Original photos are fitted without generative changes.</p>
-      {(['music','roomtone','sfx'] as const).map(k=><div key={k}><p>{k} {c[k]?'selected':'not selected'}</p><Button size="sm" onClick={()=>setPick('audio:'+k)}>Choose audio</Button>{c[k]&&<><audio controls src={'/api/v1/files/'+c[k]+'/stream'}/><Button size="sm" onClick={()=>patch(c.id,{[k]:undefined})}>Remove</Button></>}</div>)}
+      {tab==='Final edit'&&<><Timeline edit campaign={c} selected={s.id} onSelect={id=>{setShotId(id);setTab('Storyboard');}}/>{c.shots.some(x=>!dialogueVerified(x))&&<Notice tone="warn">Verify required H3 audio renders in Queue before assembly. A successful video job alone does not establish audible speech.</Notice>}      <Card><CardTitle>Final edit · audio tracks</CardTitle><p className="text-xs text-muted">Choose how every clip contributes audio. Locked narration should normally retain clip audio, not add the same recording twice. Mixing native sound under narration retains the entire generated soundtrack, including any unexpected speech.</p>
+      <div className="divide-y divide-border">{c.shots.map(x=><div key={x.id} className="grid gap-2 py-3 lg:grid-cols-[90px_1fr_1fr_1fr]"><div><b>{x.id}</b><p className="text-xs text-muted">{x.durationSec}s</p></div><Field label="Final audio"><Select value={audioRoute(x).edit} onChange={e=>shot(c.id,x.id,{editAudio:e.target.value as EditAudio})}>{x.type==='h3'&&<option value="clip">Keep generated clip audio</option>}<option value="narration">Replace with VoiceStudio narration</option>{x.type==='h3'&&<option value="mix">Mix clip sound + narration</option>}<option value="mute">Mute clip</option></Select></Field><Gain label="Clip volume" value={x.clipGain??1} onChange={v=>shot(c.id,x.id,{clipGain:v})}/><Gain label="Narration volume" value={x.narrationGain??1} onChange={v=>shot(c.id,x.id,{narrationGain:v})}/>{routingError(x)&&<p className="text-xs text-bad lg:col-span-4">{routingError(x)}</p>}</div>)}</div>
+      {(['music','roomtone','sfx'] as const).map(k=><div key={k}><p>{k} {c[k]?'selected':'not selected'}</p><Button size="sm" onClick={()=>setPick('audio:'+k)}>Choose audio</Button>{c[k]&&<><audio controls src={'/api/v1/files/'+c[k]+'/stream'}/><Gain label="Track volume" fallback={k==='music'?0.12:k==='roomtone'?0.05:0.35} value={c[k==='music'?'musicGain':k==='roomtone'?'roomtoneGain':'sfxGain']??(k==='music'?0.12:k==='roomtone'?0.05:0.35)} onChange={v=>patch(c.id,{[k==='music'?'musicGain':k==='roomtone'?'roomtoneGain':'sfxGain']:v})}/><Button size="sm" onClick={()=>patch(c.id,{[k]:undefined})}>Remove</Button></>}</div>)}
       {pick.startsWith('audio:')&&<ProfileLibraryPicker kind="AUDIO" selectedIds={[]} disabled={false} onAdded={id=>{const k=pick.slice(6);if(['music','roomtone','sfx'].includes(k))patch(c.id,{[k]:id});setPick('');}}/>}
       <Field label="SFX position (seconds; align with accepted footage)"><Input type="number" min={0} max={c.duration} step={0.1} value={c.sfxAt??sfxAt} onChange={e=>{setSfxAt(Number(e.target.value));patch(c.id,{sfxAt:Number(e.target.value)});}}/></Field>
       <Button disabled={!rights||disabled} onClick={()=>void run('Assembling final MP4',()=>assemble(c.id))}>Assemble final video</Button>
@@ -301,20 +325,29 @@ function ExistingMatches({campaign,onMatch}:{campaign:Campaign;onMatch:(a:string
   return <div className="space-y-2"><Input value={query} placeholder="Search Library for matching filenames (e.g. ysl_libre)" onChange={e=>setQuery(e.target.value)}/><Button disabled={!matched.length||!!library.data?.nextCursor} onClick={()=>{for(const m of matched)onMatch(m.a.id,m.id!);}}>Match {matched.length} unique exact filenames</Button>{library.data?.nextCursor&&<p className="text-xs">Narrow search to avoid ambiguous matches.</p>}</div>;
 }
 
+function Gain({label,value,onChange,fallback=1}:{label:string;value:number;onChange:(v:number)=>void;fallback?:number}){
+  const previous=useRef(value||fallback);
+  return <div className="space-y-1"><label className="block text-xs text-muted">{label} · {Math.round(value*100)}%</label><div className="flex items-center gap-2"><input aria-label={label} type="range" min={0} max={2} step={0.05} value={value} onChange={e=>onChange(Number(e.target.value))} className="min-w-0 flex-1"/><Button size="sm" onClick={()=>{if(value===0)onChange(previous.current);else{previous.current=value;onChange(0);}}}>{value===0?'Unmute':'Mute'}</Button></div></div>;
+}
 function AudioRoute({shot:s,ready}:{shot:Shot;ready:boolean}){
-  const d=s.diagnosticJob===s.job?s.diagnostic:undefined;
+  const route=audioRoute(s),d=s.diagnosticJob===s.job?s.diagnostic:undefined;
   const signal=(v:AudioDiagnostic['output'])=>!v?'Unverified':!v.stream?'No audio stream':v.signal===false?'Near silent':v.signal===true?'Signal detected ('+v.peakDb+' dB peak)':'Unverified signal';
   const rows=[
-    ['VoiceStudio',s.mode==='nat'?'Not required':ready?'Recording ready':'Missing / not ready'],
-    ['H3 input',s.mode!=='dialogue'?'Not sent — post-production only':d?d.attached?'Saved input: '+(d.audioName??d.audioFileId):'Missing input':s.audioReceipt?'Transfer receipt: '+s.audioReceipt.name:'Unverified'],
-    ['Audio lock',s.mode!=='dialogue'?'Off / not applicable':d?d.lockRequested?'Requested ON':'OFF / missing':'Unverified (inspect saved job)'],
-    ['Source signal',s.mode==='nat'?'Not required':signal(d?.source??null)],
-    ['Output audio',s.type==='photo'?'Photo insert':s.mode==='vo'?'Raw H3 audio not used for narration':signal(d?.output??null)],
-    ['Final edit',s.mode==='dialogue'?(dialogueVerified(s)?'Signal verified; listen for correct speech':'Blocked pending verification'):s.mode==='vo'?'Mix VoiceStudio narration during assembly':'Natural sound / optional soundtrack'],
+    ['VoiceStudio',!needsVoice(s)?'Not required':ready?'Recording ready':'Missing / not ready'],
+    ['Planned input',s.type==='photo'?'No H3 job':route.source==='native'?'Native generated audio':route.source==='voice'?'VoiceStudio':route.source==='library'?'Library file':'Unknown'],
+    ['Saved H3 input',s.type==='photo'?'Not applicable':d?d.attached?'Saved input: '+(d.audioName??d.audioFileId):'No attachment':s.audioReceipt?'Transfer receipt: '+s.audioReceipt.name:'Unverified'],
+    ['Requested lock',s.type==='photo'?'Not applicable':route.lock?'ON':'OFF'],
+    ['Saved lock',s.type==='photo'?'Not applicable':d?d.lockRequested===null?'Unverified':d.lockRequested?'ON':'OFF':'Unverified (inspect job)'],
+    ['Dispatched graph',s.type==='photo'?'Not applicable':d?.dispatch?d.dispatch.matches?'Matched · '+(d.dispatch.expectedName??'No audio input')+' · lock '+(d.dispatch.expectedLock?'ON':'OFF'):'Mismatch — inspect job before rerendering':'Unverified — older or not yet dispatched job'],
+    ['Source signal',route.source==='native'?'Not applicable':signal(d?.source??null)],
+    ['Output audio',s.type==='photo'?'Photo insert':signal(d?.output??null)],
+    ['Final edit',route.edit==='clip'?'Keep generated soundtrack':route.edit==='narration'?'Replace with VoiceStudio narration':route.edit==='mix'?'Mix generated sound and narration':'Mute'],
   ];
-  return <div className="mt-3 space-y-1 rounded-lg bg-panel2 p-2">{rows.map(([k,v])=><div key={k} className="grid grid-cols-[100px_1fr] gap-2 border-b border-border py-1 text-xs"><span className="text-muted">{k}</span><span className={'break-all '+(/Missing|Blocked|silent|No audio stream/.test(v)?'text-bad':/Unverified/.test(v)?'text-amber-400':'')}>{v}</span></div>)}</div>;
+  return <div className="mt-3 space-y-1 rounded-lg bg-panel2 p-2">{rows.map(([k,v])=><div key={k} className="grid grid-cols-[100px_1fr] gap-2 border-b border-border py-1 text-xs"><span className="text-muted">{k}</span><span className={'break-all '+(/Missing|Blocked|silent|No audio stream/.test(v)?'text-bad':/Unverified/.test(v)?'text-amber-400':'')}>{v}</span></div>)}{s.audioDirty&&<p className="text-xs text-amber-400">Planned input differs from the existing take. Rerender required.</p>}</div>;
 }
-function Timeline({campaign:c,selected,onSelect}:{campaign:Campaign;selected:string;onSelect:(id:string)=>void}){
-  const rows=[{label:'Video',match:()=>true,color:'bg-violet-500/40'},{label:'H3 speech',match:(s:Shot)=>s.mode==='dialogue',color:'bg-sky-500/40'},{label:'Narration',match:(s:Shot)=>s.mode==='vo',color:'bg-cyan-500/30'}];
-  return <Card><div className="flex justify-between"><CardTitle>Timeline</CardTitle><span className="text-xs text-muted">{c.duration}s · planned durations</span></div><div className="mt-3 space-y-1">{rows.map(row=><div key={row.label} className="flex items-center gap-2"><span className="w-20 shrink-0 text-xs text-muted">{row.label}</span><div className="flex min-w-0 flex-1 gap-px">{c.shots.map(s=><button key={s.id} type="button" onClick={()=>onSelect(s.id)} style={{flex:s.durationSec}} className={'min-w-0 truncate rounded px-1 py-2 text-xs '+(row.match(s)?s.type==='photo'&&row.label==='Video'?'bg-amber-500/30':row.color:'bg-panel2 text-muted')+(selected===s.id?' ring-1 ring-accent':'')}>{row.match(s)?s.id+' · '+(row.label==='Video'?s.durationSec+'s':row.label==='H3 speech'?'Locked':'VO'):'—'}</button>)}</div></div>)}{(['music','roomtone','sfx'] as const).map(k=><div key={k} className="flex items-center gap-2"><span className="w-20 shrink-0 text-xs text-muted">{k==='roomtone'?'Room tone':k==='sfx'?'SFX':'Music'}</span><div className={'flex-1 rounded px-2 py-1.5 text-xs '+(c[k]?'bg-emerald-500/25':'bg-panel2 text-muted')}>{c[k]?(k==='sfx'?'Placed at '+(c.sfxAt??20.8)+'s':'Selected · post-production'):'Optional · not selected'}</div></div>)}</div><p className="mt-2 text-xs text-muted">Blue: sent to H3. Narration, music, room tone and SFX: final assembly only. Final mix is the MP4 output, not an input track.</p></Card>;
+function Timeline({campaign:c,selected,onSelect,edit=false}:{campaign:Campaign;selected:string;onSelect:(id:string)=>void;edit?:boolean}){
+  const rows:{label:string;color:string;value:(s:Shot)=>string}[]=[{label:'Video',value:s=>s.id+' · '+s.durationSec+'s',color:'bg-violet-500/40'}];
+  if(edit){rows.push({label:'Clip audio',value:s=>s.type==='h3'&&['clip','mix'].includes(audioRoute(s).edit)?s.id+' · '+Math.round((s.clipGain??1)*100)+'%':'',color:'bg-sky-500/40'},{label:'Narration',value:s=>['narration','mix'].includes(audioRoute(s).edit)?s.id+' · '+Math.round((s.narrationGain??1)*100)+'%':'',color:'bg-cyan-500/30'});}
+  else rows.push({label:'H3 audio',value:s=>s.type==='photo'?'':audioRoute(s).source==='native'?'Native':(audioRoute(s).source==='voice'?'Voice':'File')+' · '+(audioRoute(s).lock?'Locked':'Unlocked'),color:'bg-sky-500/40'});
+  return <Card><div className="flex justify-between"><CardTitle>{edit?'Final edit timeline':'H3 generation timeline'}</CardTitle><span className="text-xs text-muted">{c.duration}s · planned durations</span></div><div className="mt-3 space-y-1">{rows.map(row=><div key={row.label} className="flex items-center gap-2"><span className="w-20 shrink-0 text-xs text-muted">{row.label}</span><div className="flex min-w-0 flex-1 gap-px">{c.shots.map(s=><button key={s.id} type="button" onClick={()=>onSelect(s.id)} style={{flex:s.durationSec}} className={'min-w-0 truncate rounded px-1 py-2 text-xs '+(row.value(s)?s.type==='photo'&&row.label==='Video'?'bg-amber-500/30':row.color:'bg-panel2 text-muted')+(selected===s.id?' ring-1 ring-accent':'')}>{row.value(s)||'—'}</button>)}</div></div>)}{edit&&(['music','roomtone','sfx'] as const).map(k=><div key={k} className="flex items-center gap-2"><span className="w-20 shrink-0 text-xs text-muted">{k==='roomtone'?'Room tone':k==='sfx'?'SFX':'Music'}</span><div className={'flex-1 rounded px-2 py-1.5 text-xs '+(c[k]?'bg-emerald-500/25':'bg-panel2 text-muted')}>{c[k]?(k==='sfx'?'Placed at '+(c.sfxAt??20.8)+'s':'Selected · post-production'):'Optional · not selected'}</div></div>)}</div><p className="mt-2 text-xs text-muted">{edit?'Post-production only. Final mix is the MP4 output.':'One audio input per H3 shot; locked, unlocked reference or native audio. Photo inserts bypass H3.'}</p></Card>;
 }

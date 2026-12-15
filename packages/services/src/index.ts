@@ -123,3 +123,5 @@ export * from './scanner-control';
 export * from './face-refine';
 
 export * from './ugc-assembly';
+
+export * from './ugc-workspace';

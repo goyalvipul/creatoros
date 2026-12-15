@@ -31,7 +31,6 @@ export function UgcV2Studio({brandId,brandName}:{brandId:string;brandName:string
   const [uploading,setUploading]=useState(false);
   const [error,setError]=useState('');
   const [note,setNote]=useState('');
-  const [rights,setRights]=useState(false);
   const [pick,setPick]=useState('');
   const [newAsset,setNewAsset]=useState('');
   const [refChoice,setRefChoice]=useState('');
@@ -53,6 +52,7 @@ export function UgcV2Studio({brandId,brandName}:{brandId:string;brandName:string
   function save(next:Campaign[]){localStorage.setItem(key,JSON.stringify(next));current.current=next;setCampaigns(next);}
   function get(id:string){const c=current.current.find(c=>c.id===id);if(!c)throw Error('Campaign missing');return c;}
   function patch(id:string,p:Partial<Campaign>){if (!('review' in p)) {setPreview('');p={...p,review:[]};}save(current.current.map(c=>c.id===id?{...c,...p}:c));}
+  function confirmRights(id:string,value:boolean){const c=get(id);patch(id,{rightsConfirmed:value,review:c.review??[]});}
   function shot(id:string,sid:string,p:Partial<Shot>){const changed=['binding','references','prompt'].some(k=>k in p);patch(id,{shots:get(id).shots.map(s=>s.id===sid?{...s,...p,...(changed&&!p.pending?{accepted:false}: {})}:s)});}
   function changeRoute(id:string,sid:string,p:Partial<Shot>){const s=get(id).shots.find(x=>x.id===sid);if(!s||s.pending||s.job&&!terminal(videoJob(s)))return;shot(id,sid,{...p,audioDirty:!!s.job,accepted:false});}
   function asset(id:string,aid:string,fileId:string){const c=get(id);if(c.shots.some(s=>s.pending||s.job))throw Error('Create a new campaign revision before replacing assets used by submitted jobs.');patch(id,{assets:c.assets.map(a=>a.id===aid?{...a,fileId,approved:false}:a)});}
@@ -80,7 +80,7 @@ export function UgcV2Studio({brandId,brandName}:{brandId:string;brandName:string
   function ready(s:Shot){return !needsVoice(s)||speechFits(audio(s),s.durationSec);}
   const videoJob=(s:Shot)=>liveJobs.current.find(j=>j.id===s.job)??projectJobs.data?.jobs.find(j=>j.id===s.job)??h3.data?.jobs.find(j=>j.id===s.job);
   async function generateAudio(id:string){
-    const c=get(id);if(c.shots.every(s=>!needsVoice(s)||s.voiceJob))return;if(!rights)throw Error('Confirm usage rights.');
+    const c=get(id);if(c.shots.every(s=>!needsVoice(s)||s.voiceJob))return;if(c.rightsConfirmed!==true)throw Error('Confirm usage rights.');
     const missing=c.shots.filter(s=>needsVoice(s)&&!s.voiceJob);
     for(const s of missing){if(s.voiceAdmission)continue;const {w,v}=voice(c,s);if(!w?.available||!v)throw Error(s.id+': Choose an available saved voice.');}
     const projectId=await project(id);
@@ -102,7 +102,7 @@ export function UgcV2Studio({brandId,brandName}:{brandId:string;brandName:string
   async function regenerateSpeech(id:string,sid:string){
     const c=get(id),s=c.shots.find(x=>x.id===sid);
     if(!s||!s.script.trim())throw Error('This shot has no speech script.');
-    if(!rights)throw Error('Confirm usage rights before regenerating speech.');
+    if(c.rightsConfirmed!==true)throw Error('Confirm usage rights before regenerating speech.');
     if(s.pending||s.job&&!terminal(videoJob(s)))throw Error('Wait for the active video job first.');
     if(s.voiceRequest&&!s.voiceJob)throw Error('The original speech admission is uncertain. Use Generate audio to reconcile it first.');
     if(s.voiceJob&&!terminal(audio(s)))throw Error('Wait for the current speech recording first.');
@@ -140,7 +140,7 @@ export function UgcV2Studio({brandId,brandName}:{brandId:string;brandName:string
   async function render(id:string,sid:string){
     const c=get(id),original=c.shots.find(s=>s.id===sid)!;
     const s={...original,binding:defaultBinding(original)};
-    if(!rights||!h3.data?.ready||!c.videoWorker||!h3.data.workers.some(w=>w.id===c.videoWorker&&w.enabled))throw Error('Confirm rights and select available H3 worker.');
+    if(c.rightsConfirmed!==true||!h3.data?.ready||!c.videoWorker||!h3.data.workers.some(w=>w.id===c.videoWorker&&w.enabled))throw Error('Confirm rights and select available H3 worker.');
     if(!s||s.type!=='h3'||s.pending||(s.job&&!terminal(videoJob(s))))throw Error('Shot not eligible. Reconcile uncertain or active job first.');
     if(!c.shots.every(ready))throw Error('All required speech must be complete and fit the timeline.');
     if(c.assets.some(a=>!a.approved||!a.fileId))throw Error('Bind and approve every campaign asset before the first render.');
@@ -166,7 +166,7 @@ export function UgcV2Studio({brandId,brandName}:{brandId:string;brandName:string
   }
   function preflight(c:Campaign){
     const problems:string[]=[];
-    if(!rights)problems.push('Confirm usage rights in Settings.');
+    if(c.rightsConfirmed!==true)problems.push('Confirm usage rights for this campaign once.');
     if(!h3.data?.ready||!h3.data.workers.some(w=>w.id===c.videoWorker&&w.enabled))problems.push('Select an available H3 worker.');
     if(c.assets.some(a=>!a.approved||!a.fileId))problems.push('Approve and bind all campaign assets.');
     if(c.shots.some(s=>!ready(s)))problems.push('Complete speech recordings and duration checks.');
@@ -215,6 +215,7 @@ export function UgcV2Studio({brandId,brandName}:{brandId:string;brandName:string
     }catch(e){setError(String(e instanceof Error?e.message:e));}finally{setStopping(false);}
   }
   const c=campaigns.find(c=>c.id===activeId);
+  const rights=c?.rightsConfirmed===true;
   const s=c?.shots.find(s=>s.id===shotId)??c?.shots[0];
   const disabled=!!busy||uploading||stopping;
   const blockers=c?preflight(c):[];
@@ -224,7 +225,7 @@ export function UgcV2Studio({brandId,brandName}:{brandId:string;brandName:string
   const finished=h3Shots.filter(s=>!s.audioDirty&&videoJob(s)?.status==='SUCCEEDED').length;
   const failed=h3Shots.filter(s=>videoJob(s)?.status==='FAILED'||(s.diagnosticJob===s.job&&!dialogueVerified(s)&&s.diagnostic?.output?.signal===false)).length;
   async function assemble(id:string,draft=false){
-    const c=get(id);if(!rights||!c.projectId||!c.shots.every(ready))throw Error('Project, rights and all audio required');
+    const c=get(id);if(c.rightsConfirmed!==true||!c.projectId||!c.shots.every(ready))throw Error('Project, rights and all audio required');
     const clips=c.shots.map(s=>{
       const a=c.assets.find(a=>a.id===s.photo);
       if(s.type==='h3'&&((!draft&&!s.accepted)||s.pending||videoJob(s)?.status!=='SUCCEEDED'))throw Error('Approve successful shot '+s.id);
@@ -300,7 +301,7 @@ export function UgcV2Studio({brandId,brandName}:{brandId:string;brandName:string
       {voiceProvenance(x.voiceJob)}
       {voicePicker(c,x)}
       <Button size="sm" disabled={disabled||!rights||blocked||busyTake||!x.script.trim()||(!alternate||!!alternate.jobId)&&(!voice(c,x).w?.available||!voice(c,x).v)} onClick={()=>void run('Regenerating speech '+x.id,()=>regenerateSpeech(c.id,x.id))}>{alternate&&!alternate.jobId?'Retry audio submission':x.voiceJob?'Regenerate audio':'Generate shot audio'}</Button>
-      {!rights&&<p className="text-xs text-muted">Confirm usage rights to generate audio.</p>}
+      {!c.rightsConfirmed&&<label className="flex items-start gap-2 text-xs text-muted"><input type="checkbox" checked={false} disabled={disabled} onChange={e=>confirmRights(c.id,e.target.checked)}/>I have rights to use the assets, voices and soundtrack in this campaign. Remember my confirmation.</label>}
       {blocked&&<p className="text-xs text-muted">Wait for the active shot or reconcile the original speech job.</p>}
       {alternate&&<div className="space-y-1 rounded-md border border-border p-2">
         <div className="flex items-center justify-between"><b className="text-xs">New audio take</b><span className="text-xs text-muted">{job?.status??(alternate.jobId?'Awaiting job status':'Submission uncertain')}</span></div>
@@ -321,7 +322,7 @@ export function UgcV2Studio({brandId,brandName}:{brandId:string;brandName:string
 
     <label className="text-xs text-muted">Import campaign JSON <input type="file" accept=".json,application/json" disabled={disabled} onChange={e=>{const f=e.target.files?.[0];e.target.value='';if(f)void run('Importing',async()=>{if(f.size>5*1024*1024)throw Error('JSON too large');const incoming=parseV2(JSON.parse(await f.text()));save([...current.current,...incoming.filter(x=>!current.current.some(c=>c.id===x.id))]);liveJobs.current=[];setActiveId(incoming[0]!.id);setShotId('');setPreview('');});}}/></label>
     {error&&<p role="alert" className="text-bad whitespace-pre-wrap">{error}</p>}{busy&&<p>{busy}…</p>}{note&&<p role="status">{note}</p>}
-    <Select value={activeId} disabled={disabled} onChange={e=>{liveJobs.current=[];setActiveId(e.target.value);setShotId('');setPick('');setRefChoice('');setPreview('');setRights(false);}}><option value="">Select campaign</option>{campaigns.map(x=><option key={x.id} value={x.id}>{x.brand} — {x.product}</option>)}</Select>
+    <Select value={activeId} disabled={disabled} onChange={e=>{liveJobs.current=[];setActiveId(e.target.value);setShotId('');setPick('');setRefChoice('');setPreview('');}}><option value="">Select campaign</option>{campaigns.map(x=><option key={x.id} value={x.id}>{x.brand} — {x.product}</option>)}</Select>
 
     {c&&s&&<>
       <div className="sticky top-0 z-20 space-y-2 rounded-lg border border-border bg-panel p-3 shadow-sm">
@@ -338,7 +339,7 @@ export function UgcV2Studio({brandId,brandName}:{brandId:string;brandName:string
           <Button size="sm" disabled={disabled} onClick={()=>{setTab('Queue');void run('Checking outputs',async()=>{for(const x of get(c.id).shots.filter(s=>s.type==='h3'&&s.job&&!s.pending&&videoJob(s)?.status==='SUCCEEDED')){if(stopRequested.current)break;await inspect(c.id,x.id);}});}}>Check rendered audio</Button>
         </div>
         {!!blockers.length&&<p className="text-xs text-amber-400">{blockers.join(' · ')}</p>}{progress&&busy&&<p className="text-xs text-muted">{progress}</p>}
-        {!rights&&<label className="flex gap-2 text-xs"><input type="checkbox" checked={rights} onChange={e=>setRights(e.target.checked)}/>Confirm usage rights for this campaign</label>}
+        {!rights&&<label className="flex gap-2 text-xs"><input type="checkbox" checked={rights} onChange={e=>confirmRights(c.id,e.target.checked)}/>I have rights to use the assets, voices and soundtrack in this campaign. Remember my confirmation.</label>}
         <nav aria-label="UGC workspace" className="flex flex-wrap gap-1 border-t border-border pt-2">{(['Storyboard','Assets','Audio','Queue','Final edit'] as const).map(t=><Button key={t} size="sm" variant={tab===t?'primary':'ghost'} disabled={uploading} onClick={()=>{setPick('');setTab(t);}}>{t}</Button>)}</nav>
       </div>
       <fieldset disabled={disabled} className="space-y-3">
@@ -396,7 +397,7 @@ export function UgcV2Studio({brandId,brandName}:{brandId:string;brandName:string
       </fieldset>
       {settingsOpen&&<Dialog open onClose={()=>setSettingsOpen(false)} title="Campaign settings"><fieldset disabled={disabled}>
       <div className="space-y-3">
-      <label className="flex gap-2"><input type="checkbox" checked={rights} onChange={e=>setRights(e.target.checked)}/>I have rights to use these assets, voice and soundtrack.</label>
+      <label className="flex gap-2"><input type="checkbox" checked={rights} onChange={e=>confirmRights(c.id,e.target.checked)}/>I have rights to use the assets, voices and soundtrack in this campaign (saved until I uncheck this).</label>
       <Field label="Production project (created on first generation)"><Select value={c.projectId??''} disabled={c.shots.some(s=>!!s.job||!!s.voiceJob||s.pending||!!s.voiceRequest)} onChange={e=>patch(c.id,{projectId:e.target.value||undefined,projectPending:false})}><option value="">Auto-create</option>{projects.data?.map(p=><option key={p.id} value={p.id}>{p.title}</option>)}</Select></Field>
       {c.projectPending&&<Notice tone="warn">Project admission uncertain; select existing project to reconcile.</Notice>}
       <Field label="Video worker"><Select value={c.videoWorker??''} onChange={e=>patch(c.id,{videoWorker:e.target.value})}><option value="">Choose H3 worker</option>{h3.data?.workers.filter(w=>w.enabled).map(w=><option key={w.id} value={w.id}>{w.label}</option>)}</Select></Field>

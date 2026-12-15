@@ -210,11 +210,21 @@ export function smartPlanIssues(p:SmartPlan,c:Campaign):string[]{
   if(p.fingerprint!==smartFingerprint(c))errors.push('Sources or mix settings changed. Analyze again.');
   if(p.fps!==30||p.version!==1||p.shots.length!==c.shots.length)errors.push('Invalid edit plan.');
   for(let i=0;i<p.shots.length;i++){const s=p.shots[i]!,x=c.shots[i];if(!x||s.id!==x.id||s.frames!==Math.round(x.durationSec*30)||![s.startFrame,s.endFrame,s.narrationOffsetFrames].every(Number.isInteger)||s.startFrame<0||s.endFrame>s.frames||s.endFrame-s.startFrame<15){errors.push(s.id+': invalid trim.');continue;}
+    if(i===0&&(s.startFrame!==0||s.endFrame<Math.min(90,s.frames)))errors.push(s.id+': preserve opening disclosure.');
     if(s.protected&&(s.startFrame!==0||s.endFrame!==s.frames))errors.push(s.id+': protected action; unlock explicitly before trimming.');
     if(s.activity.some(a=>a.startFrame<s.startFrame||a.endFrame>s.endFrame))errors.push(s.id+': trim would remove detected audio activity.');
-    if(Math.abs(s.narrationOffsetFrames)>15||s.narrationOffsetFrames&&audioRoute(x).edit!=='narration')errors.push(s.id+': J/L offset only for independent narration, max 0.5s.');
+    if(Math.abs(s.narrationOffsetFrames)>15||s.narrationOffsetFrames&&(audioRoute(x).edit!=='narration'||x.mode==='dialogue'))errors.push(s.id+': J/L offset only for independent narration, max 0.5s.');
   }
-  return errors;
+  const total=smartFrames(p);let cursor=0;
+  const spoken:{id:string;start:number;end:number;shifted:boolean}[]=[];
+  for(const [i,s] of p.shots.entries()){
+    const shot=c.shots[i];if(!shot)continue;
+    for(const a of s.activity){const start=cursor+a.startFrame-s.startFrame+s.narrationOffsetFrames,end=cursor+a.endFrame-s.startFrame+s.narrationOffsetFrames;if(start<0||end>total)errors.push(s.id+': shifted audio would be clipped.');if(shot.mode!=='nat'||['narration','mix'].includes(audioRoute(shot).edit))spoken.push({id:s.id,start,end,shifted:!!s.narrationOffsetFrames});}
+    cursor+=s.endFrame-s.startFrame;
+  }
+  for(let i=0;i<spoken.length;i++)for(let j=i+1;j<spoken.length;j++){const a=spoken[i]!,b=spoken[j]!;if(a.id!==b.id&&(a.shifted||b.shifted)&&a.start<b.end&&b.start<a.end)errors.push(a.id+'/'+b.id+': shifted speech overlaps.');}
+  if(c.sfx){let at=0;const cue=Math.round((c.sfxAt??20.8)*30);for(const s of p.shots){if(cue>=at&&cue<at+s.frames&&(cue-at<s.startFrame||cue-at>=s.endFrame))errors.push(s.id+': sound effect cue is in a removed interval.');at+=s.frames;}}
+  return [...new Set(errors)];
 }
 
 export function audioDifferences(s:Shot):string[]{

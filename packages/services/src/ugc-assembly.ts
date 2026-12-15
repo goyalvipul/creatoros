@@ -82,7 +82,7 @@ async function responseBytes(response:Response,limit:number){
   try{for(;;){const part=await reader.read();if(part.done)break;size+=part.value.byteLength;if(size>limit)throw fail('Generated video exceeds assembly size limit.');chunks.push(Buffer.from(part.value));}return Buffer.concat(chunks);}
   finally{await reader.cancel().catch(()=>{});}
 }
-export type SmartAssemblyOptions={mode:'analyze'|'apply';fingerprint:string;protectedIds:string[];plan?:SmartPlan;onPlan?:(plan:SmartPlan)=>void;onReport?:(report:SmartReport)=>void};
+export type SmartAssemblyOptions={mode:'analyze'|'apply'|'report';fingerprint:string;protectedIds:string[];plan?:SmartPlan;onPlan?:(plan:SmartPlan)=>void;onReport?:(report:SmartReport)=>void};
 export async function assembleUgc(ctx:Ctx,body:z.infer<typeof ugcAssemblyInput>,smart?:SmartAssemblyOptions){
   if(busy.has(ctx.orgId))throw new AppError(409,'UGC_BUSY','An assembly is already running for this organization.');
   busy.add(ctx.orgId);let dir:string|undefined;
@@ -139,14 +139,18 @@ export async function assembleUgc(ctx:Ctx,body:z.infer<typeof ugcAssemblyInput>,
       const audioArgs=mix?['-filter_complex','[0:a:0]'+normalize+',volume='+clipGain+'[ambient];[1:a:0]'+normalize+',volume='+voiceGain+'[voice];[ambient][voice]amix=inputs=2:duration=longest:normalize=0,alimiter=limit=0.89[mixed]','-map','[mixed]']:['-map',audioIndex+':a:0','-af',normalize+',volume='+(edit==='mute'?0:edit==='narration'||edit==='mix'?voiceGain:clipGain)];
       await ff([...args,'-t',String(d),'-map','0:v:0',...audioArgs,'-vf',vf,'-c:v','libx264','-preset','ultrafast','-threads','2','-pix_fmt','yuv420p','-c:a','aac','-ar','48000','-ac','2','-b:a','192k',out]);
       parts.push(out);
-      if(smart)smartParts.push({id:clip.id,path:out,frames:Math.round(d*30),protect:smart.protectedIds.includes(clip.id),photo:!!clip.photoId,spoken:edit!=='mute'&&(clip.mode!=='nat'||edit==='narration'||edit==='mix'),independentNarration:edit==='narration'&&clip.mode!=='dialogue'});
+      if(smart)smartParts.push({id:clip.id,path:out,frames:Math.round(d*30),protect:smart.protectedIds.includes(clip.id),photo:!!clip.photoId,spoken:edit!=='mute'&&(clip.mode!=='nat'||edit==='narration'||edit==='mix'),independentNarration:edit==='narration'&&clip.mode!=='dialogue',normalizeSpeech:edit==='narration'?voiceGain===1:edit==='clip'?clipGain===1:false});
     }
     const list=join(root,'concat.txt'),base=join(root,'base.mp4');
     await writeFile(list,parts.map(p=>"file '"+p+"'").join('\n'),{mode:0o600});
     let effectivePlan:SmartPlan|undefined;
-    if(smart){
+    if(smart&&smart.mode!=='report'){
       const observed=await analyzeSmartParts(smartParts,root,smart.fingerprint);
-      if(smart.mode==='analyze')smart.onPlan?.(observed);
+      if(smart.mode==='analyze'){
+        smart.onPlan?.(observed);
+        // Original preview uses the same frame-accurate base as the proposed edit, with full ranges.
+        effectivePlan={...observed,normalize:false,fade:false,shots:observed.shots.map(s=>({...s,startFrame:0,endFrame:s.frames,narrationOffsetFrames:0}))};
+      }
       else{
         if(!smart.plan||smart.plan.fingerprint!==smart.fingerprint)throw fail('Smart edit plan is stale. Analyze the footage again.');
         // Trust actual re-decoded media evidence, not edited browser activity metadata.

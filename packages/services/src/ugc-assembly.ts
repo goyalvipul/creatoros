@@ -9,6 +9,8 @@ import { AppError, type Ctx } from './types';
 import { openLtxVideo } from './comfy';
 import { openQwenAudio } from './qwen';
 import { readAgentFileBytes } from './agent-file';
+import type { SmartPlan, SmartReport } from '@creatoros/domain/ugc-model';
+import { analyzeSmartParts, renderSmartParts, finalSmartReport, remapCue, validateSmartParts, type SmartPart } from './ugc-smart-edit';
 
 const exec=promisify(execFile);
 const uuid=z.uuid();
@@ -52,7 +54,8 @@ async function responseBytes(response:Response,limit:number){
   try{for(;;){const part=await reader.read();if(part.done)break;size+=part.value.byteLength;if(size>limit)throw fail('Generated video exceeds assembly size limit.');chunks.push(Buffer.from(part.value));}return Buffer.concat(chunks);}
   finally{await reader.cancel().catch(()=>{});}
 }
-export async function assembleUgc(ctx:Ctx,body:z.infer<typeof ugcAssemblyInput>){
+export type SmartAssemblyOptions={mode:'analyze'|'apply';fingerprint:string;protectedIds:string[];plan?:SmartPlan;onPlan?:(plan:SmartPlan)=>void;onReport?:(report:SmartReport)=>void};
+export async function assembleUgc(ctx:Ctx,body:z.infer<typeof ugcAssemblyInput>,smart?:SmartAssemblyOptions){
   if(busy.has(ctx.orgId))throw new AppError(409,'UGC_BUSY','An assembly is already running for this organization.');
   busy.add(ctx.orgId);let dir:string|undefined;
   try{
@@ -64,10 +67,10 @@ export async function assembleUgc(ctx:Ctx,body:z.infer<typeof ugcAssemblyInput>)
       if(!row.rows.length)throw fail('Missing successful project job: '+id);
     }
     dir=await mkdtemp(join(tmpdir(),'kk-ugc-'));const root=dir;
-    const duration=body.clips.reduce((n,s)=>n+s.duration,0);
+    let duration=body.clips.reduce((n,s)=>n+s.duration,0);
     const textFile=join(root,'disclosure.txt'),productFile=join(root,'product.txt');
     await writeFile(textFile,body.disclosure,{mode:0o600});await writeFile(productFile,body.productLabel,{mode:0o600});
-    const parts:string[]=[];
+    const parts:string[]=[],smartParts:SmartPart[]=[];
     for(let i=0;i<body.clips.length;i++){
       const clip=body.clips[i]!,d=clip.duration,source=join(root,'source-'+i),out=join(root,'part-'+i+'.mp4');
       const edit=clip.editAudio??(clip.mode==='vo'?'narration':clip.photoId?'mute':'clip');
@@ -108,10 +111,24 @@ export async function assembleUgc(ctx:Ctx,body:z.infer<typeof ugcAssemblyInput>)
       const audioArgs=mix?['-filter_complex','[0:a:0]'+normalize+',volume='+clipGain+'[ambient];[1:a:0]'+normalize+',volume='+voiceGain+'[voice];[ambient][voice]amix=inputs=2:duration=longest:normalize=0,alimiter=limit=0.89[mixed]','-map','[mixed]']:['-map',audioIndex+':a:0','-af',normalize+',volume='+(edit==='mute'?0:edit==='narration'||edit==='mix'?voiceGain:clipGain)];
       await ff([...args,'-t',String(d),'-map','0:v:0',...audioArgs,'-vf',vf,'-c:v','libx264','-preset','ultrafast','-threads','2','-pix_fmt','yuv420p','-c:a','aac','-ar','48000','-ac','2','-b:a','192k',out]);
       parts.push(out);
+      if(smart)smartParts.push({id:clip.id,path:out,frames:Math.round(d*30),protect:smart.protectedIds.includes(clip.id),photo:!!clip.photoId,spoken:edit!=='mute'&&(clip.mode!=='nat'||edit==='narration'||edit==='mix'),independentNarration:edit==='narration'&&clip.mode!=='dialogue'});
     }
     const list=join(root,'concat.txt'),base=join(root,'base.mp4');
     await writeFile(list,parts.map(p=>"file '"+p+"'").join('\n'),{mode:0o600});
-    await ff(['-f','concat','-safe','0','-protocol_whitelist','file,pipe','-i',list,'-c','copy',base]);
+    let effectivePlan:SmartPlan|undefined;
+    if(smart){
+      const observed=await analyzeSmartParts(smartParts,root,smart.fingerprint);
+      if(smart.mode==='analyze')smart.onPlan?.(observed);
+      else{
+        if(!smart.plan||smart.plan.fingerprint!==smart.fingerprint)throw fail('Smart edit plan is stale. Analyze the footage again.');
+        // Trust actual re-decoded media evidence, not edited browser activity metadata.
+        effectivePlan={...smart.plan,shots:smart.plan.shots.map((s,i)=>({...s,activity:observed.shots[i]?.activity??[],black:observed.shots[i]?.black??[],freeze:observed.shots[i]?.freeze??[]}))};
+        if(effectivePlan.shots[0]?.startFrame!==0)throw fail('Keep the opening disclosure; first shot must start at frame zero.');
+        validateSmartParts(smartParts,effectivePlan);
+      }
+    }
+    if(effectivePlan)duration=await renderSmartParts(smartParts,effectivePlan,root,base);
+    else await ff(['-f','concat','-safe','0','-protocol_whitelist','file,pipe','-i',list,'-c','copy',base]);
     const args=input(base),filters:string[]=[],labels=['[0:a]'];
     async function track(id:string,kind:string,gain:number,loop:boolean,delay=0){
       const media=await readAgentFileBytes(ctx.db,ctx.env,ctx.orgId,id,40*1024*1024);
@@ -124,10 +141,11 @@ export async function assembleUgc(ctx:Ctx,body:z.infer<typeof ugcAssemblyInput>)
     }
     if(body.musicId)await track(body.musicId,'music',body.musicGain??0.12,true);
     if(body.roomtoneId)await track(body.roomtoneId,'roomtone',body.roomtoneGain??0.05,true);
-    if(body.sfxId)await track(body.sfxId,'sfx',body.sfxGain??0.35,false,body.sfxAt);
+    if(body.sfxId)await track(body.sfxId,'sfx',body.sfxGain??0.35,false,effectivePlan?remapCue(effectivePlan,body.sfxAt):body.sfxAt);
     filters.push(labels.length===1?'[0:a]alimiter=limit=0.89[a]':labels.join('')+'amix=inputs='+labels.length+':duration=first:normalize=0,alimiter=limit=0.89[a]');
     const final=join(root,'final.mp4');
     await ff([...args,'-filter_complex',filters.join(';'),'-map','0:v:0','-map','[a]','-t',String(duration),'-c:v','copy','-c:a','aac','-b:a','192k','-movflags','+faststart',final]);
+    if(smart)smart.onReport?.(await finalSmartReport(final,duration,body.clips.some(c=>!!c.photoId)));
     const result=await readFile(final);if(!result.length||result.length>200*1024*1024)throw fail('Final export exceeds download limit.');
     return result;
   }finally{if(dir)await rm(dir,{recursive:true,force:true}).catch(()=>{});busy.delete(ctx.orgId);}

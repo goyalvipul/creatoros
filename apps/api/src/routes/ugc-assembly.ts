@@ -136,13 +136,13 @@ export async function inspectUgcAudio(ctx:Ctx,body:z.infer<typeof ugcDiagnosticI
   busy.add(ctx.orgId);let dir:string|undefined;
   try{
     const result=await ctx.db.execute(sql`select status,error,settings from generation_jobs where id=${body.jobId} and org_id=${ctx.orgId} and project_id=${body.projectId} and provider='comfyui-h3'`);
-    const job=result.rows[0] as {status:string;error?:string;settings?:{workerId?:string;segments?:{audioUploadName?:string;audioUploadWorkerId?:string;audioFileId?:string;audioLocked?:boolean}[]}}|undefined;
+    const job=result.rows[0] as {status:string;error?:string;settings?:{workerId?:string;h3AudioDispatch?:{promptId?:string;segments?:{expectedName:string|null;expectedLock:boolean;inputs:{name:string|null;locked:boolean;startFrame:number;endFrame:number}[];matches:boolean}[]};segments?:{audioUploadName?:string;audioUploadWorkerId?:string;audioFileId?:string;audioLocked?:boolean}[]}}|undefined;
     if(!job)throw fail('H3 job not found in this project.');
     const segment=job.settings?.segments?.[0];
     const receipt={status:job.status,error:job.error??null,workerId:job.settings?.workerId??null,
       audioName:segment?.audioUploadName??null,audioFileId:segment?.audioFileId??null,
       uploadWorkerId:segment?.audioUploadWorkerId??null,lockRequested:segment?.audioLocked??null,
-      attached:!!(segment?.audioUploadName||segment?.audioFileId)};
+      attached:!!(segment?.audioUploadName||segment?.audioFileId),dispatch:job.settings?.h3AudioDispatch?.segments?.[0]??null,dispatchPromptId:job.settings?.h3AudioDispatch?.promptId??null};
     if(job.status!=='SUCCEEDED')return {...receipt,output:null,source:null};
     dir=await mkdtemp(join(tmpdir(),'kk-ugc-check-'));
     const {upstream}=await openLtxVideo(ctx.db,ctx.orgId,body.jobId);

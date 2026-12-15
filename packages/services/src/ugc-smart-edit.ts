@@ -50,7 +50,7 @@ async function loudness(path:string){
   return {integratedLufs:number('input_i'),truePeakDb:number('input_tp')};
 }
 async function motion(path:string){
-  const {stdout}=await exec('ffmpeg',['-nostdin','-v','error',...input(path),'-an','-vf','fps=4,scale=48:64,format=gray','-f','rawvideo','-'],{encoding:'buffer',timeout:30000,maxBuffer:512*1024});
+  const {stdout}=await exec('ffmpeg',['-nostdin','-v','error',...input(path),'-an','-vf','fps=4,scale=48:64,format=gray','-threads','1','-f','rawvideo','-'],{encoding:'buffer',timeout:30000,maxBuffer:512*1024});
   const buf=Buffer.from(stdout),size=48*64,n=Math.floor(buf.length/size),samples:number[]=[];
   for(let i=1;i<n;i++){let diff=0;for(let j=0;j<size;j++)diff+=Math.abs(buf[i*size+j]!-buf[(i-1)*size+j]!);samples.push(diff/size/255);}
   return samples;
@@ -161,6 +161,11 @@ export function remapCue(plan:SmartPlan,seconds:number){
   let before=0,after=0;const frame=Math.round(seconds*FPS);
   for(const s of plan.shots){if(frame<before+s.frames){const local=frame-before;if(local<s.startFrame||local>=s.endFrame)throw Error('Sound effect cue falls inside a removed range. Move cue or preserve the shot.');return (after+local-s.startFrame)/FPS;}before+=s.frames;after+=s.endFrame-s.startFrame;}
   throw Error('Sound effect cue outside edit plan.');
+}
+/** Report speech gaps before background music masks them; protected visual beats remain reviewable. */
+export function boundaryGaps(plan:SmartPlan){
+  let cursor=0;const spans=plan.shots.map(s=>{const first=s.activity[0],last=s.activity.at(-1);const out={id:s.id,protected:s.protected,start:first?cursor+first.startFrame-s.startFrame+s.narrationOffsetFrames:null,end:last?cursor+last.endFrame-s.startFrame+s.narrationOffsetFrames:null};cursor+=s.endFrame-s.startFrame;return out;});
+  return spans.slice(1).flatMap((next,i)=>{const prev=spans[i]!;return prev.end!==null&&next.start!==null&&next.start-prev.end>12?[{afterShot:prev.id,beforeShot:next.id,seconds:(next.start-prev.end)/30,protectedAction:prev.protected||next.protected}]:[];});
 }
 export async function finalSmartReport(path:string,duration:number,hasExpectedPhoto:boolean):Promise<SmartReport>{
   const frames=Math.round(duration*FPS);

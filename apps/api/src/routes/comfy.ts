@@ -1,4 +1,5 @@
 import { Readable } from 'node:stream';
+import { createReadStream } from 'node:fs';
 import { attachmentHeaders } from '../attachment';
 import multipart from '@fastify/multipart';
 import type { FastifyInstance } from 'fastify';
@@ -113,9 +114,18 @@ export async function comfyRoutes(app: FastifyInstance, deps: AppDeps): Promise<
   route({method:'PUT',url:'/comfy/ugc/workspaces/:brandId',tag:'ComfyUI',summary:'Save UGC workspace using expected revision',role:'OWNER',params:ugcBrand,body:ugcSaveInput,bodyLimit:12*1024*1024},({ctx,params,body})=>saveUgcWorkspace(ctx,params.brandId,body));
   route({method:'POST',url:'/comfy/ugc/workspaces/:brandId/start',tag:'ComfyUI',summary:'Queue durable UGC production',role:'OWNER',params:ugcBrand,body:ugcStartInput},({ctx,params,body})=>startUgcRun(ctx,params.brandId,body));
   route({method:'POST',url:'/comfy/ugc/workspaces/:brandId/stop',tag:'ComfyUI',summary:'Stop scheduling further UGC work',role:'OWNER',params:ugcBrand},({ctx,params})=>stopUgcRun(ctx,params.brandId));
-  route({method:'GET',url:'/comfy/ugc/exports/:id',tag:'ComfyUI',summary:'Read persisted UGC video export',role:'OWNER',params:idParam},async ({ctx,params,reply})=>{
-    const bytes=await openUgcExport(ctx,params.id);
-    reply.header('content-type','video/mp4');reply.header('cache-control','private, no-store');return reply.send(bytes);
+  route({method:'GET',url:'/comfy/ugc/exports/:id',tag:'ComfyUI',summary:'Read persisted UGC video export',role:'OWNER',params:idParam},async ({ctx,params,req,reply})=>{
+    const {path,size}=await openUgcExport(ctx,params.id);
+    reply.header('content-type','video/mp4');reply.header('cache-control','private, no-store');reply.header('accept-ranges','bytes');
+    const range=req.headers.range;
+    if(range){
+      const m=/^bytes=(\d*)-(\d*)$/.exec(range);
+      const start=m?.[1]?Number(m[1]):Math.max(0,size-Number(m?.[2]||0));
+      const end=m?.[1]&&m[2]?Math.min(size-1,Number(m[2])):size-1;
+      if(!m||!Number.isSafeInteger(start)||!Number.isSafeInteger(end)||start<0||start>=size||end<start){return reply.status(416).header('content-range','bytes */'+size).send();}
+      return reply.status(206).header('content-range','bytes '+start+'-'+end+'/'+size).header('content-length',end-start+1).send(createReadStream(path,{start,end}));
+    }
+    return reply.header('content-length',size).send(createReadStream(path));
   });
 
   const faceMedia = z

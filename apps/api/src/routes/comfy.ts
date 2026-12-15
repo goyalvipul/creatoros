@@ -70,6 +70,7 @@ import {
 } from '@creatoros/services';
 import type { AppDeps } from '../http';
 import { ctxFor, makeRouter, originAllowed } from '../http';
+import { assembleUgc, ugcAssemblyInput } from './ugc-assembly';
 
 const uuid = z.uuid();
 
@@ -581,6 +582,23 @@ export async function comfyRoutes(app: FastifyInstance, deps: AppDeps): Promise<
         }
       }
       return result;
+    },
+  );
+  route(
+    {
+      method: 'POST',
+      url: '/comfy/ugc/assemble',
+      tag: 'ComfyUI',
+      summary: 'Assemble approved independent UGC shots and soundtrack into a downloadable MP4',
+      role: 'OWNER',
+      body: ugcAssemblyInput,
+      rateLimit: { max: 3, timeWindow: '1 minute' },
+    },
+    async ({ ctx, body, reply }) => {
+      const result = await assembleUgc(ctx, body);
+      reply.header('content-type', 'video/mp4');
+      reply.header('cache-control', 'private, no-store');
+      return reply.send(result);
     },
   );
   route(

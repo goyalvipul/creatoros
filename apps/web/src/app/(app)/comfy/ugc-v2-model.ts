@@ -12,11 +12,15 @@ export type AudioDiagnostic = {
 export type AudioSource = 'native'|'voice'|'library';
 export type AudioPurpose = 'dialogue'|'narration'|'music'|'reference';
 export type EditAudio = 'clip'|'narration'|'mix'|'mute';
+export type VoiceSelection = {workerId:string;profileId:string;profileRevision:string};
+export type SpeechTakeRequest = {requestId:string;workerId:string;profileId:string;profileRevision:string;text:string;speed:number;jobId?:string};
 export type Shot = {
   id: string; startSec: number; endSec: number; durationSec: number; type: 'h3' | 'photo';
   mode: 'dialogue' | 'vo' | 'nat'; script: string; prompt: string; references: Ref[];
   firstFrame?: string; targetFrame?: string; photo?: string; effect?: string; audioFile?: string;
   binding?: 'ref' | 'i2v'; voiceJob?: string; voiceRequest?: string;
+  speechCandidate?: SpeechTakeRequest; previousVoiceJobs?: string[];
+  voiceOverride?: VoiceSelection; voiceAdmission?: SpeechTakeRequest;
   job?: string; pending?: boolean; accepted?: boolean; previousJobs?: string[];
   audioSource?: AudioSource; audioLock?: boolean; audioPurpose?: AudioPurpose; audioLibraryId?: string;
   editAudio?: EditAudio; clipGain?: number; narrationGain?: number; audioDirty?: boolean;
@@ -153,4 +157,28 @@ export function shotName(s:Shot) {
   if(s.type==='photo')return 'Product photo';
   const label=s.references.find(r=>r.target==='start_frame')?.role;
   return label?.replace(/[_-]/g,' ')||s.id;
+}
+
+export function speechFits(job:{status:string;durationMs?:number}|undefined,durationSec:number){
+  return job?.status==='SUCCEEDED'&&typeof job.durationMs==='number'&&job.durationMs>0&&job.durationMs<=durationSec*1000;
+}
+/** Switch only after a successful, duration-checked take has been selected by the user. */
+export function selectSpeechTake(s:Shot,jobId:string):Partial<Shot>{
+  if(s.voiceJob===jobId)return {};
+  const previousVoiceJobs=[...new Set([...(s.previousVoiceJobs??[]),...(s.voiceJob?[s.voiceJob]:[])])].filter(id=>id!==jobId);
+  const usesH3=s.type==='h3'&&audioRoute(s).source==='voice';
+  const affectsEdit=['narration','mix'].includes(audioRoute(s).edit);
+  return {voiceJob:jobId,voiceRequest:s.speechCandidate?.jobId===jobId?s.speechCandidate.requestId:undefined,
+    previousVoiceJobs,speechCandidate:s.speechCandidate?.jobId===jobId?undefined:s.speechCandidate,
+    audioDirty:s.audioDirty||!!s.job&&usesH3,accepted:usesH3||affectsEdit?false:s.accepted};
+}
+
+/** A shot override is an exact worker/profile/revision tuple, never a name match. */
+export function resolveVoiceSelection(c:Campaign,s:Shot|undefined,defaults?:VoiceSelection):VoiceSelection|undefined{
+  if(s?.voiceOverride)return s.voiceOverride;
+  if(c.voiceWorker!==undefined||c.voiceId!==undefined||c.voiceRevision!==undefined){
+    const workerId=c.voiceWorker??defaults?.workerId,profileId=c.voiceId??defaults?.profileId,profileRevision=c.voiceRevision??defaults?.profileRevision;
+    return workerId&&profileId&&profileRevision?{workerId,profileId,profileRevision}:undefined;
+  }
+  return defaults;
 }

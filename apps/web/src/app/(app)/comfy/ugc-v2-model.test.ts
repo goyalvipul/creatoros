@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseV2, matchAsset, renderReferences, defaultBinding, dialogueVerified, audioRoute, needsVoice, routingError } from './ugc-v2-model';
+import { parseV2, matchAsset, renderReferences, defaultBinding, dialogueVerified, audioRoute, needsVoice, routingError, speechFits, selectSpeechTake, resolveVoiceSelection } from './ugc-v2-model';
 const fixture=()=>({schema_version:'kemokem-ugc/2.0-proposed',campaigns:[{
  id:'mehak_ysl_libre_50ml_natural_v03',brand:'YSL Beauty',product:'Libre Eau de Parfum — original 50 mL spray',creator:'Mehak Thakur',aspectRatio:'9:16',final_duration_sec:32,
  asset_registry:Array.from({length:9},(_,i)=>({id:'A0'+(i+1),kind:i===0?'creator_reference':'generated_scene',path:'frames/a'+(i+1)+'.png'})),
@@ -76,5 +76,42 @@ describe('Independent H3 routing',()=>{
     const s=parseV2(fixture())[0]!.shots[3]!;
     expect(routingError({...s,audioSource:'library'})).toContain('library');
     expect(routingError({...s,editAudio:'mix'})).toBeNull();
+  });
+});
+
+describe('Speech retakes',()=>{
+  it('requires a successful recording with a measured duration that fits',()=>{
+    expect(speechFits({status:'SUCCEEDED',durationMs:4043},7)).toBe(true);
+    expect(speechFits({status:'FAILED',durationMs:4043},7)).toBe(false);
+    expect(speechFits({status:'SUCCEEDED',durationMs:7001},7)).toBe(false);
+    expect(speechFits({status:'SUCCEEDED'},7)).toBe(false);
+  });
+  it('retains previous voice and video IDs when replacing H3 speech',()=>{
+    const s={...parseV2(fixture())[0]!.shots[0]!,voiceJob:'original',job:'video',accepted:true,
+      speechCandidate:{requestId:'req',workerId:'w',profileId:'p',profileRevision:'r',text:'Speech',speed:1,jobId:'new'}};
+    const result={...s,...selectSpeechTake(s,'new')};
+    expect(result.voiceJob).toBe('new');expect(result.job).toBe('video');
+    expect(result.previousVoiceJobs).toEqual(['original']);expect(result.audioDirty).toBe(true);
+    expect(result.accepted).toBe(false);expect(result.speechCandidate).toBeUndefined();
+    expect({...result,...selectSpeechTake(result,'original')}).toMatchObject({voiceJob:'original',previousVoiceJobs:['new'],job:'video'});
+  });
+  it('changes post-production narration without requiring a new H3 render',()=>{
+    const s={...parseV2(fixture())[0]!.shots[3]!,voiceJob:'original',job:'video',accepted:true};
+    const result={...s,...selectSpeechTake(s,'new')};
+    expect(result.audioDirty).toBe(false);expect(result.job).toBe('video');
+    expect(result.previousVoiceJobs).toEqual(['original']);
+  });
+});
+
+describe('Selectable saved voices',()=>{
+  const defaults={workerId:'3060',profileId:'default',profileRevision:'r1'};
+  it('inherits creator defaults and respects campaign and shot choices',()=>{
+    const c=parseV2(fixture())[0]!,s=c.shots[0]!;
+    expect(resolveVoiceSelection(c,s,defaults)).toEqual(defaults);
+    const chosen={workerId:'3090',profileId:'selected',profileRevision:'r2'};
+    const campaign={...c,voiceWorker:chosen.workerId,voiceId:chosen.profileId,voiceRevision:chosen.profileRevision};
+    expect(resolveVoiceSelection(campaign,s,defaults)).toEqual(chosen);
+    expect(resolveVoiceSelection(campaign,{...s,voiceOverride:defaults},defaults)).toEqual(defaults);
+    expect(resolveVoiceSelection({...campaign,voiceId:''},s,defaults)).toBeUndefined();
   });
 });

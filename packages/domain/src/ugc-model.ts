@@ -1,6 +1,6 @@
 export type Asset = { id: string; kind: string; path: string; fileId?: string; approved?: boolean };
 export type Ref = { asset_id: string; role: string; target: string; order: number };
-export type AudioSignal = { stream: boolean; peakDb: number | null; signal: boolean | null };
+export type AudioSignal = { stream: boolean; peakDb: number | null; meanDb?:number|null; durationSec?:number|null; signal: boolean | null };
 export type AudioDiagnostic = {
   status: string; error: string | null; workerId: string | null;
   audioName: string | null; audioFileId: string | null; uploadWorkerId: string | null;
@@ -8,6 +8,9 @@ export type AudioDiagnostic = {
   output: AudioSignal | null; source: AudioSignal | null;
   dispatch?: {expectedName:string|null;expectedLock:boolean;inputs:{name:string|null;locked:boolean;startFrame:number;endFrame:number}[];matches:boolean}|null;
   dispatchPromptId?: string|null;
+  attachedVoiceJobId?:string|null; sourceIdentity?:string; sourceError?:string|null; inspectedAt?:string;
+  savedPurpose?:AudioPurpose|null;
+  comparison?:{correlation:number;offsetMs:number;sourceDurationSec:number;outputDurationSec:number}|null;
 };
 export type AudioSource = 'native'|'voice'|'library';
 export type AudioPurpose = 'dialogue'|'narration'|'music'|'reference';
@@ -28,8 +31,8 @@ export type Shot = {
 };
 export type SmartRange={startFrame:number;endFrame:number};
 export type SmartShot={id:string;frames:number;startFrame:number;endFrame:number;protected:boolean;reason:string;activity:SmartRange[];speechActivity?:SmartRange[];speechDetector?:'webrtc-vad'|'energy-fallback'|'not-speech';black:SmartRange[];freeze:SmartRange[];contactSheet?:string;narrationOffsetFrames:number;meanMotion:number;};
-export type SmartPlan={version:1;fps:30;fingerprint:string;shots:SmartShot[];normalize:boolean;fade:boolean;};
-export type SmartReport={durationSec:number;black:SmartRange[];freeze:SmartRange[];quiet:SmartRange[];integratedLufs:number|null;truePeakDb:number|null;warnings:string[]};
+export type SmartPlan={version:1;fps:30;fingerprint:string;analysisExportId?:string;shots:SmartShot[];normalize:boolean;fade:boolean;};
+export type SmartReport={durationSec:number;black:SmartRange[];freeze:SmartRange[];quiet:SmartRange[];integratedLufs:number|null;truePeakDb:number|null;warnings:string[];originalDurationSec?:number;removedSec?:number;sourceExportId?:string;cuts?:{id:string;startFrame:number;endFrame:number;narrationOffsetFrames:number}[]};
 export type Campaign = {
   id: string; brand: string; product: string; creator: string; duration: number; assets: Asset[];
   shots: Shot[]; source: Record<string, unknown>; projectId?: string; projectPending?: boolean;
@@ -158,6 +161,7 @@ export function dialogueVerified(s:Shot) {
   if(!d.attached||d.lockRequested!==a.lock||d.source?.signal!==true)return false;
   if(a.source==='library'&&d.audioFileId!==s.audioLibraryId)return false;
   if(a.source==='voice'&&s.audioReceipt&&d.audioName!==s.audioReceipt.name)return false;
+  if(a.source==='voice'&&d.attachedVoiceJobId&&d.attachedVoiceJobId!==s.voiceJob)return false;
   return d.output?.signal===true;
 }
 export function shotName(s:Shot) {
@@ -211,4 +215,48 @@ export function smartPlanIssues(p:SmartPlan,c:Campaign):string[]{
     if(Math.abs(s.narrationOffsetFrames)>15||s.narrationOffsetFrames&&audioRoute(x).edit!=='narration')errors.push(s.id+': J/L offset only for independent narration, max 0.5s.');
   }
   return errors;
+}
+
+export function audioDifferences(s:Shot):string[]{
+  const d=s.diagnosticJob===s.job?s.diagnostic:undefined;
+  if(!d)return [];
+  const a=audioRoute(s),out:string[]=[];
+  const actual=d.audioFileId?'library':d.attached?'voice':'native';
+  if(actual!==a.source)out.push('Source: '+actual+' → '+a.source);
+  if(d.lockRequested!==null&&d.lockRequested!==a.lock)out.push('Audio Lock: '+(d.lockRequested?'ON':'OFF')+' → '+(a.lock?'ON':'OFF'));
+  if(d.savedPurpose&&d.savedPurpose!==a.purpose)out.push('Purpose: '+d.savedPurpose+' → '+a.purpose);
+  if(a.source==='voice'&&d.attachedVoiceJobId&&d.attachedVoiceJobId!==s.voiceJob)out.push('Speech take changed (rendered '+d.attachedVoiceJobId.slice(0,8)+' → selected '+(s.voiceJob?.slice(0,8)??'none')+')');
+  if(a.source==='library'&&d.audioFileId!==s.audioLibraryId)out.push('Library recording changed');
+  return out;
+}
+/** Only restore settings for a take with identifiable saved input, purpose and lock. */
+export function restoreRenderedRoute(s:Shot):Partial<Shot>|null{
+  const d=s.diagnosticJob===s.job?s.diagnostic:undefined;
+  if(!s.job||s.pending||!s.audioDirty||!d||d.status!=='SUCCEEDED'||!d.savedPurpose||d.lockRequested===null||d.dispatch?.matches!==true)return null;
+  const source:AudioSource=d.audioFileId?'library':d.attached?'voice':'native';
+  if(source==='voice'&&(!d.attachedVoiceJobId||d.source?.signal!==true))return null;
+  const p:Partial<Shot>={audioSource:source,audioLock:d.lockRequested,audioPurpose:d.savedPurpose,audioLibraryId:d.audioFileId??undefined,audioDirty:false,accepted:false};
+  if(source==='voice'&&d.attachedVoiceJobId){Object.assign(p,selectSpeechTake(s,d.attachedVoiceJobId),{audioDirty:false,accepted:false});}
+  return dialogueVerified({...s,...p})&&!routingError({...s,...p})?p:null;
+}
+export type AssemblyIssue={shotId?:string;message:string;action:'settings'|'audio'|'assets'|'inspect'|'render'|'queue'};
+export function assemblyIssues(c:Campaign,rights:boolean,voiceReady:(s:Shot)=>boolean,videoStatus:(s:Shot)=>string|undefined):AssemblyIssue[]{
+  const out:AssemblyIssue[]=[];
+  if(!rights)out.push({message:'Confirm campaign usage rights.',action:'settings'});
+  if(!c.projectId)out.push({message:'Production project is missing.',action:'settings'});
+  for(const s of c.shots){
+    const add=(message:string,action:AssemblyIssue['action'])=>out.push({shotId:s.id,message,action});
+    const problem=routingError(s);if(problem)add(problem,'audio');
+    if(!voiceReady(s))add('Required speech missing, failed or too long.','audio');
+    if(s.type==='photo'){if(!c.assets.some(a=>a.id===s.photo&&a.fileId&&a.approved))add('Original photo needs binding and approval.','assets');continue;}
+    if(s.pending){add('Job admission uncertain. Inspect queue.','queue');continue;}
+    if(!s.job){add('Video has not been generated.','render');continue;}
+    if(videoStatus(s)!=='SUCCEEDED'){add('Video status: '+(videoStatus(s)??'unverified')+'.',videoStatus(s)==='FAILED'||videoStatus(s)==='CANCELLED'?'render':'queue');continue;}
+    if(s.audioDirty){add('Rendered audio is outdated. '+(audioDifferences(s).join('; ')||'Inspect the existing take to compare settings.'),'render');continue;}
+    if(!dialogueVerified(s)){
+      const d=s.diagnosticJob===s.job?s.diagnostic:undefined;
+      add(d?.output?.signal===false?'Rendered audio is missing or near silent.':d?.dispatch?.matches===false?'Dispatched audio input/lock differs from the request.':d?.sourceError?'Source inspection failed: '+d.sourceError:'Audio route or output is not verified.','inspect');
+    }
+  }
+  return out;
 }

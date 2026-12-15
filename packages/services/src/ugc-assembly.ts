@@ -41,11 +41,39 @@ async function probe(path:string){
 export async function audioSignal(path:string){
   const info=await probe(path);
   const stream=info.streams.some(s=>s.codec_type==='audio');
-  if(!stream)return {stream:false,peakDb:null,signal:false};
+  if(!stream)return {stream:false,peakDb:null,meanDb:null,durationSec:null,signal:false};
   const {stderr}=await exec('ffmpeg',['-nostdin','-v','info','-protocol_whitelist','file,pipe','-i',path,'-map','0:a:0','-af','volumedetect','-t','120','-f','null','-'],{timeout:30000,maxBuffer:256*1024});
   const match=stderr.match(/max_volume:\s*(-?[\d.]+) dB/);
   const peakDb=match?Number(match[1]):null;
-  return {stream:true,peakDb,signal:peakDb===null?null:peakDb>-50};
+  const mean=stderr.match(/mean_volume:\s*(-?[\d.]+) dB/);
+  const duration=Number(info.streams.find(s=>s.codec_type==='audio')?.duration??info.format.duration);
+  return {stream:true,peakDb,meanDb:mean?Number(mean[1]):null,durationSec:Number.isFinite(duration)?duration:null,signal:peakDb===null?null:peakDb>-50};
+}
+/** Compare decoded waveforms, not speaker identity. Allow gain differences and a small timing offset. */
+export function comparePcm(source:Buffer,output:Buffer,rate=4000){
+  const n=Math.floor(source.length/2),m=Math.floor(output.length/2);
+  if(n<rate/4||m<rate/4)return null;
+  function score(lag:number,stride:number){
+    const lo=Math.max(0,-lag),hi=Math.min(n,m-lag);
+    if(hi-lo<n*0.90)return -1;
+    let xy=0,xx=0,yy=0,xsum=0,ysum=0,count=0;
+    for(let i=lo;i<hi;i+=stride){const x=source.readInt16LE(i*2),y=output.readInt16LE((i+lag)*2);xy+=x*y;xx+=x*x;yy+=y*y;xsum+=x;ysum+=y;count++;}
+    const denom=Math.sqrt(Math.max(0,xx-xsum*xsum/count)*Math.max(0,yy-ysum*ysum/count));
+    return denom>0?(xy-xsum*ysum/count)/denom:-1;
+  }
+  let best=-1,lag=0;
+  for(let l=-rate/2;l<=rate/2;l+=4){const v=score(l,8);if(v>best){best=v;lag=l;}}
+  const center=lag;best=-1;
+  for(let l=center-8;l<=center+8;l++){const v=score(l,1);if(v>best){best=v;lag=l;}}
+  if(best<0)return null;
+  return {correlation:Math.round(best*1000)/1000,offsetMs:Math.round(lag/rate*1000),sourceDurationSec:n/rate,outputDurationSec:m/rate};
+}
+async function compareAudio(source:string,output:string){
+  async function pcm(path:string){
+    const {stdout}=await exec('ffmpeg',['-nostdin','-v','error','-protocol_whitelist','file,pipe','-i',path,'-map','0:a:0','-t','12','-ac','1','-ar','4000','-f','s16le','-'],{encoding:'buffer',timeout:30000,maxBuffer:512*1024});
+    return Buffer.from(stdout);
+  }
+  return comparePcm(await pcm(source),await pcm(output));
 }
 const input=(path:string)=>['-protocol_whitelist','file,pipe','-i',path];
 async function responseBytes(response:Response,limit:number){
@@ -157,10 +185,13 @@ export async function inspectUgcAudio(ctx:Ctx,body:z.infer<typeof ugcDiagnosticI
   busy.add(ctx.orgId);let dir:string|undefined;
   try{
     const result=await ctx.db.execute(sql`select status,error,settings from generation_jobs where id=${body.jobId} and org_id=${ctx.orgId} and project_id=${body.projectId} and provider='comfyui-h3'`);
-    const job=result.rows[0] as {status:string;error?:string;settings?:{workerId?:string;h3AudioDispatch?:{promptId?:string;segments?:{expectedName:string|null;expectedLock:boolean;inputs:{name:string|null;locked:boolean;startFrame:number;endFrame:number}[];matches:boolean}[]};segments?:{audioUploadName?:string;audioUploadWorkerId?:string;audioFileId?:string;audioLocked?:boolean}[]}}|undefined;
+    const job=result.rows[0] as {status:string;error?:string;settings?:{workerId?:string;h3AudioDispatch?:{promptId?:string;segments?:{expectedName:string|null;expectedLock:boolean;inputs:{name:string|null;locked:boolean;startFrame:number;endFrame:number}[];matches:boolean}[]};segments?:{audioUploadName?:string;audioUploadWorkerId?:string;audioFileId?:string;audioLocked?:boolean;prompt?:string}[]}}|undefined;
     if(!job)throw fail('H3 job not found in this project.');
     const segment=job.settings?.segments?.[0];
-    const receipt={status:job.status,error:job.error??null,workerId:job.settings?.workerId??null,
+    const prompt=segment?.prompt??'';
+    const override=prompt.split('AUDIO ROUTING OVERRIDE (supersedes earlier audio directions only): ').at(-1)??'';
+    const savedPurpose=prompt.includes('AUDIO ROUTING OVERRIDE (supersedes earlier audio directions only): ')?(override.includes('On-camera spoken dialogue, synchronized naturally to the speech.')?'dialogue':override.includes('Speech is off-screen narration; no visible person speaks.')||override.includes('Narration is added separately in editing.')?'narration':override.includes('Use the audio as music, not spoken dialogue.')?'music':override.includes('Use sound appropriate to the visual action; no invented speech unless explicitly scripted.')?'reference':null):null;
+    const receipt={savedPurpose,status:job.status,error:job.error??null,workerId:job.settings?.workerId??null,
       audioName:segment?.audioUploadName??null,audioFileId:segment?.audioFileId??null,
       uploadWorkerId:segment?.audioUploadWorkerId??null,lockRequested:segment?.audioLocked??null,
       attached:!!(segment?.audioUploadName||segment?.audioFileId),dispatch:job.settings?.h3AudioDispatch?.segments?.[0]??null,dispatchPromptId:job.settings?.h3AudioDispatch?.promptId??null};
@@ -171,18 +202,27 @@ export async function inspectUgcAudio(ctx:Ctx,body:z.infer<typeof ugcDiagnosticI
     await writeFile(file,await responseBytes(upstream,160*1024*1024),{mode:0o600});
     const output=await audioSignal(file);
     let source:null|Awaited<ReturnType<typeof audioSignal>>=null;
-    if(segment?.audioFileId){
+    let sourcePath:string|undefined;
+    // The staged file includes the speech job ID; do not compare against a newer selected take.
+    const attachedVoiceJobId=segment?.audioUploadName?.match(/ugc-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.wav$/i)?.[1]??null;
+    const sourceJobId=attachedVoiceJobId??body.voiceJobId;
+    const sourceIdentity=segment?.audioFileId?'library':attachedVoiceJobId?'attached-filename':sourceJobId?'requested-unverified':'unknown';
+    let sourceError:string|null=null;
+    try{if(segment?.audioFileId){
       const asset=await readAgentFileBytes(ctx.db,ctx.env,ctx.orgId,segment.audioFileId,40*1024*1024);
       if(!asset.mime.startsWith('audio/'))throw fail('Saved H3 input is not an audio file.');
-      const inputFile=join(dir,'library-audio');await writeFile(inputFile,asset.bytes,{mode:0o600});source=await audioSignal(inputFile);
-    }else if(body.voiceJobId&&segment?.audioUploadName){
-      const valid=await ctx.db.execute(sql`select id from generation_jobs where id=${body.voiceJobId} and org_id=${ctx.orgId} and project_id=${body.projectId} and status='SUCCEEDED' and provider='comfyui-voicestudio-tts'`);
+      const inputFile=join(dir,'library-audio');await writeFile(inputFile,asset.bytes,{mode:0o600});source=await audioSignal(inputFile);sourcePath=inputFile;
+    }else if(sourceJobId&&segment?.audioUploadName){
+      const valid=await ctx.db.execute(sql`select id from generation_jobs where id=${sourceJobId} and org_id=${ctx.orgId} and project_id=${body.projectId} and status='SUCCEEDED' and provider='comfyui-voicestudio-tts'`);
       if(!valid.rows.length)throw fail('Speech job not found in this project.');
-      const wav=await openQwenAudio(ctx.db,ctx.env.attachmentsDir,ctx.orgId,body.voiceJobId);
+      const wav=await openQwenAudio(ctx.db,ctx.env.attachmentsDir,ctx.orgId,sourceJobId);
       if(wav.bytes.length>30*1024*1024)throw fail('Speech exceeds diagnostic size limit.');
-      const voice=join(dir,'speech');await writeFile(voice,wav.bytes,{mode:0o600});source=await audioSignal(voice);
+      const voice=join(dir,'speech');await writeFile(voice,wav.bytes,{mode:0o600});source=await audioSignal(voice);sourcePath=voice;
     }
-    return {...receipt,output,source};
+    }catch(e){sourceError=e instanceof Error?e.message:'Source recording could not be inspected.';}
+    let comparison:Awaited<ReturnType<typeof compareAudio>>=null;
+    if(sourcePath&&source?.signal&&output.signal){try{comparison=await compareAudio(sourcePath,file);}catch(e){sourceError=e instanceof Error?e.message:'Waveform comparison failed.';}}
+    return {...receipt,output,source,attachedVoiceJobId,sourceIdentity,comparison,sourceError,inspectedAt:new Date().toISOString()};
   }finally{if(dir)await rm(dir,{recursive:true,force:true}).catch(()=>{});busy.delete(ctx.orgId);}
 }
 

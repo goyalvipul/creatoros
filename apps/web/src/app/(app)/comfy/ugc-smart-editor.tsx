@@ -1,5 +1,6 @@
 'use client';
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
+import { UgcMediaVideo } from './ugc-ux';
 import { Player } from '@remotion/player';
 import { AbsoluteFill, Html5Video, Sequence } from 'remotion';
 import { Button, Card, CardTitle } from '@/components/ui';
@@ -36,7 +37,6 @@ function PreviewComposition({ src, cuts, muted }: PreviewProps) {
           <Html5Video
             src={src}
             trimBefore={s.sourceStart}
-            durationInFrames={s.duration}
             muted={muted}
             style={{ width: '100%', height: '100%', objectFit: 'contain' }}
           />
@@ -49,37 +49,24 @@ function source(id: string) {
   return '/api/v1/comfy/ugc/exports/' + encodeURIComponent(id);
 }
 function VideoPreview({ item, label }: { item: SmartExport; label: string }) {
-  const frames = Math.max(1, Math.round((item.report?.durationSec ?? 0) * 30));
   return (
     <div className="space-y-2">
-      <b className="text-sm">{label}</b>
-      <div className="mx-auto max-w-[240px]">
-        {item.report ? (
-          <Player
-            key={item.id}
-            component={PreviewComposition}
-            inputProps={{
-              src: source(item.id),
-              cuts: [{ sourceStart: 0, from: 0, duration: frames }],
-              muted: false,
-            }}
-            fps={30}
-            durationInFrames={frames}
-            compositionWidth={1080}
-            compositionHeight={1920}
-            controls
-            style={{ width: '100%' }}
-          />
-        ) : (
-          <video controls className="w-full" src={source(item.id)} />
-        )}
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+        <b>{label}</b>
+        <a className="text-accent" href={source(item.id)} download={item.id + '.mp4'}>
+          Download MP4
+        </a>
+      </div>
+      <div className="flex min-h-32 items-center justify-center rounded-lg bg-black p-2">
+        <UgcMediaVideo
+          key={item.id}
+          src={source(item.id)}
+          className="mx-auto max-h-[48vh] w-full object-contain"
+        />
       </div>
       <p className="text-xs text-muted">
         {item.report?.durationSec.toFixed(2) ?? '—'}s · revision {item.sourceRevision}
       </p>
-      <a className="text-xs text-accent" href={source(item.id)} download={item.id + '.mp4'}>
-        Download MP4
-      </a>
     </div>
   );
 }
@@ -95,6 +82,11 @@ export function SmartEditor({
   onAnalyze,
   onApply,
   onIssue,
+  timeline,
+  inspectorTab,
+  onInspectorTab,
+  audioMixer,
+  exportPanel,
 }: {
   campaign: Campaign;
   exports: SmartExport[];
@@ -104,9 +96,16 @@ export function SmartEditor({
   onAnalyze: () => void;
   onApply: () => void;
   onIssue: (i: AssemblyIssue) => void;
+  timeline: ReactNode;
+  inspectorTab: string;
+  onInspectorTab: (tab: string) => void;
+  audioMixer: ReactNode;
+  exportPanel: ReactNode;
 }) {
   const p = c.smartPlan;
   const [expanded, setExpanded] = useState('');
+  const [previewMode, setPreviewMode] = useState<'original' | 'proposed' | 'optimized'>('original');
+  const [fallback, setFallback] = useState(false);
   const [originalChoice, setOriginalChoice] = useState('');
   const [optimizedChoice, setOptimizedChoice] = useState('');
   const rows = exports.filter((e) => e.campaignId === c.id);
@@ -137,282 +136,279 @@ export function SmartEditor({
     }) ?? [];
   const sourcePreview = originals.find((e) => e.id === p?.analysisExportId);
   return (
-    <div className="space-y-3">
-      <Card>
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <CardTitle>Smart Edit Studio</CardTitle>
-            <p className="text-xs text-muted">
-              Analyze existing footage, protect actions, adjust cuts and assemble without new H3 renders.
-            </p>
+    <div className="grid min-w-0 grid-cols-1 items-start gap-3 xl:grid-cols-[minmax(0,7fr)_minmax(0,5fr)]">
+      <div className="min-w-0 space-y-3">
+        <Card>
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <CardTitle>Smart Edit Studio</CardTitle>
+              <p className="text-xs text-muted">
+                Analyze existing footage, protect actions, adjust cuts and assemble without new H3 renders.
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <Button disabled={disabled || !!hard.length} onClick={onAnalyze}>
+                Analyze footage
+              </Button>
+              <Button
+                variant="primary"
+                disabled={disabled || !p || !!issues.length || !!hard.length}
+                onClick={onApply}
+              >
+                Apply smart edit
+              </Button>
+            </div>
           </div>
-          <div className="flex flex-wrap gap-2">
-            <Button disabled={disabled || !!hard.length} onClick={onAnalyze}>
-              Analyze footage + original preview
-            </Button>
-            <Button
-              variant="primary"
-              disabled={disabled || !p || !!issues.length || !!hard.length}
-              onClick={onApply}
+          {blockers.map((b, i) => (
+            <div
+              key={i}
+              className="mt-2 flex items-center justify-between gap-2 rounded border border-border p-2 text-xs"
             >
-              Apply smart edit
-            </Button>
-          </div>
-        </div>
-        {blockers.map((b, i) => (
-          <div
-            key={i}
-            className="mt-2 flex items-center justify-between gap-2 rounded border border-border p-2 text-xs"
-          >
-            <span>
-              <b>{b.shotId ?? 'Campaign'}</b> · {b.message}
-              {b.action === 'inspect' ? ' (worker will recheck)' : ''}
-            </span>
-            <Button size="sm" onClick={() => onIssue(b)}>
-              Open
-            </Button>
-          </div>
-        ))}
-        {issues.map((e, i) => (
-          <p key={i} className="mt-1 text-xs text-bad">
-            {e}
-          </p>
-        ))}
-        <div className="mt-3 grid grid-cols-3 gap-2">
-          {[
-            ['Original', c.duration.toFixed(2) + 's'],
-            ['Proposed', p ? (smartFrames(p) / 30).toFixed(2) + 's' : '—'],
-            ['Removed', p ? Math.max(0, c.duration - smartFrames(p) / 30).toFixed(2) + 's' : '—'],
-          ].map(([n, v]) => (
-            <div className="rounded bg-panel2 p-2" key={n}>
-              <p className="text-xs text-muted">{n}</p>
-              <b className="text-lg">{v}</b>
+              <span>
+                <b>{b.shotId ?? 'Campaign'}</b> · {b.message}
+                {b.action === 'inspect' ? ' (worker will recheck)' : ''}
+              </span>
+              <Button size="sm" onClick={() => onIssue(b)}>
+                Open
+              </Button>
             </div>
           ))}
-        </div>
-        <p className="mt-2 text-xs text-muted">
-          Local voice activity detection + silence detection and actual frame motion. No claim of semantic
-          action recognition. Interior pauses remain; review the sampled frames and playback. Protected
-          actions retain the full shot by default.
-        </p>
-      </Card>
-      {p && (
-        <Card>
-          <CardTitle>Editable cut plan</CardTitle>
-          <div className="my-2 flex flex-wrap gap-4 text-sm">
-            <label className="flex gap-1">
-              <input
-                type="checkbox"
-                checked={p.normalize}
-                onChange={(e) => onChange({ ...p, normalize: e.target.checked })}
-              />
-              Normalize speech loudness
-            </label>
-            <label className="flex gap-1">
-              <input
-                type="checkbox"
-                checked={p.fade}
-                onChange={(e) => onChange({ ...p, fade: e.target.checked })}
-              />
-              Short audio fades
-            </label>
-            <Button
-              size="sm"
-              onClick={() =>
-                onChange({
-                  ...p,
-                  shots: p.shots.map((s) => ({
-                    ...s,
-                    startFrame: 0,
-                    endFrame: s.frames,
-                    narrationOffsetFrames: 0,
-                  })),
-                })
-              }
-            >
-              Reset cuts
-            </Button>
+          {issues.map((e, i) => (
+            <p key={i} className="mt-1 text-xs text-bad">
+              {e}
+            </p>
+          ))}
+          <div className="mt-3 grid grid-cols-3 gap-2">
+            {[
+              ['Original', c.duration.toFixed(2) + 's'],
+              ['Proposed', p ? (smartFrames(p) / 30).toFixed(2) + 's' : '—'],
+              ['Removed', p ? Math.max(0, c.duration - smartFrames(p) / 30).toFixed(2) + 's' : '—'],
+            ].map(([n, v]) => (
+              <div className="rounded bg-panel2 p-2" key={n}>
+                <p className="text-xs text-muted">{n}</p>
+                <b className="font-mono text-lg">{v}</b>
+              </div>
+            ))}
           </div>
-          {p.shots.map((s, i) => {
-            const shot = c.shots.find((x) => x.id === s.id);
-            const lead = s.activity[0]?.startFrame ?? s.frames - 15,
-              tail = s.activity.at(-1)?.endFrame ?? 15;
-            const canOffset = !!shot && shot.mode !== 'dialogue' && audioRoute(shot).edit === 'narration';
-            return (
-              <div key={s.id} className="my-2 rounded-lg border border-border p-2">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <b className="text-sm">
-                    {s.id} · {sec(s.endFrame - s.startFrame)} / {sec(s.frames)}
-                  </b>
-                  <label className="flex gap-1 text-xs">
-                    <input
-                      type="checkbox"
-                      checked={s.protected}
-                      onChange={(e) =>
-                        patch(
-                          s.id,
-                          e.target.checked
-                            ? { protected: true, startFrame: 0, endFrame: s.frames }
-                            : { protected: false },
-                        )
-                      }
-                    />
-                    Protect full shot
-                  </label>
-                  <Button size="sm" onClick={() => setExpanded(expanded === s.id ? '' : s.id)}>
-                    {expanded === s.id ? 'Hide' : 'Frames & trims'}
-                  </Button>
-                </div>
-                <p className="text-xs text-muted">
-                  {s.reason} ·{' '}
-                  {s.speechDetector === 'webrtc-vad'
-                    ? 'Local VAD'
-                    : s.speechDetector === 'not-speech'
-                      ? 'Non-speech shot'
-                      : 'Energy fallback'}
-                </p>
-                <div
-                  className="relative my-2 h-8 overflow-hidden rounded bg-panel2"
-                  aria-label={'Frame ranges for ' + s.id}
-                >
+          <p className="mt-2 text-xs text-muted">
+            Local voice activity detection + silence detection and actual frame motion. No claim of semantic
+            action recognition. Interior pauses remain; review the sampled frames and playback. Protected
+            actions retain the full shot by default.
+          </p>
+        </Card>
+        {p && (
+          <Card>
+            <CardTitle>Editable cut plan</CardTitle>
+            <div className="my-2 flex flex-wrap gap-4 text-sm">
+              <label className="flex gap-1">
+                <input
+                  type="checkbox"
+                  checked={p.normalize}
+                  onChange={(e) => onChange({ ...p, normalize: e.target.checked })}
+                />
+                Normalize speech loudness
+              </label>
+              <label className="flex gap-1">
+                <input
+                  type="checkbox"
+                  checked={p.fade}
+                  onChange={(e) => onChange({ ...p, fade: e.target.checked })}
+                />
+                Short audio fades
+              </label>
+              <Button
+                size="sm"
+                onClick={() =>
+                  onChange({
+                    ...p,
+                    shots: p.shots.map((s) => ({
+                      ...s,
+                      startFrame: 0,
+                      endFrame: s.frames,
+                      narrationOffsetFrames: 0,
+                    })),
+                  })
+                }
+              >
+                Reset cuts
+              </Button>
+            </div>
+            {p.shots.map((s, i) => {
+              const shot = c.shots.find((x) => x.id === s.id);
+              const lead = s.activity[0]?.startFrame ?? s.frames - 15,
+                tail = s.activity.at(-1)?.endFrame ?? 15;
+              const canOffset = !!shot && shot.mode !== 'dialogue' && audioRoute(shot).edit === 'narration';
+              return (
+                <div key={s.id} className="my-2 rounded-lg border border-border p-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <b className="text-sm">
+                      {s.id} · {sec(s.endFrame - s.startFrame)} / {sec(s.frames)}
+                    </b>
+                    <label className="flex gap-1 text-xs">
+                      <input
+                        type="checkbox"
+                        checked={s.protected}
+                        onChange={(e) =>
+                          patch(
+                            s.id,
+                            e.target.checked
+                              ? { protected: true, startFrame: 0, endFrame: s.frames }
+                              : { protected: false },
+                          )
+                        }
+                      />
+                      Protect full shot
+                    </label>
+                    <Button size="sm" onClick={() => setExpanded(expanded === s.id ? '' : s.id)}>
+                      {expanded === s.id ? 'Hide' : 'Frames & trims'}
+                    </Button>
+                  </div>
+                  <p className="text-xs text-muted">
+                    {s.reason} ·{' '}
+                    {s.speechDetector === 'webrtc-vad'
+                      ? 'Local VAD'
+                      : s.speechDetector === 'not-speech'
+                        ? 'Non-speech shot'
+                        : 'Energy fallback'}
+                  </p>
                   <div
-                    className="absolute inset-y-0 bg-violet-500/30"
-                    style={{
-                      left: (s.startFrame / s.frames) * 100 + '%',
-                      width: ((s.endFrame - s.startFrame) / s.frames) * 100 + '%',
-                    }}
-                  />
-                  {s.activity.map((a, j) => (
+                    className="relative my-2 h-6 overflow-hidden rounded bg-panel2"
+                    aria-label={'Frame ranges for ' + s.id}
+                  >
                     <div
-                      key={j}
-                      className="absolute bottom-0 h-2 bg-sky-400/80"
+                      className="absolute inset-y-0 bg-violet-500/30"
                       style={{
-                        left: (a.startFrame / s.frames) * 100 + '%',
-                        width: ((a.endFrame - a.startFrame) / s.frames) * 100 + '%',
+                        left: (s.startFrame / s.frames) * 100 + '%',
+                        width: ((s.endFrame - s.startFrame) / s.frames) * 100 + '%',
                       }}
                     />
-                  ))}
-                  <span className="absolute inset-0 flex items-center justify-center text-xs">
-                    {sec(s.startFrame)} → {sec(s.endFrame)}
-                  </span>
-                </div>
-                {expanded === s.id && (
-                  <div className="space-y-2">
-                    {/* Sampled private media is a bounded inline JPEG, not a remote optimizer request. */}
-                    {s.contactSheet && (
-                      <img
-                        src={s.contactSheet}
-                        alt={s.id + ' sampled actual rendered frames in time order'}
-                        className="max-h-64 rounded object-contain"
+                    {s.activity.map((a, j) => (
+                      <div
+                        key={j}
+                        className="absolute bottom-0 h-2 bg-sky-400/80"
+                        style={{
+                          left: (a.startFrame / s.frames) * 100 + '%',
+                          width: ((a.endFrame - a.startFrame) / s.frames) * 100 + '%',
+                        }}
                       />
-                    )}
-                    <p className="text-xs text-muted">
-                      Eight sampled frames, in time order. Small or brief defects may fall between samples.
-                    </p>
-                    <label className="block text-xs">
-                      Trim start · frame {s.startFrame}
-                      <input
-                        aria-label={s.id + ' trim start'}
-                        className="block w-full"
-                        type="range"
-                        min={0}
-                        max={Math.max(0, Math.min(lead, s.endFrame - 15))}
-                        step={1}
-                        value={s.startFrame}
-                        disabled={disabled || s.protected || i === 0}
-                        onChange={(e) => patch(s.id, { startFrame: Number(e.target.value) })}
-                      />
-                    </label>
-                    <label className="block text-xs">
-                      Trim end · frame {s.endFrame}
-                      <input
-                        aria-label={s.id + ' trim end'}
-                        className="block w-full"
-                        type="range"
-                        min={Math.min(
-                          s.frames,
-                          Math.max(tail, s.startFrame + 15, i === 0 ? Math.min(90, s.frames) : 0),
-                        )}
-                        max={s.frames}
-                        step={1}
-                        value={s.endFrame}
-                        disabled={disabled || s.protected}
-                        onChange={(e) => patch(s.id, { endFrame: Number(e.target.value) })}
-                      />
-                    </label>
-                    {i === 0 && (
-                      <p className="text-xs text-muted">Opening frames protected for disclosure.</p>
-                    )}
-                    {canOffset && (
+                    ))}
+                    <span className="absolute inset-0 flex items-center justify-center text-xs">
+                      {sec(s.startFrame)} → {sec(s.endFrame)}
+                    </span>
+                  </div>
+                  {expanded === s.id && (
+                    <div className="space-y-2">
+                      {/* Sampled private media is a bounded inline JPEG, not a remote optimizer request. */}
+                      {s.contactSheet && (
+                        <img
+                          src={s.contactSheet}
+                          alt={s.id + ' sampled actual rendered frames in time order'}
+                          className="max-h-64 rounded object-contain"
+                        />
+                      )}
+                      <p className="text-xs text-muted">
+                        Eight sampled frames, in time order. Small or brief defects may fall between samples.
+                      </p>
                       <label className="block text-xs">
-                        Narration J/L offset · {s.narrationOffsetFrames} frames (
-                        {s.narrationOffsetFrames < 0
-                          ? 'J-cut / earlier'
-                          : s.narrationOffsetFrames > 0
-                            ? 'L-cut / later'
-                            : 'aligned'}
-                        )
+                        Trim start · frame {s.startFrame}
                         <input
-                          aria-label={s.id + ' narration offset'}
+                          aria-label={s.id + ' trim start'}
                           className="block w-full"
                           type="range"
-                          min={-15}
-                          max={15}
+                          min={0}
+                          max={Math.max(0, Math.min(lead, s.endFrame - 15))}
                           step={1}
-                          value={s.narrationOffsetFrames}
-                          disabled={disabled}
-                          onChange={(e) => patch(s.id, { narrationOffsetFrames: Number(e.target.value) })}
+                          value={s.startFrame}
+                          disabled={disabled || s.protected || i === 0}
+                          onChange={(e) => patch(s.id, { startFrame: Number(e.target.value) })}
                         />
                       </label>
-                    )}
-                    <p className="text-xs text-muted">Protected activity: {rangeText(s.activity)}</p>
-                    <p className="text-xs text-muted">Detected speech: {rangeText(s.speechActivity ?? [])}</p>
-                    <p className="text-xs text-muted">
-                      Black: {rangeText(s.black)} · Frozen: {rangeText(s.freeze)}
-                    </p>
-                  </div>
-                )}
-              </div>
-            );
-          })}
-          <p className="text-xs text-muted">
-            Violet: retained video. Blue: protected audio activity. Trims never remove detected activity. J/L
-            shifts only independent narration and reject clipped or overlapping speech.
-          </p>
-        </Card>
-      )}
-      {p && sourcePreview && !issues.length && cuts.every((s) => s.duration > 0) && (
-        <Card>
-          <CardTitle>Proposed visual cuts · Remotion</CardTitle>
-          <div className="mx-auto max-w-[240px]">
-            <Player
-              key={JSON.stringify(cuts)}
-              component={PreviewComposition}
-              inputProps={{ src: source(sourcePreview.id), cuts, muted: true }}
-              fps={30}
-              durationInFrames={Math.max(1, smartFrames(p))}
-              compositionWidth={1080}
-              compositionHeight={1920}
-              controls
-              style={{ width: '100%' }}
-            />
+                      <label className="block text-xs">
+                        Trim end · frame {s.endFrame}
+                        <input
+                          aria-label={s.id + ' trim end'}
+                          className="block w-full"
+                          type="range"
+                          min={Math.min(
+                            s.frames,
+                            Math.max(tail, s.startFrame + 15, i === 0 ? Math.min(90, s.frames) : 0),
+                          )}
+                          max={s.frames}
+                          step={1}
+                          value={s.endFrame}
+                          disabled={disabled || s.protected}
+                          onChange={(e) => patch(s.id, { endFrame: Number(e.target.value) })}
+                        />
+                      </label>
+                      {i === 0 && (
+                        <p className="text-xs text-muted">Opening frames protected for disclosure.</p>
+                      )}
+                      {canOffset && (
+                        <label className="block text-xs">
+                          Narration J/L offset · {s.narrationOffsetFrames} frames (
+                          {s.narrationOffsetFrames < 0
+                            ? 'J-cut / earlier'
+                            : s.narrationOffsetFrames > 0
+                              ? 'L-cut / later'
+                              : 'aligned'}
+                          )
+                          <input
+                            aria-label={s.id + ' narration offset'}
+                            className="block w-full"
+                            type="range"
+                            min={-15}
+                            max={15}
+                            step={1}
+                            value={s.narrationOffsetFrames}
+                            disabled={disabled}
+                            onChange={(e) => patch(s.id, { narrationOffsetFrames: Number(e.target.value) })}
+                          />
+                        </label>
+                      )}
+                      <p className="text-xs text-muted">Protected activity: {rangeText(s.activity)}</p>
+                      <p className="text-xs text-muted">
+                        Detected speech: {rangeText(s.speechActivity ?? [])}
+                      </p>
+                      <p className="text-xs text-muted">
+                        Black: {rangeText(s.black)} · Frozen: {rangeText(s.freeze)}
+                      </p>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+            <p className="text-xs text-muted">
+              Violet: retained video. Blue: protected audio activity. Trims never remove detected activity.
+              J/L shifts only independent narration and reject clipped or overlapping speech.
+            </p>
+          </Card>
+        )}
+        {timeline}
+      </div>
+      <div className="contents xl:block xl:min-w-0 xl:space-y-3">
+        <Card className="order-first min-w-0 xl:order-none">
+          <div className="mb-3 flex flex-wrap gap-1" aria-label="Preview mode">
+            {(['original', 'proposed', 'optimized'] as const).map((mode) => (
+              <Button
+                key={mode}
+                size="sm"
+                variant={previewMode === mode ? 'primary' : 'ghost'}
+                onClick={() => {
+                  setPreviewMode(mode);
+                  setFallback(false);
+                }}
+              >
+                {mode === 'original' ? 'Original' : mode === 'proposed' ? 'Proposed' : 'Optimized'}
+              </Button>
+            ))}
           </div>
-          <p className="text-xs text-muted">
-            Muted visual preview using the same frame plan as FFmpeg. Apply smart edit to hear the real
-            mastered mix and narration overlaps.
-          </p>
-        </Card>
-      )}
-      {!!rows.length && (
-        <Card>
-          <CardTitle>Original versus optimized</CardTitle>
-          <div className="grid gap-3 sm:grid-cols-2">
-            {original && (
-              <div>
-                <label className="text-xs">
+          {previewMode === 'original' &&
+            (original ? (
+              <>
+                <label className="mb-2 block text-xs">
                   Original version
                   <select
-                    className="block w-full rounded border border-border bg-panel2 p-1 text-xs"
+                    className="block w-full rounded border border-border bg-panel2 p-2 text-xs"
                     value={original.id}
                     onChange={(e) => setOriginalChoice(e.target.value)}
                   >
@@ -424,14 +420,19 @@ export function SmartEditor({
                   </select>
                 </label>
                 <VideoPreview item={original} label="Original" />
-              </div>
-            )}
-            {optimizedExport && (
-              <div>
-                <label className="text-xs">
+              </>
+            ) : (
+              <p className="p-6 text-center text-sm text-muted">
+                Analyze footage to create an original preview.
+              </p>
+            ))}
+          {previewMode === 'optimized' &&
+            (optimizedExport ? (
+              <>
+                <label className="mb-2 block text-xs">
                   Optimized version
                   <select
-                    className="block w-full rounded border border-border bg-panel2 p-1 text-xs"
+                    className="block w-full rounded border border-border bg-panel2 p-2 text-xs"
                     value={optimizedExport.id}
                     onChange={(e) => setOptimizedChoice(e.target.value)}
                   >
@@ -443,67 +444,148 @@ export function SmartEditor({
                   </select>
                 </label>
                 <VideoPreview item={optimizedExport} label="Optimized" />
-              </div>
-            )}
-          </div>
-          {optimizedExport &&
-            original &&
-            optimizedExport.report?.sourceExportId &&
-            optimizedExport.report.sourceExportId !== original.id && (
-              <p className="text-xs text-amber-400">
-                These exports use different original snapshots; select the matching original for a fair
-                comparison.
-              </p>
-            )}
-        </Card>
-      )}
-      {(optimizedExport?.report ?? original?.report) && (
-        <Card>
-          <CardTitle>Final quality report</CardTitle>
-          {(() => {
-            const r = (optimizedExport?.report ?? original?.report)!;
-            return (
-              <>
-                <div className="grid grid-cols-3 gap-2 text-xs">
-                  <div>
-                    Duration
-                    <br />
-                    <b>{r.durationSec.toFixed(2)}s</b>
-                  </div>
-                  <div>
-                    Loudness
-                    <br />
-                    <b>{r.integratedLufs ?? '—'} LUFS</b>
-                  </div>
-                  <div>
-                    True peak
-                    <br />
-                    <b>{r.truePeakDb ?? '—'} dBTP</b>
-                  </div>
-                </div>
-                <p className="mt-2 text-xs">Quiet final mix: {rangeText(r.quiet)}</p>
-                {r.boundaryGaps?.map((g) => (
-                  <p key={g.afterShot + '/' + g.beforeShot} className="text-xs text-amber-400">
-                    {g.afterShot} → {g.beforeShot}: {g.seconds.toFixed(2)}s activity gap
-                    {g.protectedAction ? ' · protected visual action' : ''}; review pacing.
-                  </p>
-                ))}
-                <p className="text-xs">Black: {rangeText(r.black)}</p>
-                <p className="text-xs">Frozen: {rangeText(r.freeze)}</p>
-                {r.warnings.map((w, i) => (
-                  <p key={i} className="mt-1 text-xs text-amber-400">
-                    {w}
-                  </p>
-                ))}
-                <p className="mt-2 text-xs text-muted">
-                  Technical report only. Quality, voice identity and product handling still require human
-                  review.
-                </p>
+                {original &&
+                  optimizedExport.report?.sourceExportId &&
+                  optimizedExport.report.sourceExportId !== original.id && (
+                    <p className="text-xs text-muted">
+                      Different source snapshot. Select its matching original for comparison.
+                    </p>
+                  )}
               </>
-            );
-          })()}
+            ) : (
+              <p className="p-6 text-center text-sm text-muted">
+                Apply smart edit to produce the optimized MP4.
+              </p>
+            ))}
+          {previewMode === 'proposed' &&
+            (p && sourcePreview && !issues.length && cuts.every((s) => s.duration > 0) ? (
+              <>
+                <div className="flex justify-center rounded bg-black p-2">
+                  {fallback ? (
+                    <UgcMediaVideo
+                      key={sourcePreview.id}
+                      src={source(sourcePreview.id)}
+                      muted
+                      className="mx-auto max-h-[48vh] w-full object-contain"
+                    />
+                  ) : (
+                    <div className="w-full max-w-[240px]">
+                      <Player
+                        key={sourcePreview.id + JSON.stringify(cuts)}
+                        component={PreviewComposition}
+                        inputProps={{
+                          src: new URL(source(sourcePreview.id), window.location.origin).href,
+                          cuts,
+                          muted: true,
+                        }}
+                        fps={30}
+                        durationInFrames={Math.max(1, smartFrames(p))}
+                        compositionWidth={1080}
+                        compositionHeight={1920}
+                        controls
+                        style={{ width: '100%' }}
+                        errorFallback={({ error }) => (
+                          <div role="alert" className="bg-panel p-2 text-xs text-bad">
+                            Proposed playback failed: {error.message}
+                            <Button size="sm" onClick={() => setFallback(true)}>
+                              Open original fallback
+                            </Button>
+                          </div>
+                        )}
+                      />
+                    </div>
+                  )}
+                </div>
+                <p className="mt-2 text-xs text-muted">
+                  {fallback
+                    ? 'Original source fallback (not the proposed cuts).'
+                    : 'Muted proposed visual cuts. Apply smart edit to hear the mastered soundtrack.'}
+                </p>
+                <Button size="sm" onClick={() => setFallback((x) => !x)}>
+                  {fallback ? 'Retry proposed preview' : 'Preview not loading? Open original'}
+                </Button>
+              </>
+            ) : (
+              <p className="p-6 text-center text-sm text-muted">
+                Analyze the current footage and resolve plan warnings to preview proposed cuts.
+              </p>
+            ))}
         </Card>
-      )}
+        <div className="order-last min-w-0 space-y-2 xl:order-none">
+          <div
+            className="flex flex-wrap gap-1 rounded-lg border border-border bg-panel p-2"
+            aria-label="Final edit inspector"
+          >
+            {['Audio Mixer', 'Quality Report', 'Exports'].map((t) => (
+              <Button
+                key={t}
+                size="sm"
+                variant={inspectorTab === t ? 'primary' : 'ghost'}
+                onClick={() => onInspectorTab(t)}
+              >
+                {t}
+                {t === 'Exports' ? ' (' + rows.length + ')' : ''}
+              </Button>
+            ))}
+          </div>
+          {inspectorTab === 'Audio Mixer' && audioMixer}
+          {inspectorTab === 'Exports' && exportPanel}
+          {inspectorTab === 'Quality Report' && !(optimizedExport?.report ?? original?.report) && (
+            <Card>
+              <p className="text-sm text-muted">
+                Analyze footage or assemble an export to see quality checks.
+              </p>
+            </Card>
+          )}
+          {inspectorTab === 'Quality Report' && (optimizedExport?.report ?? original?.report) && (
+            <Card>
+              <CardTitle>Final quality report</CardTitle>
+              {(() => {
+                const r = (optimizedExport?.report ?? original?.report)!;
+                return (
+                  <>
+                    <div className="grid grid-cols-3 gap-2 text-xs">
+                      <div>
+                        Duration
+                        <br />
+                        <b>{r.durationSec.toFixed(2)}s</b>
+                      </div>
+                      <div>
+                        Loudness
+                        <br />
+                        <b>{r.integratedLufs ?? '—'} LUFS</b>
+                      </div>
+                      <div>
+                        True peak
+                        <br />
+                        <b>{r.truePeakDb ?? '—'} dBTP</b>
+                      </div>
+                    </div>
+                    <p className="mt-2 text-xs">Quiet final mix: {rangeText(r.quiet)}</p>
+                    {r.boundaryGaps?.map((g) => (
+                      <p key={g.afterShot + '/' + g.beforeShot} className="text-xs text-warn">
+                        {g.afterShot} → {g.beforeShot}: {g.seconds.toFixed(2)}s activity gap
+                        {g.protectedAction ? ' · protected visual action' : ''}; review pacing.
+                      </p>
+                    ))}
+                    <p className="text-xs">Black: {rangeText(r.black)}</p>
+                    <p className="text-xs">Frozen: {rangeText(r.freeze)}</p>
+                    {r.warnings.map((w, i) => (
+                      <p key={i} className="mt-1 text-xs text-warn">
+                        {w}
+                      </p>
+                    ))}
+                    <p className="mt-2 text-xs text-muted">
+                      Technical report only. Quality, voice identity and product handling still require human
+                      review.
+                    </p>
+                  </>
+                );
+              })()}
+            </Card>
+          )}
+        </div>
+      </div>
     </div>
   );
 }

@@ -1,7 +1,8 @@
 'use client';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import type { SmartExport } from './ugc-smart-editor';
+import { UgcRunStatus, UgcMediaVideo } from './ugc-ux';
 import { api, post, useApi } from '@/lib/api';
 import { Button, Card, CardTitle, Input, Field, Select, Notice, Textarea, Dialog } from '@/components/ui';
 import { LibraryImage } from '@/components/library-image';
@@ -15,6 +16,7 @@ import {
   dialogueVerified,
   audioRoute,
   needsVoice,
+  smartPlanIssues,
   routingError,
   speechFits,
   selectSpeechTake,
@@ -35,7 +37,14 @@ import {
 
 const SmartEditor = dynamic(() => import('./ugc-smart-editor').then((m) => m.SmartEditor), { ssr: false });
 
-type SharedRun = { id: string; campaignId: string; status: string; detail: string; exportId?: string };
+type SharedRun = {
+  id: string;
+  campaignId: string;
+  status: string;
+  detail: string;
+  exportId?: string;
+  startedAt?: string;
+};
 type ExportRow = SmartExport;
 type SharedWorkspace = {
   revision: number;
@@ -74,7 +83,12 @@ export function UgcV2Studio({ brandId, brandName }: { brandId: string; brandName
   const [activeId, setActiveId] = useState('');
   const [shotId, setShotId] = useState('');
   const [busy, setBusy] = useState('');
-  const [tab, setTab] = useState<'Storyboard' | 'Assets' | 'Audio' | 'Queue' | 'Final edit'>('Storyboard');
+  const [tab, setTab] = useState<'Storyboard' | 'Assets' | 'Audio' | 'Queue' | 'Final edit'>('Assets');
+  const [assetFilter, setAssetFilter] = useState('All');
+  const [queueFilter, setQueueFilter] = useState('All');
+  const [inspectorTab, setInspectorTab] = useState('Audio Mixer');
+  const [pollError, setPollError] = useState('');
+  const [lastPoll, setLastPoll] = useState<number | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [expandedAsset, setExpandedAsset] = useState('');
   const [stopping, setStopping] = useState(false);
@@ -130,20 +144,25 @@ export function UgcV2Studio({ brandId, brandName }: { brandId: string; brandName
       stopRequested.current = true;
     };
   }, []);
-  function adopt(data: SharedWorkspace) {
-    const list = JSON.parse(data.campaignsJson) as Campaign[];
-    revision.current = data.revision;
-    current.current = list;
-    setCampaigns(list);
-    setShared(data);
-    setActiveId((old) => (list.some((c) => c.id === old) ? old : (list[0]?.id ?? '')));
-    // Browser storage is now a recovery cache, not the shared source of truth.
-    try {
-      localStorage.setItem(key, JSON.stringify(list));
-      localStorage.setItem(key + ':revision', String(data.revision));
-      localStorage.removeItem(key + ':dirty');
-    } catch {}
-  }
+  const adopt = useCallback(
+    (data: SharedWorkspace) => {
+      const list = JSON.parse(data.campaignsJson) as Campaign[];
+      revision.current = data.revision;
+      current.current = list;
+      setCampaigns(list);
+      setShared(data);
+      setLastPoll(Date.now());
+      setPollError('');
+      setActiveId((old) => (list.some((c) => c.id === old) ? old : (list[0]?.id ?? '')));
+      // Browser storage is now a recovery cache, not the shared source of truth.
+      try {
+        localStorage.setItem(key, JSON.stringify(list));
+        localStorage.setItem(key + ':revision', String(data.revision));
+        localStorage.removeItem(key + ':dirty');
+      } catch {}
+    },
+    [key],
+  );
   function preserveLocal() {
     try {
       if (current.current.length) localStorage.setItem(key + ':recovery', JSON.stringify(current.current));
@@ -213,6 +232,10 @@ export function UgcV2Studio({ brandId, brandName }: { brandId: string; brandName
       const before = revision.current;
       void api<SharedWorkspace>(serverPath)
         .then((data) => {
+          if (!cancelled) {
+            setLastPoll(Date.now());
+            setPollError('');
+          }
           if (
             !cancelled &&
             !lock.current &&
@@ -224,13 +247,15 @@ export function UgcV2Studio({ brandId, brandName }: { brandId: string; brandName
           )
             adopt(data);
         })
-        .catch(() => {});
+        .catch((e: unknown) => {
+          if (!cancelled) setPollError(e instanceof Error ? e.message : String(e));
+        });
     }, 3000);
     return () => {
       cancelled = true;
       clearInterval(timer);
     };
-  }, [key]);
+  }, [key, serverPath, adopt]);
   useEffect(
     () => () => {
       if (preview.startsWith('blob:')) URL.revokeObjectURL(preview);
@@ -434,7 +459,7 @@ export function UgcV2Studio({ brandId, brandName }: { brandId: string; brandName
           </Select>
         </Field>
         {!resolved.w?.available || !resolved.v ? (
-          <p className="text-xs text-amber-400">Choose an available saved voice before generating.</p>
+          <p className="text-xs text-warn">Choose an available saved voice before generating.</p>
         ) : (
           <p className="text-xs text-muted">
             {resolved.v.name} · {resolved.w.label} · {resolved.speed}×
@@ -731,7 +756,10 @@ export function UgcV2Studio({ brandId, brandName }: { brandId: string; brandName
         : undefined,
     });
     adopt(data);
-    setTab('Queue');
+    if (mode === 'analyze' || mode === 'smart' || mode === 'assemble') setTab('Final edit');
+    else if (mode === 'audio' || mode === 'retake') setTab('Audio');
+    else if (mode === 'shot') setTab('Storyboard');
+    else setTab('Queue');
     setNote('Server production queued. You can close this page; progress is shared across devices.');
   }
   async function assemble(id: string) {
@@ -769,7 +797,7 @@ export function UgcV2Studio({ brandId, brandName }: { brandId: string; brandName
     const job = voiceJobById(jobId);
     if (!job?.profileId)
       return (
-        <p className="text-xs text-amber-400">
+        <p className="text-xs text-warn">
           Recording voice: {job?.profileName ?? 'Unverified — no saved profile metadata'}
         </p>
       );
@@ -838,12 +866,12 @@ export function UgcV2Studio({ brandId, brandName }: { brandId: string; brandName
                   · {playback?.speed ?? '—'}×
                 </p>
                 {rendered && rendered !== s.voiceJob && (
-                  <p className="text-xs text-amber-400">
+                  <p className="text-xs text-warn">
                     Render used a different recording than currently selected.
                   </p>
                 )}
                 {selected && used && identity(selected) !== identity(used) && (
-                  <p className="text-xs text-amber-400">Selected and rendered voice metadata differ.</p>
+                  <p className="text-xs text-warn">Selected and rendered voice metadata differ.</p>
                 )}
               </div>
               <Button
@@ -990,7 +1018,7 @@ export function UgcV2Studio({ brandId, brandName }: { brandId: string; brandName
   }
   if (!loaded) return <p>Loading V2 campaigns…</p>;
   return (
-    <div className="space-y-4 p-3">
+    <div className="min-w-0 space-y-3 p-2 sm:p-3">
       <div className="flex items-center justify-between">
         <div>
           <h2 className="text-xl font-semibold">UGC Studio</h2>
@@ -1001,10 +1029,11 @@ export function UgcV2Studio({ brandId, brandName }: { brandId: string; brandName
         </Button>
       </div>
 
-      <label className="text-xs text-muted">
-        Import campaign JSON{' '}
+      <label className="flex max-w-full flex-wrap items-center gap-2 text-xs text-muted">
+        Import JSON{' '}
         <input
           type="file"
+          className="min-w-0 max-w-full w-56 text-xs"
           accept=".json,application/json"
           disabled={disabled}
           onChange={(e) => {
@@ -1036,11 +1065,7 @@ export function UgcV2Studio({ brandId, brandName }: { brandId: string; brandName
                 ? 'Saved to database · revision ' + shared.revision
                 : 'Connecting…'}
         </span>
-        {shared?.run && (
-          <span>
-            {shared.run.status} · {shared.run.detail}
-          </span>
-        )}
+
         {running && (
           <Button size="sm" disabled={stopping} onClick={() => void stopServer()}>
             Stop server scheduling
@@ -1068,9 +1093,9 @@ export function UgcV2Studio({ brandId, brandName }: { brandId: string; brandName
           {error}
         </p>
       )}
-      {busy && <p>{busy}…</p>}
       {note && <p role="status">{note}</p>}
       <Select
+        className="max-w-full sm:max-w-[600px]"
         value={activeId}
         disabled={!!busy || uploading || stopping || !!syncError}
         onChange={(e) => {
@@ -1092,24 +1117,19 @@ export function UgcV2Studio({ brandId, brandName }: { brandId: string; brandName
 
       {c && s && (
         <>
-          <div className="sticky top-0 z-20 space-y-2 rounded-lg border border-border bg-panel p-3 shadow-sm">
+          <div className="space-y-3 rounded-lg border border-border bg-panel p-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h3 className="font-semibold">
-                  {c.brand} — {c.product}
-                </h3>
-                <p className="text-xs text-muted">
-                  {c.duration}s · 9:16 · {c.shots.length} shots
-                </p>
-              </div>
+              <p className="font-mono text-xs text-muted">
+                {c.duration}s · 9:16 · {c.shots.length} shots
+              </p>
               <div className="flex flex-wrap gap-2 text-xs">
-                <span className="rounded bg-emerald-500/15 px-2 py-1 text-emerald-400">
+                <span className="rounded bg-emerald-500/15 px-2 py-1 text-text">
                   {approved}/{c.assets.length} assets
                 </span>
-                <span className="rounded bg-sky-500/15 px-2 py-1 text-sky-400">
+                <span className="rounded bg-sky-500/15 px-2 py-1 text-text">
                   {audioReady}/{c.shots.filter((s) => needsVoice(s)).length} speech
                 </span>
-                <span className="rounded bg-violet-500/15 px-2 py-1 text-violet-400">
+                <span className="rounded bg-violet-500/15 px-2 py-1 text-text">
                   {finished}/{h3Shots.length} renders
                 </span>
                 {failed > 0 && <span className="text-bad">{failed} need attention</span>}
@@ -1125,27 +1145,33 @@ export function UgcV2Studio({ brandId, brandName }: { brandId: string; brandName
               >
                 Generate complete draft
               </Button>
-              <Button
-                disabled={disabled || !!blockers.length}
-                onClick={() => void run('Submitting videos', () => renderAll(c.id))}
-              >
-                Generate missing / changed shots
-              </Button>
-              <Button
-                disabled={disabled || !rights}
-                onClick={() => void run('Submitting speech', () => generateAudio(c.id))}
-              >
-                Generate audio
-              </Button>
-              <Button
-                disabled={disabled || !rights}
-                onClick={() => {
-                  setTab('Final edit');
-                  void run('Assembling original preview', () => assemble(c.id));
-                }}
-              >
-                Assemble preview
-              </Button>
+              {tab === 'Storyboard' && (
+                <Button
+                  disabled={disabled || !!blockers.length}
+                  onClick={() => void run('Submitting videos', () => renderAll(c.id))}
+                >
+                  Generate missing / changed shots
+                </Button>
+              )}
+              {tab === 'Audio' && (
+                <Button
+                  disabled={disabled || !rights}
+                  onClick={() => void run('Submitting speech', () => generateAudio(c.id))}
+                >
+                  Generate audio
+                </Button>
+              )}
+              {tab === 'Queue' && (
+                <Button
+                  disabled={disabled || !rights}
+                  onClick={() => {
+                    setTab('Final edit');
+                    void run('Assembling original preview', () => assemble(c.id));
+                  }}
+                >
+                  Assemble preview
+                </Button>
+              )}
               <Button
                 disabled={
                   running ||
@@ -1162,18 +1188,20 @@ export function UgcV2Studio({ brandId, brandName }: { brandId: string; brandName
               >
                 Stop production
               </Button>
-              <Button
-                size="sm"
-                disabled={disabled}
-                onClick={() => {
-                  setTab('Queue');
-                  void run('Checking outputs', () => inspectAll(c.id));
-                }}
-              >
-                Check rendered audio
-              </Button>
+              {(tab === 'Queue' || tab === 'Audio') && (
+                <Button
+                  size="sm"
+                  disabled={disabled}
+                  onClick={() => {
+                    setTab('Queue');
+                    void run('Checking outputs', () => inspectAll(c.id));
+                  }}
+                >
+                  Check rendered audio
+                </Button>
+              )}
             </div>
-            {!!blockers.length && <p className="text-xs text-amber-400">{blockers.join(' · ')}</p>}
+            {!!blockers.length && <p className="text-xs text-warn">{blockers.join(' · ')}</p>}
             {!rights && (
               <label className="flex gap-2 text-xs">
                 <input
@@ -1186,10 +1214,11 @@ export function UgcV2Studio({ brandId, brandName }: { brandId: string; brandName
               </label>
             )}
             <nav aria-label="UGC workspace" className="flex flex-wrap gap-1 border-t border-border pt-2">
-              {(['Storyboard', 'Assets', 'Audio', 'Queue', 'Final edit'] as const).map((t) => (
+              {(['Assets', 'Audio', 'Storyboard', 'Queue', 'Final edit'] as const).map((t, i) => (
                 <Button
                   key={t}
                   size="sm"
+                  aria-current={tab === t ? 'step' : undefined}
                   variant={tab === t ? 'primary' : 'ghost'}
                   disabled={uploading}
                   onClick={() => {
@@ -1197,25 +1226,45 @@ export function UgcV2Studio({ brandId, brandName }: { brandId: string; brandName
                     setTab(t);
                   }}
                 >
-                  {t}
+                  {String(i + 1).padStart(2, '0')}{' '}
+                  {t === 'Audio'
+                    ? 'Audio & Voice'
+                    : t === 'Queue'
+                      ? 'Render Queue'
+                      : t === 'Final edit'
+                        ? 'Final Edit'
+                        : t}
                 </Button>
               ))}
             </nav>
+            <p className="text-xs text-muted">
+              {
+                {
+                  Assets: 'Step 1 of 5 · Verify creator, product and shot references.',
+                  Audio: 'Step 2 of 5 · Record and compare dialogue and narration.',
+                  Storyboard: 'Step 3 of 5 · Route audio, review footage and approve takes.',
+                  Queue: 'Step 4 of 5 · Verify render receipts and resolve failed checks.',
+                  'Final edit': 'Step 5 of 5 · Analyze, refine and export your advertisement.',
+                }[tab]
+              }
+            </p>
           </div>
-          <fieldset disabled={disabled} className="space-y-3">
+          <UgcRunStatus run={shared?.run} busy={busy} pollError={pollError} lastPoll={lastPoll} />
+
+          <fieldset disabled={disabled} className="min-w-0 w-full space-y-3">
             {tab === 'Storyboard' && (
               <>
-                <div className="grid gap-3 xl:grid-cols-[minmax(180px,1fr)_minmax(260px,1.4fr)_minmax(260px,1.1fr)]">
-                  <Card>
-                    <CardTitle>Storyboard</CardTitle>
-                    <div className="mt-2 space-y-2">
+                <div className="grid min-w-0 grid-cols-1 items-start gap-3 xl:grid-cols-[minmax(155px,0.8fr)_minmax(230px,1.25fr)_minmax(260px,1.15fr)]">
+                  <Card className="min-w-0">
+                    <CardTitle>Shots</CardTitle>
+                    <div className="mt-2 flex min-w-0 max-w-full gap-2 overflow-x-auto pb-1 xl:block xl:space-y-2 xl:overflow-visible">
                       {c.shots.map((x) => {
                         const a = c.assets.find((a) => a.id === (x.firstFrame ?? x.photo));
                         return (
                           <div
                             key={x.id}
                             className={
-                              'rounded-lg border p-2 ' +
+                              'min-w-[148px] shrink-0 rounded-lg border p-2 xl:min-w-0 ' +
                               (x.id === s.id ? 'border-accent bg-panel2' : 'border-border')
                             }
                           >
@@ -1246,14 +1295,14 @@ export function UgcV2Studio({ brandId, brandName }: { brandId: string; brandName
                                 <span className="block text-xs text-muted">
                                   {x.startSec}–{x.endSec}s · {x.references.length} refs
                                 </span>
-                                <span className="block text-xs text-sky-400">
+                                <span className="block text-xs text-info">
                                   {ready(x) ? 'Speech ready' : 'Speech pending'} ·{' '}
                                   {x.type === 'photo'
                                     ? 'Photo insert'
                                     : (videoJob(x)?.status ?? (x.pending ? 'Uncertain' : 'Not queued'))}
                                 </span>
                                 {x.type === 'h3' && x.job && (
-                                  <span className="block text-xs text-amber-400">
+                                  <span className="block text-xs text-warn">
                                     {x.audioDirty
                                       ? 'Audio changed — rerender'
                                       : dialogueVerified(x)
@@ -1268,15 +1317,13 @@ export function UgcV2Studio({ brandId, brandName }: { brandId: string; brandName
                       })}
                     </div>
                   </Card>
-                  <Card>
+                  <Card className="min-w-0">
                     <CardTitle>{s.id} · Preview</CardTitle>
-                    <div className="mt-2 flex min-h-48 items-center justify-center rounded-lg bg-black/30 p-2">
+                    <div className="mt-2 flex min-h-48 items-center justify-center rounded-lg bg-black p-2">
                       {videoJob(s)?.status === 'SUCCEEDED' ? (
-                        <video
+                        <UgcMediaVideo
                           key={s.job}
-                          controls
-                          playsInline
-                          className="max-h-[420px] w-full"
+                          className="max-h-[52vh] w-full object-contain"
                           src={'/api/v1/comfy/jobs/' + s.job + '/video'}
                         />
                       ) : c.assets.find((a) => a.id === (s.firstFrame ?? s.photo))?.fileId ? (
@@ -1344,7 +1391,7 @@ export function UgcV2Studio({ brandId, brandName }: { brandId: string; brandName
                       </label>
                     )}
                   </Card>
-                  <Card>
+                  <Card className="min-w-0">
                     <CardTitle>{s.id} · Audio routing</CardTitle>
                     <p className="mt-2 text-sm">{s.script || 'No speech'}</p>
                     {s.voiceJob && (
@@ -1712,50 +1759,96 @@ export function UgcV2Studio({ brandId, brandName }: { brandId: string; brandName
                       attachmentHint="Exact filenames are matched to unbound campaign assets."
                     />
                   )}
-                  <div className="grid gap-2 sm:grid-cols-4 lg:grid-cols-6">
-                    {c.assets.map((a) => {
-                      const id =
-                        a.fileId ||
-                        (a.kind === 'creator_reference' ? profile.data?.referenceFileIds?.[0] : undefined);
+                  <div className="my-3 flex flex-wrap gap-1" aria-label="Filter assets">
+                    {['All', 'Creator', 'Product', 'Shot frames'].map((f) => {
+                      const match = (a: Campaign['assets'][number]) =>
+                        f === 'All' ||
+                        (f === 'Creator'
+                          ? a.kind === 'creator_reference'
+                          : f === 'Product'
+                            ? a.kind.includes('product')
+                            : a.kind !== 'creator_reference' && !a.kind.includes('product'));
                       return (
-                        <div key={a.id} className="border border-border rounded-lg p-2 space-y-2">
-                          <p className="text-xs break-all">
-                            {a.id} · {filename(a.path)}
-                          </p>
-                          {id ? (
-                            <button type="button" className="w-full" onClick={() => setExpandedAsset(id)}>
-                              <LibraryImage fileId={id} className="h-24 w-full rounded" contain />
-                            </button>
-                          ) : (
-                            <p>Missing</p>
-                          )}
-                          <Button
-                            size="sm"
-                            disabled={c.shots.some((s) => !!s.job || s.pending)}
-                            onClick={() => setPick(a.id)}
-                          >
-                            Library
-                          </Button>
-                          {id && (
-                            <label className="flex gap-1 text-xs">
-                              <input
-                                type="checkbox"
-                                checked={!!a.approved}
-                                disabled={c.shots.some((s) => !!s.job || s.pending)}
-                                onChange={(e) =>
-                                  patch(c.id, {
-                                    assets: get(c.id).assets.map((x) =>
-                                      x.id === a.id ? { ...x, fileId: id, approved: e.target.checked } : x,
-                                    ),
-                                  })
-                                }
-                              />
-                              Approve reference
-                            </label>
-                          )}
-                        </div>
+                        <Button
+                          key={f}
+                          size="sm"
+                          variant={assetFilter === f ? 'primary' : 'ghost'}
+                          onClick={() => setAssetFilter(f)}
+                        >
+                          {f} ({c.assets.filter(match).length})
+                        </Button>
                       );
                     })}
+                  </div>
+                  <div className="grid min-w-0 gap-3 sm:grid-cols-2 xl:grid-cols-3">
+                    {c.assets
+                      .filter(
+                        (a) =>
+                          assetFilter === 'All' ||
+                          (assetFilter === 'Creator'
+                            ? a.kind === 'creator_reference'
+                            : assetFilter === 'Product'
+                              ? a.kind.includes('product')
+                              : a.kind !== 'creator_reference' && !a.kind.includes('product')),
+                      )
+                      .map((a) => {
+                        const id =
+                          a.fileId ||
+                          (a.kind === 'creator_reference' ? profile.data?.referenceFileIds?.[0] : undefined);
+                        return (
+                          <div
+                            key={a.id}
+                            className="min-w-0 rounded-lg border border-border bg-panel2/40 p-3 space-y-2"
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-1 text-xs">
+                              <b>
+                                {a.id} · {a.kind.replaceAll('_', ' ')}
+                              </b>
+                              <span className="text-muted">
+                                {a.approved && id ? 'Approved' : id ? 'Review' : 'Missing'}
+                              </span>
+                            </div>
+                            {id ? (
+                              <button type="button" className="w-full" onClick={() => setExpandedAsset(id)}>
+                                <LibraryImage fileId={id} className="aspect-video w-full rounded" contain />
+                              </button>
+                            ) : (
+                              <div className="flex aspect-video items-center justify-center rounded bg-panel2 text-sm text-muted">
+                                Missing image
+                              </div>
+                            )}
+                            <p className="break-all font-mono text-xs text-muted">{filename(a.path)}</p>
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <Button
+                                size="sm"
+                                disabled={c.shots.some((s) => !!s.job || s.pending)}
+                                onClick={() => setPick(a.id)}
+                              >
+                                Library
+                              </Button>
+                              {id && (
+                                <label className="flex gap-1 text-xs">
+                                  <input
+                                    type="checkbox"
+                                    checked={!!a.approved}
+                                    disabled={c.shots.some((s) => !!s.job || s.pending)}
+                                    onChange={(e) =>
+                                      patch(c.id, {
+                                        assets: get(c.id).assets.map((x) =>
+                                          x.id === a.id
+                                            ? { ...x, fileId: id, approved: e.target.checked }
+                                            : x,
+                                        ),
+                                      })
+                                    }
+                                  />
+                                  Approve reference
+                                </label>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
                   </div>
                   {pick && c.assets.some((a) => a.id === pick) && (
                     <div>
@@ -1803,17 +1896,22 @@ export function UgcV2Studio({ brandId, brandName }: { brandId: string; brandName
               </>
             )}
             {tab === 'Audio' && (
-              <>
-                {voiceConsistency(c)}
+              <div className="grid min-w-0 grid-cols-1 items-start gap-3 xl:grid-cols-[minmax(240px,0.8fr)_minmax(0,2fr)]">
+                <div className="min-w-0 space-y-3">
+                  <Card>
+                    <CardTitle>VoiceStudio identity</CardTitle>
+                    <div className="my-2 space-y-2">
+                      {voicePicker(c)}
+                      <p className="mt-1 text-xs text-muted">
+                        Choose the campaign voice here or override it for an individual shot. Existing
+                        recordings are unchanged.
+                      </p>
+                    </div>
+                  </Card>
+                  {voiceConsistency(c)}
+                </div>
                 <Card>
                   <CardTitle>VoiceStudio recordings</CardTitle>
-                  <div className="my-2 max-w-xl rounded-md border border-border p-3">
-                    {voicePicker(c)}
-                    <p className="mt-1 text-xs text-muted">
-                      Choose the campaign voice here or override it for an individual shot. Existing
-                      recordings are unchanged.
-                    </p>
-                  </div>
                   <p className="text-xs text-muted">
                     Each H3 shot has one optional audio input. Lock and purpose are independent; choose the
                     route in Storyboard. Final Edit controls whether clip audio or additional narration is
@@ -1821,15 +1919,18 @@ export function UgcV2Studio({ brandId, brandName }: { brandId: string; brandName
                   </p>
                   <div className="divide-y divide-border">
                     {c.shots.map((x) => (
-                      <div key={x.id} className="grid gap-2 py-3 lg:grid-cols-[120px_1fr_260px]">
+                      <div
+                        key={x.id}
+                        className="grid min-w-0 gap-3 py-3 2xl:grid-cols-[minmax(0,1fr)_minmax(220px,0.8fr)]"
+                      >
                         <div>
                           <b>{x.id}</b>
                           <p className="text-xs text-muted">
                             {x.mode} · {x.durationSec}s
                           </p>
+                          <p className="mt-2 text-sm">{x.script}</p>
                         </div>
-                        <p className="text-sm">{x.script}</p>
-                        <div>
+                        <div className="min-w-0">
                           {x.voiceJob && (
                             <audio
                               controls
@@ -1848,7 +1949,7 @@ export function UgcV2Studio({ brandId, brandName }: { brandId: string; brandName
                     ))}
                   </div>
                 </Card>
-              </>
+              </div>
             )}
             {tab === 'Queue' && (
               <Card>
@@ -1857,61 +1958,103 @@ export function UgcV2Studio({ brandId, brandName }: { brandId: string; brandName
                   Real H3 job receipts; no inferred GPU progress. Audio signal is not proof of correct words
                   or lip-sync.
                 </p>
-                {h3Shots.map((x) => (
-                  <div key={x.id} className="my-2 rounded border border-border p-3">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <b>
-                        {x.id} ·{' '}
-                        {videoJob(x)?.status ?? (x.pending ? 'Admission uncertain' : 'Not submitted')}
-                      </b>
-                      <div className="flex gap-2">
-                        <Button
-                          size="sm"
-                          disabled={!x.job || x.pending}
-                          onClick={() =>
-                            void run('Inspecting ' + x.id, async () => {
-                              await inspect(c.id, x.id);
-                            })
-                          }
-                        >
-                          Inspect audio
-                        </Button>
-                        <Button
-                          size="sm"
-                          onClick={() => {
-                            setShotId(x.id);
-                            setTab('Storyboard');
-                          }}
-                        >
-                          Open shot
-                        </Button>
-                      </div>
-                    </div>
-                    <p className="break-all text-xs text-muted">
-                      {x.job} {videoJob(x)?.error}
-                    </p>
-                    {inspectionResult(c, x)}
-                    <AudioRoute shot={x} ready={ready(x)} />
-                    {!!x.previousJobs?.length && (
-                      <details>
-                        <summary className="text-xs cursor-pointer">
-                          Previous takes ({x.previousJobs.length})
-                        </summary>
-                        {x.previousJobs.map((j) => (
-                          <a
-                            key={j}
-                            className="block break-all text-xs text-accent"
-                            href={'/api/v1/comfy/jobs/' + j + '/video'}
-                            target="_blank"
-                            rel="noreferrer"
+                <div className="my-3 flex flex-wrap gap-1" aria-label="Filter renders">
+                  {['All', 'Needs review', 'Verified'].map((f) => (
+                    <Button
+                      key={f}
+                      size="sm"
+                      variant={queueFilter === f ? 'primary' : 'ghost'}
+                      onClick={() => setQueueFilter(f)}
+                    >
+                      {f} (
+                      {
+                        h3Shots.filter(
+                          (x) =>
+                            f === 'All' ||
+                            (f === 'Verified'
+                              ? videoJob(x)?.status === 'SUCCEEDED' && !x.audioDirty && dialogueVerified(x)
+                              : !(
+                                  videoJob(x)?.status === 'SUCCEEDED' &&
+                                  !x.audioDirty &&
+                                  dialogueVerified(x)
+                                )),
+                        ).length
+                      }
+                      )
+                    </Button>
+                  ))}
+                </div>
+                {h3Shots
+                  .filter(
+                    (x) =>
+                      queueFilter === 'All' ||
+                      (queueFilter === 'Verified'
+                        ? videoJob(x)?.status === 'SUCCEEDED' && !x.audioDirty && dialogueVerified(x)
+                        : !(videoJob(x)?.status === 'SUCCEEDED' && !x.audioDirty && dialogueVerified(x))),
+                  )
+                  .map((x) => (
+                    <div
+                      key={x.id}
+                      className={
+                        'my-2 rounded-lg border p-3 ' +
+                        (videoJob(x)?.status === 'SUCCEEDED' && !x.audioDirty && dialogueVerified(x)
+                          ? 'border-border'
+                          : 'border-amber-500/60 bg-amber-500/5')
+                      }
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <b>
+                          {x.id} ·{' '}
+                          {videoJob(x)?.status ?? (x.pending ? 'Admission uncertain' : 'Not submitted')}
+                        </b>
+                        <div className="flex gap-2">
+                          <Button
+                            size="sm"
+                            disabled={!x.job || x.pending}
+                            onClick={() =>
+                              void run('Inspecting ' + x.id, async () => {
+                                await inspect(c.id, x.id);
+                              })
+                            }
                           >
-                            {j}
-                          </a>
-                        ))}
-                      </details>
-                    )}
-                  </div>
-                ))}
+                            Inspect audio
+                          </Button>
+                          <Button
+                            size="sm"
+                            onClick={() => {
+                              setShotId(x.id);
+                              setTab('Storyboard');
+                            }}
+                          >
+                            Open shot
+                          </Button>
+                        </div>
+                      </div>
+                      <p className="break-all text-xs text-muted">
+                        {x.job} {videoJob(x)?.error}
+                      </p>
+                      {inspectionResult(c, x)}
+                      <AudioRoute shot={x} ready={ready(x)} />
+                      {!!x.previousJobs?.length && (
+                        <details>
+                          <summary className="text-xs cursor-pointer">
+                            Previous takes ({x.previousJobs.length})
+                          </summary>
+                          {x.previousJobs.map((j) => (
+                            <a
+                              key={j}
+                              className="block break-all text-xs text-accent"
+                              href={'/api/v1/comfy/jobs/' + j + '/video'}
+                              target="_blank"
+                              rel="noreferrer"
+                            >
+                              {j}
+                            </a>
+                          ))}
+                        </details>
+                      )}
+                    </div>
+                  ))}
               </Card>
             )}
             {tab === 'Final edit' && (
@@ -1926,188 +2069,240 @@ export function UgcV2Studio({ brandId, brandName }: { brandId: string; brandName
                   onAnalyze={() => void run('Queueing footage analysis', () => startServer(c.id, 'analyze'))}
                   onApply={() => void run('Queueing smart assembly', () => startServer(c.id, 'smart'))}
                   onIssue={showIssue}
-                />
-                <Timeline
-                  edit
-                  campaign={c}
-                  selected={s.id}
-                  onSelect={(id) => {
-                    setShotId(id);
-                    setTab('Storyboard');
-                  }}
-                />
-                {c.shots.some((x) => !dialogueVerified(x)) && (
-                  <Notice tone="warn">
-                    Verify required H3 audio renders in Queue before assembly. A successful video job alone
-                    does not establish audible speech.
-                  </Notice>
-                )}{' '}
-                <Card>
-                  <CardTitle>Saved exports</CardTitle>
-                  {(shared?.exports ?? [])
-                    .filter((e) => e.campaignId === c.id)
-                    .map((e) => (
-                      <div key={e.id} className="my-2 flex flex-wrap items-center gap-2">
-                        <span className="text-xs text-muted">
-                          {e.editKind === 'optimized' ? 'Smart optimized' : 'Original'} ·{' '}
-                          {new Date(e.createdAt).toLocaleString()} · {(e.byteSize / 1048576).toFixed(1)} MB ·
-                          revision {e.sourceRevision} ·{' '}
-                          {(c.exportReviews?.[e.id] ?? []).length === checks.length ? 'Reviewed' : 'Draft'}
-                        </span>
-                        <Button size="sm" onClick={() => setPreview('/api/v1/comfy/ugc/exports/' + e.id)}>
-                          Preview
-                        </Button>
-                        <a
-                          className="text-xs text-accent"
-                          href={'/api/v1/comfy/ugc/exports/' + e.id}
-                          download={c.id + '-' + e.id + '.mp4'}
-                        >
-                          Download
-                        </a>
-                      </div>
-                    ))}
-                  {!(shared?.exports ?? []).some((e) => e.campaignId === c.id) && (
-                    <p className="text-xs text-muted">No saved exports yet.</p>
-                  )}
-                </Card>
-                <Card>
-                  <CardTitle>Final edit · audio tracks</CardTitle>
-                  <p className="text-xs text-muted">
-                    Choose how every clip contributes audio. Locked narration should normally retain clip
-                    audio, not add the same recording twice. Mixing native sound under narration retains the
-                    entire generated soundtrack, including any unexpected speech.
-                  </p>
-                  <div className="divide-y divide-border">
-                    {c.shots.map((x) => (
-                      <div key={x.id} className="grid gap-2 py-3 lg:grid-cols-[90px_1fr_1fr_1fr]">
-                        <div>
-                          <b>{x.id}</b>
-                          <p className="text-xs text-muted">{x.durationSec}s</p>
-                        </div>
-                        <Field label="Final audio">
-                          <Select
-                            value={audioRoute(x).edit}
-                            onChange={(e) => shot(c.id, x.id, { editAudio: e.target.value as EditAudio })}
-                          >
-                            {x.type === 'h3' && <option value="clip">Keep generated clip audio</option>}
-                            <option value="narration">Replace with VoiceStudio narration</option>
-                            {x.type === 'h3' && <option value="mix">Mix clip sound + narration</option>}
-                            <option value="mute">Mute clip</option>
-                          </Select>
-                        </Field>
-                        <Gain
-                          label="Clip volume"
-                          value={x.clipGain ?? 1}
-                          onChange={(v) => shot(c.id, x.id, { clipGain: v })}
-                        />
-                        <Gain
-                          label="Narration volume"
-                          value={x.narrationGain ?? 1}
-                          onChange={(v) => shot(c.id, x.id, { narrationGain: v })}
-                        />
-                        {routingError(x) && (
-                          <p className="text-xs text-bad lg:col-span-4">{routingError(x)}</p>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                  {(['music', 'roomtone', 'sfx'] as const).map((k) => (
-                    <div key={k}>
-                      <p>
-                        {k} {c[k] ? 'selected' : 'not selected'}
-                      </p>
-                      <Button size="sm" onClick={() => setPick('audio:' + k)}>
-                        Choose audio
-                      </Button>
-                      {c[k] && (
-                        <>
-                          <audio controls src={'/api/v1/files/' + c[k] + '/stream'} />
-                          <Gain
-                            label="Track volume"
-                            fallback={k === 'music' ? 0.12 : k === 'roomtone' ? 0.05 : 0.35}
-                            value={
-                              c[
-                                k === 'music' ? 'musicGain' : k === 'roomtone' ? 'roomtoneGain' : 'sfxGain'
-                              ] ?? (k === 'music' ? 0.12 : k === 'roomtone' ? 0.05 : 0.35)
-                            }
-                            onChange={(v) =>
-                              patch(c.id, {
-                                [k === 'music' ? 'musicGain' : k === 'roomtone' ? 'roomtoneGain' : 'sfxGain']:
-                                  v,
-                              })
-                            }
-                          />
-                          <Button size="sm" onClick={() => patch(c.id, { [k]: undefined })}>
-                            Remove
-                          </Button>
-                        </>
-                      )}
-                    </div>
-                  ))}
-                  {pick.startsWith('audio:') && (
-                    <ProfileLibraryPicker
-                      kind="AUDIO"
-                      selectedIds={[]}
-                      disabled={false}
-                      onAdded={(id) => {
-                        const k = pick.slice(6);
-                        if (['music', 'roomtone', 'sfx'].includes(k)) patch(c.id, { [k]: id });
-                        setPick('');
-                      }}
-                    />
-                  )}
-                  <Field label="SFX position (seconds; align with accepted footage)">
-                    <Input
-                      type="number"
-                      min={0}
-                      max={c.duration}
-                      step={0.1}
-                      value={c.sfxAt ?? sfxAt}
-                      onChange={(e) => {
-                        setSfxAt(Number(e.target.value));
-                        patch(c.id, { sfxAt: Number(e.target.value) });
-                      }}
-                    />
-                  </Field>
-                  <Button
-                    disabled={!rights || disabled}
-                    onClick={() => void run('Assembling final MP4', () => assemble(c.id))}
-                  >
-                    Assemble original preview
-                  </Button>
-                  {preview && (
+                  timeline={
                     <>
-                      <video controls className="max-h-96" src={preview} />
-                      <a className="text-accent" href={preview} download={c.id + '.mp4'}>
-                        Download assembled MP4
-                      </a>
-                      {selectedExportId &&
-                        checks.map((check) => (
-                          <label key={check} className="flex gap-2">
-                            <input
-                              type="checkbox"
-                              checked={exportReview.includes(check)}
-                              onChange={(e) => {
-                                const review = e.target.checked
-                                  ? [...exportReview, check]
-                                  : exportReview.filter((x) => x !== check);
-                                patch(c.id, {
-                                  review,
-                                  exportReviews: { ...c.exportReviews, [selectedExportId]: review },
-                                });
-                              }}
-                            />
-                            {check}
-                          </label>
-                        ))}
-                      <p>
-                        {exportReview.length === checks.length
-                          ? 'Manual review complete for this export'
-                          : 'Not yet approved'}
-                      </p>
+                      {' '}
+                      <Timeline
+                        edit
+                        campaign={c}
+                        selected={s.id}
+                        onSelect={(id) => {
+                          setShotId(id);
+                          setInspectorTab('Audio Mixer');
+                        }}
+                      />
+                      {c.shots.some((x) => !dialogueVerified(x)) && (
+                        <Notice tone="warn">
+                          Verify required H3 audio renders in Queue before assembly. A successful video job
+                          alone does not establish audible speech.
+                        </Notice>
+                      )}{' '}
                     </>
-                  )}
-                </Card>
+                  }
+                  inspectorTab={inspectorTab}
+                  onInspectorTab={setInspectorTab}
+                  audioMixer={
+                    <>
+                      {' '}
+                      <Card>
+                        <CardTitle>Final edit · audio tracks</CardTitle>
+                        <p className="text-xs text-muted">
+                          Choose how every clip contributes audio. Locked narration should normally retain
+                          clip audio, not add the same recording twice. Mixing native sound under narration
+                          retains the entire generated soundtrack, including any unexpected speech.
+                        </p>
+                        <div className="my-2 xl:hidden">
+                          <Field label="Shot to mix">
+                            <Select value={s.id} onChange={(e) => setShotId(e.target.value)}>
+                              {c.shots.map((x) => (
+                                <option key={x.id} value={x.id}>
+                                  {x.id} · {x.durationSec}s
+                                </option>
+                              ))}
+                            </Select>
+                          </Field>
+                        </div>
+                        <div className="divide-y divide-border">
+                          {c.shots.map((x) => (
+                            <div
+                              key={x.id}
+                              className={
+                                'min-w-0 grid-cols-2 gap-2 py-2 ' +
+                                (x.id === s.id ? 'grid border-l-2 border-accent pl-2' : 'hidden xl:grid')
+                              }
+                            >
+                              <div>
+                                <b>{x.id}</b>
+                                <p className="text-xs text-muted">{x.durationSec}s</p>
+                              </div>
+                              <Field label="Final audio">
+                                <Select
+                                  value={audioRoute(x).edit}
+                                  onChange={(e) =>
+                                    shot(c.id, x.id, { editAudio: e.target.value as EditAudio })
+                                  }
+                                >
+                                  {x.type === 'h3' && <option value="clip">Keep generated clip audio</option>}
+                                  <option value="narration">Replace with VoiceStudio narration</option>
+                                  {x.type === 'h3' && <option value="mix">Mix clip sound + narration</option>}
+                                  <option value="mute">Mute clip</option>
+                                </Select>
+                              </Field>
+                              <Gain
+                                label="Clip volume"
+                                value={x.clipGain ?? 1}
+                                onChange={(v) => shot(c.id, x.id, { clipGain: v })}
+                              />
+                              <Gain
+                                label="Narration volume"
+                                value={x.narrationGain ?? 1}
+                                onChange={(v) => shot(c.id, x.id, { narrationGain: v })}
+                              />
+                              {routingError(x) && (
+                                <p className="text-xs text-bad col-span-2">{routingError(x)}</p>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                        {(['music', 'roomtone', 'sfx'] as const).map((k) => (
+                          <div key={k}>
+                            <p>
+                              {k} {c[k] ? 'selected' : 'not selected'}
+                            </p>
+                            <Button size="sm" onClick={() => setPick('audio:' + k)}>
+                              Choose audio
+                            </Button>
+                            {c[k] && (
+                              <>
+                                <audio controls src={'/api/v1/files/' + c[k] + '/stream'} />
+                                <Gain
+                                  label="Track volume"
+                                  fallback={k === 'music' ? 0.12 : k === 'roomtone' ? 0.05 : 0.35}
+                                  value={
+                                    c[
+                                      k === 'music'
+                                        ? 'musicGain'
+                                        : k === 'roomtone'
+                                          ? 'roomtoneGain'
+                                          : 'sfxGain'
+                                    ] ?? (k === 'music' ? 0.12 : k === 'roomtone' ? 0.05 : 0.35)
+                                  }
+                                  onChange={(v) =>
+                                    patch(c.id, {
+                                      [k === 'music'
+                                        ? 'musicGain'
+                                        : k === 'roomtone'
+                                          ? 'roomtoneGain'
+                                          : 'sfxGain']: v,
+                                    })
+                                  }
+                                />
+                                <Button size="sm" onClick={() => patch(c.id, { [k]: undefined })}>
+                                  Remove
+                                </Button>
+                              </>
+                            )}
+                          </div>
+                        ))}
+                        {pick.startsWith('audio:') && (
+                          <ProfileLibraryPicker
+                            kind="AUDIO"
+                            selectedIds={[]}
+                            disabled={false}
+                            onAdded={(id) => {
+                              const k = pick.slice(6);
+                              if (['music', 'roomtone', 'sfx'].includes(k)) patch(c.id, { [k]: id });
+                              setPick('');
+                            }}
+                          />
+                        )}
+                        <Field label="SFX position (seconds; align with accepted footage)">
+                          <Input
+                            type="number"
+                            min={0}
+                            max={c.duration}
+                            step={0.1}
+                            value={c.sfxAt ?? sfxAt}
+                            onChange={(e) => {
+                              setSfxAt(Number(e.target.value));
+                              patch(c.id, { sfxAt: Number(e.target.value) });
+                            }}
+                          />
+                        </Field>
+                        <Button
+                          disabled={!rights || disabled}
+                          onClick={() => void run('Assembling final MP4', () => assemble(c.id))}
+                        >
+                          Assemble original preview
+                        </Button>
+                      </Card>
+                    </>
+                  }
+                  exportPanel={
+                    <>
+                      {' '}
+                      <Card>
+                        <CardTitle>Saved exports</CardTitle>
+                        {(shared?.exports ?? [])
+                          .filter((e) => e.campaignId === c.id)
+                          .map((e) => (
+                            <div key={e.id} className="my-2 flex flex-wrap items-center gap-2">
+                              <span className="text-xs text-muted">
+                                {e.editKind === 'optimized' ? 'Smart optimized' : 'Original'} ·{' '}
+                                {new Date(e.createdAt).toLocaleString()} · {(e.byteSize / 1048576).toFixed(1)}{' '}
+                                MB · revision {e.sourceRevision} ·{' '}
+                                {(c.exportReviews?.[e.id] ?? []).length === checks.length
+                                  ? 'Reviewed'
+                                  : 'Draft'}
+                              </span>
+                              <Button
+                                size="sm"
+                                onClick={() => setPreview('/api/v1/comfy/ugc/exports/' + e.id)}
+                              >
+                                Preview
+                              </Button>
+                              <a
+                                className="text-xs text-accent"
+                                href={'/api/v1/comfy/ugc/exports/' + e.id}
+                                download={c.id + '-' + e.id + '.mp4'}
+                              >
+                                Download
+                              </a>
+                            </div>
+                          ))}
+                        {!(shared?.exports ?? []).some((e) => e.campaignId === c.id) && (
+                          <p className="text-xs text-muted">No saved exports yet.</p>
+                        )}
+                        {preview && (
+                          <>
+                            <UgcMediaVideo
+                              key={preview}
+                              className="max-h-96 w-full object-contain"
+                              src={preview}
+                            />
+                            <a className="text-accent" href={preview} download={c.id + '.mp4'}>
+                              Download assembled MP4
+                            </a>
+                            {selectedExportId &&
+                              checks.map((check) => (
+                                <label key={check} className="flex gap-2">
+                                  <input
+                                    type="checkbox"
+                                    checked={exportReview.includes(check)}
+                                    onChange={(e) => {
+                                      const review = e.target.checked
+                                        ? [...exportReview, check]
+                                        : exportReview.filter((x) => x !== check);
+                                      patch(c.id, {
+                                        review,
+                                        exportReviews: { ...c.exportReviews, [selectedExportId]: review },
+                                      });
+                                    }}
+                                  />
+                                  {check}
+                                </label>
+                              ))}
+                            <p>
+                              {exportReview.length === checks.length
+                                ? 'Manual review complete for this export'
+                                : 'Not yet approved'}
+                            </p>
+                          </>
+                        )}
+                      </Card>
+                    </>
+                  }
+                />
               </>
             )}
           </fieldset>
@@ -2367,7 +2562,7 @@ function AudioRoute({ shot: s, ready }: { shot: Shot; ready: boolean }) {
               (/Missing|Blocked|silent|No audio stream/.test(v)
                 ? 'text-bad'
                 : /Unverified/.test(v)
-                  ? 'text-amber-400'
+                  ? 'text-warn'
                   : '')
             }
           >
@@ -2376,9 +2571,7 @@ function AudioRoute({ shot: s, ready }: { shot: Shot; ready: boolean }) {
         </div>
       ))}
       {s.audioDirty && (
-        <p className="text-xs text-amber-400">
-          Planned input differs from the existing take. Rerender required.
-        </p>
+        <p className="text-xs text-warn">Planned input differs from the existing take. Rerender required.</p>
       )}
     </div>
   );
@@ -2394,8 +2587,17 @@ function Timeline({
   onSelect: (id: string) => void;
   edit?: boolean;
 }) {
+  const plan = edit && c.smartPlan && !smartPlanIssues(c.smartPlan, c).length ? c.smartPlan : undefined;
+  const length = (s: Shot) => {
+    const cut = plan?.shots.find((x) => x.id === s.id);
+    return cut ? (cut.endFrame - cut.startFrame) / 30 : s.durationSec;
+  };
   const rows: { label: string; color: string; value: (s: Shot) => string }[] = [
-    { label: 'Video', value: (s) => s.id + ' · ' + s.durationSec + 's', color: 'bg-violet-500/40' },
+    {
+      label: 'Video',
+      value: (s) => s.id + ' · ' + Number(length(s).toFixed(2)) + 's',
+      color: 'bg-violet-500/40',
+    },
   ];
   if (edit) {
     rows.push(
@@ -2430,58 +2632,63 @@ function Timeline({
       color: 'bg-sky-500/40',
     });
   return (
-    <Card>
-      <div className="flex justify-between">
+    <Card className="min-w-0">
+      <div className="flex flex-wrap justify-between gap-1">
         <CardTitle>{edit ? 'Final edit timeline' : 'H3 generation timeline'}</CardTitle>
-        <span className="text-xs text-muted">{c.duration}s · planned durations</span>
+        <span className="text-xs text-muted">
+          {Number(c.shots.reduce((n, s) => n + length(s), 0).toFixed(2))}s · {plan ? 'proposed' : 'planned'}{' '}
+          durations
+        </span>
       </div>
-      <div className="mt-3 space-y-1">
-        {rows.map((row) => (
-          <div key={row.label} className="flex items-center gap-2">
-            <span className="w-20 shrink-0 text-xs text-muted">{row.label}</span>
-            <div className="flex min-w-0 flex-1 gap-px">
-              {c.shots.map((s) => (
-                <button
-                  key={s.id}
-                  type="button"
-                  onClick={() => onSelect(s.id)}
-                  style={{ flex: s.durationSec }}
-                  className={
-                    'min-w-0 truncate rounded px-1 py-2 text-xs ' +
-                    (row.value(s)
-                      ? s.type === 'photo' && row.label === 'Video'
-                        ? 'bg-amber-500/30'
-                        : row.color
-                      : 'bg-panel2 text-muted') +
-                    (selected === s.id ? ' ring-1 ring-accent' : '')
-                  }
-                >
-                  {row.value(s) || '—'}
-                </button>
-              ))}
-            </div>
-          </div>
-        ))}
-        {edit &&
-          (['music', 'roomtone', 'sfx'] as const).map((k) => (
-            <div key={k} className="flex items-center gap-2">
-              <span className="w-20 shrink-0 text-xs text-muted">
-                {k === 'roomtone' ? 'Room tone' : k === 'sfx' ? 'SFX' : 'Music'}
-              </span>
-              <div
-                className={
-                  'flex-1 rounded px-2 py-1.5 text-xs ' +
-                  (c[k] ? 'bg-emerald-500/25' : 'bg-panel2 text-muted')
-                }
-              >
-                {c[k]
-                  ? k === 'sfx'
-                    ? 'Placed at ' + (c.sfxAt ?? 20.8) + 's'
-                    : 'Selected · post-production'
-                  : 'Optional · not selected'}
+      <div className="mt-3 overflow-x-auto">
+        <div className="min-w-[400px] space-y-1">
+          {rows.map((row) => (
+            <div key={row.label} className="flex items-center gap-2">
+              <span className="w-20 shrink-0 text-xs text-muted">{row.label}</span>
+              <div className="flex min-w-0 flex-1 gap-px">
+                {c.shots.map((s) => (
+                  <button
+                    key={s.id}
+                    type="button"
+                    onClick={() => onSelect(s.id)}
+                    style={{ flex: length(s) }}
+                    className={
+                      'min-w-0 truncate rounded px-1 py-2 text-xs ' +
+                      (row.value(s)
+                        ? s.type === 'photo' && row.label === 'Video'
+                          ? 'bg-amber-500/30'
+                          : row.color
+                        : 'bg-panel2 text-muted') +
+                      (selected === s.id ? ' ring-1 ring-accent' : '')
+                    }
+                  >
+                    {row.value(s) || '—'}
+                  </button>
+                ))}
               </div>
             </div>
           ))}
+          {edit &&
+            (['music', 'roomtone', 'sfx'] as const).map((k) => (
+              <div key={k} className="flex items-center gap-2">
+                <span className="w-20 shrink-0 text-xs text-muted">
+                  {k === 'roomtone' ? 'Room tone' : k === 'sfx' ? 'SFX' : 'Music'}
+                </span>
+                <div
+                  className={
+                    'flex-1 rounded px-2 py-1.5 text-xs ' +
+                    (c[k] ? 'bg-emerald-500/25' : 'bg-panel2 text-muted')
+                  }
+                >
+                  {c[k]
+                    ? k === 'sfx'
+                      ? 'Placed at ' + (c.sfxAt ?? 20.8) + 's'
+                      : 'Selected · post-production'
+                    : 'Optional · not selected'}
+                </div>
+              </div>
+            ))}
+        </div>
       </div>
       <p className="mt-2 text-xs text-muted">
         {edit

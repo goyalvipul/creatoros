@@ -30,6 +30,7 @@ export type Campaign = {
   id: string; brand: string; product: string; creator: string; duration: number; assets: Asset[];
   shots: Shot[]; source: Record<string, unknown>; projectId?: string; projectPending?: boolean;
   rightsConfirmed?: boolean;
+  exportReviews?: Record<string,string[]>;
   videoWorker?: string; voiceWorker?: string; voiceId?: string; voiceRevision?: string;
   music?: string; roomtone?: string; sfx?: string; sfxAt?: number; review?: string[];
   musicGain?: number; roomtoneGain?: number; sfxGain?: number;
@@ -182,4 +183,10 @@ export function resolveVoiceSelection(c:Campaign,s:Shot|undefined,defaults?:Voic
     return workerId&&profileId&&profileRevision?{workerId,profileId,profileRevision}:undefined;
   }
   return defaults;
+}
+
+/** Migration adds missing campaign IDs; the server always wins on an existing ID. */
+export function mergeLocalUgcCampaigns(remote:Campaign[],local:Campaign[]):Campaign[]{
+  const ids=new Set(remote.map(c=>c.id));
+  return [...remote,...local.filter(c=>{if(ids.has(c.id))return false;ids.add(c.id);return true;})];
 }

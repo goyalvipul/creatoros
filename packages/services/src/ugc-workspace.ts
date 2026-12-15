@@ -1,0 +1,186 @@
+import { randomUUID } from 'node:crypto';
+import { mkdir, rename, writeFile, readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { sql } from '@creatoros/db';
+import { z } from 'zod';
+import { type Campaign, type Shot, type VoiceSelection, audioRoute, needsVoice, routingError, defaultBinding, renderReferences, dialogueVerified, speechFits, resolveVoiceSelection } from '@creatoros/domain/ugc-model';
+import { AppError, conflict, badRequest, notFound, systemCtx, type Ctx, type Db, type ServiceEnv } from './types';
+import { createDraftProject } from './projects';
+import { queueVoiceStudio, voiceStudioInput } from './voicestudio';
+import { generateH3 } from './h3';
+import { h3Form } from './h3-form';
+import { openQwenAudio } from './qwen';
+import { uploadLtxInput } from './comfy';
+import { assembleUgc, inspectUgcAudio, ugcAssemblyInput, ugcProjectJobs } from './ugc-assembly';
+
+const uuid=z.uuid();
+const id=z.string().min(1).max(120);
+const asset=z.object({id,kind:z.string().min(1).max(80),path:z.string().min(1).max(500),fileId:uuid.optional(),approved:z.boolean().optional()}).passthrough();
+const shot=z.object({id,startSec:z.number().min(0),endSec:z.number().positive(),durationSec:z.number().min(1).max(10),type:z.enum(['h3','photo']),mode:z.enum(['dialogue','vo','nat']),script:z.string().max(4000),prompt:z.string().max(30000),references:z.array(z.object({asset_id:id,role:z.string().max(200),target:z.enum(['start_frame','model_reference','image_generation_only','qa_only','edit_source']),order:z.number()})).max(200),job:uuid.optional(),voiceJob:uuid.optional(),voiceRequest:uuid.optional(),pending:z.boolean().optional(),audioDirty:z.boolean().optional(),accepted:z.boolean().optional(),audioLibraryId:uuid.optional(),audioSource:z.enum(['native','voice','library']).optional(),audioLock:z.boolean().optional(),audioPurpose:z.enum(['dialogue','narration','music','reference']).optional(),editAudio:z.enum(['clip','narration','mix','mute']).optional(),binding:z.enum(['ref','i2v']).optional()}).passthrough();
+const campaignsSchema=z.array(z.object({id,brand:z.string().min(1).max(200),product:z.string().min(1).max(200),creator:z.string().max(200),duration:z.number().min(1).max(600),assets:z.array(asset).max(200),shots:z.array(shot).min(1).max(120),source:z.record(z.string(),z.unknown()),projectId:uuid.optional(),videoWorker:uuid.optional(),rightsConfirmed:z.boolean().optional(),music:uuid.optional(),roomtone:uuid.optional(),sfx:uuid.optional()}).passthrough()).max(100);
+export const ugcSaveInput=z.object({revision:z.number().int().min(0),campaignsJson:z.string().max(5000000)}).strict();
+export const ugcStartInput=z.object({revision:z.number().int().positive(),campaignId:id,mode:z.enum(['complete','assemble']),defaultVoice:z.object({workerId:uuid,profileId:z.string().min(1).max(200),profileRevision:z.string().min(1).max(300),speed:z.number().min(0.75).max(1.25)}).optional()}).strict();
+type Run={id:string;campaignId:string;mode:'complete'|'assemble';status:'QUEUED'|'RUNNING'|'SUCCEEDED'|'FAILED'|'STOPPED';detail:string;defaultVoice?:VoiceSelection&{speed:number};exportId?:string;startedAt:string};
+type Workspace={revision:number;campaigns:Campaign[];run:Run|null};
+const active=(r:Run|null)=>r?.status==='QUEUED'||r?.status==='RUNNING';
+function parseCampaigns(raw:string):Campaign[]{
+  let data:unknown;try{data=JSON.parse(raw);}catch{throw badRequest('Invalid campaign JSON.');}
+  const parsed=campaignsSchema.parse(data) as unknown as Campaign[];
+  if(new Set(parsed.map(c=>c.id)).size!==parsed.length)throw badRequest('Duplicate campaign IDs.');
+  for(const c of parsed){
+    if(new Set(c.shots.map(s=>s.id)).size!==c.shots.length||new Set(c.assets.map(a=>a.id)).size!==c.assets.length)throw badRequest('Duplicate shot or asset IDs.');
+    if(c.shots.some((s,i)=>s.startSec!==(i?c.shots[i-1]!.endSec:0)||s.endSec-s.startSec!==s.durationSec)||c.shots.at(-1)?.endSec!==c.duration)throw badRequest('Invalid campaign timeline.');
+  }
+  return parsed;
+}
+async function brandCheck(ctx:Ctx,brandId:string){
+  const r=await ctx.db.execute(sql`select id from brands where id=${brandId} and org_id=${ctx.orgId} and active and deleted_at is null`);
+  if(!r.rows.length)throw notFound('Creator');
+}
+async function validateLinks(ctx:Ctx,brandId:string,cs:Campaign[]){
+  for(const c of cs){
+    if(c.projectId){
+      const r=await ctx.db.execute(sql`select id from creative_projects where id=${c.projectId} and org_id=${ctx.orgId} and brand_id=${brandId} and deleted_at is null`);
+      if(!r.rows.length)throw badRequest('Campaign '+c.id+' has a project outside this creator.');
+    }
+    const ids=[...new Set(c.shots.flatMap(s=>[s.job,s.voiceJob,...(s.previousJobs??[]),...(s.previousVoiceJobs??[]),s.speechCandidate?.jobId].filter((x):x is string=>!!x)))];
+    if(ids.length){
+      if(!c.projectId||ids.some(i=>!uuid.safeParse(i).success))throw badRequest('Invalid job links in '+c.id);
+      const r=await ctx.db.execute(sql`select id from generation_jobs where org_id=${ctx.orgId} and project_id=${c.projectId} and id in (${sql.join(ids.map(i=>sql`${i}::uuid`),sql`, `)})`);
+      if(r.rows.length!==ids.length)throw badRequest('Campaign job links must belong to its production project.');
+    }
+  }
+}
+async function workspace(ctx:Ctx,brandId:string,lock=false):Promise<Workspace>{
+  const r=await ctx.db.execute(sql`select revision,campaigns,run from ugc_workspaces where org_id=${ctx.orgId} and brand_id=${brandId} ${lock?sql`for update`:sql``}`);
+  return (r.rows[0] as unknown as Workspace|undefined)??{revision:0,campaigns:[],run:null};
+}
+async function response(ctx:Ctx,brandId:string,w:Workspace){
+  const exports=await ctx.db.execute(sql`select id,campaign_id as "campaignId",project_id as "projectId",byte_size as "byteSize",source_revision as "sourceRevision",created_at as "createdAt" from ugc_exports where org_id=${ctx.orgId} and brand_id=${brandId} and status='READY' order by created_at desc limit 100`);
+  // Return opaque JSON: the web API client recursively camelizes object keys, including imported source manifests.
+  return {revision:w.revision,campaignsJson:JSON.stringify(w.campaigns),run:w.run,exports:exports.rows};
+}
+export async function getUgcWorkspace(ctx:Ctx,brandId:string){await brandCheck(ctx,brandId);return response(ctx,brandId,await workspace(ctx,brandId));}
+export async function saveUgcWorkspace(ctx:Ctx,brandId:string,input:z.infer<typeof ugcSaveInput>){
+  await brandCheck(ctx,brandId);const cs=parseCampaigns(input.campaignsJson);await validateLinks(ctx,brandId,cs);
+  const data=JSON.stringify(cs);
+  const r=input.revision===0?await ctx.db.execute(sql`insert into ugc_workspaces(org_id,brand_id,campaigns) values(${ctx.orgId},${brandId},${data}::jsonb) on conflict do nothing returning revision,campaigns,run`):await ctx.db.execute(sql`update ugc_workspaces set campaigns=${data}::jsonb,revision=revision+1,updated_at=now() where org_id=${ctx.orgId} and brand_id=${brandId} and revision=${input.revision} and coalesce(run->>'status','') not in ('QUEUED','RUNNING') returning revision,campaigns,run`);
+  if(!r.rows.length)throw conflict('Campaign changed on another device or production is active. Local changes retained; reload the shared copy.','UGC_REVISION');
+  return response(ctx,brandId,r.rows[0] as unknown as Workspace);
+}
+export async function startUgcRun(ctx:Ctx,brandId:string,input:z.infer<typeof ugcStartInput>){
+  await brandCheck(ctx,brandId);
+  return ctx.db.transaction(async tx=>{
+    const scoped={...ctx,db:tx};const w=await workspace(scoped,brandId,true);
+    if(w.revision!==input.revision||active(w.run))throw conflict('Campaign changed or production is already active.');
+    const c=w.campaigns.find(x=>x.id===input.campaignId);
+    if(!c||!c.rightsConfirmed)throw badRequest('Select a campaign and confirm usage rights.');
+    if(c.assets.some(a=>!a.approved||!a.fileId)||c.shots.some(s=>s.pending)||c.projectPending)throw badRequest('Resolve missing assets or uncertain jobs first.');
+    if(c.shots.some(s=>routingError(s)))throw badRequest('Resolve audio routing errors before starting.');
+    if(c.shots.some(s=>s.speechCandidate&&!s.speechCandidate.jobId||s.voiceRequest&&!s.voiceJob&&!s.voiceAdmission))throw badRequest('Resolve uncertain speech admissions first.');
+    const run:Run={id:randomUUID(),campaignId:c.id,mode:input.mode,status:'QUEUED',detail:'Waiting for server worker',defaultVoice:input.defaultVoice,startedAt:new Date().toISOString()};
+    await tx.execute(sql`update ugc_workspaces set run=${JSON.stringify(run)}::jsonb,revision=revision+1,updated_at=now() where org_id=${ctx.orgId} and brand_id=${brandId}`);
+    return response(scoped,brandId,{...w,revision:w.revision+1,run});
+  });
+}
+export async function stopUgcRun(ctx:Ctx,brandId:string){
+  await brandCheck(ctx,brandId);
+  await ctx.db.execute(sql`update ugc_workspaces set run=run||'{"status":"STOPPED","detail":"Stopped scheduling further work; submitted GPU jobs remain in Queue."}'::jsonb,revision=revision+1,updated_at=now() where org_id=${ctx.orgId} and brand_id=${brandId} and run->>'status' in ('QUEUED','RUNNING')`);
+  return getUgcWorkspace(ctx,brandId);
+}
+type Job={id:string;status:string;durationMs?:number;error?:string;provider?:string};
+const terminal=(j?:Job)=>!!j&&['SUCCEEDED','FAILED','CANCELLED'].includes(j.status);
+async function exportFile(ctx:Ctx,brandId:string,c:Campaign,run:Run,revision:number){
+  if(!c.projectId)throw badRequest('No project.');
+  const clips=c.shots.map(s=>{const a=c.assets.find(a=>a.id===s.photo),route=audioRoute(s);if(s.type==='h3'&&(!s.job||s.audioDirty||!dialogueVerified(s)))throw badRequest(s.id+' needs validated footage.');if(run.mode==='assemble'&&s.type==='h3'&&!s.accepted)throw badRequest(s.id+' needs manual take approval.');if(s.type==='photo'&&(!a?.fileId||!a.approved))throw badRequest('Approve original photo '+s.id);return {id:s.id,duration:s.durationSec,jobId:s.type==='h3'?s.job:undefined,photoId:a?.fileId,mode:s.mode,editAudio:route.edit,voiceJobId:route.edit==='narration'||route.edit==='mix'?s.voiceJob:undefined,clipGain:s.clipGain,narrationGain:s.narrationGain};});
+  const body=ugcAssemblyInput.parse({projectId:c.projectId,clips,musicId:c.music,roomtoneId:c.roomtone,sfxId:c.sfx,musicGain:c.musicGain,roomtoneGain:c.roomtoneGain,sfxGain:c.sfxGain,sfxAt:c.sfxAt??20.8,disclosure:'Independent AI-generated concept ad',productLabel:(c.brand+' '+c.product).slice(0,200)});
+  const bytes=await assembleUgc(ctx,body);
+  const dir=join(ctx.env.attachmentsDir,'ugc-exports',ctx.orgId);
+  await mkdir(dir,{recursive:true,mode:0o700});
+  const filename=join(dir,run.id+'.mp4'),temp=filename+'.tmp';
+  await writeFile(temp,bytes,{mode:0o600});await rename(temp,filename);
+  await ctx.db.execute(sql`insert into ugc_exports(id,org_id,brand_id,campaign_id,project_id,status,byte_size,source_revision) values(${run.id},${ctx.orgId},${brandId},${c.id},${c.projectId},'READY',${bytes.length},${revision}) on conflict(id) do nothing`);
+  run.exportId=run.id;c.review=[];
+}
+export async function openUgcExport(ctx:Ctx,exportId:string){
+  const r=await ctx.db.execute(sql`select id from ugc_exports where id=${exportId} and org_id=${ctx.orgId} and status='READY'`);
+  if(!r.rows.length)throw notFound('UGC export');
+  return readFile(join(ctx.env.attachmentsDir,'ugc-exports',ctx.orgId,exportId+'.mp4'));
+}
+async function advance(ctx:Ctx,brandId:string,w:Workspace){
+  const run=w.run!;const c=w.campaigns.find(c=>c.id===run.campaignId);if(!c||!c.rightsConfirmed)throw badRequest('Campaign or rights confirmation missing.');
+  run.status='RUNNING';
+  if(!c.projectId){
+    if(run.mode==='assemble')throw badRequest('No production project.');
+    const p=await createDraftProject(ctx.db,ctx,{title:(c.brand+' — '+c.product+' ['+c.id+']').slice(0,200),type:'OTHER',brandId});c.projectId=p.id;c.projectPending=false;run.detail='Production project created';return;
+  }
+  const projectId=c.projectId;
+  const rows=(await ugcProjectJobs(ctx,projectId)).jobs as unknown as Job[];
+  const job=(id?:string)=>rows.find(j=>j.id===id);
+  for(const s of c.shots.filter(needsVoice)){
+    if(!s.voiceJob){
+      if(run.mode==='assemble')throw badRequest(s.id+' narration missing.');
+      const v=resolveVoiceSelection(c,s,run.defaultVoice);
+      const a=s.voiceAdmission??(v?{...v,requestId:s.voiceRequest??randomUUID(),text:s.script,speed:run.defaultVoice?.speed??1}:undefined);
+      if(!a)throw badRequest(s.id+' select a saved voice.');
+      const p=voiceStudioInput.parse({...a,projectId,brandId,rightsConfirmed:true});
+      const res=await queueVoiceStudio(ctx,p);s.voiceJob=res.job.id;s.voiceRequest=a.requestId;s.voiceAdmission=undefined;run.detail=s.id+' speech queued';return;
+    }
+    const j=job(s.voiceJob);
+    if(!j||j.provider!=='comfyui-voicestudio-tts')throw badRequest(s.id+' speech receipt missing.');
+    if(!terminal(j)){run.detail='Waiting for '+s.id+' speech';return;}
+    if(!speechFits(j,s.durationSec))throw badRequest(s.id+' speech failed or does not fit; select a new take.');
+  }
+  for(const s of c.shots.filter(s=>s.type==='h3')){
+    if(!s.job||s.audioDirty){
+      if(run.mode==='assemble')throw badRequest(s.id+' needs a render.');
+      if(s.job&&!terminal(job(s.job))){run.detail='Waiting for prior '+s.id+' take';return;}
+      if(!c.videoWorker)throw badRequest('Select a video worker.');
+      const binding=defaultBinding(s),refs=renderReferences(c,{...s,binding}),route=audioRoute(s);
+      const images=refs.map(r=>({fileId:r.fileId,uploadName:null,uploadWorkerId:null,shared:false}));
+      let upload:string|null=null;
+      if(route.source==='voice'){
+        const wav=await openQwenAudio(ctx.db,ctx.env.attachmentsDir,ctx.orgId,s.voiceJob!);
+        upload=(await uploadLtxInput(ctx,c.videoWorker,'audio',{bytes:wav.bytes,name:'ugc-'+s.voiceJob+'.wav',mime:'audio/wav'})).name;
+      }
+      const prompt='Actual attached images: '+refs.map((r,i)=>'<Picture '+(i+1)+'> '+r.role).join('; ')+'. '+s.prompt+' AUDIO ROUTING OVERRIDE: '+(route.source==='native'?'No input; generate appropriate native audio.':route.lock?'One locked audio recording.':'One unlocked audio reference.')+' '+(route.purpose==='narration'?(route.source==='native'&&['narration','mix'].includes(route.edit)?'Natural non-speech sounds only; narration added separately.':'Off-screen narration; no visible speech.'):route.purpose==='dialogue'?'Natural synchronized dialogue.':route.purpose==='music'?'Music, not dialogue.':'Natural sound; no invented speech.');
+      const form=h3Form.parse({projectId,workerId:c.videoWorker,imageFileId:images[0]!.fileId,imageUploadName:null,imageUploadWorkerId:null,prompt,aspectRatio:'9:16',megapixels:1,upscaleBy:1.5,audioLocked:route.lock,shareAudio:false,shareVideo:false,videoLocked:false,segments:[{continuity:'shot',taskMode:binding,refImageSize:'max',prompt,durationSec:s.durationSec,images,audioFileId:route.source==='library'?s.audioLibraryId:null,audioUploadName:upload,audioUploadWorkerId:upload?c.videoWorker:null,audioLocked:route.lock}]});
+      const res=await generateH3(ctx,form,{skipDraft:true});
+      if(s.job)s.previousJobs=[...new Set([...(s.previousJobs??[]),s.job])];
+      Object.assign(s,{job:res.job.id,binding,audioSource:route.source,audioLock:route.lock,audioPurpose:route.purpose,audioDirty:undefined,accepted:false,diagnostic:undefined,diagnosticJob:undefined,audioReceipt:upload?{name:upload,workerId:c.videoWorker,voiceJob:s.voiceJob!}:undefined});
+      run.detail=s.id+' video queued';return;
+    }
+    const j=job(s.job);
+    if(!j||j.provider!=='comfyui-h3')throw badRequest(s.id+' render receipt missing.');
+    if(!terminal(j)){run.detail='Waiting for '+s.id+' video';return;}
+    if(j.status!=='SUCCEEDED')throw badRequest(s.id+' render '+j.status+'; retry that shot.');
+    if(s.diagnosticJob!==s.job||!s.diagnostic){
+      const d=await inspectUgcAudio(ctx,{projectId,jobId:s.job,voiceJobId:audioRoute(s).source==='voice'?s.voiceJob:undefined});
+      s.diagnostic=d;s.diagnosticJob=s.job;run.detail=s.id+' audio inspected';return;
+    }
+    if(!dialogueVerified(s))throw badRequest(s.id+' audio validation failed; inspect or regenerate.');
+  }
+  await exportFile(ctx,brandId,c,run,w.revision);
+  run.status='SUCCEEDED';run.detail='Draft MP4 saved. Manual quality review required.';
+}
+/** One transaction per bounded step: job insertion and its campaign receipt commit together.
+ * Row lock prevents duplicate workers and concurrent edits. GPU jobs themselves run in existing queues. */
+export async function runDueUgc(db:Db,env:ServiceEnv){
+  const due=await db.execute(sql`select org_id,brand_id from ugc_workspaces where run->>'status' in ('QUEUED','RUNNING') order by updated_at limit 10`);
+  for(const row of due.rows as {org_id:string;brand_id:string}[]){
+    const ctx=systemCtx({db,env},row.org_id);
+    try{
+      await db.transaction(async tx=>{
+        const scoped={...ctx,db:tx};
+        const found=await tx.execute(sql`select revision,campaigns,run from ugc_workspaces where org_id=${row.org_id} and brand_id=${row.brand_id} and run->>'status' in ('QUEUED','RUNNING') for update skip locked`);
+        const w=found.rows[0] as unknown as Workspace|undefined;if(!w||!active(w.run))return;
+        // A failed step rolls back any newly inserted job; previously committed receipts remain intact.
+        await advance(scoped,row.brand_id,w);
+        await tx.execute(sql`update ugc_workspaces set campaigns=${JSON.stringify(w.campaigns)}::jsonb,run=${JSON.stringify(w.run)}::jsonb,revision=revision+1,updated_at=now() where org_id=${row.org_id} and brand_id=${row.brand_id}`);
+      });
+    }catch(e){
+      await db.execute(sql`update ugc_workspaces set run=run||${JSON.stringify({status:'FAILED',detail:e instanceof Error?e.message.slice(0,1500):'Production step failed'})}::jsonb,revision=revision+1,updated_at=now() where org_id=${row.org_id} and brand_id=${row.brand_id} and run->>'status' in ('QUEUED','RUNNING')`);
+    }
+  }
+  return {checked:due.rows.length};
+}

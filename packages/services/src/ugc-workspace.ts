@@ -3,7 +3,7 @@ import { mkdir, rename, writeFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { sql } from '@creatoros/db';
 import { z } from 'zod';
-import { type Campaign, type Shot, type VoiceSelection, audioRoute, needsVoice, routingError, defaultBinding, renderReferences, dialogueVerified, speechFits, resolveVoiceSelection } from '@creatoros/domain/ugc-model';
+import { type Campaign, type Shot, type VoiceSelection, audioRoute, needsVoice, routingError, defaultBinding, renderReferences, dialogueVerified, speechFits, resolveVoiceSelection, smartFingerprint, smartPlanIssues, type SmartPlan, type SmartReport } from '@creatoros/domain/ugc-model';
 import { conflict, badRequest, notFound, systemCtx, type Ctx, type Db, type ServiceEnv } from './types';
 import { createDraftProject } from './projects';
 import { queueVoiceStudio, voiceStudioInput } from './voicestudio';
@@ -17,10 +17,12 @@ const uuid=z.uuid();
 const id=z.string().min(1).max(120);
 const asset=z.object({id,kind:z.string().min(1).max(80),path:z.string().min(1).max(500),fileId:uuid.optional(),approved:z.boolean().optional()}).passthrough();
 const shot=z.object({id,startSec:z.number().min(0),endSec:z.number().positive(),durationSec:z.number().min(1).max(10),type:z.enum(['h3','photo']),mode:z.enum(['dialogue','vo','nat']),script:z.string().max(4000),prompt:z.string().max(30000),references:z.array(z.object({asset_id:id,role:z.string().max(200),target:z.enum(['start_frame','model_reference','image_generation_only','qa_only','edit_source']),order:z.number()})).max(200),job:uuid.optional(),voiceJob:uuid.optional(),voiceRequest:uuid.optional(),pending:z.boolean().optional(),audioDirty:z.boolean().optional(),accepted:z.boolean().optional(),audioLibraryId:uuid.optional(),audioSource:z.enum(['native','voice','library']).optional(),audioLock:z.boolean().optional(),audioPurpose:z.enum(['dialogue','narration','music','reference']).optional(),editAudio:z.enum(['clip','narration','mix','mute']).optional(),binding:z.enum(['ref','i2v']).optional()}).passthrough();
-const campaignsSchema=z.array(z.object({id,brand:z.string().min(1).max(200),product:z.string().min(1).max(200),creator:z.string().max(200),duration:z.number().min(1).max(600),assets:z.array(asset).max(200),shots:z.array(shot).min(1).max(120),source:z.record(z.string(),z.unknown()),projectId:uuid.optional(),videoWorker:uuid.optional(),rightsConfirmed:z.boolean().optional(),music:uuid.optional(),roomtone:uuid.optional(),sfx:uuid.optional()}).passthrough()).max(100);
+const range=z.object({startFrame:z.number().int().min(0).max(3600),endFrame:z.number().int().min(0).max(3600)});
+const smartPlan=z.object({version:z.literal(1),fps:z.literal(30),fingerprint:z.string().max(600000),normalize:z.boolean(),fade:z.boolean(),shots:z.array(z.object({id,frames:z.number().int().min(30).max(300),startFrame:z.number().int().min(0).max(300),endFrame:z.number().int().min(0).max(300),protected:z.boolean(),reason:z.string().max(500),activity:z.array(range).max(100),black:z.array(range).max(100),freeze:z.array(range).max(100),contactSheet:z.string().max(140000).regex(/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/).optional(),narrationOffsetFrames:z.number().int().min(-15).max(15),meanMotion:z.number().min(0).max(1)})).max(16)});
+const campaignsSchema=z.array(z.object({id,brand:z.string().min(1).max(200),product:z.string().min(1).max(200),creator:z.string().max(200),duration:z.number().min(1).max(600),assets:z.array(asset).max(200),shots:z.array(shot).min(1).max(120),source:z.record(z.string(),z.unknown()),projectId:uuid.optional(),videoWorker:uuid.optional(),rightsConfirmed:z.boolean().optional(),smartPlan:smartPlan.optional(),music:uuid.optional(),roomtone:uuid.optional(),sfx:uuid.optional()}).passthrough()).max(100);
 export const ugcSaveInput=z.object({revision:z.number().int().min(0),campaignsJson:z.string().max(5000000)}).strict();
-export const ugcStartInput=z.object({revision:z.number().int().positive(),campaignId:id,mode:z.enum(['complete','assemble','audio','videos','shot','retake']),shotId:id.optional(),defaultVoice:z.object({workerId:uuid,profileId:z.string().min(1).max(200),profileRevision:z.string().min(1).max(300),speed:z.number().min(0.75).max(1.25)}).optional()}).strict();
-type Run={id:string;campaignId:string;mode:'complete'|'assemble'|'audio'|'videos'|'shot'|'retake';shotId?:string;submitted?:boolean;checkedJobs?:string[];status:'QUEUED'|'RUNNING'|'SUCCEEDED'|'FAILED'|'STOPPED';detail:string;defaultVoice?:VoiceSelection&{speed:number};exportId?:string;startedAt:string};
+export const ugcStartInput=z.object({revision:z.number().int().positive(),campaignId:id,mode:z.enum(['complete','assemble','audio','videos','shot','retake','analyze','smart']),shotId:id.optional(),defaultVoice:z.object({workerId:uuid,profileId:z.string().min(1).max(200),profileRevision:z.string().min(1).max(300),speed:z.number().min(0.75).max(1.25)}).optional()}).strict();
+type Run={id:string;campaignId:string;mode:'complete'|'assemble'|'audio'|'videos'|'shot'|'retake'|'analyze'|'smart';originalExportId?:string;shotId?:string;submitted?:boolean;checkedJobs?:string[];status:'QUEUED'|'RUNNING'|'SUCCEEDED'|'FAILED'|'STOPPED';detail:string;defaultVoice?:VoiceSelection&{speed:number};exportId?:string;startedAt:string};
 type Workspace={revision:number;campaigns:Campaign[];run:Run|null};
 const active=(r:Run|null)=>r?.status==='QUEUED'||r?.status==='RUNNING';
 function parseCampaigns(raw:string):Campaign[]{
@@ -56,7 +58,7 @@ async function workspace(ctx:Ctx,brandId:string,lock=false):Promise<Workspace>{
   return (r.rows[0] as unknown as Workspace|undefined)??{revision:0,campaigns:[],run:null};
 }
 async function response(ctx:Ctx,brandId:string,w:Workspace){
-  const exports=await ctx.db.execute(sql`select id,campaign_id as "campaignId",project_id as "projectId",byte_size as "byteSize",source_revision as "sourceRevision",created_at as "createdAt" from ugc_exports where org_id=${ctx.orgId} and brand_id=${brandId} and status='READY' order by created_at desc limit 100`);
+  const exports=await ctx.db.execute(sql`select id,campaign_id as "campaignId",project_id as "projectId",byte_size as "byteSize",source_revision as "sourceRevision",created_at as "createdAt",edit_kind as "editKind",report from ugc_exports where org_id=${ctx.orgId} and brand_id=${brandId} and status='READY' order by created_at desc limit 100`);
   // Return opaque JSON: the web API client recursively camelizes object keys, including imported source manifests.
   return {revision:w.revision,campaignsJson:JSON.stringify(w.campaigns),run:w.run,exports:exports.rows};
 }
@@ -77,7 +79,8 @@ export async function startUgcRun(ctx:Ctx,brandId:string,input:z.infer<typeof ug
     if(!c||!c.rightsConfirmed)throw badRequest('Select a campaign and confirm usage rights.');
     const target=input.shotId?c.shots.find(s=>s.id===input.shotId):undefined;
     if((input.mode==='shot'||input.mode==='retake')&&(!target||input.mode==='shot'&&target.type!=='h3'))throw badRequest('Choose a valid shot.');
-    const visual=['complete','assemble','videos','shot'].includes(input.mode);
+    const visual=['complete','assemble','videos','shot','analyze','smart'].includes(input.mode);
+    if(input.mode==='smart'&&(!c.smartPlan||smartPlanIssues(c.smartPlan,c).length))throw badRequest('Analyze current footage and resolve the edit plan before applying smart cuts.');
     if(visual&&c.assets.some(a=>!a.approved||!a.fileId)||c.shots.some(s=>s.pending)||c.projectPending)throw badRequest('Resolve missing assets or uncertain jobs first.');
     if(input.mode!=='retake'&&c.shots.some(s=>routingError(s)))throw badRequest('Resolve audio routing errors before starting.');
     if(input.mode!=='retake'&&c.shots.some(s=>s.speechCandidate&&!s.speechCandidate.jobId||s.voiceRequest&&!s.voiceJob&&!s.voiceAdmission))throw badRequest('Resolve uncertain speech admissions first.');
@@ -94,17 +97,21 @@ export async function stopUgcRun(ctx:Ctx,brandId:string){
 }
 type Job={id:string;status:string;durationMs?:number;error?:string;provider?:string};
 const terminal=(j?:Job)=>!!j&&['SUCCEEDED','FAILED','CANCELLED'].includes(j.status);
-async function exportFile(ctx:Ctx,brandId:string,c:Campaign,run:Run,revision:number){
+async function exportFile(ctx:Ctx,brandId:string,c:Campaign,run:Run,revision:number,kind:'original'|'optimized'='original',analyze=false){
   if(!c.projectId)throw badRequest('No project.');
-  const clips=c.shots.map(s=>{const a=c.assets.find(a=>a.id===s.photo),route=audioRoute(s);if(s.type==='h3'&&(!s.job||s.audioDirty||!dialogueVerified(s)))throw badRequest(s.id+' needs validated footage.');if(run.mode==='assemble'&&s.type==='h3'&&!s.accepted)throw badRequest(s.id+' needs manual take approval.');if(s.type==='photo'&&(!a?.fileId||!a.approved))throw badRequest('Approve original photo '+s.id);return {id:s.id,duration:s.durationSec,jobId:s.type==='h3'?s.job:undefined,photoId:a?.fileId,mode:s.mode,editAudio:route.edit,voiceJobId:route.edit==='narration'||route.edit==='mix'?s.voiceJob:undefined,clipGain:s.clipGain,narrationGain:s.narrationGain};});
+  const clips=c.shots.map(s=>{const a=c.assets.find(a=>a.id===s.photo),route=audioRoute(s);if(s.type==='h3'&&(!s.job||s.audioDirty||!dialogueVerified(s)))throw badRequest(s.id+' needs validated footage.');if(s.type==='photo'&&(!a?.fileId||!a.approved))throw badRequest('Approve original photo '+s.id);return {id:s.id,duration:s.durationSec,jobId:s.type==='h3'?s.job:undefined,photoId:a?.fileId,mode:s.mode,editAudio:route.edit,voiceJobId:route.edit==='narration'||route.edit==='mix'?s.voiceJob:undefined,clipGain:s.clipGain,narrationGain:s.narrationGain};});
   const body=ugcAssemblyInput.parse({projectId:c.projectId,clips,musicId:c.music,roomtoneId:c.roomtone,sfxId:c.sfx,musicGain:c.musicGain,roomtoneGain:c.roomtoneGain,sfxGain:c.sfxGain,sfxAt:c.sfxAt??20.8,disclosure:'Independent AI-generated concept ad',productLabel:(c.brand+' '+c.product).slice(0,200)});
-  const bytes=await assembleUgc(ctx,body);
+  const fingerprint=smartFingerprint(c);
+  const protectedIds=c.shots.filter(s=>s.type==='h3'&&(s.mode!=='dialogue'||/\b(spray|apply|uncap|pour|press|pick up|put down|lower|raise|twist|open|close)\b/i.test(s.prompt))).map(s=>s.id);
+  let report:SmartReport|undefined;
+  const bytes=await assembleUgc(ctx,body,(analyze||kind==='optimized')?{mode:kind==='optimized'?'apply':'analyze',fingerprint,protectedIds,plan:c.smartPlan,onPlan:p=>{c.smartPlan=p;},onReport:r=>{report=r;c.smartReport=r;}}:undefined);
+  const exportId=kind==='original'&&run.mode==='complete'?(run.originalExportId??=randomUUID()):run.id;
   const dir=join(ctx.env.attachmentsDir,'ugc-exports',ctx.orgId);
   await mkdir(dir,{recursive:true,mode:0o700});
-  const filename=join(dir,run.id+'.mp4'),temp=filename+'.tmp';
+  const filename=join(dir,exportId+'.mp4'),temp=filename+'.tmp';
   await writeFile(temp,bytes,{mode:0o600});await rename(temp,filename);
-  await ctx.db.execute(sql`insert into ugc_exports(id,org_id,brand_id,campaign_id,project_id,status,byte_size,source_revision) values(${run.id},${ctx.orgId},${brandId},${c.id},${c.projectId},'READY',${bytes.length},${revision}) on conflict(id) do nothing`);
-  run.exportId=run.id;c.review=[];
+  await ctx.db.execute(sql`insert into ugc_exports(id,org_id,brand_id,campaign_id,project_id,status,byte_size,source_revision,edit_kind,report) values(${exportId},${ctx.orgId},${brandId},${c.id},${c.projectId},'READY',${bytes.length},${revision},${kind},${JSON.stringify(report??null)}::jsonb) on conflict(id) do nothing`);
+  run.exportId=exportId;c.review=[];
 }
 export async function openUgcExport(ctx:Ctx,exportId:string){
   const r=await ctx.db.execute(sql`select id from ugc_exports where id=${exportId} and org_id=${ctx.orgId} and status='READY'`);
@@ -117,7 +124,7 @@ async function advance(ctx:Ctx,brandId:string,w:Workspace){
   const run=w.run!;const c=w.campaigns.find(c=>c.id===run.campaignId);if(!c||!c.rightsConfirmed)throw badRequest('Campaign or rights confirmation missing.');
   run.status='RUNNING';
   if(!c.projectId){
-    if(run.mode==='assemble')throw badRequest('No production project.');
+    if(['assemble','analyze','smart'].includes(run.mode))throw badRequest('No production project.');
     const p=await createDraftProject(ctx.db,ctx,{title:(c.brand+' — '+c.product+' ['+c.id+']').slice(0,200),type:'OTHER',brandId});c.projectId=p.id;c.projectPending=false;run.detail='Production project created';return;
   }
   const projectId=c.projectId;
@@ -161,7 +168,7 @@ async function advance(ctx:Ctx,brandId:string,w:Workspace){
   if(run.mode==='audio'){run.status='SUCCEEDED';run.detail='All required speech ready.';return;}
   for(const s of c.shots.filter(s=>s.type==='h3'&&(run.mode!=='shot'||s.id===run.shotId))){
     if(!s.job||s.audioDirty||run.mode==='shot'&&!run.submitted){
-      if(run.mode==='assemble')throw badRequest(s.id+' needs a render.');
+      if(['assemble','analyze','smart'].includes(run.mode))throw badRequest(s.id+' needs a render.');
       if(s.job&&!terminal(job(s.job))){run.detail='Waiting for prior '+s.id+' take';return;}
       if(!c.videoWorker)throw badRequest('Select a video worker.');
       const binding=defaultBinding(s),refs=renderReferences(c,{...s,binding}),route=audioRoute(s);
@@ -191,8 +198,16 @@ async function advance(ctx:Ctx,brandId:string,w:Workspace){
   }
   if(run.mode==='videos'||run.mode==='shot'){run.status='SUCCEEDED';run.detail='Selected footage rendered and checked. Review playback before final assembly.';return;}
   if(run.detail!=='Assembling final MP4'){run.detail='Assembling final MP4';return;}
-  await exportFile(ctx,brandId,c,run,w.revision);
-  run.status='SUCCEEDED';run.detail='Draft MP4 saved. Manual quality review required.';
+  if(run.mode==='complete'&&!run.originalExportId){
+    await exportFile(ctx,brandId,c,run,w.revision,'original',true);
+    run.detail='Original preview and suggested smart edit saved.';return;
+  }
+  if(run.mode==='smart'||run.mode==='complete'){
+    if(!c.smartPlan)throw badRequest('Analyze source footage first.');
+    const issues=smartPlanIssues(c.smartPlan,c);if(issues.length)throw badRequest(issues.join('; '));
+    await exportFile(ctx,brandId,c,run,w.revision,'optimized');
+  }else await exportFile(ctx,brandId,c,run,w.revision,'original',run.mode==='analyze');
+  run.status='SUCCEEDED';run.detail=run.mode==='analyze'?'Original preview and smart edit plan saved. Review suggested cuts before applying.':'Draft MP4 saved. Manual quality review required.';
 }
 /** One transaction per bounded step: job insertion and its campaign receipt commit together.
  * Row lock prevents duplicate workers and concurrent edits. GPU jobs themselves run in existing queues. */

@@ -29,6 +29,8 @@ export type Shot = {
 export type Campaign = {
   id: string; brand: string; product: string; creator: string; duration: number; assets: Asset[];
   shots: Shot[]; source: Record<string, unknown>; projectId?: string; projectPending?: boolean;
+  /** Explicit user confirmation, saved with this campaign only. Never imported from a manifest. */
+  rightsConfirmed?: boolean;
   videoWorker?: string; voiceWorker?: string; voiceId?: string; voiceRevision?: string;
   music?: string; roomtone?: string; sfx?: string; sfxAt?: number; review?: string[];
   musicGain?: number; roomtoneGain?: number; sfxGain?: number;

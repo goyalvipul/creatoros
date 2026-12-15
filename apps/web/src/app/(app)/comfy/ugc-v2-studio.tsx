@@ -62,7 +62,7 @@ export function UgcV2Studio({brandId,brandName}:{brandId:string;brandName:string
     revision.current=data.revision;current.current=list;setCampaigns(list);setShared(data);
     setActiveId(old=>list.some(c=>c.id===old)?old:list[0]?.id??'');
     // Browser storage is now a recovery cache, not the shared source of truth.
-    try{localStorage.setItem(key,JSON.stringify(list));localStorage.setItem(key+':revision',String(data.revision));}catch{}
+    try{localStorage.setItem(key,JSON.stringify(list));localStorage.setItem(key+':revision',String(data.revision));localStorage.removeItem(key+':dirty');}catch{}
   }
   function preserveLocal(){
     try{if(current.current.length)localStorage.setItem(key+':recovery',JSON.stringify(current.current));}catch{}
@@ -76,6 +76,10 @@ export function UgcV2Studio({brandId,brandName}:{brandId:string;brandName:string
         let data=await api<SharedWorkspace>(serverPath);
         if(cancelled)return;
         const remote=JSON.parse(data.campaignsJson) as Campaign[];
+        if(localStorage.getItem(key+':dirty')==='true'&&saved.length){
+          localStorage.setItem(key+':recovery',raw!);
+          setNote('Unsynced edits from this browser were preserved in a recovery copy. Shared server state is authoritative.');
+        }
         const merged=mergeLocalUgcCampaigns(remote,saved);
         const missing=merged.length-remote.length;
         if(saved.length&&localStorage.getItem(key+':revision')!==String(data.revision)&&!localStorage.getItem(key+':migration-backup'))localStorage.setItem(key+':migration-backup',raw!);
@@ -98,14 +102,14 @@ export function UgcV2Studio({brandId,brandName}:{brandId:string;brandName:string
   function save(next:Campaign[]){
     if(syncFailure.current)throw Error('Resolve shared campaign synchronization first.');
     if(running)throw Error('Server production is active. Stop it before editing.');
-    localStorage.setItem(key,JSON.stringify(next));current.current=next;setCampaigns(next);
+    localStorage.setItem(key+':dirty','true');localStorage.setItem(key,JSON.stringify(next));current.current=next;setCampaigns(next);
     pendingWrites.current++;setSaving(true);
     const snapshot=JSON.stringify(next);
     writeChain.current=writeChain.current.then(async()=>{
       if(syncFailure.current)return;
       const data=await api<SharedWorkspace>(serverPath,{method:'PUT',body:{revision:revision.current,campaignsJson:snapshot}});
       revision.current=data.revision;setShared(data);localStorage.setItem(key+':revision',String(data.revision));
-    }).catch(e=>{syncFailure.current=true;preserveLocal();setSyncError(e instanceof Error?e.message:String(e));}).finally(()=>{pendingWrites.current--;if(!pendingWrites.current)setSaving(false);});
+    }).catch(e=>{syncFailure.current=true;preserveLocal();setSyncError(e instanceof Error?e.message:String(e));}).finally(()=>{pendingWrites.current--;if(!pendingWrites.current){setSaving(false);if(!syncFailure.current)localStorage.removeItem(key+':dirty');}});
   }
   async function flush(){await writeChain.current;if(syncFailure.current)throw Error('Changes are not synced. Recover or reload the shared campaign first.');}
   function get(id:string){const c=current.current.find(c=>c.id===id);if(!c)throw Error('Campaign missing');return c;}

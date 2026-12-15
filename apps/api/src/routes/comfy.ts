@@ -68,6 +68,7 @@ import {
   removeWindowsTask,
   requestWindowsTaskRestart,
 } from '@creatoros/services';
+import { getUgcWorkspace, saveUgcWorkspace, startUgcRun, stopUgcRun, openUgcExport, ugcSaveInput, ugcStartInput } from '@creatoros/services';
 import type { AppDeps } from '../http';
 import { ctxFor, makeRouter, originAllowed } from '../http';
 import { assembleUgc, ugcAssemblyInput, inspectUgcAudio, ugcDiagnosticInput, ugcProjectJobs } from './ugc-assembly';
@@ -107,6 +108,16 @@ export async function comfyRoutes(app: FastifyInstance, deps: AppDeps): Promise<
   await app.register(multipart, { limits: { fileSize: 250 * 1024 * 1024, files: 41 } });
   const route = makeRouter(app, deps);
   const idParam = z.object({ id: uuid });
+  const ugcBrand=z.object({brandId:uuid});
+  route({method:'GET',url:'/comfy/ugc/workspaces/:brandId',tag:'ComfyUI',summary:'Shared UGC campaign workspace',role:'OWNER',params:ugcBrand},({ctx,params})=>getUgcWorkspace(ctx,params.brandId));
+  route({method:'PUT',url:'/comfy/ugc/workspaces/:brandId',tag:'ComfyUI',summary:'Save UGC workspace using expected revision',role:'OWNER',params:ugcBrand,body:ugcSaveInput,bodyLimit:12*1024*1024},({ctx,params,body})=>saveUgcWorkspace(ctx,params.brandId,body));
+  route({method:'POST',url:'/comfy/ugc/workspaces/:brandId/start',tag:'ComfyUI',summary:'Queue durable UGC production',role:'OWNER',params:ugcBrand,body:ugcStartInput},({ctx,params,body})=>startUgcRun(ctx,params.brandId,body));
+  route({method:'POST',url:'/comfy/ugc/workspaces/:brandId/stop',tag:'ComfyUI',summary:'Stop scheduling further UGC work',role:'OWNER',params:ugcBrand},({ctx,params})=>stopUgcRun(ctx,params.brandId));
+  route({method:'GET',url:'/comfy/ugc/exports/:id',tag:'ComfyUI',summary:'Read persisted UGC video export',role:'OWNER',params:idParam},async ({ctx,params,reply})=>{
+    const bytes=await openUgcExport(ctx,params.id);
+    reply.header('content-type','video/mp4');reply.header('cache-control','private, no-store');return reply.send(bytes);
+  });
+
   const faceMedia = z
     .object({
       fileId: uuid.optional(),

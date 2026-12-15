@@ -1,0 +1,112 @@
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { mkdtemp, writeFile, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { z } from 'zod';
+import { sql } from '@creatoros/db';
+import { AppError, openLtxVideo, openQwenAudio, readAgentFileBytes, type Ctx } from '@creatoros/services';
+
+const exec=promisify(execFile);
+const uuid=z.uuid();
+export const ugcAssemblyInput=z.object({
+  projectId:uuid,
+  clips:z.array(z.object({id:z.string().min(1).max(120),duration:z.number().min(1).max(10),jobId:uuid.optional(),photoId:uuid.optional(),mode:z.enum(['dialogue','vo','nat']),voiceJobId:uuid.optional()}).strict()).min(1).max(16),
+  musicId:uuid,roomtoneId:uuid.optional(),sfxId:uuid.optional(),sfxAt:z.number().min(0).max(160),
+  disclosure:z.string().min(1).max(180),productLabel:z.string().min(1).max(200),
+}).strict().superRefine((v,c)=>{
+  if(v.clips.reduce((n,s)=>n+s.duration,0)>120)c.addIssue({code:'custom',message:'Assembly limited to 120 seconds'});
+  if(new Set(v.clips.map(s=>s.id)).size!==v.clips.length)c.addIssue({code:'custom',message:'Duplicate clip IDs'});
+  for(const s of v.clips){
+    if(!!s.jobId===!!s.photoId||(!s.jobId&&s.mode==='dialogue')||(s.mode==='vo')!==!!s.voiceJobId)c.addIssue({code:'custom',message:'Invalid clip source or audio mode: '+s.id});
+  }
+  if(v.sfxId&&v.sfxAt>=v.clips.reduce((n,s)=>n+s.duration,0))c.addIssue({code:'custom',message:'SFX outside timeline'});
+});
+const busy=new Set<string>();
+const fail=(message:string)=>new AppError(400,'UGC_ASSEMBLY',message);
+async function ff(args:string[]){await exec('ffmpeg',['-nostdin','-v','error','-y','-filter_threads','1','-filter_complex_threads','1',...args],{timeout:120000,maxBuffer:256*1024});}
+async function probe(path:string){
+  const {stdout}=await exec('ffprobe',['-v','error','-protocol_whitelist','file,pipe','-show_streams','-show_format','-of','json',path],{timeout:15000,maxBuffer:256*1024});
+  return JSON.parse(stdout) as {streams:{codec_type:string;duration?:string}[];format:{duration?:string}};
+}
+const input=(path:string)=>['-protocol_whitelist','file,pipe','-i',path];
+async function responseBytes(response:Response,limit:number){
+  if(!response.ok||!response.body)throw fail('Cannot read generated video.');
+  const reader=response.body.getReader(),chunks:Buffer[]=[];let size=0;
+  try{for(;;){const part=await reader.read();if(part.done)break;size+=part.value.byteLength;if(size>limit)throw fail('Generated video exceeds assembly size limit.');chunks.push(Buffer.from(part.value));}return Buffer.concat(chunks);}
+  finally{await reader.cancel().catch(()=>{});}
+}
+export async function assembleUgc(ctx:Ctx,body:z.infer<typeof ugcAssemblyInput>){
+  if(busy.has(ctx.orgId))throw new AppError(409,'UGC_BUSY','An assembly is already running for this organization.');
+  busy.add(ctx.orgId);let dir:string|undefined;
+  try{
+    const project=await ctx.db.execute(sql`select id from creative_projects where id=${body.projectId} and org_id=${ctx.orgId} and deleted_at is null`);
+    if(!project.rows.length)throw fail('Production project not found.');
+    const jobIds=[...new Set(body.clips.flatMap(s=>[s.jobId,s.voiceJobId].filter((x):x is string=>!!x)))];
+    for(const id of jobIds){
+      const row=await ctx.db.execute(sql`select id from generation_jobs where id=${id} and org_id=${ctx.orgId} and project_id=${body.projectId} and status='SUCCEEDED'`);
+      if(!row.rows.length)throw fail('Missing successful project job: '+id);
+    }
+    dir=await mkdtemp(join(tmpdir(),'kk-ugc-'));const root=dir;
+    const duration=body.clips.reduce((n,s)=>n+s.duration,0);
+    const textFile=join(root,'disclosure.txt'),productFile=join(root,'product.txt');
+    await writeFile(textFile,body.disclosure,{mode:0o600});await writeFile(productFile,body.productLabel,{mode:0o600});
+    const parts:string[]=[];
+    for(let i=0;i<body.clips.length;i++){
+      const clip=body.clips[i]!,d=clip.duration,source=join(root,'source-'+i),out=join(root,'part-'+i+'.mp4');
+      let audio=false;
+      if(clip.photoId){
+        const image=await readAgentFileBytes(ctx.db,ctx.env,ctx.orgId,clip.photoId,20*1024*1024);
+        if(!['image/png','image/jpeg','image/webp'].includes(image.mime))throw fail('Photo must be a supported original image.');
+        await writeFile(source,image.bytes,{mode:0o600});
+      }else{
+        const {upstream}=await openLtxVideo(ctx.db,ctx.orgId,clip.jobId!);
+        await writeFile(source,await responseBytes(upstream,160*1024*1024),{mode:0o600});
+        const info=await probe(source);
+        if(!info.streams.some(s=>s.codec_type==='video')||Number(info.format.duration)<d-0.12)throw fail('Shot too short or missing video: '+clip.id);
+        audio=info.streams.some(s=>s.codec_type==='audio');
+        if(clip.mode==='dialogue'&&!audio)throw fail('Accepted dialogue clip has no audio: '+clip.id);
+      }
+      const args=clip.photoId?['-loop','1','-framerate','30',...input(source)]:input(source);
+      let audioIndex=0;
+      if(clip.mode==='vo'){
+        const wav=await openQwenAudio(ctx.db,ctx.env.attachmentsDir,ctx.orgId,clip.voiceJobId!);
+        if(wav.bytes.length>30*1024*1024)throw fail('Narration exceeds size limit.');
+        const voice=join(root,'voice-'+i);await writeFile(voice,wav.bytes,{mode:0o600});
+        const info=await probe(voice);const seconds=Number(info.format.duration);
+        if(!Number.isFinite(seconds)||seconds>d+0.01||seconds<=0)throw fail('Narration does not fit: '+clip.id);
+        args.push(...input(voice));audioIndex=1;
+      }else if(!audio){args.push('-f','lavfi','-i','anullsrc=r=48000:cl=stereo');audioIndex=1;}
+      let vf='scale=1080:1920:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=1080:1920:(ow-iw)/2:(oh-ih)/2:color=white,setsar=1,fps=30';
+      // Zoom only the existing raster, not an AI redrawing of product packaging.
+      if(clip.photoId)vf+=",zoompan=z='1+0.06*min(on/"+Math.max(1,Math.round(d*30)-1)+",1)':x='iw/2-iw/zoom/2':y='ih/2-ih/zoom/2':d=1:s=1080x1920:fps=30";
+      const font='/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf';
+      const caption=(file:string,until:number)=>',drawtext=fontfile='+font+':textfile='+file+":expansion=none:fontcolor=white:fontsize=31:box=1:boxcolor=black@0.65:boxborderw=10:x=(w-tw)/2:y=170:enable='lt(t,"+until+")'";
+      if(i===0)vf+=caption(textFile,Math.min(3,d));
+      if(clip.photoId)vf+=caption(productFile,d);
+      await ff([...args,'-t',String(d),'-map','0:v:0','-map',audioIndex+':a:0','-vf',vf,'-af','aresample=48000,apad','-c:v','libx264','-preset','ultrafast','-threads','2','-pix_fmt','yuv420p','-c:a','aac','-ar','48000','-ac','2','-b:a','192k',out]);
+      parts.push(out);
+    }
+    const list=join(root,'concat.txt'),base=join(root,'base.mp4');
+    await writeFile(list,parts.map(p=>"file '"+p+"'").join('\n'),{mode:0o600});
+    await ff(['-f','concat','-safe','0','-protocol_whitelist','file,pipe','-i',list,'-c','copy',base]);
+    const args=input(base),filters:string[]=[],labels=['[0:a]'];
+    async function track(id:string,kind:string,gain:number,loop:boolean,delay=0){
+      const media=await readAgentFileBytes(ctx.db,ctx.env,ctx.orgId,id,40*1024*1024);
+      if(!media.mime.startsWith('audio/'))throw fail('Choose an audio file for '+kind);
+      const p=join(root,kind);await writeFile(p,media.bytes,{mode:0o600});
+      const index=labels.length;if(loop)args.push('-stream_loop','-1');args.push(...input(p));
+      const label='a'+index;
+      filters.push('['+index+':a]aresample=48000,volume='+gain+(delay?',adelay='+Math.round(delay*1000)+':all=1':'')+',atrim=0:'+duration+',apad=whole_dur='+duration+(kind==='music'?',afade=t=in:st=0:d=0.2,afade=t=out:st='+Math.max(0,duration-0.6)+':d=0.6':'')+'['+label+']');
+      labels.push('['+label+']');
+    }
+    await track(body.musicId,'music',0.12,true);
+    if(body.roomtoneId)await track(body.roomtoneId,'roomtone',0.05,true);
+    if(body.sfxId)await track(body.sfxId,'sfx',0.35,false,body.sfxAt);
+    filters.push(labels.join('')+'amix=inputs='+labels.length+':duration=first:normalize=0,alimiter=limit=0.89[a]');
+    const final=join(root,'final.mp4');
+    await ff([...args,'-filter_complex',filters.join(';'),'-map','0:v:0','-map','[a]','-t',String(duration),'-c:v','copy','-c:a','aac','-b:a','192k','-movflags','+faststart',final]);
+    const result=await readFile(final);if(!result.length||result.length>200*1024*1024)throw fail('Final export exceeds download limit.');
+    return result;
+  }finally{if(dir)await rm(dir,{recursive:true,force:true}).catch(()=>{});busy.delete(ctx.orgId);}
+}

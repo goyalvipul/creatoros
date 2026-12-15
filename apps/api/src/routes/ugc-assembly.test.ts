@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ugcAssemblyInput } from './ugc-assembly';
+import { ugcAssemblyInput, comparePcm } from './ugc-assembly';
 
 const id = '11111111-1111-4111-8111-111111111111';
 const base = {
@@ -48,5 +48,22 @@ describe('Independent final audio routing',()=>{
   it('rejects duplicate narration on retained clip audio and invalid photo mix',()=>{
     expect(ugcAssemblyInput.safeParse({...base,clips:[{id:'S04',duration:5,jobId:id,mode:'vo',editAudio:'clip',voiceJobId:id}]}).success).toBe(false);
     expect(ugcAssemblyInput.safeParse({...base,clips:[{id:'S02',duration:5,photoId:id,mode:'vo',editAudio:'mix',voiceJobId:id}]}).success).toBe(false);
+  });
+});
+
+describe('Decoded waveform comparison',()=>{
+  const rate=4000;
+  function pcm(samples:number,seed:number){
+    const out=Buffer.alloc(samples*2);let state=seed;
+    for(let i=0;i<samples;i++){state=(Math.imul(state,1664525)+1013904223)>>>0;out.writeInt16LE((state>>>16)-32768,i*2);}return out;
+  }
+  it('recognizes a gain-adjusted source with a small delay',()=>{
+    const src=pcm(8000,7),out=Buffer.alloc(9000*2);
+    for(let i=0;i<8000;i++)out.writeInt16LE(Math.round(src.readInt16LE(i*2)*0.6),(i+400)*2);
+    expect(comparePcm(src,out,rate)).toMatchObject({correlation:1,offsetMs:100});
+  });
+  it('does not report identical waveform for unrelated audio or silence',()=>{
+    expect(comparePcm(pcm(8000,7),pcm(8000,13),rate)?.correlation??0).toBeLessThan(0.2);
+    expect(comparePcm(Buffer.alloc(16000),Buffer.alloc(16000),rate)).toBeNull();
   });
 });

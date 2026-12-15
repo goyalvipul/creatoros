@@ -1,0 +1,3 @@
+webrtcvad-wheels==2.0.14.post1 \
+    --hash=sha256:67a412dcc0a9dbb573197560c3b79d855c7b550773968f7182547a3b079ddf1f \
+    --hash=sha256:f20b5a3c9c206ab8572120a61cd5d175a65e059bd2e4cd2de28db4c17c5269dd

@@ -164,10 +164,13 @@ export async function inspectUgcAudio(ctx:Ctx,body:z.infer<typeof ugcDiagnosticI
   busy.add(ctx.orgId);let dir:string|undefined;
   try{
     const result=await ctx.db.execute(sql`select status,error,settings from generation_jobs where id=${body.jobId} and org_id=${ctx.orgId} and project_id=${body.projectId} and provider='comfyui-h3'`);
-    const job=result.rows[0] as {status:string;error?:string;settings?:{workerId?:string;h3AudioDispatch?:{promptId?:string;segments?:{expectedName:string|null;expectedLock:boolean;inputs:{name:string|null;locked:boolean;startFrame:number;endFrame:number}[];matches:boolean}[]};segments?:{audioUploadName?:string;audioUploadWorkerId?:string;audioFileId?:string;audioLocked?:boolean}[]}}|undefined;
+    const job=result.rows[0] as {status:string;error?:string;settings?:{workerId?:string;h3AudioDispatch?:{promptId?:string;segments?:{expectedName:string|null;expectedLock:boolean;inputs:{name:string|null;locked:boolean;startFrame:number;endFrame:number}[];matches:boolean}[]};segments?:{audioUploadName?:string;audioUploadWorkerId?:string;audioFileId?:string;audioLocked?:boolean;prompt?:string}[]}}|undefined;
     if(!job)throw fail('H3 job not found in this project.');
     const segment=job.settings?.segments?.[0];
-    const receipt={status:job.status,error:job.error??null,workerId:job.settings?.workerId??null,
+    const prompt=segment?.prompt??'';
+    const override=prompt.split('AUDIO ROUTING OVERRIDE (supersedes earlier audio directions only): ').at(-1)??'';
+    const savedPurpose=prompt.includes('AUDIO ROUTING OVERRIDE (supersedes earlier audio directions only): ')?(override.includes('On-camera spoken dialogue, synchronized naturally to the speech.')?'dialogue':override.includes('Speech is off-screen narration; no visible person speaks.')||override.includes('Narration is added separately in editing.')?'narration':override.includes('Use the audio as music, not spoken dialogue.')?'music':override.includes('Use sound appropriate to the visual action; no invented speech unless explicitly scripted.')?'reference':null):null;
+    const receipt={savedPurpose,status:job.status,error:job.error??null,workerId:job.settings?.workerId??null,
       audioName:segment?.audioUploadName??null,audioFileId:segment?.audioFileId??null,
       uploadWorkerId:segment?.audioUploadWorkerId??null,lockRequested:segment?.audioLocked??null,
       attached:!!(segment?.audioUploadName||segment?.audioFileId),dispatch:job.settings?.h3AudioDispatch?.segments?.[0]??null,dispatchPromptId:job.settings?.h3AudioDispatch?.promptId??null};
@@ -183,7 +186,8 @@ export async function inspectUgcAudio(ctx:Ctx,body:z.infer<typeof ugcDiagnosticI
     const attachedVoiceJobId=segment?.audioUploadName?.match(/ugc-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.wav$/i)?.[1]??null;
     const sourceJobId=attachedVoiceJobId??body.voiceJobId;
     const sourceIdentity=segment?.audioFileId?'library':attachedVoiceJobId?'attached-filename':sourceJobId?'requested-unverified':'unknown';
-    if(segment?.audioFileId){
+    let sourceError:string|null=null;
+    try{if(segment?.audioFileId){
       const asset=await readAgentFileBytes(ctx.db,ctx.env,ctx.orgId,segment.audioFileId,40*1024*1024);
       if(!asset.mime.startsWith('audio/'))throw fail('Saved H3 input is not an audio file.');
       const inputFile=join(dir,'library-audio');await writeFile(inputFile,asset.bytes,{mode:0o600});source=await audioSignal(inputFile);sourcePath=inputFile;
@@ -194,8 +198,10 @@ export async function inspectUgcAudio(ctx:Ctx,body:z.infer<typeof ugcDiagnosticI
       if(wav.bytes.length>30*1024*1024)throw fail('Speech exceeds diagnostic size limit.');
       const voice=join(dir,'speech');await writeFile(voice,wav.bytes,{mode:0o600});source=await audioSignal(voice);sourcePath=voice;
     }
-    const comparison=sourcePath&&source?.signal&&output.signal?await compareAudio(sourcePath,file):null;
-    return {...receipt,output,source,attachedVoiceJobId,sourceIdentity,comparison,inspectedAt:new Date().toISOString()};
+    }catch(e){sourceError=e instanceof Error?e.message:'Source recording could not be inspected.';}
+    let comparison:Awaited<ReturnType<typeof compareAudio>>=null;
+    if(sourcePath&&source?.signal&&output.signal){try{comparison=await compareAudio(sourcePath,file);}catch(e){sourceError=e instanceof Error?e.message:'Waveform comparison failed.';}}
+    return {...receipt,output,source,attachedVoiceJobId,sourceIdentity,comparison,sourceError,inspectedAt:new Date().toISOString()};
   }finally{if(dir)await rm(dir,{recursive:true,force:true}).catch(()=>{});busy.delete(ctx.orgId);}
 }
 

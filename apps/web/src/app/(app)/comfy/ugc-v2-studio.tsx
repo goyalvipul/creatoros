@@ -2,12 +2,13 @@
 import { useEffect, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import type { SmartExport } from './ugc-smart-editor';
-const SmartEditor=dynamic(()=>import('./ugc-smart-editor').then(m=>m.SmartEditor),{ssr:false});
 import { api, post, useApi } from '@/lib/api';
 import { Button, Card, CardTitle, Input, Field, Select, Notice, Textarea, Dialog } from '@/components/ui';
 import { LibraryImage } from '@/components/library-image';
 import { ProfileUpload, ProfileLibraryPicker } from '../settings/creator-production-assets';
 import { filename, matchAsset, parseV2, renderReferences, defaultBinding, dialogueVerified, audioRoute, needsVoice, routingError, speechFits, selectSpeechTake, resolveVoiceSelection, mergeLocalUgcCampaigns, assemblyIssues, audioDifferences, restoreRenderedRoute, type AssemblyIssue, type VoiceSelection, type AudioSource, type AudioPurpose, type EditAudio, type AudioDiagnostic, type Campaign, type Shot } from './ugc-v2-model';
+
+const SmartEditor=dynamic(()=>import('./ugc-smart-editor').then(m=>m.SmartEditor),{ssr:false});
 
 type SharedRun={id:string;campaignId:string;status:string;detail:string;exportId?:string};
 type ExportRow=SmartExport;

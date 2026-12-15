@@ -19,8 +19,8 @@ const asset=z.object({id,kind:z.string().min(1).max(80),path:z.string().min(1).m
 const shot=z.object({id,startSec:z.number().min(0),endSec:z.number().positive(),durationSec:z.number().min(1).max(10),type:z.enum(['h3','photo']),mode:z.enum(['dialogue','vo','nat']),script:z.string().max(4000),prompt:z.string().max(30000),references:z.array(z.object({asset_id:id,role:z.string().max(200),target:z.enum(['start_frame','model_reference','image_generation_only','qa_only','edit_source']),order:z.number()})).max(200),job:uuid.optional(),voiceJob:uuid.optional(),voiceRequest:uuid.optional(),pending:z.boolean().optional(),audioDirty:z.boolean().optional(),accepted:z.boolean().optional(),audioLibraryId:uuid.optional(),audioSource:z.enum(['native','voice','library']).optional(),audioLock:z.boolean().optional(),audioPurpose:z.enum(['dialogue','narration','music','reference']).optional(),editAudio:z.enum(['clip','narration','mix','mute']).optional(),binding:z.enum(['ref','i2v']).optional()}).passthrough();
 const campaignsSchema=z.array(z.object({id,brand:z.string().min(1).max(200),product:z.string().min(1).max(200),creator:z.string().max(200),duration:z.number().min(1).max(600),assets:z.array(asset).max(200),shots:z.array(shot).min(1).max(120),source:z.record(z.string(),z.unknown()),projectId:uuid.optional(),videoWorker:uuid.optional(),rightsConfirmed:z.boolean().optional(),music:uuid.optional(),roomtone:uuid.optional(),sfx:uuid.optional()}).passthrough()).max(100);
 export const ugcSaveInput=z.object({revision:z.number().int().min(0),campaignsJson:z.string().max(5000000)}).strict();
-export const ugcStartInput=z.object({revision:z.number().int().positive(),campaignId:id,mode:z.enum(['complete','assemble']),defaultVoice:z.object({workerId:uuid,profileId:z.string().min(1).max(200),profileRevision:z.string().min(1).max(300),speed:z.number().min(0.75).max(1.25)}).optional()}).strict();
-type Run={id:string;campaignId:string;mode:'complete'|'assemble';status:'QUEUED'|'RUNNING'|'SUCCEEDED'|'FAILED'|'STOPPED';detail:string;defaultVoice?:VoiceSelection&{speed:number};exportId?:string;startedAt:string};
+export const ugcStartInput=z.object({revision:z.number().int().positive(),campaignId:id,mode:z.enum(['complete','assemble','audio','videos','shot','retake']),shotId:id.optional(),defaultVoice:z.object({workerId:uuid,profileId:z.string().min(1).max(200),profileRevision:z.string().min(1).max(300),speed:z.number().min(0.75).max(1.25)}).optional()}).strict();
+type Run={id:string;campaignId:string;mode:'complete'|'assemble'|'audio'|'videos'|'shot'|'retake';shotId?:string;submitted?:boolean;status:'QUEUED'|'RUNNING'|'SUCCEEDED'|'FAILED'|'STOPPED';detail:string;defaultVoice?:VoiceSelection&{speed:number};exportId?:string;startedAt:string};
 type Workspace={revision:number;campaigns:Campaign[];run:Run|null};
 const active=(r:Run|null)=>r?.status==='QUEUED'||r?.status==='RUNNING';
 function parseCampaigns(raw:string):Campaign[]{
@@ -75,10 +75,14 @@ export async function startUgcRun(ctx:Ctx,brandId:string,input:z.infer<typeof ug
     if(w.revision!==input.revision||active(w.run))throw conflict('Campaign changed or production is already active.');
     const c=w.campaigns.find(x=>x.id===input.campaignId);
     if(!c||!c.rightsConfirmed)throw badRequest('Select a campaign and confirm usage rights.');
-    if(c.assets.some(a=>!a.approved||!a.fileId)||c.shots.some(s=>s.pending)||c.projectPending)throw badRequest('Resolve missing assets or uncertain jobs first.');
-    if(c.shots.some(s=>routingError(s)))throw badRequest('Resolve audio routing errors before starting.');
-    if(c.shots.some(s=>s.speechCandidate&&!s.speechCandidate.jobId||s.voiceRequest&&!s.voiceJob&&!s.voiceAdmission))throw badRequest('Resolve uncertain speech admissions first.');
-    const run:Run={id:randomUUID(),campaignId:c.id,mode:input.mode,status:'QUEUED',detail:'Waiting for server worker',defaultVoice:input.defaultVoice,startedAt:new Date().toISOString()};
+    const target=input.shotId?c.shots.find(s=>s.id===input.shotId):undefined;
+    if((input.mode==='shot'||input.mode==='retake')&&(!target||input.mode==='shot'&&target.type!=='h3'))throw badRequest('Choose a valid shot.');
+    const visual=['complete','assemble','videos','shot'].includes(input.mode);
+    if(visual&&c.assets.some(a=>!a.approved||!a.fileId)||c.shots.some(s=>s.pending)||c.projectPending)throw badRequest('Resolve missing assets or uncertain jobs first.');
+    if(input.mode!=='retake'&&c.shots.some(s=>routingError(s)))throw badRequest('Resolve audio routing errors before starting.');
+    if(input.mode!=='retake'&&c.shots.some(s=>s.speechCandidate&&!s.speechCandidate.jobId||s.voiceRequest&&!s.voiceJob&&!s.voiceAdmission))throw badRequest('Resolve uncertain speech admissions first.');
+    if(input.mode==='retake'&&(!target?.script.trim()||target.voiceRequest&&!target.voiceJob))throw badRequest('A speech script and resolved original admission are required.');
+    const run:Run={id:randomUUID(),campaignId:c.id,mode:input.mode,shotId:input.shotId,status:'QUEUED',detail:'Waiting for server worker',defaultVoice:input.defaultVoice,startedAt:new Date().toISOString()};
     await tx.execute(sql`update ugc_workspaces set run=${JSON.stringify(run)}::jsonb,revision=revision+1,updated_at=now() where org_id=${ctx.orgId} and brand_id=${brandId}`);
     return response(scoped,brandId,{...w,revision:w.revision+1,run});
   });
@@ -119,9 +123,30 @@ async function advance(ctx:Ctx,brandId:string,w:Workspace){
   const projectId=c.projectId;
   const rows=(await ugcProjectJobs(ctx,projectId)).jobs as unknown as Job[];
   const job=(id?:string)=>rows.find(j=>j.id===id);
+  if(run.mode==='retake'){
+    const s=c.shots.find(s=>s.id===run.shotId)!;
+    if(s.job&&!terminal(job(s.job)))throw badRequest('Wait for the active video job.');
+    if(s.voiceJob&&!terminal(job(s.voiceJob)))throw badRequest('Wait for the original speech job.');
+    if(!run.submitted){
+      let a=s.speechCandidate;
+      if(a?.jobId&&!terminal(job(a.jobId)))throw badRequest('An alternate take is already running.');
+      if(!a||a.jobId){
+        const v=resolveVoiceSelection(c,s,run.defaultVoice);if(!v)throw badRequest('Choose a saved voice.');
+        if(a?.jobId)s.previousVoiceJobs=[...new Set([...(s.previousVoiceJobs??[]),a.jobId])];
+        a={...v,requestId:randomUUID(),text:s.script,speed:run.defaultVoice?.speed??1};
+      }
+      const res=await queueVoiceStudio(ctx,voiceStudioInput.parse({requestId:a.requestId,workerId:a.workerId,profileId:a.profileId,profileRevision:a.profileRevision,text:a.text,speed:a.speed,projectId,brandId,rightsConfirmed:true}));
+      s.speechCandidate={...a,jobId:res.job.id};run.submitted=true;run.detail='Alternate speech queued';return;
+    }
+    const j=job(s.speechCandidate?.jobId);
+    if(!j)throw badRequest('Alternate speech receipt missing.');
+    if(!terminal(j)){run.detail='Waiting for alternate speech';return;}
+    if(j.status!=='SUCCEEDED')throw badRequest('Alternate speech '+j.status+'; original recording retained.');
+    run.status='SUCCEEDED';run.detail=speechFits(j,s.durationSec)?'Alternate recording ready to preview and select.':'Alternate recording exceeds duration or is unverified; original retained.';return;
+  }
   for(const s of c.shots.filter(needsVoice)){
     if(!s.voiceJob){
-      if(run.mode==='assemble')throw badRequest(s.id+' narration missing.');
+      if(!['complete','audio'].includes(run.mode))throw badRequest(s.id+' speech missing. Generate audio first.');
       const v=resolveVoiceSelection(c,s,run.defaultVoice);
       const a=s.voiceAdmission??(v?{...v,requestId:s.voiceRequest??randomUUID(),text:s.script,speed:run.defaultVoice?.speed??1}:undefined);
       if(!a)throw badRequest(s.id+' select a saved voice.');
@@ -133,8 +158,9 @@ async function advance(ctx:Ctx,brandId:string,w:Workspace){
     if(!terminal(j)){run.detail='Waiting for '+s.id+' speech';return;}
     if(!speechFits(j,s.durationSec))throw badRequest(s.id+' speech failed or does not fit; select a new take.');
   }
-  for(const s of c.shots.filter(s=>s.type==='h3')){
-    if(!s.job||s.audioDirty){
+  if(run.mode==='audio'){run.status='SUCCEEDED';run.detail='All required speech ready.';return;}
+  for(const s of c.shots.filter(s=>s.type==='h3'&&(run.mode!=='shot'||s.id===run.shotId))){
+    if(!s.job||s.audioDirty||run.mode==='shot'&&!run.submitted){
       if(run.mode==='assemble')throw badRequest(s.id+' needs a render.');
       if(s.job&&!terminal(job(s.job))){run.detail='Waiting for prior '+s.id+' take';return;}
       if(!c.videoWorker)throw badRequest('Select a video worker.');
@@ -150,6 +176,7 @@ async function advance(ctx:Ctx,brandId:string,w:Workspace){
       const res=await generateH3(ctx,form,{skipDraft:true});
       if(s.job)s.previousJobs=[...new Set([...(s.previousJobs??[]),s.job])];
       Object.assign(s,{job:res.job.id,binding,audioSource:route.source,audioLock:route.lock,audioPurpose:route.purpose,audioDirty:undefined,accepted:false,diagnostic:undefined,diagnosticJob:undefined,audioReceipt:upload?{name:upload,workerId:c.videoWorker,voiceJob:s.voiceJob!}:undefined});
+      if(run.mode==='shot')run.submitted=true;
       run.detail=s.id+' video queued';return;
     }
     const j=job(s.job);
@@ -162,6 +189,7 @@ async function advance(ctx:Ctx,brandId:string,w:Workspace){
     }
     if(!dialogueVerified(s))throw badRequest(s.id+' audio validation failed; inspect or regenerate.');
   }
+  if(run.mode==='videos'||run.mode==='shot'){run.status='SUCCEEDED';run.detail='Selected footage rendered and checked. Review playback before final assembly.';return;}
   if(run.detail!=='Assembling final MP4'){run.detail='Assembling final MP4';return;}
   await exportFile(ctx,brandId,c,run,w.revision);
   run.status='SUCCEEDED';run.detail='Draft MP4 saved. Manual quality review required.';

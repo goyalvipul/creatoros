@@ -6,7 +6,7 @@ import { LibraryImage } from '@/components/library-image';
 import { ProfileUpload, ProfileLibraryPicker } from '../settings/creator-production-assets';
 import { filename, matchAsset, parseV2, renderReferences, defaultBinding, dialogueVerified, type AudioDiagnostic, type Campaign, type Shot } from './ugc-v2-model';
 
-type Job = {id:string;status:string;durationMs?:number;error?:string};
+type Job = {id:string;status:string;durationMs?:number;error?:string;provider?:string};
 type Voice = {id:string;name:string;revision:string};
 type Worker = {id:string;label:string;available:boolean;profiles:Voice[]};
 type LibraryFile = {id:string;fileName:string};
@@ -25,6 +25,7 @@ export function UgcV2Studio({brandId,brandName}:{brandId:string;brandName:string
   const [expandedAsset,setExpandedAsset]=useState('');
   const [stopping,setStopping]=useState(false);
   const stopRequested=useRef(false);
+  const liveJobs=useRef<Job[]>([]);
   const [progress,setProgress]=useState('');
   const lock=useRef(false);
   const [uploading,setUploading]=useState(false);
@@ -41,6 +42,9 @@ export function UgcV2Studio({brandId,brandName}:{brandId:string;brandName:string
   const speech=useApi<Job[]>('/comfy/voicestudio/creators/'+brandId+'/jobs',{refreshInterval:3000});
   const h3=useApi<{ready:boolean;workers:{id:string;label:string;enabled:boolean}[];jobs:Job[]}>('/comfy/h3',{refreshInterval:5000});
   const projects=useApi<{id:string;title:string}[]>('/projects',{query:{brandId},keepPreviousData:false});
+  const activeProject=campaigns.find(c=>c.id===activeId)?.projectId;
+  const projectJobs=useApi<{jobs:Job[]}>(activeProject?'/comfy/ugc/projects/'+activeProject+'/jobs':null,{refreshInterval:3000,keepPreviousData:false});
+  useEffect(()=>{return ()=>{stopRequested.current=true;};},[]);
   useEffect(()=>{
     try {const saved=JSON.parse(localStorage.getItem(key)||'[]') as Campaign[];if(!Array.isArray(saved))throw Error('Invalid drafts');current.current=saved;setCampaigns(saved);setActiveId(saved[0]?.id??'');}
     catch(e){setError(String(e));}setLoaded(true);
@@ -49,9 +53,9 @@ export function UgcV2Studio({brandId,brandName}:{brandId:string;brandName:string
   function save(next:Campaign[]){localStorage.setItem(key,JSON.stringify(next));current.current=next;setCampaigns(next);}
   function get(id:string){const c=current.current.find(c=>c.id===id);if(!c)throw Error('Campaign missing');return c;}
   function patch(id:string,p:Partial<Campaign>){if (!('review' in p)) {setPreview('');p={...p,review:[]};}save(current.current.map(c=>c.id===id?{...c,...p}:c));}
-  function shot(id:string,sid:string,p:Partial<Shot>){patch(id,{shots:get(id).shots.map(s=>s.id===sid?{...s,...p}:s)});}
+  function shot(id:string,sid:string,p:Partial<Shot>){const changed=['binding','references','prompt'].some(k=>k in p);patch(id,{shots:get(id).shots.map(s=>s.id===sid?{...s,...p,...(changed&&!p.pending?{accepted:false}: {})}:s)});}
   function asset(id:string,aid:string,fileId:string){const c=get(id);if(c.shots.some(s=>s.pending||s.job))throw Error('Create a new campaign revision before replacing assets used by submitted jobs.');patch(id,{assets:c.assets.map(a=>a.id===aid?{...a,fileId,approved:false}:a)});}
-  async function run(label:string,fn:()=>Promise<void>){if(lock.current||uploading)return;lock.current=true;stopRequested.current=false;setBusy(label);setError('');setNote('');try{await fn();}catch(e){setError(e instanceof Error?e.message:String(e));}finally{lock.current=false;setBusy('');}}
+  async function run(label:string,fn:()=>Promise<void>){if(lock.current||uploading)return;lock.current=true;stopRequested.current=false;setBusy(label);setError('');setNote('');try{await fn();}catch(e){setError(e instanceof Error?e.message:String(e));}finally{lock.current=false;setBusy('');setProgress('');liveJobs.current=[];void projectJobs.mutate();}}
   async function project(id:string){
     const c=get(id);if(c.projectId)return c.projectId;
     if(c.projectPending)throw Error('Project creation outcome uncertain. Select the existing project after checking Projects.');
@@ -60,11 +64,11 @@ export function UgcV2Studio({brandId,brandName}:{brandId:string;brandName:string
     patch(id,{projectId:p.id,projectPending:false});await projects.mutate();return p.id;
   }
   function voice(c:Campaign){const d=profile.data?.productionDefaults?.voiceStudio;const w=voices.data?.find(w=>w.id===(c.voiceWorker??d?.workerId));const v=w?.profiles.find(v=>v.id===(c.voiceId??d?.profileId)&&v.revision===(c.voiceRevision??d?.profileRevision));return {w,v,speed:d?.speed??1};}
-  function audio(s:Shot){return speech.data?.find(j=>j.id===s.voiceJob);}
+  function audio(s:Shot){return liveJobs.current.find(j=>j.id===s.voiceJob)??projectJobs.data?.jobs.find(j=>j.id===s.voiceJob)??speech.data?.find(j=>j.id===s.voiceJob);}
   function ready(s:Shot){const a=audio(s);return s.mode==='nat'||(a?.status==='SUCCEEDED'&&typeof a.durationMs==='number'&&a.durationMs>0&&a.durationMs<=s.durationSec*1000);}
-  const videoJob=(s:Shot)=>h3.data?.jobs.find(j=>j.id===s.job);
+  const videoJob=(s:Shot)=>liveJobs.current.find(j=>j.id===s.job)??projectJobs.data?.jobs.find(j=>j.id===s.job)??h3.data?.jobs.find(j=>j.id===s.job);
   async function generateAudio(id:string){
-    const c=get(id),{w,v,speed}=voice(c);if(!rights||!w?.available||!v)throw Error('Choose a saved voice and confirm rights.');
+    const c=get(id),{w,v,speed}=voice(c);if(c.shots.every(s=>s.mode==='nat'||s.voiceJob))return;if(!rights||!w?.available||!v)throw Error('Choose a saved voice and confirm rights.');
     const projectId=await project(id);
     for(const s of c.shots){if(stopRequested.current)break;if(s.mode==='nat'||s.voiceJob)continue;
       const requestId=s.voiceRequest??crypto.randomUUID();shot(id,s.id,{voiceRequest:requestId});
@@ -82,7 +86,7 @@ export function UgcV2Studio({brandId,brandName}:{brandId:string;brandName:string
     const c=get(id),original=c.shots.find(s=>s.id===sid)!;
     const s={...original,binding:defaultBinding(original)};
     if(!rights||!h3.data?.ready||!c.videoWorker||!h3.data.workers.some(w=>w.id===c.videoWorker&&w.enabled))throw Error('Confirm rights and select available H3 worker.');
-    if(!s||s.type!=='h3'||s.pending||(s.job&&!terminal(h3.data.jobs.find(j=>j.id===s.job))))throw Error('Shot not eligible. Reconcile uncertain or active job first.');
+    if(!s||s.type!=='h3'||s.pending||(s.job&&!terminal(videoJob(s))))throw Error('Shot not eligible. Reconcile uncertain or active job first.');
     if(!c.shots.every(ready))throw Error('All required speech must be complete and fit the timeline.');
     if(c.assets.some(a=>!a.approved||!a.fileId))throw Error('Bind and approve every campaign asset before the first render.');
     const bindings=renderReferences(c,s,profile.data?.referenceFileIds?.[0]);
@@ -134,15 +138,17 @@ export function UgcV2Studio({brandId,brandName}:{brandId:string;brandName:string
       // Wait for the current admission to return a receipt; never interrupt unrelated GPU work.
       for(let i=0;lock.current&&i<120;i++)await new Promise(r=>setTimeout(r,500));
       if(lock.current)throw Error('Admission still in progress. Stop requested; check Queue before retrying.');
-      const c=get(id),latest=await api<{jobs:Job[]}>('/comfy/h3'),problems:string[]=[];
+      const c=get(id),latest=c.projectId?await api<{jobs:Job[]}>('/comfy/ugc/projects/'+c.projectId+'/jobs'):{jobs:[]},problems:string[]=[];
       for(const s of c.shots){
+        const voice=latest.jobs.find(j=>j.id===s.voiceJob);
+        if(voice?.status==='QUEUED'){try{await post('/comfy/voicestudio/jobs/'+voice.id+'/cancel');}catch(e){problems.push(s.id+' speech: '+String(e instanceof Error?e.message:e));}}
         const j=latest.jobs.find(j=>j.id===s.job);
         if(j&&['QUEUED','RUNNING'].includes(j.status)){
           try{await post('/comfy/production-jobs/'+j.id+'/control',{action:'cancel_render'});}
           catch(e){problems.push(s.id+': '+String(e instanceof Error?e.message:e));}
         }
       }
-      await h3.mutate();setTab('Queue');setNote('Cancellation requested for identifiable active campaign renders. Check actual status.');
+      liveJobs.current=[];await Promise.all([h3.mutate(),projectJobs.mutate()]);setTab('Queue');setNote('Cancellation requested for identifiable active campaign renders. Check actual status.');
       if(problems.length)setError(problems.join('\n'));
     }catch(e){setError(String(e instanceof Error?e.message:e));}finally{setStopping(false);}
   }
@@ -156,26 +162,67 @@ export function UgcV2Studio({brandId,brandName}:{brandId:string;brandName:string
   const h3Shots=c?.shots.filter(s=>s.type==='h3')??[];
   const finished=h3Shots.filter(s=>videoJob(s)?.status==='SUCCEEDED').length;
   const failed=h3Shots.filter(s=>videoJob(s)?.status==='FAILED'||(s.diagnosticJob===s.job&&s.mode==='dialogue'&&s.diagnostic?.output?.signal===false)).length;
-  async function assemble(id:string){
+  async function assemble(id:string,draft=false){
     const c=get(id);if(!rights||!c.projectId||!c.shots.every(ready))throw Error('Project, rights and all audio required');
     const clips=c.shots.map(s=>{
       const a=c.assets.find(a=>a.id===s.photo);
-      if(s.type==='h3'&&(!s.accepted||s.pending||h3.data?.jobs.find(j=>j.id===s.job)?.status!=='SUCCEEDED'))throw Error('Approve successful shot '+s.id);
+      if(s.type==='h3'&&((!draft&&!s.accepted)||s.pending||videoJob(s)?.status!=='SUCCEEDED'))throw Error('Approve successful shot '+s.id);
       if(s.type==='photo'&&(!a?.fileId||!a.approved))throw Error('Approve original photo '+s.id);
       return {id:s.id,duration:s.durationSec,jobId:s.type==='h3'?s.job:undefined,photoId:a?.fileId,mode:s.mode,voiceJobId:s.mode==='vo'?s.voiceJob:undefined};
     });
     if(c.shots.some(s=>!dialogueVerified(s)))throw Error('Inspect and verify every dialogue output before assembly.');
     const res=await fetch('/api/v1/comfy/ugc/assemble',{method:'POST',headers:{'content-type':'application/json','x-requested-with':'creatoros'},body:JSON.stringify({projectId:c.projectId,clips,musicId:c.music,roomtoneId:c.roomtone,sfxId:c.sfx,sfxAt:c.sfxAt??sfxAt,disclosure:'Independent AI-generated concept ad',productLabel:c.brand+' '+c.product})});
     if(!res.ok){const e=await res.json().catch(()=>null);throw Error(e?.error?.message??'Assembly failed');}
-    patch(id,{review:[]});setPreview(URL.createObjectURL(await res.blob()));setNote('Assembled MP4. Review and download before leaving this page.');
+    patch(id,{review:[]});setPreview(URL.createObjectURL(await res.blob()));setNote('Assembled '+(draft?'unapproved draft':'MP4')+'. Review and download before leaving this page.');
+  }
+  async function waitForJobs(id:string,kind:'speech'|'video'){
+    const deadline=Date.now()+30*60*1000;
+    while(Date.now()<deadline){
+      if(stopRequested.current)throw Error('Production stopped. Existing jobs and recordings retained.');
+      const c=get(id);
+      if(!c.projectId)throw Error('Production project missing.');
+      const rows=await api<{jobs:Job[]}>('/comfy/ugc/projects/'+c.projectId+'/jobs');
+      liveJobs.current=rows.jobs;
+      const targets=c.shots.filter(s=>kind==='speech'?s.mode!=='nat':s.type==='h3');
+      const records=targets.map(s=>rows.jobs.find(j=>j.id===(kind==='speech'?s.voiceJob:s.job)));
+      const bad=records.findIndex(j=>j&&['FAILED','CANCELLED'].includes(j.status));
+      if(bad>=0)throw Error(targets[bad]!.id+' '+kind+' '+records[bad]!.status+': '+(records[bad]!.error??'Open Queue for recovery.'));
+      if(records.some(j=>!j))throw Error('A '+kind+' job receipt is missing from project history. Inspect Queue.');
+      const count=records.filter(j=>j?.status==='SUCCEEDED').length;
+      setProgress(kind+' '+count+'/'+targets.length+' completed');
+      if(count===targets.length){
+        if(kind==='speech'&&!targets.every(ready))throw Error('A speech recording is too long or has no measured duration. Open Audio.');
+        return;
+      }
+      await new Promise(resolve=>setTimeout(resolve,4000));
+    }
+    throw Error('Local orchestration wait expired. Jobs are retained; resume after checking Queue.');
+  }
+  async function completeDraft(id:string){
+    const initial=get(id);
+    const first=preflight(initial).filter(p=>p!=='Complete speech recordings and duration checks.');
+    if(first.length)throw Error(first.join('\n'));
+    if(initial.shots.some(s=>s.mode!=='nat'&&!s.voiceJob))await generateAudio(id);
+    await waitForJobs(id,'speech');
+    await renderAll(id);
+    await waitForJobs(id,'video');
+    for(const s of get(id).shots.filter(s=>s.type==='h3'&&s.mode==='dialogue')){
+      if(stopRequested.current)throw Error('Stopped before assembly.');
+      setProgress('Checking rendered speech '+s.id);
+      const d=await inspect(id,s.id);
+      if(!dialogueVerified({...s,diagnostic:d,diagnosticJob:s.job}))throw Error(s.id+' failed dialogue validation. Open the shot, inspect or regenerate it with the existing speech.');
+    }
+    if(stopRequested.current)throw Error('Stopped before assembly.');
+    setProgress('Assembling unapproved draft');setTab('Final edit');await assemble(id,true);setProgress('');
+    liveJobs.current=[];await Promise.all([projectJobs.mutate(),h3.mutate(),speech.mutate()]);
   }
   if(!loaded)return <p>Loading V2 campaigns…</p>;
   return <div className="space-y-4 p-3">
     <div className="flex items-center justify-between"><div><h2 className="text-xl font-semibold">UGC Studio</h2><p className="text-xs text-muted">{brandName} · campaign production</p></div><Button size="sm" disabled={disabled||!c} onClick={()=>setSettingsOpen(true)}>Settings</Button></div>
 
-    <label className="text-xs text-muted">Import campaign JSON <input type="file" accept=".json,application/json" disabled={disabled} onChange={e=>{const f=e.target.files?.[0];e.target.value='';if(f)void run('Importing',async()=>{if(f.size>5*1024*1024)throw Error('JSON too large');const incoming=parseV2(JSON.parse(await f.text()));save([...current.current,...incoming.filter(x=>!current.current.some(c=>c.id===x.id))]);setActiveId(incoming[0]!.id);setShotId('');setPreview('');});}}/></label>
+    <label className="text-xs text-muted">Import campaign JSON <input type="file" accept=".json,application/json" disabled={disabled} onChange={e=>{const f=e.target.files?.[0];e.target.value='';if(f)void run('Importing',async()=>{if(f.size>5*1024*1024)throw Error('JSON too large');const incoming=parseV2(JSON.parse(await f.text()));save([...current.current,...incoming.filter(x=>!current.current.some(c=>c.id===x.id))]);liveJobs.current=[];setActiveId(incoming[0]!.id);setShotId('');setPreview('');});}}/></label>
     {error&&<p role="alert" className="text-bad whitespace-pre-wrap">{error}</p>}{busy&&<p>{busy}…</p>}{note&&<p role="status">{note}</p>}
-    <Select value={activeId} disabled={disabled} onChange={e=>{setActiveId(e.target.value);setShotId('');setPick('');setRefChoice('');setPreview('');setRights(false);}}><option value="">Select campaign</option>{campaigns.map(x=><option key={x.id} value={x.id}>{x.brand} — {x.product}</option>)}</Select>
+    <Select value={activeId} disabled={disabled} onChange={e=>{liveJobs.current=[];setActiveId(e.target.value);setShotId('');setPick('');setRefChoice('');setPreview('');setRights(false);}}><option value="">Select campaign</option>{campaigns.map(x=><option key={x.id} value={x.id}>{x.brand} — {x.product}</option>)}</Select>
 
     {c&&s&&<>
       <div className="sticky top-0 z-20 space-y-2 rounded-lg border border-border bg-panel p-3 shadow-sm">
@@ -184,10 +231,11 @@ export function UgcV2Studio({brandId,brandName}:{brandId:string;brandName:string
           <div className="flex flex-wrap gap-2 text-xs"><span className="rounded bg-emerald-500/15 px-2 py-1 text-emerald-400">{approved}/{c.assets.length} assets</span><span className="rounded bg-sky-500/15 px-2 py-1 text-sky-400">{audioReady}/{c.shots.filter(s=>s.mode!=='nat').length} speech</span><span className="rounded bg-violet-500/15 px-2 py-1 text-violet-400">{finished}/{h3Shots.length} renders</span>{failed>0&&<span className="text-bad">{failed} need attention</span>}</div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <Button variant="primary" disabled={disabled||!!blockers.length} onClick={()=>void run('Submitting videos',()=>renderAll(c.id))}>Generate all missing videos</Button>
+          <Button variant="primary" disabled={disabled||blockers.some(p=>p!=='Complete speech recordings and duration checks.')} onClick={()=>void run('Generating complete draft',()=>completeDraft(c.id))}>Generate complete draft</Button>
+          <Button disabled={disabled||!!blockers.length} onClick={()=>void run('Submitting videos',()=>renderAll(c.id))}>Generate all missing videos</Button>
           <Button disabled={disabled||!rights} onClick={()=>void run('Submitting speech',()=>generateAudio(c.id))}>Generate audio</Button>
           <Button disabled={disabled||!rights} onClick={()=>{setTab('Final edit');void run('Assembling',()=>assemble(c.id));}}>Assemble</Button>
-          <Button disabled={stopping||(!busy&&!h3Shots.some(s=>['QUEUED','RUNNING'].includes(videoJob(s)?.status??'')))} onClick={()=>void stopCampaign(c.id)}>Stop video jobs</Button>
+          <Button disabled={stopping||(!busy&&!h3Shots.some(s=>['QUEUED','RUNNING'].includes(videoJob(s)?.status??''))&&!c.shots.some(s=>audio(s)?.status==='QUEUED'))} onClick={()=>void stopCampaign(c.id)}>Stop production</Button>
           <Button size="sm" disabled={disabled} onClick={()=>{setTab('Queue');void run('Checking outputs',async()=>{for(const x of get(c.id).shots.filter(s=>s.type==='h3'&&s.job&&!s.pending&&videoJob(s)?.status==='SUCCEEDED')){if(stopRequested.current)break;await inspect(c.id,x.id);}});}}>Check rendered audio</Button>
         </div>
         {!!blockers.length&&<p className="text-xs text-amber-400">{blockers.join(' · ')}</p>}{progress&&busy&&<p className="text-xs text-muted">{progress}</p>}
@@ -201,10 +249,10 @@ export function UgcV2Studio({brandId,brandName}:{brandId:string;brandName:string
           <Card><CardTitle>{s.id} · Preview</CardTitle><div className="mt-2 flex min-h-48 items-center justify-center rounded-lg bg-black/30 p-2">{videoJob(s)?.status==='SUCCEEDED'?<video key={s.job} controls playsInline className="max-h-[420px] w-full" src={'/api/v1/comfy/jobs/'+s.job+'/video'}/>:c.assets.find(a=>a.id===(s.firstFrame??s.photo))?.fileId?<LibraryImage fileId={c.assets.find(a=>a.id===(s.firstFrame??s.photo))!.fileId!} className="h-[320px] w-full rounded" contain/>:<p className="text-muted">No preview</p>}</div><p className="mt-2 text-xs text-muted">{videoJob(s)?.status==='SUCCEEDED'?'Raw H3 output — post-production narration and music are not included.':s.type==='photo'?'Original photo — no H3 render required.':'Prepared reference image — not generated footage.'}</p><div className="mt-2 flex flex-wrap gap-2">{s.type==='h3'&&<Button variant="primary" disabled={!!blockers.length||s.pending||!!s.job&&!terminal(videoJob(s))} onClick={()=>void run('Rendering '+s.id,()=>render(c.id,s.id))}>{s.job?'Regenerate shot':'Generate shot'}</Button>}{s.job&&<Button disabled={s.pending} onClick={()=>void run('Inspecting '+s.id,async()=>{await inspect(c.id,s.id);})}>Inspect audio</Button>}</div>{s.pending&&<Notice tone="warn">Admission uncertain; reconcile in job history before retrying.</Notice>}{s.job&&<p className="break-all text-xs text-muted">Job {s.job} · {videoJob(s)?.status??'Not in recent history'} {videoJob(s)?.error}</p>}{videoJob(s)?.status==='SUCCEEDED'&&<label className="mt-2 flex gap-2 text-xs"><input type="checkbox" checked={!!s.accepted&&dialogueVerified(s)} disabled={!dialogueVerified(s)} onChange={e=>shot(c.id,s.id,{accepted:e.target.checked})}/>Accept take after playback and lip-sync/handling review</label>}</Card>
           <Card><CardTitle>{s.id} · Audio routing</CardTitle><p className="mt-2 text-sm">{s.script||'No speech'}</p>{s.voiceJob&&<audio className="my-2 w-full" controls preload="none" src={'/api/v1/comfy/jobs/'+s.voiceJob+'/audio'}/>}<p className="text-xs text-muted">{audio(s)?.status??'No recording'} · {audio(s)?.durationMs??'—'} ms / {s.durationSec*1000} ms {audio(s)?.error}</p>
           <AudioRoute shot={s} ready={ready(s)}/>
-          {s.type==='h3'&&<details className="mt-3 rounded-lg border border-border p-2"><summary className="cursor-pointer text-sm font-medium">Advanced shot settings · {s.references.length} refs</summary><div className="mt-3 space-y-2">        <Field label="H3 binding (automatic by default)"><Select value={defaultBinding(s)} disabled={s.pending||!!s.job} onChange={e=>shot(c.id,s.id,{binding:e.target.value==='ref'?'ref':e.target.value==='i2v'?'i2v':undefined})}><option value="ref">All model references (start image is guide only)</option><option value="i2v">One literal start image (other model refs not attached)</option></Select></Field>
-        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">{s.references.map((r,i)=>{const a=c.assets.find(a=>a.id===r.asset_id);return <div key={i} className="border border-border rounded p-2"><p className="text-xs">{r.order} · {r.asset_id} · {r.role} · {r.target}</p>{a?.fileId&&<LibraryImage fileId={a.fileId} className="h-20 w-full" contain/>}<p className="text-xs">{a?.approved?'Approved':'Needs approval'}</p>{!s.pending&&!s.job&&r.target!=='start_frame'&&<div className="space-y-1"><Select value={r.target} onChange={e=>shot(c.id,s.id,{references:s.references.map((x,j)=>j===i?{...x,target:e.target.value}:x)})}><option value="model_reference">Model reference</option><option value="image_generation_only">Image generation only</option><option value="qa_only">QA only</option><option value="edit_source">Edit source</option></Select><Input value={r.role} onChange={e=>shot(c.id,s.id,{references:s.references.map((x,j)=>j===i?{...x,role:e.target.value}:x)})}/><div className="flex gap-1"><Button size="sm" disabled={i<=1} onClick={()=>{const refs=[...s.references];[refs[i-1],refs[i]]=[refs[i]!,refs[i-1]!];shot(c.id,s.id,{references:refs.map((x,j)=>({...x,order:j+1}))});}}>Up</Button><Button size="sm" onClick={()=>shot(c.id,s.id,{references:s.references.filter((_,j)=>j!==i).map((x,j)=>({...x,order:j+1}))})}>Remove</Button></div></div>}</div>;})}</div>
-        {!s.pending&&!s.job&&<div className="flex gap-2"><Select value={refChoice} onChange={e=>setRefChoice(e.target.value)}><option value="">Select another registered asset</option>{c.assets.filter(a=>!s.references.some(r=>r.asset_id===a.id)).map(a=><option key={a.id} value={a.id}>{filename(a.path)}</option>)}</Select><Button disabled={!refChoice||!c.assets.some(a=>a.id===refChoice)||s.references.some(r=>r.asset_id===refChoice)} onClick={()=>{shot(c.id,s.id,{references:[...s.references,{asset_id:refChoice,role:'additional reference',target:'model_reference',order:s.references.length+1}]});setRefChoice('');}}>Add reference</Button></div>}
-        <Field label="H3 prompt"><Textarea rows={7} value={s.prompt} disabled={s.pending||!!s.job} onChange={e=>shot(c.id,s.id,{prompt:e.target.value})}/></Field>
+          {s.type==='h3'&&<details className="mt-3 rounded-lg border border-border p-2"><summary className="cursor-pointer text-sm font-medium">Advanced shot settings · {s.references.length} refs</summary><div className="mt-3 space-y-2">        <Field label="H3 binding (automatic by default)"><Select value={defaultBinding(s)} disabled={s.pending||!!s.job&&!terminal(videoJob(s))} onChange={e=>shot(c.id,s.id,{binding:e.target.value==='ref'?'ref':e.target.value==='i2v'?'i2v':undefined})}><option value="ref">All model references (start image is guide only)</option><option value="i2v">One literal start image (other model refs not attached)</option></Select></Field>
+        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">{s.references.map((r,i)=>{const a=c.assets.find(a=>a.id===r.asset_id);return <div key={i} className="border border-border rounded p-2"><p className="text-xs">{r.order} · {r.asset_id} · {r.role} · {r.target}</p>{a?.fileId&&<LibraryImage fileId={a.fileId} className="h-20 w-full" contain/>}<p className="text-xs">{a?.approved?'Approved':'Needs approval'}</p>{!s.pending&&(!s.job||terminal(videoJob(s)))&&r.target!=='start_frame'&&<div className="space-y-1"><Select value={r.target} onChange={e=>shot(c.id,s.id,{references:s.references.map((x,j)=>j===i?{...x,target:e.target.value}:x)})}><option value="model_reference">Model reference</option><option value="image_generation_only">Image generation only</option><option value="qa_only">QA only</option><option value="edit_source">Edit source</option></Select><Input value={r.role} onChange={e=>shot(c.id,s.id,{references:s.references.map((x,j)=>j===i?{...x,role:e.target.value}:x)})}/><div className="flex gap-1"><Button size="sm" disabled={i<=1} onClick={()=>{const refs=[...s.references];[refs[i-1],refs[i]]=[refs[i]!,refs[i-1]!];shot(c.id,s.id,{references:refs.map((x,j)=>({...x,order:j+1}))});}}>Up</Button><Button size="sm" onClick={()=>shot(c.id,s.id,{references:s.references.filter((_,j)=>j!==i).map((x,j)=>({...x,order:j+1}))})}>Remove</Button></div></div>}</div>;})}</div>
+        {!s.pending&&(!s.job||terminal(videoJob(s)))&&<div className="flex gap-2"><Select value={refChoice} onChange={e=>setRefChoice(e.target.value)}><option value="">Select another registered asset</option>{c.assets.filter(a=>!s.references.some(r=>r.asset_id===a.id)).map(a=><option key={a.id} value={a.id}>{filename(a.path)}</option>)}</Select><Button disabled={!refChoice||!c.assets.some(a=>a.id===refChoice)||s.references.some(r=>r.asset_id===refChoice)} onClick={()=>{shot(c.id,s.id,{references:[...s.references,{asset_id:refChoice,role:'additional reference',target:'model_reference',order:s.references.length+1}]});setRefChoice('');}}>Add reference</Button></div>}
+        <Field label="H3 prompt"><Textarea rows={7} value={s.prompt} disabled={s.pending||!!s.job&&!terminal(videoJob(s))} onChange={e=>shot(c.id,s.id,{prompt:e.target.value})}/></Field>
 </div></details>}
           {s.type==='photo'&&<p className="mt-2 text-xs text-muted">Original photo insert · {s.effect}. Narration is added in Final edit.</p>}
           </Card>

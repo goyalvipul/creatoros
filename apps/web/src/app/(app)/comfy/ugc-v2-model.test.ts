@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseV2, matchAsset, renderReferences, defaultBinding, dialogueVerified, audioRoute, needsVoice, routingError, speechFits, selectSpeechTake, resolveVoiceSelection, mergeLocalUgcCampaigns } from './ugc-v2-model';
+import { parseV2, matchAsset, renderReferences, defaultBinding, dialogueVerified, audioRoute, needsVoice, routingError, speechFits, selectSpeechTake, resolveVoiceSelection, mergeLocalUgcCampaigns, assemblyIssues, audioDifferences, restoreRenderedRoute } from './ugc-v2-model';
 const fixture=()=>({schema_version:'kemokem-ugc/2.0-proposed',campaigns:[{
  id:'mehak_ysl_libre_50ml_natural_v03',brand:'YSL Beauty',product:'Libre Eau de Parfum — original 50 mL spray',creator:'Mehak Thakur',aspectRatio:'9:16',final_duration_sec:32,
  asset_registry:Array.from({length:9},(_,i)=>({id:'A0'+(i+1),kind:i===0?'creator_reference':'generated_scene',path:'frames/a'+(i+1)+'.png'})),
@@ -123,5 +123,25 @@ describe('UGC browser migration',()=>{
     const extra={...old,id:'another-campaign'};
     expect(mergeLocalUgcCampaigns([server],[old,extra,extra])).toEqual([server,extra]);
     expect(mergeLocalUgcCampaigns([], [old])).toEqual([old]);
+  });
+});
+
+describe('Assembly preflight and audio recovery',()=>{
+  it('reports all blocking shots and does not require manual approval for preview',()=>{
+    const c={...parseV2(fixture())[0]!,projectId:'project'};
+    const issues=assemblyIssues(c,true,()=>true,()=>undefined);
+    expect(issues.filter(x=>x.action==='render').map(x=>x.shotId)).toEqual(['S01','S03','S04','S05']);
+    expect(issues.some(x=>x.message.includes('manual approval'))).toBe(false);
+  });
+  it('identifies an outdated recording and only restores proven settings',()=>{
+    const s={...parseV2(fixture())[0]!.shots[0]!,job:'render',voiceJob:'new',audioDirty:true};
+    expect(restoreRenderedRoute(s)).toBeNull();
+    const signal={stream:true,peakDb:-5,signal:true};
+    const d={status:'SUCCEEDED',error:null,workerId:'w',audioName:'audio.wav',audioFileId:null,uploadWorkerId:'w',lockRequested:true,attached:true,source:signal,output:signal,savedPurpose:'dialogue' as const,attachedVoiceJobId:'original',dispatch:{expectedName:'audio.wav',expectedLock:true,inputs:[],matches:true}};
+    const checked={...s,diagnostic:d,diagnosticJob:'render'};
+    expect(audioDifferences(checked)).toContain('Speech take changed (rendered original → selected new)');
+    expect(restoreRenderedRoute(checked)).toMatchObject({voiceJob:'original',audioDirty:false,accepted:false});
+    expect(dialogueVerified({...checked,...restoreRenderedRoute(checked)})).toBe(true);
+    expect(restoreRenderedRoute({...checked,diagnostic:{...d,savedPurpose:null}})).toBeNull();
   });
 });

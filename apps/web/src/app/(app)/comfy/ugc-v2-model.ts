@@ -128,7 +128,7 @@ export function routingError(s:Shot) {
   if(a.source==='library'&&!s.audioLibraryId)return 'Select one library audio file.';
   if(needsVoice(s)&&!s.script.trim())return 'Provide a VoiceStudio script.';
   if(a.source==='voice'&&a.edit==='mix')return 'Mixing the same narration with H3-conditioned speech could duplicate it. Choose clip audio or narration replacement.';
-  if(a.edit==='mix'&&a.purpose==='dialogue')return 'Do not mix narration over on-camera dialogue.';
+  if(a.edit==='mix'&&(a.purpose==='dialogue'||s.mode==='dialogue'))return 'Do not mix narration over on-camera dialogue.';
   return null;
 }
 /** Evidence is scoped to the current take; a configured change needs a new take. */
@@ -137,10 +137,10 @@ export function dialogueVerified(s:Shot) {
   if(s.audioDirty)return false;
   if(s.type==='photo')return true;
   const d=s.diagnosticJob===s.job?s.diagnostic:undefined;
-  const mustCheck=a.source!=='native'||(a.purpose==='dialogue'&&a.edit!=='mute');
+  const mustCheck=!!s.audioSource||a.source!=='native'||(a.purpose==='dialogue'&&a.edit!=='mute');
   if(!mustCheck)return true;
   if(!s.job||!d||d.status!=='SUCCEEDED')return false;
-  if(a.source==='native')return !d.attached&&d.lockRequested!==true&&d.output?.signal===true;
+  if(a.source==='native')return !d.attached&&d.lockRequested!==true&&!!d.output&&((a.purpose==='dialogue'||a.purpose==='narration'&&a.edit==='clip'||a.purpose==='music'&&a.edit==='clip')&&a.edit!=='mute'?d.output.signal===true:true);
   if(!d.attached||d.lockRequested!==a.lock||d.source?.signal!==true)return false;
   if(a.source==='library'&&d.audioFileId!==s.audioLibraryId)return false;
   if(a.source==='voice'&&s.audioReceipt&&d.audioName!==s.audioReceipt.name)return false;

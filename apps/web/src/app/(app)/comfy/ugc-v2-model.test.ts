@@ -1,147 +1,308 @@
 import { describe, expect, it } from 'vitest';
-import { parseV2, matchAsset, renderReferences, defaultBinding, dialogueVerified, audioRoute, needsVoice, routingError, speechFits, selectSpeechTake, resolveVoiceSelection, mergeLocalUgcCampaigns, assemblyIssues, audioDifferences, restoreRenderedRoute } from './ugc-v2-model';
-const fixture=()=>({schema_version:'kemokem-ugc/2.0-proposed',campaigns:[{
- id:'mehak_ysl_libre_50ml_natural_v03',brand:'YSL Beauty',product:'Libre Eau de Parfum — original 50 mL spray',creator:'Mehak Thakur',aspectRatio:'9:16',final_duration_sec:32,
- asset_registry:Array.from({length:9},(_,i)=>({id:'A0'+(i+1),kind:i===0?'creator_reference':'generated_scene',path:'frames/a'+(i+1)+'.png'})),
- shared_references:[{asset_id:'A01',role:'identity',target:'model_reference'}],
- segments:[['S01',0,7,'A05','dialogue'],['S03',12,19,'A06','dialogue'],['S04',19,24,'A07','vo'],['S05',24,32,'A09','dialogue']].map(([id,startSec,endSec,first_frame_asset_id,audio_mode])=>({id,startSec,endSec,durationSec:Number(endSec)-Number(startSec),continuity:'shot',inherit_shared:false,first_frame_asset_id,audio_mode,audio_script:'A natural recommendation.',h3_prompt:'Maintain product state.',references:[{asset_id:first_frame_asset_id,role:'approved start',target:'start_frame',order:1},{asset_id:'A03',role:'product side',target:'model_reference',order:2},{asset_id:'A08',role:'expected result',target:'qa_only',order:3}]})),
- edit_inserts:[{id:'S02',asset_id:'A02',startSec:7,endSec:12,audio_mode:'vo',audio_script:'Original Libre.',effect:'Fit original'}]
-}]});
-describe('V2 production contract',()=>{
- it('preserves five ordered shots, nine assets and the 32 second runtime',()=>{
-  const c=parseV2(fixture())[0]!;
-  expect(c.shots.map(s=>s.id)).toEqual(['S01','S02','S03','S04','S05']);
-  expect(c.assets).toHaveLength(9);expect(c.shots.filter(s=>s.type==='h3')).toHaveLength(4);expect(c.shots.filter(s=>s.mode!=='nat')).toHaveLength(5);expect(c.duration).toBe(32);
- });
- it('retains QA-only assets without passing them to H3; requires explicit binding',()=>{
-  const c=parseV2(fixture())[0]!,s=c.shots[0]!;
-  expect(()=>renderReferences(c,s)).toThrow('Choose actual H3 binding');
-  c.assets=c.assets.map(a=>({...a,fileId:a.id,approved:true}));s.binding='ref';
-  expect(renderReferences(c,s).map(r=>r.fileId)).toEqual(['A05','A03']);
-  s.binding='i2v';expect(renderReferences(c,s).map(r=>r.fileId)).toEqual(['A05']);
- });
- it('blocks missing approvals, duplicate filename matches and timeline gaps',()=>{
-  const c=parseV2(fixture())[0]!;c.shots[0]!.binding='ref';expect(()=>renderReferences(c,c.shots[0]!)).toThrow('Approve');
-  const a=c.assets[0]!;expect(matchAsset(a,[{id:'1',fileName:'a1.png'},{id:'2',fileName:'A1.PNG'}])).toBeUndefined();
-  expect(matchAsset(a,[{id:'1',fileName:'a1.png'}])).toBe('1');
-  const f=fixture();f.campaigns[0]!.edit_inserts[0]!.startSec=8;expect(()=>parseV2(f)).toThrow('Timeline');
- });
+import {
+  parseV2,
+  matchAsset,
+  renderReferences,
+  defaultBinding,
+  dialogueVerified,
+  audioRoute,
+  needsVoice,
+  routingError,
+  speechFits,
+  selectSpeechTake,
+  resolveVoiceSelection,
+  mergeLocalUgcCampaigns,
+  assemblyIssues,
+  audioDifferences,
+  restoreRenderedRoute,
+} from './ugc-v2-model';
+const fixture = () => ({
+  schema_version: 'kemokem-ugc/2.0-proposed',
+  campaigns: [
+    {
+      id: 'mehak_ysl_libre_50ml_natural_v03',
+      brand: 'YSL Beauty',
+      product: 'Libre Eau de Parfum — original 50 mL spray',
+      creator: 'Mehak Thakur',
+      aspectRatio: '9:16',
+      final_duration_sec: 32,
+      asset_registry: Array.from({ length: 9 }, (_, i) => ({
+        id: 'A0' + (i + 1),
+        kind: i === 0 ? 'creator_reference' : 'generated_scene',
+        path: 'frames/a' + (i + 1) + '.png',
+      })),
+      shared_references: [{ asset_id: 'A01', role: 'identity', target: 'model_reference' }],
+      segments: [
+        ['S01', 0, 7, 'A05', 'dialogue'],
+        ['S03', 12, 19, 'A06', 'dialogue'],
+        ['S04', 19, 24, 'A07', 'vo'],
+        ['S05', 24, 32, 'A09', 'dialogue'],
+      ].map(([id, startSec, endSec, first_frame_asset_id, audio_mode]) => ({
+        id,
+        startSec,
+        endSec,
+        durationSec: Number(endSec) - Number(startSec),
+        continuity: 'shot',
+        inherit_shared: false,
+        first_frame_asset_id,
+        audio_mode,
+        audio_script: 'A natural recommendation.',
+        h3_prompt: 'Maintain product state.',
+        references: [
+          { asset_id: first_frame_asset_id, role: 'approved start', target: 'start_frame', order: 1 },
+          { asset_id: 'A03', role: 'product side', target: 'model_reference', order: 2 },
+          { asset_id: 'A08', role: 'expected result', target: 'qa_only', order: 3 },
+        ],
+      })),
+      edit_inserts: [
+        {
+          id: 'S02',
+          asset_id: 'A02',
+          startSec: 7,
+          endSec: 12,
+          audio_mode: 'vo',
+          audio_script: 'Original Libre.',
+          effect: 'Fit original',
+        },
+      ],
+    },
+  ],
+});
+describe('V2 production contract', () => {
+  it('preserves five ordered shots, nine assets and the 32 second runtime', () => {
+    const c = parseV2(fixture())[0]!;
+    expect(c.shots.map((s) => s.id)).toEqual(['S01', 'S02', 'S03', 'S04', 'S05']);
+    expect(c.assets).toHaveLength(9);
+    expect(c.shots.filter((s) => s.type === 'h3')).toHaveLength(4);
+    expect(c.shots.filter((s) => s.mode !== 'nat')).toHaveLength(5);
+    expect(c.duration).toBe(32);
+  });
+  it('retains QA-only assets without passing them to H3; requires explicit binding', () => {
+    const c = parseV2(fixture())[0]!,
+      s = c.shots[0]!;
+    expect(() => renderReferences(c, s)).toThrow('Choose actual H3 binding');
+    c.assets = c.assets.map((a) => ({ ...a, fileId: a.id, approved: true }));
+    s.binding = 'ref';
+    expect(renderReferences(c, s).map((r) => r.fileId)).toEqual(['A05', 'A03']);
+    s.binding = 'i2v';
+    expect(renderReferences(c, s).map((r) => r.fileId)).toEqual(['A05']);
+  });
+  it('blocks missing approvals, duplicate filename matches and timeline gaps', () => {
+    const c = parseV2(fixture())[0]!;
+    c.shots[0]!.binding = 'ref';
+    expect(() => renderReferences(c, c.shots[0]!)).toThrow('Approve');
+    const a = c.assets[0]!;
+    expect(
+      matchAsset(a, [
+        { id: '1', fileName: 'a1.png' },
+        { id: '2', fileName: 'A1.PNG' },
+      ]),
+    ).toBeUndefined();
+    expect(matchAsset(a, [{ id: '1', fileName: 'a1.png' }])).toBe('1');
+    const f = fixture();
+    f.campaigns[0]!.edit_inserts[0]!.startSec = 8;
+    expect(() => parseV2(f)).toThrow('Timeline');
+  });
 });
 
-describe('Automatic binding and audio evidence',()=>{
-  it('keeps all model references unless explicitly overridden',()=>{
-    const shot=parseV2(fixture())[0]!.shots[0]!;
+describe('Automatic binding and audio evidence', () => {
+  it('keeps all model references unless explicitly overridden', () => {
+    const shot = parseV2(fixture())[0]!.shots[0]!;
     expect(defaultBinding(shot)).toBe('ref');
-    expect(defaultBinding({...shot,binding:'i2v'})).toBe('i2v');
+    expect(defaultBinding({ ...shot, binding: 'i2v' })).toBe('i2v');
   });
-  it('does not treat job success or a silent stream as verified dialogue',()=>{
-    const shot={...parseV2(fixture())[0]!.shots[0]!,job:'take-1'};
+  it('does not treat job success or a silent stream as verified dialogue', () => {
+    const shot = { ...parseV2(fixture())[0]!.shots[0]!, job: 'take-1' };
     expect(dialogueVerified(shot)).toBe(false);
-    const signal={stream:true,peakDb:-10,signal:true};
-    const d={status:'SUCCEEDED',error:null,workerId:'worker',audioName:'speech.wav',audioFileId:null,uploadWorkerId:'worker',lockRequested:true,attached:true,source:signal,output:signal};
-    expect(dialogueVerified({...shot,diagnosticJob:'take-1',diagnostic:d})).toBe(true);
-    expect(dialogueVerified({...shot,diagnosticJob:'older-take',diagnostic:d})).toBe(false);
-    expect(dialogueVerified({...shot,diagnosticJob:'take-1',diagnostic:{...d,output:{stream:true,peakDb:-91,signal:false}}})).toBe(false);
-    expect(dialogueVerified({...shot,diagnosticJob:'take-1',diagnostic:{...d,attached:false}})).toBe(false);
-    expect(dialogueVerified({...shot,mode:'vo'})).toBe(true);
+    const signal = { stream: true, peakDb: -10, signal: true };
+    const d = {
+      status: 'SUCCEEDED',
+      error: null,
+      workerId: 'worker',
+      audioName: 'speech.wav',
+      audioFileId: null,
+      uploadWorkerId: 'worker',
+      lockRequested: true,
+      attached: true,
+      source: signal,
+      output: signal,
+    };
+    expect(dialogueVerified({ ...shot, diagnosticJob: 'take-1', diagnostic: d })).toBe(true);
+    expect(dialogueVerified({ ...shot, diagnosticJob: 'older-take', diagnostic: d })).toBe(false);
+    expect(
+      dialogueVerified({
+        ...shot,
+        diagnosticJob: 'take-1',
+        diagnostic: { ...d, output: { stream: true, peakDb: -91, signal: false } },
+      }),
+    ).toBe(false);
+    expect(
+      dialogueVerified({ ...shot, diagnosticJob: 'take-1', diagnostic: { ...d, attached: false } }),
+    ).toBe(false);
+    expect(dialogueVerified({ ...shot, mode: 'vo' })).toBe(true);
   });
 });
 
-describe('Independent H3 routing',()=>{
-  it('preserves preexisting dialogue and post-narration defaults',()=>{
-    const c=parseV2(fixture())[0]!;
-    expect(audioRoute(c.shots[0]!)).toMatchObject({source:'voice',lock:true,edit:'clip'});
-    expect(audioRoute(c.shots[3]!)).toMatchObject({source:'native',lock:false,edit:'narration'});
-    expect(audioRoute(c.shots[1]!)).toMatchObject({source:'native',lock:false,edit:'narration'});
+describe('Independent H3 routing', () => {
+  it('preserves preexisting dialogue and post-narration defaults', () => {
+    const c = parseV2(fixture())[0]!;
+    expect(audioRoute(c.shots[0]!)).toMatchObject({ source: 'voice', lock: true, edit: 'clip' });
+    expect(audioRoute(c.shots[3]!)).toMatchObject({ source: 'native', lock: false, edit: 'narration' });
+    expect(audioRoute(c.shots[1]!)).toMatchObject({ source: 'native', lock: false, edit: 'narration' });
   });
-  it('allows locked offscreen narration and unlocked reference without requiring a second audio track',()=>{
-    const s={...parseV2(fixture())[0]!.shots[3]!,audioSource:'voice' as const,audioLock:true,editAudio:'clip' as const};
-    expect(audioRoute(s)).toMatchObject({source:'voice',lock:true,purpose:'narration',edit:'clip'});
+  it('allows locked offscreen narration and unlocked reference without requiring a second audio track', () => {
+    const s = {
+      ...parseV2(fixture())[0]!.shots[3]!,
+      audioSource: 'voice' as const,
+      audioLock: true,
+      editAudio: 'clip' as const,
+    };
+    expect(audioRoute(s)).toMatchObject({ source: 'voice', lock: true, purpose: 'narration', edit: 'clip' });
     expect(needsVoice(s)).toBe(true);
     expect(routingError(s)).toBeNull();
-    expect(audioRoute({...s,audioLock:false}).lock).toBe(false);
-    expect(routingError({...s,editAudio:'mix'})).toContain('duplicate');
+    expect(audioRoute({ ...s, audioLock: false }).lock).toBe(false);
+    expect(routingError({ ...s, editAudio: 'mix' })).toContain('duplicate');
   });
-  it('does not request VoiceStudio speech for native clip audio',()=>{
-    const s={...parseV2(fixture())[0]!.shots[0]!,audioSource:'native' as const,editAudio:'clip' as const,audioLock:true};
+  it('does not request VoiceStudio speech for native clip audio', () => {
+    const s = {
+      ...parseV2(fixture())[0]!.shots[0]!,
+      audioSource: 'native' as const,
+      editAudio: 'clip' as const,
+      audioLock: true,
+    };
     expect(audioRoute(s).lock).toBe(false);
     expect(needsVoice(s)).toBe(false);
     expect(dialogueVerified(s)).toBe(false);
   });
-  it('does not verify a changed route against a previous take',()=>{
-    const s={...parseV2(fixture())[0]!.shots[3]!,audioDirty:true,job:'prior'};
+  it('does not verify a changed route against a previous take', () => {
+    const s = { ...parseV2(fixture())[0]!.shots[3]!, audioDirty: true, job: 'prior' };
     expect(dialogueVerified(s)).toBe(false);
   });
-  it('requires a library file and permits native ambience under post narration',()=>{
-    const s=parseV2(fixture())[0]!.shots[3]!;
-    expect(routingError({...s,audioSource:'library'})).toContain('library');
-    expect(routingError({...s,editAudio:'mix'})).toBeNull();
+  it('requires a library file and permits native ambience under post narration', () => {
+    const s = parseV2(fixture())[0]!.shots[3]!;
+    expect(routingError({ ...s, audioSource: 'library' })).toContain('library');
+    expect(routingError({ ...s, editAudio: 'mix' })).toBeNull();
   });
 });
 
-describe('Speech retakes',()=>{
-  it('requires a successful recording with a measured duration that fits',()=>{
-    expect(speechFits({status:'SUCCEEDED',durationMs:4043},7)).toBe(true);
-    expect(speechFits({status:'FAILED',durationMs:4043},7)).toBe(false);
-    expect(speechFits({status:'SUCCEEDED',durationMs:7001},7)).toBe(false);
-    expect(speechFits({status:'SUCCEEDED'},7)).toBe(false);
+describe('Speech retakes', () => {
+  it('requires a successful recording with a measured duration that fits', () => {
+    expect(speechFits({ status: 'SUCCEEDED', durationMs: 4043 }, 7)).toBe(true);
+    expect(speechFits({ status: 'FAILED', durationMs: 4043 }, 7)).toBe(false);
+    expect(speechFits({ status: 'SUCCEEDED', durationMs: 7001 }, 7)).toBe(false);
+    expect(speechFits({ status: 'SUCCEEDED' }, 7)).toBe(false);
   });
-  it('retains previous voice and video IDs when replacing H3 speech',()=>{
-    const s={...parseV2(fixture())[0]!.shots[0]!,voiceJob:'original',job:'video',accepted:true,
-      speechCandidate:{requestId:'req',workerId:'w',profileId:'p',profileRevision:'r',text:'Speech',speed:1,jobId:'new'}};
-    const result={...s,...selectSpeechTake(s,'new')};
-    expect(result.voiceJob).toBe('new');expect(result.job).toBe('video');
-    expect(result.previousVoiceJobs).toEqual(['original']);expect(result.audioDirty).toBe(true);
-    expect(result.accepted).toBe(false);expect(result.speechCandidate).toBeUndefined();
-    expect({...result,...selectSpeechTake(result,'original')}).toMatchObject({voiceJob:'original',previousVoiceJobs:['new'],job:'video'});
+  it('retains previous voice and video IDs when replacing H3 speech', () => {
+    const s = {
+      ...parseV2(fixture())[0]!.shots[0]!,
+      voiceJob: 'original',
+      job: 'video',
+      accepted: true,
+      speechCandidate: {
+        requestId: 'req',
+        workerId: 'w',
+        profileId: 'p',
+        profileRevision: 'r',
+        text: 'Speech',
+        speed: 1,
+        jobId: 'new',
+      },
+    };
+    const result = { ...s, ...selectSpeechTake(s, 'new') };
+    expect(result.voiceJob).toBe('new');
+    expect(result.job).toBe('video');
+    expect(result.previousVoiceJobs).toEqual(['original']);
+    expect(result.audioDirty).toBe(true);
+    expect(result.accepted).toBe(false);
+    expect(result.speechCandidate).toBeUndefined();
+    expect({ ...result, ...selectSpeechTake(result, 'original') }).toMatchObject({
+      voiceJob: 'original',
+      previousVoiceJobs: ['new'],
+      job: 'video',
+    });
   });
-  it('changes post-production narration without requiring a new H3 render',()=>{
-    const s={...parseV2(fixture())[0]!.shots[3]!,voiceJob:'original',job:'video',accepted:true};
-    const result={...s,...selectSpeechTake(s,'new')};
-    expect(result.audioDirty).toBe(false);expect(result.job).toBe('video');
+  it('changes post-production narration without requiring a new H3 render', () => {
+    const s = { ...parseV2(fixture())[0]!.shots[3]!, voiceJob: 'original', job: 'video', accepted: true };
+    const result = { ...s, ...selectSpeechTake(s, 'new') };
+    expect(result.audioDirty).toBe(false);
+    expect(result.job).toBe('video');
     expect(result.previousVoiceJobs).toEqual(['original']);
   });
 });
 
-describe('Selectable saved voices',()=>{
-  const defaults={workerId:'3060',profileId:'default',profileRevision:'r1'};
-  it('inherits creator defaults and respects campaign and shot choices',()=>{
-    const c=parseV2(fixture())[0]!,s=c.shots[0]!;
-    expect(resolveVoiceSelection(c,s,defaults)).toEqual(defaults);
-    const chosen={workerId:'3090',profileId:'selected',profileRevision:'r2'};
-    const campaign={...c,voiceWorker:chosen.workerId,voiceId:chosen.profileId,voiceRevision:chosen.profileRevision};
-    expect(resolveVoiceSelection(campaign,s,defaults)).toEqual(chosen);
-    expect(resolveVoiceSelection(campaign,{...s,voiceOverride:defaults},defaults)).toEqual(defaults);
-    expect(resolveVoiceSelection({...campaign,voiceId:''},s,defaults)).toBeUndefined();
+describe('Selectable saved voices', () => {
+  const defaults = { workerId: '3060', profileId: 'default', profileRevision: 'r1' };
+  it('inherits creator defaults and respects campaign and shot choices', () => {
+    const c = parseV2(fixture())[0]!,
+      s = c.shots[0]!;
+    expect(resolveVoiceSelection(c, s, defaults)).toEqual(defaults);
+    const chosen = { workerId: '3090', profileId: 'selected', profileRevision: 'r2' };
+    const campaign = {
+      ...c,
+      voiceWorker: chosen.workerId,
+      voiceId: chosen.profileId,
+      voiceRevision: chosen.profileRevision,
+    };
+    expect(resolveVoiceSelection(campaign, s, defaults)).toEqual(chosen);
+    expect(resolveVoiceSelection(campaign, { ...s, voiceOverride: defaults }, defaults)).toEqual(defaults);
+    expect(resolveVoiceSelection({ ...campaign, voiceId: '' }, s, defaults)).toBeUndefined();
   });
 });
 
-describe('UGC browser migration',()=>{
-  it('preserves server edits and adds missing local campaign IDs only once',()=>{
-    const old=parseV2(fixture())[0]!;
-    const server={...old,product:'Server edit',rightsConfirmed:true};
-    const extra={...old,id:'another-campaign'};
-    expect(mergeLocalUgcCampaigns([server],[old,extra,extra])).toEqual([server,extra]);
+describe('UGC browser migration', () => {
+  it('preserves server edits and adds missing local campaign IDs only once', () => {
+    const old = parseV2(fixture())[0]!;
+    const server = { ...old, product: 'Server edit', rightsConfirmed: true };
+    const extra = { ...old, id: 'another-campaign' };
+    expect(mergeLocalUgcCampaigns([server], [old, extra, extra])).toEqual([server, extra]);
     expect(mergeLocalUgcCampaigns([], [old])).toEqual([old]);
   });
 });
 
-describe('Assembly preflight and audio recovery',()=>{
-  it('reports all blocking shots and does not require manual approval for preview',()=>{
-    const c={...parseV2(fixture())[0]!,projectId:'project'};
-    const issues=assemblyIssues(c,true,()=>true,()=>undefined);
-    expect(issues.filter(x=>x.action==='render').map(x=>x.shotId)).toEqual(['S01','S03','S04','S05']);
-    expect(issues.some(x=>x.message.includes('manual approval'))).toBe(false);
+describe('Assembly preflight and audio recovery', () => {
+  it('reports all blocking shots and does not require manual approval for preview', () => {
+    const c = { ...parseV2(fixture())[0]!, projectId: 'project' };
+    const issues = assemblyIssues(
+      c,
+      true,
+      () => true,
+      () => undefined,
+    );
+    expect(issues.filter((x) => x.action === 'render').map((x) => x.shotId)).toEqual([
+      'S01',
+      'S03',
+      'S04',
+      'S05',
+    ]);
+    expect(issues.some((x) => x.message.includes('manual approval'))).toBe(false);
   });
-  it('identifies an outdated recording and only restores proven settings',()=>{
-    const s={...parseV2(fixture())[0]!.shots[0]!,job:'render',voiceJob:'new',audioDirty:true};
+  it('identifies an outdated recording and only restores proven settings', () => {
+    const s = { ...parseV2(fixture())[0]!.shots[0]!, job: 'render', voiceJob: 'new', audioDirty: true };
     expect(restoreRenderedRoute(s)).toBeNull();
-    const signal={stream:true,peakDb:-5,signal:true};
-    const d={status:'SUCCEEDED',error:null,workerId:'w',audioName:'audio.wav',audioFileId:null,uploadWorkerId:'w',lockRequested:true,attached:true,source:signal,output:signal,savedPurpose:'dialogue' as const,attachedVoiceJobId:'original',dispatch:{expectedName:'audio.wav',expectedLock:true,inputs:[],matches:true}};
-    const checked={...s,diagnostic:d,diagnosticJob:'render'};
+    const signal = { stream: true, peakDb: -5, signal: true };
+    const d = {
+      status: 'SUCCEEDED',
+      error: null,
+      workerId: 'w',
+      audioName: 'audio.wav',
+      audioFileId: null,
+      uploadWorkerId: 'w',
+      lockRequested: true,
+      attached: true,
+      source: signal,
+      output: signal,
+      savedPurpose: 'dialogue' as const,
+      attachedVoiceJobId: 'original',
+      dispatch: { expectedName: 'audio.wav', expectedLock: true, inputs: [], matches: true },
+    };
+    const checked = { ...s, diagnostic: d, diagnosticJob: 'render' };
     expect(audioDifferences(checked)).toContain('Speech take changed (rendered original → selected new)');
-    expect(restoreRenderedRoute(checked)).toMatchObject({voiceJob:'original',audioDirty:false,accepted:false});
-    expect(dialogueVerified({...checked,...restoreRenderedRoute(checked)})).toBe(true);
-    expect(restoreRenderedRoute({...checked,diagnostic:{...d,savedPurpose:null}})).toBeNull();
+    expect(restoreRenderedRoute(checked)).toMatchObject({
+      voiceJob: 'original',
+      audioDirty: false,
+      accepted: false,
+    });
+    expect(dialogueVerified({ ...checked, ...restoreRenderedRoute(checked) })).toBe(true);
+    expect(restoreRenderedRoute({ ...checked, diagnostic: { ...d, savedPurpose: null } })).toBeNull();
   });
 });

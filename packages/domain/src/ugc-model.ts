@@ -1,47 +1,160 @@
 export type Asset = { id: string; kind: string; path: string; fileId?: string; approved?: boolean };
 export type Ref = { asset_id: string; role: string; target: string; order: number };
-export type AudioSignal = { stream: boolean; peakDb: number | null; meanDb?:number|null; durationSec?:number|null; signal: boolean | null };
+export type AudioSignal = {
+  stream: boolean;
+  peakDb: number | null;
+  meanDb?: number | null;
+  durationSec?: number | null;
+  signal: boolean | null;
+};
 export type AudioDiagnostic = {
-  status: string; error: string | null; workerId: string | null;
-  audioName: string | null; audioFileId: string | null; uploadWorkerId: string | null;
-  lockRequested: boolean | null; attached: boolean;
-  output: AudioSignal | null; source: AudioSignal | null;
-  dispatch?: {expectedName:string|null;expectedLock:boolean;inputs:{name:string|null;locked:boolean;startFrame:number;endFrame:number}[];matches:boolean}|null;
-  dispatchPromptId?: string|null;
-  attachedVoiceJobId?:string|null; sourceIdentity?:string; sourceError?:string|null; inspectedAt?:string;
-  savedPurpose?:AudioPurpose|null;
-  comparison?:{correlation:number;offsetMs:number;sourceDurationSec:number;outputDurationSec:number}|null;
+  status: string;
+  error: string | null;
+  workerId: string | null;
+  audioName: string | null;
+  audioFileId: string | null;
+  uploadWorkerId: string | null;
+  lockRequested: boolean | null;
+  attached: boolean;
+  output: AudioSignal | null;
+  source: AudioSignal | null;
+  dispatch?: {
+    expectedName: string | null;
+    expectedLock: boolean;
+    inputs: { name: string | null; locked: boolean; startFrame: number; endFrame: number }[];
+    matches: boolean;
+  } | null;
+  dispatchPromptId?: string | null;
+  attachedVoiceJobId?: string | null;
+  sourceIdentity?: string;
+  sourceError?: string | null;
+  inspectedAt?: string;
+  savedPurpose?: AudioPurpose | null;
+  comparison?: {
+    correlation: number;
+    offsetMs: number;
+    sourceDurationSec: number;
+    outputDurationSec: number;
+  } | null;
 };
-export type AudioSource = 'native'|'voice'|'library';
-export type AudioPurpose = 'dialogue'|'narration'|'music'|'reference';
-export type EditAudio = 'clip'|'narration'|'mix'|'mute';
-export type VoiceSelection = {workerId:string;profileId:string;profileRevision:string};
-export type SpeechTakeRequest = {requestId:string;workerId:string;profileId:string;profileRevision:string;text:string;speed:number;jobId?:string};
+export type AudioSource = 'native' | 'voice' | 'library';
+export type AudioPurpose = 'dialogue' | 'narration' | 'music' | 'reference';
+export type EditAudio = 'clip' | 'narration' | 'mix' | 'mute';
+export type VoiceSelection = { workerId: string; profileId: string; profileRevision: string };
+export type SpeechTakeRequest = {
+  requestId: string;
+  workerId: string;
+  profileId: string;
+  profileRevision: string;
+  text: string;
+  speed: number;
+  jobId?: string;
+};
 export type Shot = {
-  id: string; startSec: number; endSec: number; durationSec: number; type: 'h3' | 'photo';
-  mode: 'dialogue' | 'vo' | 'nat'; script: string; prompt: string; references: Ref[];
-  firstFrame?: string; targetFrame?: string; photo?: string; effect?: string; audioFile?: string;
-  binding?: 'ref' | 'i2v'; voiceJob?: string; voiceRequest?: string;
-  speechCandidate?: SpeechTakeRequest; previousVoiceJobs?: string[];
-  voiceOverride?: VoiceSelection; voiceAdmission?: SpeechTakeRequest;
-  job?: string; pending?: boolean; accepted?: boolean; previousJobs?: string[];
-  audioSource?: AudioSource; audioLock?: boolean; audioPurpose?: AudioPurpose; audioLibraryId?: string;
-  editAudio?: EditAudio; clipGain?: number; narrationGain?: number; audioDirty?: boolean;
-  diagnostic?: AudioDiagnostic; diagnosticJob?: string; audioReceipt?: { name: string; workerId: string; voiceJob: string };
+  id: string;
+  startSec: number;
+  endSec: number;
+  durationSec: number;
+  type: 'h3' | 'photo';
+  mode: 'dialogue' | 'vo' | 'nat';
+  script: string;
+  prompt: string;
+  references: Ref[];
+  firstFrame?: string;
+  targetFrame?: string;
+  photo?: string;
+  effect?: string;
+  audioFile?: string;
+  binding?: 'ref' | 'i2v';
+  voiceJob?: string;
+  voiceRequest?: string;
+  speechCandidate?: SpeechTakeRequest;
+  previousVoiceJobs?: string[];
+  voiceOverride?: VoiceSelection;
+  voiceAdmission?: SpeechTakeRequest;
+  job?: string;
+  pending?: boolean;
+  accepted?: boolean;
+  previousJobs?: string[];
+  audioSource?: AudioSource;
+  audioLock?: boolean;
+  audioPurpose?: AudioPurpose;
+  audioLibraryId?: string;
+  editAudio?: EditAudio;
+  clipGain?: number;
+  narrationGain?: number;
+  audioDirty?: boolean;
+  diagnostic?: AudioDiagnostic;
+  diagnosticJob?: string;
+  audioReceipt?: { name: string; workerId: string; voiceJob: string };
 };
-export type SmartRange={startFrame:number;endFrame:number};
-export type SmartShot={id:string;frames:number;startFrame:number;endFrame:number;protected:boolean;reason:string;activity:SmartRange[];speechActivity?:SmartRange[];speechDetector?:'webrtc-vad'|'energy-fallback'|'not-speech';black:SmartRange[];freeze:SmartRange[];contactSheet?:string;narrationOffsetFrames:number;meanMotion:number;};
-export type SmartPlan={version:1;fps:30;fingerprint:string;analysisExportId?:string;shots:SmartShot[];normalize:boolean;fade:boolean;};
-export type SmartReport={durationSec:number;black:SmartRange[];freeze:SmartRange[];quiet:SmartRange[];integratedLufs:number|null;truePeakDb:number|null;warnings:string[];boundaryGaps?:{afterShot:string;beforeShot:string;seconds:number;protectedAction:boolean}[];originalDurationSec?:number;removedSec?:number;sourceExportId?:string;cuts?:{id:string;startFrame:number;endFrame:number;narrationOffsetFrames:number}[]};
+export type SmartRange = { startFrame: number; endFrame: number };
+export type SmartShot = {
+  id: string;
+  frames: number;
+  startFrame: number;
+  endFrame: number;
+  protected: boolean;
+  reason: string;
+  activity: SmartRange[];
+  speechActivity?: SmartRange[];
+  speechDetector?: 'webrtc-vad' | 'energy-fallback' | 'not-speech';
+  black: SmartRange[];
+  freeze: SmartRange[];
+  contactSheet?: string;
+  narrationOffsetFrames: number;
+  meanMotion: number;
+};
+export type SmartPlan = {
+  version: 1;
+  fps: 30;
+  fingerprint: string;
+  analysisExportId?: string;
+  shots: SmartShot[];
+  normalize: boolean;
+  fade: boolean;
+};
+export type SmartReport = {
+  durationSec: number;
+  black: SmartRange[];
+  freeze: SmartRange[];
+  quiet: SmartRange[];
+  integratedLufs: number | null;
+  truePeakDb: number | null;
+  warnings: string[];
+  boundaryGaps?: { afterShot: string; beforeShot: string; seconds: number; protectedAction: boolean }[];
+  originalDurationSec?: number;
+  removedSec?: number;
+  sourceExportId?: string;
+  cuts?: { id: string; startFrame: number; endFrame: number; narrationOffsetFrames: number }[];
+};
 export type Campaign = {
-  id: string; brand: string; product: string; creator: string; duration: number; assets: Asset[];
-  shots: Shot[]; source: Record<string, unknown>; projectId?: string; projectPending?: boolean;
+  id: string;
+  brand: string;
+  product: string;
+  creator: string;
+  duration: number;
+  assets: Asset[];
+  shots: Shot[];
+  source: Record<string, unknown>;
+  projectId?: string;
+  projectPending?: boolean;
   rightsConfirmed?: boolean;
-  exportReviews?: Record<string,string[]>;
-  smartPlan?: SmartPlan; smartReport?: SmartReport;
-  videoWorker?: string; voiceWorker?: string; voiceId?: string; voiceRevision?: string;
-  music?: string; roomtone?: string; sfx?: string; sfxAt?: number; review?: string[];
-  musicGain?: number; roomtoneGain?: number; sfxGain?: number;
+  exportReviews?: Record<string, string[]>;
+  smartPlan?: SmartPlan;
+  smartReport?: SmartReport;
+  videoWorker?: string;
+  voiceWorker?: string;
+  voiceId?: string;
+  voiceRevision?: string;
+  music?: string;
+  roomtone?: string;
+  sfx?: string;
+  sfxAt?: number;
+  review?: string[];
+  musicGain?: number;
+  roomtoneGain?: number;
+  sfxGain?: number;
 };
 function obj(v: unknown): Record<string, unknown> {
   if (!v || typeof v !== 'object' || Array.isArray(v)) throw Error('Expected object');
@@ -62,210 +175,488 @@ function arr(v: unknown, label: string, max = 200): Record<string, unknown>[] {
 export const filename = (p: string) => p.split(/[\\/]/).pop() ?? p;
 export function parseV2(raw: unknown): Campaign[] {
   const root = obj(raw);
-  if (root.schema_version !== 'kemokem-ugc/2.0-proposed' && root.schema_version !== 'kemokem-ugc/2.0') throw Error('Expected Kemokem UGC V2 JSON');
+  if (root.schema_version !== 'kemokem-ugc/2.0-proposed' && root.schema_version !== 'kemokem-ugc/2.0')
+    throw Error('Expected Kemokem UGC V2 JSON');
   const campaigns = arr(root.campaigns, 'campaigns', 100);
   if (!campaigns.length) throw Error('No campaigns');
   const seen = new Set<string>();
-  return campaigns.map(c => {
+  return campaigns.map((c) => {
     const id = str(c.id, 'campaign ID', 120);
     if (seen.has(id)) throw Error('Duplicate campaign ID');
     seen.add(id);
     if (c.aspectRatio !== '9:16') throw Error('V2 currently supports 9:16 only');
-    const assets: Asset[] = arr(c.asset_registry, 'assets').map(a => ({id: str(a.id,'asset ID',120),kind: str(a.kind,'asset kind',80),path: str(a.path,'asset path',500)}));
-    const assetIds = new Set(assets.map(a => a.id));
+    const assets: Asset[] = arr(c.asset_registry, 'assets').map((a) => ({
+      id: str(a.id, 'asset ID', 120),
+      kind: str(a.kind, 'asset kind', 80),
+      path: str(a.path, 'asset path', 500),
+    }));
+    const assetIds = new Set(assets.map((a) => a.id));
     if (assetIds.size !== assets.length) throw Error('Duplicate asset ID');
-    function asset(v: unknown) { const id = str(v,'asset ID',120); if (!assetIds.has(id)) throw Error('Unknown asset '+id); return id; }
+    function asset(v: unknown) {
+      const id = str(v, 'asset ID', 120);
+      if (!assetIds.has(id)) throw Error('Unknown asset ' + id);
+      return id;
+    }
     const shared = arr(c.shared_references ?? [], 'shared references');
-    const shots: Shot[] = [...arr(c.segments,'segments',60).map(s => makeShot(s,'h3')), ...arr(c.edit_inserts ?? [],'edit inserts',60).map(s => makeShot(s,'photo'))];
-    function makeShot(s: Record<string,unknown>, type: Shot['type']): Shot {
-      const startSec = num(s.startSec,'start'), endSec = num(s.endSec,'end'), durationSec = endSec-startSec;
-      if (durationSec < 1 || durationSec > 10 || (s.durationSec !== undefined && s.durationSec !== durationSec)) throw Error('Shot length must be 1–10 seconds and match its interval');
+    const shots: Shot[] = [
+      ...arr(c.segments, 'segments', 60).map((s) => makeShot(s, 'h3')),
+      ...arr(c.edit_inserts ?? [], 'edit inserts', 60).map((s) => makeShot(s, 'photo')),
+    ];
+    function makeShot(s: Record<string, unknown>, type: Shot['type']): Shot {
+      const startSec = num(s.startSec, 'start'),
+        endSec = num(s.endSec, 'end'),
+        durationSec = endSec - startSec;
+      if (
+        durationSec < 1 ||
+        durationSec > 10 ||
+        (s.durationSec !== undefined && s.durationSec !== durationSec)
+      )
+        throw Error('Shot length must be 1–10 seconds and match its interval');
       const mode = s.audio_mode;
       if (mode !== 'dialogue' && mode !== 'vo' && mode !== 'nat') throw Error('Unknown audio mode');
-      if (type === 'photo' && mode === 'dialogue') throw Error('Photo inserts cannot have lip-synced dialogue');
-      const references = type === 'h3' ? [...(s.inherit_shared === true ? shared : []), ...arr(s.references,'references')].map((r,i) => {
-        const target = str(r.target,'reference target',80);
-        if (!['start_frame','model_reference','image_generation_only','qa_only','edit_source'].includes(target)) throw Error('Unsupported reference role: '+target);
-        return {asset_id:asset(r.asset_id), role:str(r.role,'role',200),target,order:typeof r.order === 'number' ? r.order : i+1};
-      }).sort((a,b)=>a.order-b.order) : [];
+      if (type === 'photo' && mode === 'dialogue')
+        throw Error('Photo inserts cannot have lip-synced dialogue');
+      const references =
+        type === 'h3'
+          ? [...(s.inherit_shared === true ? shared : []), ...arr(s.references, 'references')]
+              .map((r, i) => {
+                const target = str(r.target, 'reference target', 80);
+                if (
+                  ![
+                    'start_frame',
+                    'model_reference',
+                    'image_generation_only',
+                    'qa_only',
+                    'edit_source',
+                  ].includes(target)
+                )
+                  throw Error('Unsupported reference role: ' + target);
+                return {
+                  asset_id: asset(r.asset_id),
+                  role: str(r.role, 'role', 200),
+                  target,
+                  order: typeof r.order === 'number' ? r.order : i + 1,
+                };
+              })
+              .sort((a, b) => a.order - b.order)
+          : [];
       const firstFrame = type === 'h3' ? asset(s.first_frame_asset_id) : undefined;
-      if (type === 'h3' && (s.continuity !== 'shot' || !references.some(r=>r.asset_id===firstFrame && r.target==='start_frame'))) throw Error('V2 independent shots require an explicit starting reference and shot continuity');
-      return {id:str(s.id,'shot ID',120),type,startSec,endSec,durationSec,mode,script:mode==='nat'?'':str(s.audio_script,'speech',4000),
-        prompt:type==='h3'?str(s.h3_prompt,'H3 prompt'):'',references,firstFrame,targetFrame:s.target_frame_asset_id?asset(s.target_frame_asset_id):undefined,
-        photo:type==='photo'?asset(s.asset_id):undefined,effect:typeof s.effect==='string'?s.effect:undefined,
-        audioFile:typeof s.audio_file==='string'?s.audio_file:undefined,
-        binding:s.binding==='i2v'||s.binding==='ref'?s.binding:undefined,
-        audioSource:s.audio_source==='native'||s.audio_source==='voice'||s.audio_source==='library'?s.audio_source:undefined,
-        audioLock:typeof s.audio_lock==='boolean'?s.audio_lock:undefined,
-        audioPurpose:s.audio_purpose==='dialogue'||s.audio_purpose==='narration'||s.audio_purpose==='music'||s.audio_purpose==='reference'?s.audio_purpose:undefined,
-        editAudio:s.edit_audio==='clip'||s.edit_audio==='narration'||s.edit_audio==='mix'||s.edit_audio==='mute'?s.edit_audio:undefined};
+      if (
+        type === 'h3' &&
+        (s.continuity !== 'shot' ||
+          !references.some((r) => r.asset_id === firstFrame && r.target === 'start_frame'))
+      )
+        throw Error('V2 independent shots require an explicit starting reference and shot continuity');
+      return {
+        id: str(s.id, 'shot ID', 120),
+        type,
+        startSec,
+        endSec,
+        durationSec,
+        mode,
+        script: mode === 'nat' ? '' : str(s.audio_script, 'speech', 4000),
+        prompt: type === 'h3' ? str(s.h3_prompt, 'H3 prompt') : '',
+        references,
+        firstFrame,
+        targetFrame: s.target_frame_asset_id ? asset(s.target_frame_asset_id) : undefined,
+        photo: type === 'photo' ? asset(s.asset_id) : undefined,
+        effect: typeof s.effect === 'string' ? s.effect : undefined,
+        audioFile: typeof s.audio_file === 'string' ? s.audio_file : undefined,
+        binding: s.binding === 'i2v' || s.binding === 'ref' ? s.binding : undefined,
+        audioSource:
+          s.audio_source === 'native' || s.audio_source === 'voice' || s.audio_source === 'library'
+            ? s.audio_source
+            : undefined,
+        audioLock: typeof s.audio_lock === 'boolean' ? s.audio_lock : undefined,
+        audioPurpose:
+          s.audio_purpose === 'dialogue' ||
+          s.audio_purpose === 'narration' ||
+          s.audio_purpose === 'music' ||
+          s.audio_purpose === 'reference'
+            ? s.audio_purpose
+            : undefined,
+        editAudio:
+          s.edit_audio === 'clip' ||
+          s.edit_audio === 'narration' ||
+          s.edit_audio === 'mix' ||
+          s.edit_audio === 'mute'
+            ? s.edit_audio
+            : undefined,
+      };
     }
-    shots.sort((a,b)=>a.startSec-b.startSec);
-    const duration = num(c.final_duration_sec,'runtime');
-    if (!shots.length || new Set(shots.map(s=>s.id)).size!==shots.length || shots.some((s,i)=>s.startSec!==(i?shots[i-1]!.endSec:0)) || shots.at(-1)?.endSec!==duration) throw Error('Timeline has gaps, overlaps, duplicate IDs or incorrect runtime');
-    return {id,brand:str(c.brand,'brand',200),product:str(c.product,'product',200),creator:str(c.creator,'creator',200),duration,assets,shots,source:c};
+    shots.sort((a, b) => a.startSec - b.startSec);
+    const duration = num(c.final_duration_sec, 'runtime');
+    if (
+      !shots.length ||
+      new Set(shots.map((s) => s.id)).size !== shots.length ||
+      shots.some((s, i) => s.startSec !== (i ? shots[i - 1]!.endSec : 0)) ||
+      shots.at(-1)?.endSec !== duration
+    )
+      throw Error('Timeline has gaps, overlaps, duplicate IDs or incorrect runtime');
+    return {
+      id,
+      brand: str(c.brand, 'brand', 200),
+      product: str(c.product, 'product', 200),
+      creator: str(c.creator, 'creator', 200),
+      duration,
+      assets,
+      shots,
+      source: c,
+    };
   });
 }
-export function matchAsset(a: Asset, files: {id:string;fileName:string}[]): string | undefined {
-  const matches=files.filter(f=>f.fileName.toLowerCase()===filename(a.path).toLowerCase());
-  return matches.length===1?matches[0]!.id:undefined;
+export function matchAsset(a: Asset, files: { id: string; fileName: string }[]): string | undefined {
+  const matches = files.filter((f) => f.fileName.toLowerCase() === filename(a.path).toLowerCase());
+  return matches.length === 1 ? matches[0]!.id : undefined;
 }
-export function renderReferences(c:Campaign,s:Shot,identity?:string) {
+export function renderReferences(c: Campaign, s: Shot, identity?: string) {
   if (!s.binding) throw Error('Choose actual H3 binding: reference mode or one-image start-frame mode.');
-  const refs=s.references.filter(r=>r.target==='start_frame'||r.target==='model_reference');
-  const selected=s.binding==='i2v'?refs.filter(r=>r.target==='start_frame'&&r.asset_id===s.firstFrame):refs;
-  if (!selected.length || selected.length>8 || (s.binding==='i2v'&&selected.length!==1)) throw Error('Unsupported H3 input count. Current API limit is eight; revise binding explicitly.');
-  return selected.map(r=>{
-    const a=c.assets.find(a=>a.id===r.asset_id);
-    const fileId=a?.fileId||(a?.kind==='creator_reference'?identity:undefined);
-    if (!fileId||!a?.approved) throw Error('Approve and bind '+r.asset_id);
-    return {fileId,role:r.role,target:r.target};
+  const refs = s.references.filter((r) => r.target === 'start_frame' || r.target === 'model_reference');
+  const selected =
+    s.binding === 'i2v'
+      ? refs.filter((r) => r.target === 'start_frame' && r.asset_id === s.firstFrame)
+      : refs;
+  if (!selected.length || selected.length > 8 || (s.binding === 'i2v' && selected.length !== 1))
+    throw Error('Unsupported H3 input count. Current API limit is eight; revise binding explicitly.');
+  return selected.map((r) => {
+    const a = c.assets.find((a) => a.id === r.asset_id);
+    const fileId = a?.fileId || (a?.kind === 'creator_reference' ? identity : undefined);
+    if (!fileId || !a?.approved) throw Error('Approve and bind ' + r.asset_id);
+    return { fileId, role: r.role, target: r.target };
   });
 }
 
 /** Keep all planned model references by default. Never silently switch to a single image. */
-export function defaultBinding(s:Shot): 'ref'|'i2v' {
-  return s.binding ?? (s.references.filter(r=>r.target==='start_frame'||r.target==='model_reference').length===1?'i2v':'ref');
+export function defaultBinding(s: Shot): 'ref' | 'i2v' {
+  return (
+    s.binding ??
+    (s.references.filter((r) => r.target === 'start_frame' || r.target === 'model_reference').length === 1
+      ? 'i2v'
+      : 'ref')
+  );
 }
-export function audioRoute(s:Shot) {
-  const source:AudioSource=s.type==='photo'?'native':s.audioSource??(s.mode==='dialogue'?'voice':'native');
-  const lock=s.type==='h3'&&source!=='native'&&(s.audioLock??true);
-  const purpose:AudioPurpose=s.audioPurpose??(s.mode==='dialogue'?'dialogue':s.mode==='vo'?'narration':'reference');
-  const edit:EditAudio=s.editAudio??(s.mode==='vo'?'narration':s.type==='photo'?'mute':'clip');
-  return {source,lock,purpose,edit};
+export function audioRoute(s: Shot) {
+  const source: AudioSource =
+    s.type === 'photo' ? 'native' : (s.audioSource ?? (s.mode === 'dialogue' ? 'voice' : 'native'));
+  const lock = s.type === 'h3' && source !== 'native' && (s.audioLock ?? true);
+  const purpose: AudioPurpose =
+    s.audioPurpose ?? (s.mode === 'dialogue' ? 'dialogue' : s.mode === 'vo' ? 'narration' : 'reference');
+  const edit: EditAudio =
+    s.editAudio ?? (s.mode === 'vo' ? 'narration' : s.type === 'photo' ? 'mute' : 'clip');
+  return { source, lock, purpose, edit };
 }
-export function needsVoice(s:Shot) {
-  const a=audioRoute(s);
-  return (s.type==='h3'&&a.source==='voice')||a.edit==='narration'||a.edit==='mix';
+export function needsVoice(s: Shot) {
+  const a = audioRoute(s);
+  return (s.type === 'h3' && a.source === 'voice') || a.edit === 'narration' || a.edit === 'mix';
 }
-export function routingError(s:Shot) {
-  const a=audioRoute(s);
-  if(s.type==='photo'&&(a.edit==='clip'||a.edit==='mix'))return 'A photo has no generated clip audio.';
-  if(a.source==='library'&&!s.audioLibraryId)return 'Select one library audio file.';
-  if(needsVoice(s)&&!s.script.trim())return 'Provide a VoiceStudio script.';
-  if(a.source==='voice'&&a.edit==='mix')return 'Mixing the same narration with H3-conditioned speech could duplicate it. Choose clip audio or narration replacement.';
-  if(a.edit==='mix'&&(a.purpose==='dialogue'||s.mode==='dialogue'))return 'Do not mix narration over on-camera dialogue.';
+export function routingError(s: Shot) {
+  const a = audioRoute(s);
+  if (s.type === 'photo' && (a.edit === 'clip' || a.edit === 'mix'))
+    return 'A photo has no generated clip audio.';
+  if (a.source === 'library' && !s.audioLibraryId) return 'Select one library audio file.';
+  if (needsVoice(s) && !s.script.trim()) return 'Provide a VoiceStudio script.';
+  if (a.source === 'voice' && a.edit === 'mix')
+    return 'Mixing the same narration with H3-conditioned speech could duplicate it. Choose clip audio or narration replacement.';
+  if (a.edit === 'mix' && (a.purpose === 'dialogue' || s.mode === 'dialogue'))
+    return 'Do not mix narration over on-camera dialogue.';
   return null;
 }
 /** Evidence is scoped to the current take; a configured change needs a new take. */
-export function dialogueVerified(s:Shot) {
-  const a=audioRoute(s);
-  if(s.audioDirty)return false;
-  if(s.type==='photo')return true;
-  const d=s.diagnosticJob===s.job?s.diagnostic:undefined;
-  const mustCheck=!!s.audioSource||a.source!=='native'||(a.purpose==='dialogue'&&a.edit!=='mute');
-  if(!mustCheck)return true;
-  if(!s.job||!d||d.status!=='SUCCEEDED')return false;
-  if(d.dispatch?.matches===false||s.audioSource&&!d.dispatch)return false;
-  if(a.source==='native')return !d.attached&&d.lockRequested!==true&&!!d.output&&((a.purpose==='dialogue'||a.purpose==='narration'&&a.edit==='clip'||a.purpose==='music'&&a.edit==='clip')&&a.edit!=='mute'?d.output.signal===true:true);
-  if(!d.attached||d.lockRequested!==a.lock||d.source?.signal!==true)return false;
-  if(a.source==='library'&&d.audioFileId!==s.audioLibraryId)return false;
-  if(a.source==='voice'&&s.audioReceipt&&d.audioName!==s.audioReceipt.name)return false;
-  if(a.source==='voice'&&d.attachedVoiceJobId&&d.attachedVoiceJobId!==s.voiceJob)return false;
-  return d.output?.signal===true;
+export function dialogueVerified(s: Shot) {
+  const a = audioRoute(s);
+  if (s.audioDirty) return false;
+  if (s.type === 'photo') return true;
+  const d = s.diagnosticJob === s.job ? s.diagnostic : undefined;
+  const mustCheck =
+    !!s.audioSource || a.source !== 'native' || (a.purpose === 'dialogue' && a.edit !== 'mute');
+  if (!mustCheck) return true;
+  if (!s.job || !d || d.status !== 'SUCCEEDED') return false;
+  if (d.dispatch?.matches === false || (s.audioSource && !d.dispatch)) return false;
+  if (a.source === 'native')
+    return (
+      !d.attached &&
+      d.lockRequested !== true &&
+      !!d.output &&
+      ((a.purpose === 'dialogue' ||
+        (a.purpose === 'narration' && a.edit === 'clip') ||
+        (a.purpose === 'music' && a.edit === 'clip')) &&
+      a.edit !== 'mute'
+        ? d.output.signal === true
+        : true)
+    );
+  if (!d.attached || d.lockRequested !== a.lock || d.source?.signal !== true) return false;
+  if (a.source === 'library' && d.audioFileId !== s.audioLibraryId) return false;
+  if (a.source === 'voice' && s.audioReceipt && d.audioName !== s.audioReceipt.name) return false;
+  if (a.source === 'voice' && d.attachedVoiceJobId && d.attachedVoiceJobId !== s.voiceJob) return false;
+  return d.output?.signal === true;
 }
-export function shotName(s:Shot) {
-  if(s.type==='photo')return 'Product photo';
-  const label=s.references.find(r=>r.target==='start_frame')?.role;
-  return label?.replace(/[_-]/g,' ')||s.id;
+export function shotName(s: Shot) {
+  if (s.type === 'photo') return 'Product photo';
+  const label = s.references.find((r) => r.target === 'start_frame')?.role;
+  return label?.replace(/[_-]/g, ' ') || s.id;
 }
 
-export function speechFits(job:{status:string;durationMs?:number}|undefined,durationSec:number){
-  return job?.status==='SUCCEEDED'&&typeof job.durationMs==='number'&&job.durationMs>0&&job.durationMs<=durationSec*1000;
+export function speechFits(job: { status: string; durationMs?: number } | undefined, durationSec: number) {
+  return (
+    job?.status === 'SUCCEEDED' &&
+    typeof job.durationMs === 'number' &&
+    job.durationMs > 0 &&
+    job.durationMs <= durationSec * 1000
+  );
 }
 /** Switch only after a successful, duration-checked take has been selected by the user. */
-export function selectSpeechTake(s:Shot,jobId:string):Partial<Shot>{
-  if(s.voiceJob===jobId)return {};
-  const previousVoiceJobs=[...new Set([...(s.previousVoiceJobs??[]),...(s.voiceJob?[s.voiceJob]:[])])].filter(id=>id!==jobId);
-  const usesH3=s.type==='h3'&&audioRoute(s).source==='voice';
-  const affectsEdit=['narration','mix'].includes(audioRoute(s).edit);
-  return {voiceJob:jobId,voiceRequest:s.speechCandidate?.jobId===jobId?s.speechCandidate.requestId:undefined,
-    previousVoiceJobs,speechCandidate:s.speechCandidate?.jobId===jobId?undefined:s.speechCandidate,
-    audioDirty:s.audioDirty||!!s.job&&usesH3,accepted:usesH3||affectsEdit?false:s.accepted};
+export function selectSpeechTake(s: Shot, jobId: string): Partial<Shot> {
+  if (s.voiceJob === jobId) return {};
+  const previousVoiceJobs = [
+    ...new Set([...(s.previousVoiceJobs ?? []), ...(s.voiceJob ? [s.voiceJob] : [])]),
+  ].filter((id) => id !== jobId);
+  const usesH3 = s.type === 'h3' && audioRoute(s).source === 'voice';
+  const affectsEdit = ['narration', 'mix'].includes(audioRoute(s).edit);
+  return {
+    voiceJob: jobId,
+    voiceRequest: s.speechCandidate?.jobId === jobId ? s.speechCandidate.requestId : undefined,
+    previousVoiceJobs,
+    speechCandidate: s.speechCandidate?.jobId === jobId ? undefined : s.speechCandidate,
+    audioDirty: s.audioDirty || (!!s.job && usesH3),
+    accepted: usesH3 || affectsEdit ? false : s.accepted,
+  };
 }
 
 /** A shot override is an exact worker/profile/revision tuple, never a name match. */
-export function resolveVoiceSelection(c:Campaign,s:Shot|undefined,defaults?:VoiceSelection):VoiceSelection|undefined{
-  if(s?.voiceOverride)return s.voiceOverride;
-  if(c.voiceWorker!==undefined||c.voiceId!==undefined||c.voiceRevision!==undefined){
-    const workerId=c.voiceWorker??defaults?.workerId,profileId=c.voiceId??defaults?.profileId,profileRevision=c.voiceRevision??defaults?.profileRevision;
-    return workerId&&profileId&&profileRevision?{workerId,profileId,profileRevision}:undefined;
+export function resolveVoiceSelection(
+  c: Campaign,
+  s: Shot | undefined,
+  defaults?: VoiceSelection,
+): VoiceSelection | undefined {
+  if (s?.voiceOverride) return s.voiceOverride;
+  if (c.voiceWorker !== undefined || c.voiceId !== undefined || c.voiceRevision !== undefined) {
+    const workerId = c.voiceWorker ?? defaults?.workerId,
+      profileId = c.voiceId ?? defaults?.profileId,
+      profileRevision = c.voiceRevision ?? defaults?.profileRevision;
+    return workerId && profileId && profileRevision ? { workerId, profileId, profileRevision } : undefined;
   }
   return defaults;
 }
 
 /** Migration adds missing campaign IDs; the server always wins on an existing ID. */
-export function mergeLocalUgcCampaigns(remote:Campaign[],local:Campaign[]):Campaign[]{
-  const ids=new Set(remote.map(c=>c.id));
-  return [...remote,...local.filter(c=>{if(ids.has(c.id))return false;ids.add(c.id);return true;})];
+export function mergeLocalUgcCampaigns(remote: Campaign[], local: Campaign[]): Campaign[] {
+  const ids = new Set(remote.map((c) => c.id));
+  return [
+    ...remote,
+    ...local.filter((c) => {
+      if (ids.has(c.id)) return false;
+      ids.add(c.id);
+      return true;
+    }),
+  ];
 }
 
 /** Fingerprint only fields that affect edit media, never review or mutable job diagnostics. */
-export function smartFingerprint(c:Campaign):string{
-  return JSON.stringify([c.projectId,c.music,c.roomtone,c.sfx,c.sfxAt,c.musicGain,c.roomtoneGain,c.sfxGain,c.shots.map(s=>[s.id,s.durationSec,s.job,s.photo,c.assets.find(a=>a.id===s.photo)?.fileId,s.voiceJob,s.mode,audioRoute(s).edit,s.clipGain,s.narrationGain,s.audioDirty,s.prompt])]);
+export function smartFingerprint(c: Campaign): string {
+  return JSON.stringify([
+    c.projectId,
+    c.music,
+    c.roomtone,
+    c.sfx,
+    c.sfxAt,
+    c.musicGain,
+    c.roomtoneGain,
+    c.sfxGain,
+    c.shots.map((s) => [
+      s.id,
+      s.durationSec,
+      s.job,
+      s.photo,
+      c.assets.find((a) => a.id === s.photo)?.fileId,
+      s.voiceJob,
+      s.mode,
+      audioRoute(s).edit,
+      s.clipGain,
+      s.narrationGain,
+      s.audioDirty,
+      s.prompt,
+    ]),
+  ]);
 }
-export function smartFrames(p:SmartPlan){return p.shots.reduce((n,s)=>n+s.endFrame-s.startFrame,0);}
-export function smartPlanIssues(p:SmartPlan,c:Campaign):string[]{
-  const errors:string[]=[];
-  if(p.fingerprint!==smartFingerprint(c))errors.push('Sources or mix settings changed. Analyze again.');
-  if(p.fps!==30||p.version!==1||p.shots.length!==c.shots.length)errors.push('Invalid edit plan.');
-  for(let i=0;i<p.shots.length;i++){const s=p.shots[i]!,x=c.shots[i];if(!x||s.id!==x.id||s.frames!==Math.round(x.durationSec*30)||![s.startFrame,s.endFrame,s.narrationOffsetFrames].every(Number.isInteger)||s.startFrame<0||s.endFrame>s.frames||s.endFrame-s.startFrame<15){errors.push(s.id+': invalid trim.');continue;}
-    if(i===0&&(s.startFrame!==0||s.endFrame<Math.min(90,s.frames)))errors.push(s.id+': preserve opening disclosure.');
-    if(s.protected&&(s.startFrame!==0||s.endFrame!==s.frames))errors.push(s.id+': protected action; unlock explicitly before trimming.');
-    if(s.activity.some(a=>a.startFrame<s.startFrame||a.endFrame>s.endFrame))errors.push(s.id+': trim would remove detected audio activity.');
-    if(Math.abs(s.narrationOffsetFrames)>15||s.narrationOffsetFrames&&(audioRoute(x).edit!=='narration'||x.mode==='dialogue'))errors.push(s.id+': J/L offset only for independent narration, max 0.5s.');
+export function smartFrames(p: SmartPlan) {
+  return p.shots.reduce((n, s) => n + s.endFrame - s.startFrame, 0);
+}
+export function smartPlanIssues(p: SmartPlan, c: Campaign): string[] {
+  const errors: string[] = [];
+  if (p.fingerprint !== smartFingerprint(c)) errors.push('Sources or mix settings changed. Analyze again.');
+  if (p.fps !== 30 || p.version !== 1 || p.shots.length !== c.shots.length) errors.push('Invalid edit plan.');
+  for (let i = 0; i < p.shots.length; i++) {
+    const s = p.shots[i]!,
+      x = c.shots[i];
+    if (
+      !x ||
+      s.id !== x.id ||
+      s.frames !== Math.round(x.durationSec * 30) ||
+      ![s.startFrame, s.endFrame, s.narrationOffsetFrames].every(Number.isInteger) ||
+      s.startFrame < 0 ||
+      s.endFrame > s.frames ||
+      s.endFrame - s.startFrame < 15
+    ) {
+      errors.push(s.id + ': invalid trim.');
+      continue;
+    }
+    if (i === 0 && (s.startFrame !== 0 || s.endFrame < Math.min(90, s.frames)))
+      errors.push(s.id + ': preserve opening disclosure.');
+    if (s.protected && (s.startFrame !== 0 || s.endFrame !== s.frames))
+      errors.push(s.id + ': protected action; unlock explicitly before trimming.');
+    if (s.activity.some((a) => a.startFrame < s.startFrame || a.endFrame > s.endFrame))
+      errors.push(s.id + ': trim would remove detected audio activity.');
+    if (
+      Math.abs(s.narrationOffsetFrames) > 15 ||
+      (s.narrationOffsetFrames && (audioRoute(x).edit !== 'narration' || x.mode === 'dialogue'))
+    )
+      errors.push(s.id + ': J/L offset only for independent narration, max 0.5s.');
   }
-  const total=smartFrames(p);let cursor=0;
-  const spoken:{id:string;start:number;end:number;shifted:boolean}[]=[];
-  for(const [i,s] of p.shots.entries()){
-    const shot=c.shots[i];if(!shot)continue;
-    for(const a of s.activity){const start=cursor+a.startFrame-s.startFrame+s.narrationOffsetFrames,end=cursor+a.endFrame-s.startFrame+s.narrationOffsetFrames;if(start<0||end>total)errors.push(s.id+': shifted audio would be clipped.');if(shot.mode!=='nat'||['narration','mix'].includes(audioRoute(shot).edit))spoken.push({id:s.id,start,end,shifted:!!s.narrationOffsetFrames});}
-    cursor+=s.endFrame-s.startFrame;
+  const total = smartFrames(p);
+  let cursor = 0;
+  const spoken: { id: string; start: number; end: number; shifted: boolean }[] = [];
+  for (const [i, s] of p.shots.entries()) {
+    const shot = c.shots[i];
+    if (!shot) continue;
+    for (const a of s.activity) {
+      const start = cursor + a.startFrame - s.startFrame + s.narrationOffsetFrames,
+        end = cursor + a.endFrame - s.startFrame + s.narrationOffsetFrames;
+      if (start < 0 || end > total) errors.push(s.id + ': shifted audio would be clipped.');
+      if (shot.mode !== 'nat' || ['narration', 'mix'].includes(audioRoute(shot).edit))
+        spoken.push({ id: s.id, start, end, shifted: !!s.narrationOffsetFrames });
+    }
+    cursor += s.endFrame - s.startFrame;
   }
-  for(let i=0;i<spoken.length;i++)for(let j=i+1;j<spoken.length;j++){const a=spoken[i]!,b=spoken[j]!;if(a.id!==b.id&&(a.shifted||b.shifted)&&a.start<b.end&&b.start<a.end)errors.push(a.id+'/'+b.id+': shifted speech overlaps.');}
-  if(c.sfx){let at=0;const cue=Math.round((c.sfxAt??20.8)*30);for(const s of p.shots){if(cue>=at&&cue<at+s.frames&&(cue-at<s.startFrame||cue-at>=s.endFrame))errors.push(s.id+': sound effect cue is in a removed interval.');at+=s.frames;}}
+  for (let i = 0; i < spoken.length; i++)
+    for (let j = i + 1; j < spoken.length; j++) {
+      const a = spoken[i]!,
+        b = spoken[j]!;
+      if (a.id !== b.id && (a.shifted || b.shifted) && a.start < b.end && b.start < a.end)
+        errors.push(a.id + '/' + b.id + ': shifted speech overlaps.');
+    }
+  if (c.sfx) {
+    let at = 0;
+    const cue = Math.round((c.sfxAt ?? 20.8) * 30);
+    for (const s of p.shots) {
+      if (cue >= at && cue < at + s.frames && (cue - at < s.startFrame || cue - at >= s.endFrame))
+        errors.push(s.id + ': sound effect cue is in a removed interval.');
+      at += s.frames;
+    }
+  }
   return [...new Set(errors)];
 }
 
-export function audioDifferences(s:Shot):string[]{
-  const d=s.diagnosticJob===s.job?s.diagnostic:undefined;
-  if(!d)return [];
-  const a=audioRoute(s),out:string[]=[];
-  const actual=d.audioFileId?'library':d.attached?'voice':'native';
-  if(actual!==a.source)out.push('Source: '+actual+' → '+a.source);
-  if(d.lockRequested!==null&&d.lockRequested!==a.lock)out.push('Audio Lock: '+(d.lockRequested?'ON':'OFF')+' → '+(a.lock?'ON':'OFF'));
-  if(d.savedPurpose&&d.savedPurpose!==a.purpose)out.push('Purpose: '+d.savedPurpose+' → '+a.purpose);
-  if(a.source==='voice'&&d.attachedVoiceJobId&&d.attachedVoiceJobId!==s.voiceJob)out.push('Speech take changed (rendered '+d.attachedVoiceJobId.slice(0,8)+' → selected '+(s.voiceJob?.slice(0,8)??'none')+')');
-  if(a.source==='library'&&d.audioFileId!==s.audioLibraryId)out.push('Library recording changed');
+export function audioDifferences(s: Shot): string[] {
+  const d = s.diagnosticJob === s.job ? s.diagnostic : undefined;
+  if (!d) return [];
+  const a = audioRoute(s),
+    out: string[] = [];
+  const actual = d.audioFileId ? 'library' : d.attached ? 'voice' : 'native';
+  if (actual !== a.source) out.push('Source: ' + actual + ' → ' + a.source);
+  if (d.lockRequested !== null && d.lockRequested !== a.lock)
+    out.push('Audio Lock: ' + (d.lockRequested ? 'ON' : 'OFF') + ' → ' + (a.lock ? 'ON' : 'OFF'));
+  if (d.savedPurpose && d.savedPurpose !== a.purpose)
+    out.push('Purpose: ' + d.savedPurpose + ' → ' + a.purpose);
+  if (a.source === 'voice' && d.attachedVoiceJobId && d.attachedVoiceJobId !== s.voiceJob)
+    out.push(
+      'Speech take changed (rendered ' +
+        d.attachedVoiceJobId.slice(0, 8) +
+        ' → selected ' +
+        (s.voiceJob?.slice(0, 8) ?? 'none') +
+        ')',
+    );
+  if (a.source === 'library' && d.audioFileId !== s.audioLibraryId) out.push('Library recording changed');
   return out;
 }
 /** Only restore settings for a take with identifiable saved input, purpose and lock. */
-export function restoreRenderedRoute(s:Shot):Partial<Shot>|null{
-  const d=s.diagnosticJob===s.job?s.diagnostic:undefined;
-  if(!s.job||s.pending||!s.audioDirty||!d||d.status!=='SUCCEEDED'||!d.savedPurpose||d.lockRequested===null||d.dispatch?.matches!==true)return null;
-  const source:AudioSource=d.audioFileId?'library':d.attached?'voice':'native';
-  if(source==='voice'&&(!d.attachedVoiceJobId||d.source?.signal!==true))return null;
-  const p:Partial<Shot>={audioSource:source,audioLock:d.lockRequested,audioPurpose:d.savedPurpose,audioLibraryId:d.audioFileId??undefined,audioDirty:false,accepted:false};
-  if(source==='voice'&&d.attachedVoiceJobId){Object.assign(p,selectSpeechTake(s,d.attachedVoiceJobId),{audioDirty:false,accepted:false});}
-  return dialogueVerified({...s,...p})&&!routingError({...s,...p})?p:null;
+export function restoreRenderedRoute(s: Shot): Partial<Shot> | null {
+  const d = s.diagnosticJob === s.job ? s.diagnostic : undefined;
+  if (
+    !s.job ||
+    s.pending ||
+    !s.audioDirty ||
+    !d ||
+    d.status !== 'SUCCEEDED' ||
+    !d.savedPurpose ||
+    d.lockRequested === null ||
+    d.dispatch?.matches !== true
+  )
+    return null;
+  const source: AudioSource = d.audioFileId ? 'library' : d.attached ? 'voice' : 'native';
+  if (source === 'voice' && (!d.attachedVoiceJobId || d.source?.signal !== true)) return null;
+  const p: Partial<Shot> = {
+    audioSource: source,
+    audioLock: d.lockRequested,
+    audioPurpose: d.savedPurpose,
+    audioLibraryId: d.audioFileId ?? undefined,
+    audioDirty: false,
+    accepted: false,
+  };
+  if (source === 'voice' && d.attachedVoiceJobId) {
+    Object.assign(p, selectSpeechTake(s, d.attachedVoiceJobId), { audioDirty: false, accepted: false });
+  }
+  return dialogueVerified({ ...s, ...p }) && !routingError({ ...s, ...p }) ? p : null;
 }
-export type AssemblyIssue={shotId?:string;message:string;action:'settings'|'audio'|'assets'|'inspect'|'render'|'queue'};
-export function assemblyIssues(c:Campaign,rights:boolean,voiceReady:(s:Shot)=>boolean,videoStatus:(s:Shot)=>string|undefined):AssemblyIssue[]{
-  const out:AssemblyIssue[]=[];
-  if(!rights)out.push({message:'Confirm campaign usage rights.',action:'settings'});
-  if(!c.projectId)out.push({message:'Production project is missing.',action:'settings'});
-  for(const s of c.shots){
-    const add=(message:string,action:AssemblyIssue['action'])=>out.push({shotId:s.id,message,action});
-    const problem=routingError(s);if(problem)add(problem,'audio');
-    if(!voiceReady(s))add('Required speech missing, failed or too long.','audio');
-    if(s.type==='photo'){if(!c.assets.some(a=>a.id===s.photo&&a.fileId&&a.approved))add('Original photo needs binding and approval.','assets');continue;}
-    if(s.pending){add('Job admission uncertain. Inspect queue.','queue');continue;}
-    if(!s.job){add('Video has not been generated.','render');continue;}
-    if(videoStatus(s)!=='SUCCEEDED'){add('Video status: '+(videoStatus(s)??'unverified')+'.',videoStatus(s)==='FAILED'||videoStatus(s)==='CANCELLED'?'render':'queue');continue;}
-    if(s.audioDirty){add('Rendered audio is outdated. '+(audioDifferences(s).join('; ')||'Inspect the existing take to compare settings.'),'render');continue;}
-    if(!dialogueVerified(s)){
-      const d=s.diagnosticJob===s.job?s.diagnostic:undefined;
-      add(d?.output?.signal===false?'Rendered audio is missing or near silent.':d?.dispatch?.matches===false?'Dispatched audio input/lock differs from the request.':d?.sourceError?'Source inspection failed: '+d.sourceError:'Audio route or output is not verified.','inspect');
+export type AssemblyIssue = {
+  shotId?: string;
+  message: string;
+  action: 'settings' | 'audio' | 'assets' | 'inspect' | 'render' | 'queue';
+};
+export function assemblyIssues(
+  c: Campaign,
+  rights: boolean,
+  voiceReady: (s: Shot) => boolean,
+  videoStatus: (s: Shot) => string | undefined,
+): AssemblyIssue[] {
+  const out: AssemblyIssue[] = [];
+  if (!rights) out.push({ message: 'Confirm campaign usage rights.', action: 'settings' });
+  if (!c.projectId) out.push({ message: 'Production project is missing.', action: 'settings' });
+  for (const s of c.shots) {
+    const add = (message: string, action: AssemblyIssue['action']) =>
+      out.push({ shotId: s.id, message, action });
+    const problem = routingError(s);
+    if (problem) add(problem, 'audio');
+    if (!voiceReady(s)) add('Required speech missing, failed or too long.', 'audio');
+    if (s.type === 'photo') {
+      if (!c.assets.some((a) => a.id === s.photo && a.fileId && a.approved))
+        add('Original photo needs binding and approval.', 'assets');
+      continue;
+    }
+    if (s.pending) {
+      add('Job admission uncertain. Inspect queue.', 'queue');
+      continue;
+    }
+    if (!s.job) {
+      add('Video has not been generated.', 'render');
+      continue;
+    }
+    if (videoStatus(s) !== 'SUCCEEDED') {
+      add(
+        'Video status: ' + (videoStatus(s) ?? 'unverified') + '.',
+        videoStatus(s) === 'FAILED' || videoStatus(s) === 'CANCELLED' ? 'render' : 'queue',
+      );
+      continue;
+    }
+    if (s.audioDirty) {
+      add(
+        'Rendered audio is outdated. ' +
+          (audioDifferences(s).join('; ') || 'Inspect the existing take to compare settings.'),
+        'render',
+      );
+      continue;
+    }
+    if (!dialogueVerified(s)) {
+      const d = s.diagnosticJob === s.job ? s.diagnostic : undefined;
+      add(
+        d?.output?.signal === false
+          ? 'Rendered audio is missing or near silent.'
+          : d?.dispatch?.matches === false
+            ? 'Dispatched audio input/lock differs from the request.'
+            : d?.sourceError
+              ? 'Source inspection failed: ' + d.sourceError
+              : 'Audio route or output is not verified.',
+        'inspect',
+      );
     }
   }
   return out;

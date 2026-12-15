@@ -46,6 +46,7 @@ Use Regenerate audio beside a shot's audio player in Storyboard or Audio. A new 
 This section supersedes earlier browser-only pilot persistence and synchronous UGC UI assembly instructions. The server stores the exact campaign documents under organization and creator, including voice selections, take IDs, source manifests, reference assignments, rights and review records. GET returns the campaign JSON as a string so the web API's camelization cannot rewrite imported source keys. The web client serializes saves and supplies an expected revision; concurrent/stale writes return 409, never overwrite a newer device's copy. Edits are read-only across the creator workspace while a durable run is active. The PWA offline outbox does not replay UGC workspace writes or production commands.
 
 ### Migration / rollout
+
 1. Back up the database and shared attachments volume. Apply the additive migration with the existing migrator and deploy the API, worker and web together. Do not clear browser site data.
 2. Open UGC in the original browser/profile where the YSL campaign exists. Missing campaign IDs are migrated once to the shared workspace. Existing IDs on the server win; the original browser JSON is kept in a migration backup. No new render or project is triggered by migration.
 3. Check Saved to database and verify project ID, assets, all voice and render take IDs, and the expected creator. If migration validation fails, do not discard the browser copy; use Download local recovery and correct the invalid links. If another device created a conflicting ID, do not overwrite its record automatically.
@@ -54,9 +55,11 @@ This section supersedes earlier browser-only pilot persistence and synchronous U
 6. Review a complete YSL draft; final MP4s are persisted to the shared attachments volume and listed in Final edit with export-specific reviews and authenticated range playback. Backups must include this volume. Older transient exports are not automatically reconstructed.
 
 ### Durable execution
+
 The existing recurring BullMQ worker advances one bounded step per campaign workspace at a time. Audio, alternate takes, individual shots, batch missing/changed footage, complete drafts and final assembly all have persistent run status. Project creation and GPU job admission commit with campaign receipts under a row lock and savepoint. Existing jobs remain intact; an invalid or failed take blocks the run rather than triggering unbounded regeneration. Stop server scheduling halts further admissions; already submitted GPU jobs can be cancelled using existing scoped controls after stopping (running speech cannot be forcibly cancelled). CPU assembly is a bounded worker operation and cannot be interrupted mid-step; a worker crash can replay assembly for the same export ID. One active run per creator workspace prevents editing the snapshot while producing. A review is still manual, and an exported draft is not automatically approved.
 
 ### Deployment gate
+
 New integration tests cover isolated organization/creator data, exact IDs and manifest keys, stale revision rejection, queued run continuation and single project creation. Unit regression covers non-overwriting migration. Run formatting, typechecking, integration tests, database migration on staging, concurrent PWA tests and physical VoiceStudio/H3/export acceptance before merging. No physical render has been submitted by this PR. A recovery copy is not a substitute for verifying the YSL migration; offline editing is intentionally not supported as a silent replay.
 
 ## Smart Edit Studio (migration 0083)

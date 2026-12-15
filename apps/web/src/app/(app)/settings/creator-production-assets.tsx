@@ -252,6 +252,7 @@ export function ProfileUpload({
   onAdded,
   maxFiles = 80,
   onBusyChange,
+  onUploaded,
   attachmentHint = 'Save the creator profile to attach them.',
 }: {
   brandId: string;
@@ -259,6 +260,7 @@ export function ProfileUpload({
   disabled: boolean;
   maxFiles?: number;
   onBusyChange?: (busy: boolean) => void;
+  onUploaded?: (id: string, name: string) => void;
   attachmentHint?: string;
   onAdded: (id: string) => void;
 }) {
@@ -319,6 +321,7 @@ export function ProfileUpload({
           base64,
         });
         onAdded(result.fileId);
+        onUploaded?.(result.fileId, file.name);
         count++;
       }
       setMessage(count + ' file(s) indexed in Library. ' + attachmentHint);

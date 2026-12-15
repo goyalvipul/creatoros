@@ -51,7 +51,6 @@ export async function assembleUgc(ctx:Ctx,body:z.infer<typeof ugcAssemblyInput>)
     const duration=body.clips.reduce((n,s)=>n+s.duration,0);
     const textFile=join(root,'disclosure.txt'),productFile=join(root,'product.txt');
     await writeFile(textFile,body.disclosure,{mode:0o600});await writeFile(productFile,body.productLabel,{mode:0o600});
-    let offset=0;
     const parts:string[]=[];
     for(let i=0;i<body.clips.length;i++){
       const clip=body.clips[i]!,d=clip.duration,source=join(root,'source-'+i),out=join(root,'part-'+i+'.mp4');
@@ -79,12 +78,14 @@ export async function assembleUgc(ctx:Ctx,body:z.infer<typeof ugcAssemblyInput>)
         args.push(...input(voice));audioIndex=1;
       }else if(!audio){args.push('-f','lavfi','-i','anullsrc=r=48000:cl=stereo');audioIndex=1;}
       let vf='scale=1080:1920:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=1080:1920:(ow-iw)/2:(oh-ih)/2:color=white,setsar=1,fps=30';
+      // Zoom only the existing raster, not an AI redrawing of product packaging.
+      if(clip.photoId)vf+=",zoompan=z='1+0.06*min(on/"+Math.max(1,Math.round(d*30)-1)+",1)':x='iw/2-iw/zoom/2':y='ih/2-ih/zoom/2':d=1:s=1080x1920:fps=30";
       const font='/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf';
       const caption=(file:string,until:number)=>',drawtext=fontfile='+font+':textfile='+file+":expansion=none:fontcolor=white:fontsize=31:box=1:boxcolor=black@0.65:boxborderw=10:x=(w-tw)/2:y=170:enable='lt(t,"+until+")'";
       if(i===0)vf+=caption(textFile,Math.min(3,d));
       if(clip.photoId)vf+=caption(productFile,d);
       await ff([...args,'-t',String(d),'-map','0:v:0','-map',audioIndex+':a:0','-vf',vf,'-af','aresample=48000,apad','-c:v','libx264','-preset','ultrafast','-threads','2','-pix_fmt','yuv420p','-c:a','aac','-ar','48000','-ac','2','-b:a','192k',out]);
-      parts.push(out);offset+=d;
+      parts.push(out);
     }
     const list=join(root,'concat.txt'),base=join(root,'base.mp4');
     await writeFile(list,parts.map(p=>"file '"+p+"'").join('\n'),{mode:0o600});
@@ -96,7 +97,7 @@ export async function assembleUgc(ctx:Ctx,body:z.infer<typeof ugcAssemblyInput>)
       const p=join(root,kind);await writeFile(p,media.bytes,{mode:0o600});
       const index=labels.length;if(loop)args.push('-stream_loop','-1');args.push(...input(p));
       const label='a'+index;
-      filters.push('['+index+':a]aresample=48000,volume='+gain+(delay?',adelay='+Math.round(delay*1000)+':all=1':'')+',atrim=0:'+duration+',apad=whole_dur='+duration+'['+label+']');
+      filters.push('['+index+':a]aresample=48000,volume='+gain+(delay?',adelay='+Math.round(delay*1000)+':all=1':'')+',atrim=0:'+duration+',apad=whole_dur='+duration+(kind==='music'?',afade=t=in:st=0:d=0.2,afade=t=out:st='+Math.max(0,duration-0.6)+':d=0.6':'')+'['+label+']');
       labels.push('['+label+']');
     }
     await track(body.musicId,'music',0.12,true);

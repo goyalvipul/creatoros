@@ -1,10 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import { mkdir, rename, writeFile, readFile } from 'node:fs/promises';
+import { mkdir, rename, writeFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { sql } from '@creatoros/db';
 import { z } from 'zod';
 import { type Campaign, type Shot, type VoiceSelection, audioRoute, needsVoice, routingError, defaultBinding, renderReferences, dialogueVerified, speechFits, resolveVoiceSelection } from '@creatoros/domain/ugc-model';
-import { AppError, conflict, badRequest, notFound, systemCtx, type Ctx, type Db, type ServiceEnv } from './types';
+import { conflict, badRequest, notFound, systemCtx, type Ctx, type Db, type ServiceEnv } from './types';
 import { createDraftProject } from './projects';
 import { queueVoiceStudio, voiceStudioInput } from './voicestudio';
 import { generateH3 } from './h3';
@@ -65,7 +65,7 @@ export async function saveUgcWorkspace(ctx:Ctx,brandId:string,input:z.infer<type
   await brandCheck(ctx,brandId);const cs=parseCampaigns(input.campaignsJson);await validateLinks(ctx,brandId,cs);
   const data=JSON.stringify(cs);
   const r=input.revision===0?await ctx.db.execute(sql`insert into ugc_workspaces(org_id,brand_id,campaigns) values(${ctx.orgId},${brandId},${data}::jsonb) on conflict do nothing returning revision,campaigns,run`):await ctx.db.execute(sql`update ugc_workspaces set campaigns=${data}::jsonb,revision=revision+1,updated_at=now() where org_id=${ctx.orgId} and brand_id=${brandId} and revision=${input.revision} and coalesce(run->>'status','') not in ('QUEUED','RUNNING') returning revision,campaigns,run`);
-  if(!r.rows.length)throw conflict('Campaign changed on another device or production is active. Local changes retained; reload the shared copy.','UGC_REVISION');
+  if(!r.rows.length)throw conflict('Campaign changed on another device or production is active. Local changes retained; reload the shared copy.',undefined,'UGC_REVISION');
   return response(ctx,brandId,r.rows[0] as unknown as Workspace);
 }
 export async function startUgcRun(ctx:Ctx,brandId:string,input:z.infer<typeof ugcStartInput>){
@@ -105,7 +105,9 @@ async function exportFile(ctx:Ctx,brandId:string,c:Campaign,run:Run,revision:num
 export async function openUgcExport(ctx:Ctx,exportId:string){
   const r=await ctx.db.execute(sql`select id from ugc_exports where id=${exportId} and org_id=${ctx.orgId} and status='READY'`);
   if(!r.rows.length)throw notFound('UGC export');
-  return readFile(join(ctx.env.attachmentsDir,'ugc-exports',ctx.orgId,exportId+'.mp4'));
+  const path=join(ctx.env.attachmentsDir,'ugc-exports',ctx.orgId,exportId+'.mp4');
+  const info=await stat(path).catch(()=>null);if(!info?.isFile())throw notFound('UGC export file');
+  return {path,size:info.size};
 }
 async function advance(ctx:Ctx,brandId:string,w:Workspace){
   const run=w.run!;const c=w.campaigns.find(c=>c.id===run.campaignId);if(!c||!c.rightsConfirmed)throw badRequest('Campaign or rights confirmation missing.');
@@ -123,7 +125,7 @@ async function advance(ctx:Ctx,brandId:string,w:Workspace){
       const v=resolveVoiceSelection(c,s,run.defaultVoice);
       const a=s.voiceAdmission??(v?{...v,requestId:s.voiceRequest??randomUUID(),text:s.script,speed:run.defaultVoice?.speed??1}:undefined);
       if(!a)throw badRequest(s.id+' select a saved voice.');
-      const p=voiceStudioInput.parse({...a,projectId,brandId,rightsConfirmed:true});
+      const p=voiceStudioInput.parse({requestId:a.requestId,workerId:a.workerId,profileId:a.profileId,profileRevision:a.profileRevision,text:a.text,speed:a.speed,projectId,brandId,rightsConfirmed:true});
       const res=await queueVoiceStudio(ctx,p);s.voiceJob=res.job.id;s.voiceRequest=a.requestId;s.voiceAdmission=undefined;run.detail=s.id+' speech queued';return;
     }
     const j=job(s.voiceJob);
@@ -160,6 +162,7 @@ async function advance(ctx:Ctx,brandId:string,w:Workspace){
     }
     if(!dialogueVerified(s))throw badRequest(s.id+' audio validation failed; inspect or regenerate.');
   }
+  if(run.detail!=='Assembling final MP4'){run.detail='Assembling final MP4';return;}
   await exportFile(ctx,brandId,c,run,w.revision);
   run.status='SUCCEEDED';run.detail='Draft MP4 saved. Manual quality review required.';
 }
@@ -169,18 +172,20 @@ export async function runDueUgc(db:Db,env:ServiceEnv){
   const due=await db.execute(sql`select org_id,brand_id from ugc_workspaces where run->>'status' in ('QUEUED','RUNNING') order by updated_at limit 10`);
   for(const row of due.rows as {org_id:string;brand_id:string}[]){
     const ctx=systemCtx({db,env},row.org_id);
-    try{
-      await db.transaction(async tx=>{
-        const scoped={...ctx,db:tx};
-        const found=await tx.execute(sql`select revision,campaigns,run from ugc_workspaces where org_id=${row.org_id} and brand_id=${row.brand_id} and run->>'status' in ('QUEUED','RUNNING') for update skip locked`);
-        const w=found.rows[0] as unknown as Workspace|undefined;if(!w||!active(w.run))return;
-        // A failed step rolls back any newly inserted job; previously committed receipts remain intact.
-        await advance(scoped,row.brand_id,w);
+    await db.transaction(async tx=>{
+      const scoped={...ctx,db:tx};
+      const found=await tx.execute(sql`select revision,campaigns,run from ugc_workspaces where org_id=${row.org_id} and brand_id=${row.brand_id} and run->>'status' in ('QUEUED','RUNNING') for update skip locked`);
+      const original=found.rows[0] as unknown as Workspace|undefined;if(!original||!active(original.run))return;
+      const w=structuredClone(original);
+      try{
+        // Savepoint rolls back a partially admitted step without releasing the workspace lock.
+        // The outer transaction records either its committed receipt or the failure, never both.
+        await tx.transaction(async step=>{await advance({...scoped,db:step},row.brand_id,w);});
         await tx.execute(sql`update ugc_workspaces set campaigns=${JSON.stringify(w.campaigns)}::jsonb,run=${JSON.stringify(w.run)}::jsonb,revision=revision+1,updated_at=now() where org_id=${row.org_id} and brand_id=${row.brand_id}`);
-      });
-    }catch(e){
-      await db.execute(sql`update ugc_workspaces set run=run||${JSON.stringify({status:'FAILED',detail:e instanceof Error?e.message.slice(0,1500):'Production step failed'})}::jsonb,revision=revision+1,updated_at=now() where org_id=${row.org_id} and brand_id=${row.brand_id} and run->>'status' in ('QUEUED','RUNNING')`);
-    }
+      }catch(e){
+        await tx.execute(sql`update ugc_workspaces set run=run||${JSON.stringify({status:'FAILED',detail:e instanceof Error?e.message.slice(0,1500):'Production step failed'})}::jsonb,revision=revision+1,updated_at=now() where org_id=${row.org_id} and brand_id=${row.brand_id}`);
+      }
+    });
   }
   return {checked:due.rows.length};
 }

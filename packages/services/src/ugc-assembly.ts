@@ -10,7 +10,7 @@ import { openLtxVideo } from './comfy';
 import { openQwenAudio } from './qwen';
 import { readAgentFileBytes } from './agent-file';
 import type { SmartPlan, SmartReport } from '@creatoros/domain/ugc-model';
-import { analyzeSmartParts, renderSmartParts, finalSmartReport, remapCue, validateSmartParts, type SmartPart } from './ugc-smart-edit';
+import { analyzeSmartParts, renderSmartParts, finalSmartReport, boundaryGaps, remapCue, validateSmartParts, type SmartPart } from './ugc-smart-edit';
 
 const exec=promisify(execFile);
 const uuid=z.uuid();
@@ -177,7 +177,7 @@ export async function assembleUgc(ctx:Ctx,body:z.infer<typeof ugcAssemblyInput>,
     filters.push(labels.length===1?'[0:a]alimiter=limit=0.89[a]':labels.join('')+'amix=inputs='+labels.length+':duration=first:normalize=0,alimiter=limit=0.89[a]');
     const final=join(root,'final.mp4');
     await ff([...args,'-filter_complex',filters.join(';'),'-map','0:v:0','-map','[a]','-t',String(duration),'-c:v','copy','-c:a','aac','-b:a','192k','-movflags','+faststart',final]);
-    if(smart)smart.onReport?.(await finalSmartReport(final,duration,body.clips.some(c=>!!c.photoId)));
+    if(smart){const report=await finalSmartReport(final,duration,body.clips.some(c=>!!c.photoId));if(effectivePlan)report.boundaryGaps=boundaryGaps(effectivePlan);smart.onReport?.(report);}
     const result=await readFile(final);if(!result.length||result.length>200*1024*1024)throw fail('Final export exceeds download limit.');
     return result;
   }finally{if(dir)await rm(dir,{recursive:true,force:true}).catch(()=>{});busy.delete(ctx.orgId);}

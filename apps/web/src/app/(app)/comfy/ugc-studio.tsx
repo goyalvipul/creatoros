@@ -5,6 +5,7 @@ import { post, useApi } from '@/lib/api';
 import { useWorkspace } from '@/lib/workspace';
 import { Button, Card, CardTitle, Field, Input, Notice, Select, Textarea } from '@/components/ui';
 import { LibraryImage } from '@/components/library-image';
+import { UgcV2Studio } from './ugc-v2-studio';
 import { ProfileFileLabel } from '../settings/creator-production-assets';
 import { UgcReferencePicker, type ReferenceSource } from './ugc-reference-picker';
 import { importUgc, mergeUgc, speechFits, type UgcCampaign, type UgcSegment } from './ugc-model';
@@ -23,8 +24,9 @@ const modes = { dialogue: 'Dialogue / lip-sync on', vo: 'Narration / lip-sync of
 
 export function UgcStudio() {
   const workspace = useWorkspace();
+  const [version,setVersion]=useState<'v2'|'legacy'>('v2');
   if (!workspace.id) return <p className="p-4 text-sm text-muted">Select a creator workspace first.</p>;
-  return <UgcWorkspace key={workspace.id} brandId={workspace.id} brandName={workspace.brand?.name ?? 'Creator'} />;
+  return <div><div className="flex gap-2 p-3"><Button variant={version==='v2'?'primary':'secondary'} onClick={()=>setVersion('v2')}>UGC V2</Button><Button variant={version==='legacy'?'primary':'secondary'} onClick={()=>setVersion('legacy')}>Legacy campaigns</Button></div>{version==='v2'?<UgcV2Studio key={workspace.id} brandId={workspace.id} brandName={workspace.brand?.name??'Creator'}/>:<UgcWorkspace key={workspace.id} brandId={workspace.id} brandName={workspace.brand?.name??'Creator'}/>}</div>;
 }
 
 function UgcWorkspace({ brandId, brandName }: { brandId: string; brandName: string }) {

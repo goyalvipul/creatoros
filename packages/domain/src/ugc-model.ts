@@ -26,11 +26,16 @@ export type Shot = {
   editAudio?: EditAudio; clipGain?: number; narrationGain?: number; audioDirty?: boolean;
   diagnostic?: AudioDiagnostic; diagnosticJob?: string; audioReceipt?: { name: string; workerId: string; voiceJob: string };
 };
+export type SmartRange={startFrame:number;endFrame:number};
+export type SmartShot={id:string;frames:number;startFrame:number;endFrame:number;protected:boolean;reason:string;activity:SmartRange[];black:SmartRange[];freeze:SmartRange[];contactSheet?:string;narrationOffsetFrames:number;meanMotion:number;};
+export type SmartPlan={version:1;fps:30;fingerprint:string;shots:SmartShot[];normalize:boolean;fade:boolean;};
+export type SmartReport={durationSec:number;black:SmartRange[];freeze:SmartRange[];quiet:SmartRange[];integratedLufs:number|null;truePeakDb:number|null;warnings:string[]};
 export type Campaign = {
   id: string; brand: string; product: string; creator: string; duration: number; assets: Asset[];
   shots: Shot[]; source: Record<string, unknown>; projectId?: string; projectPending?: boolean;
   rightsConfirmed?: boolean;
   exportReviews?: Record<string,string[]>;
+  smartPlan?: SmartPlan; smartReport?: SmartReport;
   videoWorker?: string; voiceWorker?: string; voiceId?: string; voiceRevision?: string;
   music?: string; roomtone?: string; sfx?: string; sfxAt?: number; review?: string[];
   musicGain?: number; roomtoneGain?: number; sfxGain?: number;
@@ -189,4 +194,21 @@ export function resolveVoiceSelection(c:Campaign,s:Shot|undefined,defaults?:Voic
 export function mergeLocalUgcCampaigns(remote:Campaign[],local:Campaign[]):Campaign[]{
   const ids=new Set(remote.map(c=>c.id));
   return [...remote,...local.filter(c=>{if(ids.has(c.id))return false;ids.add(c.id);return true;})];
+}
+
+/** Fingerprint only fields that affect edit media, never review or mutable job diagnostics. */
+export function smartFingerprint(c:Campaign):string{
+  return JSON.stringify([c.projectId,c.music,c.roomtone,c.sfx,c.sfxAt,c.musicGain,c.roomtoneGain,c.sfxGain,c.shots.map(s=>[s.id,s.durationSec,s.job,s.photo,c.assets.find(a=>a.id===s.photo)?.fileId,s.voiceJob,s.mode,audioRoute(s).edit,s.clipGain,s.narrationGain,s.audioDirty,s.prompt])]);
+}
+export function smartFrames(p:SmartPlan){return p.shots.reduce((n,s)=>n+s.endFrame-s.startFrame,0);}
+export function smartPlanIssues(p:SmartPlan,c:Campaign):string[]{
+  const errors:string[]=[];
+  if(p.fingerprint!==smartFingerprint(c))errors.push('Sources or mix settings changed. Analyze again.');
+  if(p.fps!==30||p.version!==1||p.shots.length!==c.shots.length)errors.push('Invalid edit plan.');
+  for(let i=0;i<p.shots.length;i++){const s=p.shots[i]!,x=c.shots[i];if(!x||s.id!==x.id||s.frames!==Math.round(x.durationSec*30)||![s.startFrame,s.endFrame,s.narrationOffsetFrames].every(Number.isInteger)||s.startFrame<0||s.endFrame>s.frames||s.endFrame-s.startFrame<15){errors.push(s.id+': invalid trim.');continue;}
+    if(s.protected&&(s.startFrame!==0||s.endFrame!==s.frames))errors.push(s.id+': protected action; unlock explicitly before trimming.');
+    if(s.activity.some(a=>a.startFrame<s.startFrame||a.endFrame>s.endFrame))errors.push(s.id+': trim would remove detected audio activity.');
+    if(Math.abs(s.narrationOffsetFrames)>15||s.narrationOffsetFrames&&audioRoute(x).edit!=='narration')errors.push(s.id+': J/L offset only for independent narration, max 0.5s.');
+  }
+  return errors;
 }

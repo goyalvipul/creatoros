@@ -95,10 +95,10 @@ export function UgcV2Studio({brandId,brandName}:{brandId:string;brandName:string
     const route=audioRoute(s),problem=routingError(s);
     if(problem)throw Error(s.id+': '+problem);
     const upload=route.source==='voice'?await stage(workerId,s.voiceJob!):null;
-    const audioFileId=route.source==='library'?s.audioLibraryId:null;
+    const audioFileId=route.source==='library'?s.audioLibraryId??null:null;
     if(stopRequested.current)throw Error('Stopped before H3 admission. Existing audio retained.');
     const images=bindings.map(b=>({fileId:b.fileId,uploadName:null,uploadWorkerId:null,shared:false}));
-    const prompt='Actual attached images: '+bindings.map((b,i)=>'<Picture '+(i+1)+'> '+b.role).join('; ')+'. '+(s.binding==='ref'?'Reference mode; first image is a visual guide, not a guaranteed literal first frame. ':'Image-to-video; only the approved starting image is attached. ')+s.prompt+' AUDIO ROUTING: '+(route.source==='native'?'No audio input; generate natural audio appropriate to the scene.':route.lock?'One attached audio recording is locked.':'One unlocked audio reference is supplied; generated audio may differ.')+' '+(route.purpose==='narration'?'Speech is off-screen narration; no visible person speaks.':route.purpose==='dialogue'?'On-camera spoken dialogue, synchronized naturally to the speech.':route.purpose==='music'?'Use the audio as music, not spoken dialogue.':'Use sound appropriate to the visual action; no invented speech unless explicitly scripted.');
+    const prompt='Actual attached images: '+bindings.map((b,i)=>'<Picture '+(i+1)+'> '+b.role).join('; ')+'. '+(s.binding==='ref'?'Reference mode; first image is a visual guide, not a guaranteed literal first frame. ':'Image-to-video; only the approved starting image is attached. ')+s.prompt+' AUDIO ROUTING: '+(route.source==='native'?'No audio input; generate natural audio appropriate to the scene.':route.lock?'One attached audio recording is locked.':'One unlocked audio reference is supplied; generated audio may differ.')+' '+(route.purpose==='narration'?(route.source==='native'&&['narration','mix'].includes(route.edit)?'Generate only natural non-speech sounds. Narration is added separately in editing.':'Speech is off-screen narration; no visible person speaks.'):route.purpose==='dialogue'?'On-camera spoken dialogue, synchronized naturally to the speech.':route.purpose==='music'?'Use the audio as music, not spoken dialogue.':'Use sound appropriate to the visual action; no invented speech unless explicitly scripted.');
     shot(id,sid,{binding:s.binding,audioDirty:undefined,audioReceipt:upload?{name:upload,workerId,voiceJob:s.voiceJob!}:undefined,diagnostic:undefined,diagnosticJob:undefined,pending:true,accepted:false,previousJobs:s.job?[...(s.previousJobs??[]),s.job]:s.previousJobs});
     const res=await post<{job:{id:string}}>('/comfy/ugc/h3/generate',{projectId,workerId,imageFileId:images[0]!.fileId,imageUploadName:null,imageUploadWorkerId:null,prompt,aspectRatio:'9:16',megapixels:1,upscaleBy:1.5,audioLocked:route.lock,shareAudio:false,shareVideo:false,videoLocked:false,segments:[{continuity:'shot',taskMode:s.binding,refImageSize:'max',prompt,durationSec:s.durationSec,images,audioFileId,audioUploadName:upload,audioUploadWorkerId:upload?workerId:null,audioLocked:route.lock,audioTrim:false,audioStartSec:null,audioUseSec:null}]});
     shot(id,sid,{job:res.job.id,pending:false});await h3.mutate();
@@ -122,13 +122,14 @@ export function UgcV2Studio({brandId,brandName}:{brandId:string;brandName:string
       try{renderReferences(c,{...s,binding:defaultBinding(s)},profile.data?.referenceFileIds?.[0]);}
       catch(e){problems.push(s.id+': '+String(e instanceof Error?e.message:e));}
     }
+    if(c.shots.some(s=>s.audioDirty&&s.job&&!terminal(videoJob(s))))problems.push('Wait for the previous take before rerendering changed audio.');
     if(c.shots.some(s=>s.pending))problems.push('A shot has uncertain admission; reconcile it before batch generation.');
     return problems;
   }
   async function renderAll(id:string){
     const c=get(id),problems=preflight(c);
     if(problems.length)throw Error(problems.join('\n'));
-    const missing=c.shots.filter(s=>s.type==='h3'&&!s.job&&!s.pending);
+    const missing=c.shots.filter(s=>s.type==='h3'&&(!s.job||s.audioDirty&&terminal(videoJob(s)))&&!s.pending);
     for(const s of missing){
       if(stopRequested.current)break;
       setProgress('Submitting '+s.id+' ('+(missing.indexOf(s)+1)+'/'+missing.length+')');
@@ -165,7 +166,7 @@ export function UgcV2Studio({brandId,brandName}:{brandId:string;brandName:string
   const approved=c?.assets.filter(a=>a.approved&&a.fileId).length??0;
   const audioReady=c?.shots.filter(s=>needsVoice(s)&&ready(s)).length??0;
   const h3Shots=c?.shots.filter(s=>s.type==='h3')??[];
-  const finished=h3Shots.filter(s=>videoJob(s)?.status==='SUCCEEDED').length;
+  const finished=h3Shots.filter(s=>!s.audioDirty&&videoJob(s)?.status==='SUCCEEDED').length;
   const failed=h3Shots.filter(s=>videoJob(s)?.status==='FAILED'||(s.diagnosticJob===s.job&&!dialogueVerified(s)&&s.diagnostic?.output?.signal===false)).length;
   async function assemble(id:string,draft=false){
     const c=get(id);if(!rights||!c.projectId||!c.shots.every(ready))throw Error('Project, rights and all audio required');
@@ -214,11 +215,11 @@ export function UgcV2Studio({brandId,brandName}:{brandId:string;brandName:string
     await waitForJobs(id,'speech');
     await renderAll(id);
     await waitForJobs(id,'video');
-    for(const s of get(id).shots.filter(s=>s.type==='h3'&&(audioRoute(s).source!=='native'||audioRoute(s).purpose==='dialogue'&&audioRoute(s).edit!=='mute'))){
+    for(const s of get(id).shots.filter(s=>s.type==='h3')){
       if(stopRequested.current)throw Error('Stopped before assembly.');
-      setProgress('Checking rendered speech '+s.id);
+      setProgress('Checking audio routing '+s.id);
       const d=await inspect(id,s.id);
-      if(!dialogueVerified({...s,diagnostic:d,diagnosticJob:s.job}))throw Error(s.id+' failed dialogue validation. Open the shot, inspect or regenerate it with the existing speech.');
+      if(!dialogueVerified({...s,diagnostic:d,diagnosticJob:s.job}))throw Error(s.id+' failed audio routing validation. Open the shot, inspect or regenerate it with the existing speech.');
     }
     if(stopRequested.current)throw Error('Stopped before assembly.');
     setProgress('Assembling unapproved draft');setTab('Final edit');await assemble(id,true);setProgress('');
@@ -261,9 +262,10 @@ export function UgcV2Studio({brandId,brandName}:{brandId:string;brandName:string
             <fieldset disabled={s.pending||!!s.job&&!terminal(videoJob(s))} className="space-y-2">
               <Field label="Source"><Select value={audioRoute(s).source} onChange={e=>{const source=e.target.value as AudioSource;changeRoute(c.id,s.id,{audioSource:source,audioLock:source!=='native',...(source==='voice'&&s.mode==='vo'?{editAudio:'clip' as const}: {})});}}><option value="native">H3 native audio (no input)</option><option value="voice">VoiceStudio recording</option><option value="library">Media Library / upload</option></Select></Field>
               {audioRoute(s).source!=='native'&&<label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={audioRoute(s).lock} onChange={e=>changeRoute(c.id,s.id,{audioLock:e.target.checked})}/>Audio Lock — preserve supplied recording</label>}
+              {needsVoice(s)&&!s.voiceJob&&<Field label="VoiceStudio script"><Textarea rows={3} value={s.script} disabled={!!s.voiceRequest} onChange={e=>shot(c.id,s.id,{script:e.target.value,accepted:false})}/></Field>}
               <Field label="Audio purpose"><Select value={audioRoute(s).purpose} onChange={e=>changeRoute(c.id,s.id,{audioPurpose:e.target.value as AudioPurpose})}><option value="dialogue">On-camera dialogue</option><option value="narration">Off-screen narration</option><option value="music">Music</option><option value="reference">Natural sound / reference</option></Select></Field>
               {audioRoute(s).source==='library'&&<><Button size="sm" onClick={()=>setPick('shot-audio:'+s.id)}>Choose audio file</Button>{s.audioLibraryId&&<audio controls className="w-full" src={'/api/v1/files/'+s.audioLibraryId+'/stream'}/>}
-              {pick==='shot-audio:'+s.id&&<div className="space-y-2"><Button size="sm" onClick={()=>setPick('')}>Close picker</Button><ProfileLibraryPicker kind="AUDIO" selectedIds={[]} disabled={false} onAdded={id=>{changeRoute(c.id,s.id,{audioLibraryId:id});setPick('');}}/><ProfileUpload brandId={brandId} kind="AUDIO" disabled={false} onBusyChange={setUploading} onAdded={id=>{changeRoute(c.id,s.id,{audioLibraryId:id});setPick('');}} attachmentHint="One audio file used as H3 input."/></div>}</>}
+              {pick==='shot-audio:'+s.id&&<div className="space-y-2"><Button size="sm" onClick={()=>setPick('')}>Close picker</Button><ProfileLibraryPicker kind="AUDIO" selectedIds={[]} disabled={false} onAdded={id=>{changeRoute(c.id,s.id,{audioLibraryId:id});setPick('');}}/><ProfileUpload brandId={brandId} kind="AUDIO" maxFiles={1} disabled={false} onBusyChange={setUploading} onAdded={id=>{changeRoute(c.id,s.id,{audioLibraryId:id});setPick('');}} attachmentHint="One audio file used as H3 input."/></div>}</>}
             </fieldset>
             <p className="text-xs text-muted">{audioRoute(s).source==='native'?'H3 generates its own soundtrack.':audioRoute(s).lock?'Locked audio conditioning; verify the actual rendered output.':'Unlocked reference; H3 may generate different speech or sounds.'}</p>
             {s.audioDirty&&<Notice tone="warn">Audio settings changed. Regenerate this shot; existing take and speech are retained.</Notice>}
@@ -324,7 +326,8 @@ function ExistingMatches({campaign,onMatch}:{campaign:Campaign;onMatch:(a:string
 }
 
 function Gain({label,value,onChange}:{label:string;value:number;onChange:(v:number)=>void}){
-  return <div className="space-y-1"><label className="block text-xs text-muted">{label} · {Math.round(value*100)}%</label><div className="flex items-center gap-2"><input aria-label={label} type="range" min={0} max={2} step={0.05} value={value} onChange={e=>onChange(Number(e.target.value))} className="min-w-0 flex-1"/><Button size="sm" onClick={()=>onChange(value===0?1:0)}>{value===0?'Unmute':'Mute'}</Button></div></div>;
+  const previous=useRef(value||1);
+  return <div className="space-y-1"><label className="block text-xs text-muted">{label} · {Math.round(value*100)}%</label><div className="flex items-center gap-2"><input aria-label={label} type="range" min={0} max={2} step={0.05} value={value} onChange={e=>onChange(Number(e.target.value))} className="min-w-0 flex-1"/><Button size="sm" onClick={()=>{if(value===0)onChange(previous.current);else{previous.current=value;onChange(0);}}}>{value===0?'Unmute':'Mute'}</Button></div></div>;
 }
 function AudioRoute({shot:s,ready}:{shot:Shot;ready:boolean}){
   const route=audioRoute(s),d=s.diagnosticJob===s.job?s.diagnostic:undefined;

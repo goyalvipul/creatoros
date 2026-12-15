@@ -54,7 +54,10 @@ CMD ["node", "apps/api/dist/main.js"]
 
 FROM app AS worker
 USER root
-RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg fonts-dejavu-core && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg fonts-dejavu-core python3 python3-venv && rm -rf /var/lib/apt/lists/* \
+ && python3 -m venv /opt/ugc-vad \
+ && /opt/ugc-vad/bin/pip install --no-cache-dir --only-binary=:all: --require-hashes -r /app/infra/docker/ugc-vad-requirements.txt
+ENV UGC_VAD_PYTHON=/opt/ugc-vad/bin/python
 USER node
 CMD ["node", "apps/worker/dist/main.js"]
 

@@ -7,12 +7,17 @@ export type AudioDiagnostic = {
   lockRequested: boolean | null; attached: boolean;
   output: AudioSignal | null; source: AudioSignal | null;
 };
+export type AudioSource = 'native'|'voice'|'library';
+export type AudioPurpose = 'dialogue'|'narration'|'music'|'reference';
+export type EditAudio = 'clip'|'narration'|'mix'|'mute';
 export type Shot = {
   id: string; startSec: number; endSec: number; durationSec: number; type: 'h3' | 'photo';
   mode: 'dialogue' | 'vo' | 'nat'; script: string; prompt: string; references: Ref[];
   firstFrame?: string; targetFrame?: string; photo?: string; effect?: string; audioFile?: string;
   binding?: 'ref' | 'i2v'; voiceJob?: string; voiceRequest?: string;
   job?: string; pending?: boolean; accepted?: boolean; previousJobs?: string[];
+  audioSource?: AudioSource; audioLock?: boolean; audioPurpose?: AudioPurpose; audioLibraryId?: string;
+  editAudio?: EditAudio; clipGain?: number; narrationGain?: number; audioDirty?: boolean;
   diagnostic?: AudioDiagnostic; diagnosticJob?: string; audioReceipt?: { name: string; workerId: string; voiceJob: string };
 };
 export type Campaign = {
@@ -20,6 +25,7 @@ export type Campaign = {
   shots: Shot[]; source: Record<string, unknown>; projectId?: string; projectPending?: boolean;
   videoWorker?: string; voiceWorker?: string; voiceId?: string; voiceRevision?: string;
   music?: string; roomtone?: string; sfx?: string; sfxAt?: number; review?: string[];
+  musicGain?: number; roomtoneGain?: number; sfxGain?: number;
 };
 function obj(v: unknown): Record<string, unknown> {
   if (!v || typeof v !== 'object' || Array.isArray(v)) throw Error('Expected object');
@@ -72,7 +78,11 @@ export function parseV2(raw: unknown): Campaign[] {
         prompt:type==='h3'?str(s.h3_prompt,'H3 prompt'):'',references,firstFrame,targetFrame:s.target_frame_asset_id?asset(s.target_frame_asset_id):undefined,
         photo:type==='photo'?asset(s.asset_id):undefined,effect:typeof s.effect==='string'?s.effect:undefined,
         audioFile:typeof s.audio_file==='string'?s.audio_file:undefined,
-        binding:s.binding==='i2v'||s.binding==='ref'?s.binding:undefined};
+        binding:s.binding==='i2v'||s.binding==='ref'?s.binding:undefined,
+        audioSource:s.audio_source==='native'||s.audio_source==='voice'||s.audio_source==='library'?s.audio_source:undefined,
+        audioLock:typeof s.audio_lock==='boolean'?s.audio_lock:undefined,
+        audioPurpose:s.audio_purpose==='dialogue'||s.audio_purpose==='narration'||s.audio_purpose==='music'||s.audio_purpose==='reference'?s.audio_purpose:undefined,
+        editAudio:s.edit_audio==='clip'||s.edit_audio==='narration'||s.edit_audio==='mix'||s.edit_audio==='mute'?s.edit_audio:undefined};
     }
     shots.sort((a,b)=>a.startSec-b.startSec);
     const duration = num(c.final_duration_sec,'runtime');
@@ -101,8 +111,40 @@ export function renderReferences(c:Campaign,s:Shot,identity?:string) {
 export function defaultBinding(s:Shot): 'ref'|'i2v' {
   return s.binding ?? (s.references.filter(r=>r.target==='start_frame'||r.target==='model_reference').length===1?'i2v':'ref');
 }
+export function audioRoute(s:Shot) {
+  const source:AudioSource=s.type==='photo'?'native':s.audioSource??(s.mode==='dialogue'?'voice':'native');
+  const lock=s.type==='h3'&&source!=='native'&&(s.audioLock??true);
+  const purpose:AudioPurpose=s.audioPurpose??(s.mode==='dialogue'?'dialogue':s.mode==='vo'?'narration':'reference');
+  const edit:EditAudio=s.editAudio??(s.mode==='vo'?'narration':s.type==='photo'?'mute':'clip');
+  return {source,lock,purpose,edit};
+}
+export function needsVoice(s:Shot) {
+  const a=audioRoute(s);
+  return (s.type==='h3'&&a.source==='voice')||a.edit==='narration'||a.edit==='mix';
+}
+export function routingError(s:Shot) {
+  const a=audioRoute(s);
+  if(s.type==='photo'&&(a.edit==='clip'||a.edit==='mix'))return 'A photo has no generated clip audio.';
+  if(a.source==='library'&&!s.audioLibraryId)return 'Select one library audio file.';
+  if(needsVoice(s)&&!s.script.trim())return 'Provide a VoiceStudio script.';
+  if(a.source==='voice'&&a.edit==='mix')return 'Mixing the same narration with H3-conditioned speech could duplicate it. Choose clip audio or narration replacement.';
+  if(a.edit==='mix'&&a.purpose==='dialogue')return 'Do not mix narration over on-camera dialogue.';
+  return null;
+}
+/** Evidence is scoped to the current take; a configured change needs a new take. */
 export function dialogueVerified(s:Shot) {
-  return s.mode!=='dialogue'||(!!s.job&&s.diagnosticJob===s.job&&s.diagnostic?.attached===true&&s.diagnostic.lockRequested===true&&s.diagnostic.source?.signal===true&&s.diagnostic.output?.signal===true);
+  const a=audioRoute(s);
+  if(s.audioDirty)return false;
+  if(s.type==='photo')return true;
+  const d=s.diagnosticJob===s.job?s.diagnostic:undefined;
+  const mustCheck=a.source!=='native'||(a.purpose==='dialogue'&&a.edit!=='mute');
+  if(!mustCheck)return true;
+  if(!s.job||!d||d.status!=='SUCCEEDED')return false;
+  if(a.source==='native')return !d.attached&&d.lockRequested!==true&&d.output?.signal===true;
+  if(!d.attached||d.lockRequested!==a.lock||d.source?.signal!==true)return false;
+  if(a.source==='library'&&d.audioFileId!==s.audioLibraryId)return false;
+  if(a.source==='voice'&&s.audioReceipt&&d.audioName!==s.audioReceipt.name)return false;
+  return d.output?.signal===true;
 }
 export function shotName(s:Shot) {
   if(s.type==='photo')return 'Product photo';

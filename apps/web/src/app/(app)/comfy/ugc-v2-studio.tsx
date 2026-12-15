@@ -15,6 +15,7 @@ import {
   defaultBinding,
   dialogueVerified,
   audioRoute,
+  lockedH3Shot,
   needsVoice,
   smartPlanIssues,
   routingError,
@@ -1432,20 +1433,34 @@ export function UgcV2Studio({ brandId, brandName }: { brandId: string; brandName
                                 });
                               }}
                             >
-                              <option value="native">H3 native audio (no input)</option>
+                              <option value="native" disabled>
+                                Legacy native audio (new renders require locked audio)
+                              </option>
                               <option value="voice">VoiceStudio recording</option>
                               <option value="library">Media Library / upload</option>
                             </Select>
                           </Field>
                           {audioRoute(s).source !== 'native' && (
                             <label className="flex items-center gap-2 text-sm">
-                              <input
-                                type="checkbox"
-                                checked={audioRoute(s).lock}
-                                onChange={(e) => changeRoute(c.id, s.id, { audioLock: e.target.checked })}
-                              />
-                              Audio Lock — preserve supplied recording
+                              <input type="checkbox" checked={audioRoute(s).lock} disabled />
+                              Audio Lock — required for new H3 renders
                             </label>
+                          )}
+                          {(!audioRoute(s).lock ||
+                            audioRoute(s).source !== audioRoute(lockedH3Shot(s)).source) && (
+                            <Button
+                              size="sm"
+                              onClick={() => {
+                                const next = lockedH3Shot(s);
+                                changeRoute(c.id, s.id, {
+                                  audioSource: next.audioSource,
+                                  audioLock: true,
+                                  editAudio: next.editAudio,
+                                });
+                              }}
+                            >
+                              Use locked audio for next render
+                            </Button>
                           )}
                           {needsVoice(s) && !s.voiceJob && (
                             <Field label="VoiceStudio script">

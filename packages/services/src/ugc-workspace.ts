@@ -8,6 +8,7 @@ import {
   type Shot,
   type VoiceSelection,
   audioRoute,
+  lockedH3Shot,
   needsVoice,
   routingError,
   defaultBinding,
@@ -307,6 +308,17 @@ export async function startUgcRun(ctx: Ctx, brandId: string, input: z.infer<type
       c.projectPending
     )
       throw badRequest('Resolve missing assets or uncertain jobs first.');
+    if (['complete', 'videos', 'shot'].includes(input.mode)) {
+      c.shots = c.shots.map((s) =>
+        s.type === 'h3' && (input.mode === 'shot' ? s.id === input.shotId : !s.job || s.audioDirty)
+          ? lockedH3Shot(s)
+          : s,
+      );
+      for (const s of c.shots) {
+        const problem = routingError(s);
+        if (problem) throw badRequest(s.id + ': ' + problem);
+      }
+    }
     if (input.mode !== 'retake' && c.shots.some((s) => routingError(s)))
       throw badRequest('Resolve audio routing errors before starting.');
     if (
@@ -331,7 +343,7 @@ export async function startUgcRun(ctx: Ctx, brandId: string, input: z.infer<type
       startedAt: new Date().toISOString(),
     };
     await tx.execute(
-      sql`update ugc_workspaces set run=${JSON.stringify(run)}::jsonb,revision=revision+1,updated_at=now() where org_id=${ctx.orgId} and brand_id=${brandId}`,
+      sql`update ugc_workspaces set campaigns=${JSON.stringify(w.campaigns)}::jsonb,run=${JSON.stringify(run)}::jsonb,revision=revision+1,updated_at=now() where org_id=${ctx.orgId} and brand_id=${brandId}`,
     );
     return response(scoped, brandId, { ...w, revision: w.revision + 1, run });
   });
@@ -515,7 +527,7 @@ async function advance(ctx: Ctx, brandId: string, w: Workspace) {
   }
   for (const s of c.shots.filter(needsVoice)) {
     if (!s.voiceJob) {
-      if (!['complete', 'audio'].includes(run.mode))
+      if (!['complete', 'audio', 'videos', 'shot'].includes(run.mode))
         throw badRequest(s.id + ' speech missing. Generate audio first.');
       const v = resolveVoiceSelection(c, s, run.defaultVoice);
       const a =
@@ -572,6 +584,7 @@ async function advance(ctx: Ctx, brandId: string, w: Workspace) {
       const binding = defaultBinding(s),
         refs = renderReferences(c, { ...s, binding }),
         route = audioRoute(s);
+      if (!route.lock) throw badRequest(s.id + ' requires locked audio before H3 generation.');
       const images = refs.map((r) => ({
         fileId: r.fileId,
         uploadName: null,

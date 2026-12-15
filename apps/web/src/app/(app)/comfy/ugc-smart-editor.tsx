@@ -38,6 +38,7 @@ function PreviewComposition({ src, cuts, muted }: PreviewProps) {
             src={src}
             trimBefore={s.sourceStart}
             muted={muted}
+            pauseWhenBuffering
             style={{ width: '100%', height: '100%', objectFit: 'contain' }}
           />
         </Sequence>
@@ -465,7 +466,6 @@ export function SmartEditor({
                     <UgcMediaVideo
                       key={sourcePreview.id}
                       src={source(sourcePreview.id)}
-                      muted
                       className="mx-auto max-h-[48vh] w-full object-contain"
                     />
                   ) : (
@@ -476,7 +476,7 @@ export function SmartEditor({
                         inputProps={{
                           src: new URL(source(sourcePreview.id), window.location.origin).href,
                           cuts,
-                          muted: true,
+                          muted: false,
                         }}
                         fps={30}
                         durationInFrames={Math.max(1, smartFrames(p))}
@@ -499,7 +499,7 @@ export function SmartEditor({
                 <p className="mt-2 text-xs text-muted">
                   {fallback
                     ? 'Original source fallback (not the proposed cuts).'
-                    : 'Muted proposed visual cuts. Apply smart edit to hear the mastered soundtrack.'}
+                    : 'Proposed cuts include the source soundtrack. Final loudness, fades and mix are mastered when you apply Smart Edit.'}
                 </p>
                 <Button size="sm" onClick={() => setFallback((x) => !x)}>
                   {fallback ? 'Retry proposed preview' : 'Preview not loading? Open original'}

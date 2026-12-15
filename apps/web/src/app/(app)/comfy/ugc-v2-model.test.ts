@@ -6,6 +6,7 @@ import {
   defaultBinding,
   dialogueVerified,
   audioRoute,
+  lockedH3Shot,
   needsVoice,
   routingError,
   speechFits,
@@ -144,10 +145,10 @@ describe('Automatic binding and audio evidence', () => {
 });
 
 describe('Independent H3 routing', () => {
-  it('preserves preexisting dialogue and post-narration defaults', () => {
+  it('locks new H3 narration and keeps photo post-narration', () => {
     const c = parseV2(fixture())[0]!;
     expect(audioRoute(c.shots[0]!)).toMatchObject({ source: 'voice', lock: true, edit: 'clip' });
-    expect(audioRoute(c.shots[3]!)).toMatchObject({ source: 'native', lock: false, edit: 'narration' });
+    expect(audioRoute(c.shots[3]!)).toMatchObject({ source: 'voice', lock: true, edit: 'clip' });
     expect(audioRoute(c.shots[1]!)).toMatchObject({ source: 'native', lock: false, edit: 'narration' });
   });
   it('allows locked offscreen narration and unlocked reference without requiring a second audio track', () => {
@@ -162,6 +163,22 @@ describe('Independent H3 routing', () => {
     expect(routingError(s)).toBeNull();
     expect(audioRoute({ ...s, audioLock: false }).lock).toBe(false);
     expect(routingError({ ...s, editAudio: 'mix' })).toContain('duplicate');
+  });
+  it('upgrades legacy offscreen audio for rerender and requires an explicit natural bed', () => {
+    const s = {
+      ...parseV2(fixture())[0]!.shots[3]!,
+      job: 'old',
+      audioSource: 'native' as const,
+      audioLock: false,
+    };
+    const next = lockedH3Shot(s);
+    expect(audioRoute(next)).toMatchObject({ source: 'voice', lock: true, purpose: 'narration' });
+    expect(next.audioDirty).toBe(true);
+    const natural = lockedH3Shot({ ...s, mode: 'nat', script: '' });
+    expect(audioRoute(natural)).toMatchObject({ source: 'library', lock: true });
+    expect(routingError(natural)).toContain('library');
+    const photo = parseV2(fixture())[0]!.shots[1]!;
+    expect(lockedH3Shot(photo)).toEqual(photo);
   });
   it('does not request VoiceStudio speech for native clip audio', () => {
     const s = {
@@ -181,7 +198,7 @@ describe('Independent H3 routing', () => {
   it('requires a library file and permits native ambience under post narration', () => {
     const s = parseV2(fixture())[0]!.shots[3]!;
     expect(routingError({ ...s, audioSource: 'library' })).toContain('library');
-    expect(routingError({ ...s, editAudio: 'mix' })).toBeNull();
+    expect(routingError({ ...s, audioSource: 'native', editAudio: 'mix' })).toBeNull();
   });
 });
 

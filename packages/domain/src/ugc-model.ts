@@ -337,13 +337,37 @@ export function defaultBinding(s: Shot): 'ref' | 'i2v' {
 }
 export function audioRoute(s: Shot) {
   const source: AudioSource =
-    s.type === 'photo' ? 'native' : (s.audioSource ?? (s.mode === 'dialogue' ? 'voice' : 'native'));
+    s.type === 'photo'
+      ? 'native'
+      : (s.audioSource ?? (s.mode === 'dialogue' || (s.mode === 'vo' && !s.job) ? 'voice' : 'native'));
   const lock = s.type === 'h3' && source !== 'native' && (s.audioLock ?? true);
   const purpose: AudioPurpose =
     s.audioPurpose ?? (s.mode === 'dialogue' ? 'dialogue' : s.mode === 'vo' ? 'narration' : 'reference');
   const edit: EditAudio =
-    s.editAudio ?? (s.mode === 'vo' ? 'narration' : s.type === 'photo' ? 'mute' : 'clip');
+    s.editAudio ??
+    (s.mode === 'vo' && (s.type === 'photo' || source === 'native')
+      ? 'narration'
+      : s.type === 'photo'
+        ? 'mute'
+        : 'clip');
   return { source, lock, purpose, edit };
+}
+/** Normalize new UGC H3 submissions; old exports and render receipts stay intact.
+ * Speech uses the approved recording; natural-only shots need a chosen audio bed.
+ */
+export function lockedH3Shot(s: Shot): Shot {
+  if (s.type !== 'h3') return s;
+  const before = audioRoute(s);
+  const audioSource: AudioSource = before.source === 'library' || s.mode === 'nat' ? 'library' : 'voice';
+  const editAudio: EditAudio = audioSource === 'voice' && before.edit === 'mix' ? 'clip' : before.edit;
+  const changed = before.source !== audioSource || !before.lock;
+  return {
+    ...s,
+    audioSource,
+    audioLock: true,
+    editAudio,
+    ...(s.job && changed ? { audioDirty: true, accepted: false } : {}),
+  };
 }
 export function needsVoice(s: Shot) {
   const a = audioRoute(s);

@@ -70,7 +70,7 @@ export function onOutboxSynced(fn: (path: string) => void) {
 export function queueable(method: string, path: string): boolean {
   if (method !== 'POST' && method !== 'PATCH' && method !== 'PUT') return false;
   const bare = path.split('?')[0] ?? path;
-  if (bare.startsWith('/auth')) return false;
+  if (bare.startsWith('/auth') || bare.startsWith('/comfy/ugc/workspaces/')) return false;
   if (bare.includes('/local-') && method === 'POST') return false;
   return !REFUSE.test(bare);
 }

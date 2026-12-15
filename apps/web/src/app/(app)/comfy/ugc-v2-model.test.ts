@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseV2, matchAsset, renderReferences, defaultBinding, dialogueVerified, audioRoute, needsVoice, routingError, speechFits, selectSpeechTake, resolveVoiceSelection } from './ugc-v2-model';
+import { parseV2, matchAsset, renderReferences, defaultBinding, dialogueVerified, audioRoute, needsVoice, routingError, speechFits, selectSpeechTake, resolveVoiceSelection, mergeLocalUgcCampaigns } from './ugc-v2-model';
 const fixture=()=>({schema_version:'kemokem-ugc/2.0-proposed',campaigns:[{
  id:'mehak_ysl_libre_50ml_natural_v03',brand:'YSL Beauty',product:'Libre Eau de Parfum — original 50 mL spray',creator:'Mehak Thakur',aspectRatio:'9:16',final_duration_sec:32,
  asset_registry:Array.from({length:9},(_,i)=>({id:'A0'+(i+1),kind:i===0?'creator_reference':'generated_scene',path:'frames/a'+(i+1)+'.png'})),
@@ -113,5 +113,15 @@ describe('Selectable saved voices',()=>{
     expect(resolveVoiceSelection(campaign,s,defaults)).toEqual(chosen);
     expect(resolveVoiceSelection(campaign,{...s,voiceOverride:defaults},defaults)).toEqual(defaults);
     expect(resolveVoiceSelection({...campaign,voiceId:''},s,defaults)).toBeUndefined();
+  });
+});
+
+describe('UGC browser migration',()=>{
+  it('preserves server edits and adds missing local campaign IDs only once',()=>{
+    const old=parseV2(fixture())[0]!;
+    const server={...old,product:'Server edit',rightsConfirmed:true};
+    const extra={...old,id:'another-campaign'};
+    expect(mergeLocalUgcCampaigns([server],[old,extra,extra])).toEqual([server,extra]);
+    expect(mergeLocalUgcCampaigns([], [old])).toEqual([old]);
   });
 });

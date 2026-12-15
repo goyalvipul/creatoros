@@ -30,3 +30,5 @@ export * from './live-studio';
 export * from './h3';
 export * from './ai';
 export * from './string-safety';
+
+export * as ugc from './ugc-model';

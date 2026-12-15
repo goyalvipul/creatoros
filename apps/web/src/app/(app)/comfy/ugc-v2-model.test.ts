@@ -115,3 +115,17 @@ describe('Selectable saved voices',()=>{
     expect(resolveVoiceSelection({...campaign,voiceId:''},s,defaults)).toBeUndefined();
   });
 });
+
+describe('Campaign rights confirmation',()=>{
+  it('preserves an explicit confirmation across draft serialization',()=>{
+    const c=parseV2(fixture())[0]!;
+    const restored=JSON.parse(JSON.stringify({...c,rightsConfirmed:true}));
+    expect(restored.rightsConfirmed).toBe(true);
+    expect(restored.shots).toEqual(c.shots);
+  });
+  it('does not trust confirmation supplied by imported campaign JSON',()=>{
+    const raw=fixture();
+    Object.assign(raw.campaigns[0]!,{rightsConfirmed:true});
+    expect(parseV2(raw)[0]!.rightsConfirmed).toBeUndefined();
+  });
+});

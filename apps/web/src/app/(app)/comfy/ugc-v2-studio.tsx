@@ -4,7 +4,7 @@ import { api, post, useApi } from '@/lib/api';
 import { Button, Card, CardTitle, Input, Field, Select, Notice, Textarea, Dialog } from '@/components/ui';
 import { LibraryImage } from '@/components/library-image';
 import { ProfileUpload, ProfileLibraryPicker } from '../settings/creator-production-assets';
-import { filename, matchAsset, parseV2, renderReferences, defaultBinding, dialogueVerified, audioRoute, needsVoice, routingError, speechFits, selectSpeechTake, resolveVoiceSelection, type VoiceSelection, type SpeechTakeRequest, type AudioSource, type AudioPurpose, type EditAudio, type AudioDiagnostic, type Campaign, type Shot } from './ugc-v2-model';
+import { filename, matchAsset, parseV2, renderReferences, defaultBinding, dialogueVerified, audioRoute, needsVoice, routingError, speechFits, selectSpeechTake, resolveVoiceSelection, mergeLocalUgcCampaigns, type VoiceSelection, type SpeechTakeRequest, type AudioSource, type AudioPurpose, type EditAudio, type AudioDiagnostic, type Campaign, type Shot } from './ugc-v2-model';
 
 type SharedRun={id:string;campaignId:string;status:string;detail:string;exportId?:string};
 type ExportRow={id:string;campaignId:string;createdAt:string;byteSize:number;sourceRevision:number};
@@ -43,11 +43,13 @@ export function UgcV2Studio({brandId,brandName}:{brandId:string;brandName:string
   const [saving,setSaving]=useState(false);
   const serverPath='/comfy/ugc/workspaces/'+brandId;
   const running=shared?.run?.status==='QUEUED'||shared?.run?.status==='RUNNING';
+  const pollPaused=useRef(false);
   const [pick,setPick]=useState('');
   const [newAsset,setNewAsset]=useState('');
   const [refChoice,setRefChoice]=useState('');
   const [preview,setPreview]=useState('');
   const [sfxAt,setSfxAt]=useState(20.8);
+  pollPaused.current=uploading||stopping;
   const profile=useApi<{referenceFileIds:string[];productionDefaults?:{voiceStudio?:{workerId:string;profileId:string;profileRevision:string;speed:number}}}>('/ai/profile/effective',{query:{brandId},keepPreviousData:false});
   const voices=useApi<Worker[]>('/comfy/voicestudio/workers',{refreshInterval:10000});
   const speech=useApi<Job[]>('/comfy/voicestudio/creators/'+brandId+'/jobs',{refreshInterval:3000});
@@ -64,15 +66,10 @@ export function UgcV2Studio({brandId,brandName}:{brandId:string;brandName:string
     try{localStorage.setItem(key,JSON.stringify(list));localStorage.setItem(key+':revision',String(data.revision));}catch{}
   }
   function preserveLocal(){
-    try{localStorage.setItem(key+':recovery',JSON.stringify(current.current));}catch{}
-  }
-  async function reloadShared(){
-    await writeChain.current;preserveLocal();
-    const data=await api<SharedWorkspace>(serverPath);
-    syncFailure.current=false;setSyncError('');adopt(data);
+    try{if(current.current.length)localStorage.setItem(key+':recovery',JSON.stringify(current.current));}catch{}
   }
   useEffect(()=>{
-    let cancelled=false;
+    let cancelled=false,initialized=false;
     async function initial(){
       try{
         const raw=localStorage.getItem(key);const saved=JSON.parse(raw||'[]') as Campaign[];
@@ -80,20 +77,21 @@ export function UgcV2Studio({brandId,brandName}:{brandId:string;brandName:string
         let data=await api<SharedWorkspace>(serverPath);
         if(cancelled)return;
         const remote=JSON.parse(data.campaignsJson) as Campaign[];
-        const missing=saved.filter(c=>!remote.some(r=>r.id===c.id));
-        if(saved.length&&localStorage.getItem(key+':revision')!==String(data.revision))localStorage.setItem(key+':migration-backup',raw!);
-        if(missing.length){
+        const merged=mergeLocalUgcCampaigns(remote,saved);
+        const missing=merged.length-remote.length;
+        if(saved.length&&localStorage.getItem(key+':revision')!==String(data.revision)&&!localStorage.getItem(key+':migration-backup'))localStorage.setItem(key+':migration-backup',raw!);
+        if(missing){
           if(data.run?.status==='QUEUED'||data.run?.status==='RUNNING')throw Error('Server production is active. Browser-only campaigns are backed up; reopen after production stops to migrate.');
-          data=await api<SharedWorkspace>(serverPath,{method:'PUT',body:{revision:data.revision,campaignsJson:JSON.stringify([...remote,...missing])}});
-          if(cancelled)return;setNote('Migrated '+missing.length+' existing campaign(s), preserving job IDs and original browser backup.');
+          data=await api<SharedWorkspace>(serverPath,{method:'PUT',body:{revision:data.revision,campaignsJson:JSON.stringify(merged)}});
+          if(cancelled)return;setNote('Migrated '+missing+' existing campaign(s), preserving job IDs and original browser backup.');
         }
-        adopt(data);setLoaded(true);
+        adopt(data);initialized=true;setLoaded(true);
       }catch(e){if(!cancelled){setSyncError(e instanceof Error?e.message:String(e));syncFailure.current=true;setLoaded(true);}}
     }
     void initial();
-    const timer=setInterval(()=>{if(cancelled||lock.current||pendingWrites.current||syncFailure.current||uploading||stopping)return;
+    const timer=setInterval(()=>{if(cancelled||!initialized||lock.current||pendingWrites.current||syncFailure.current||pollPaused.current)return;
       const before=revision.current;
-      void api<SharedWorkspace>(serverPath).then(data=>{if(!cancelled&&!lock.current&&!pendingWrites.current&&!syncFailure.current&&revision.current===before&&data.revision!==before)adopt(data);}).catch(()=>{});
+      void api<SharedWorkspace>(serverPath).then(data=>{if(!cancelled&&!lock.current&&!pendingWrites.current&&!syncFailure.current&&!pollPaused.current&&revision.current===before&&data.revision!==before)adopt(data);}).catch(()=>{});
     },3000);
     return ()=>{cancelled=true;clearInterval(timer);};
   },[key]);
@@ -277,6 +275,8 @@ export function UgcV2Studio({brandId,brandName}:{brandId:string;brandName:string
   }
   const c=campaigns.find(c=>c.id===activeId);
   const rights=c?.rightsConfirmed===true;
+  const selectedExportId=(shared?.exports??[]).find(e=>e.campaignId===c?.id&&preview.endsWith('/'+e.id))?.id;
+  const exportReview=selectedExportId?c?.exportReviews?.[selectedExportId]??[]:[];
   const s=c?.shots.find(s=>s.id===shotId)??c?.shots[0];
   const disabled=!!busy||uploading||stopping||running||!!syncError||!shared;
   const blockers=c?preflight(c):[];
@@ -338,7 +338,7 @@ export function UgcV2Studio({brandId,brandName}:{brandId:string;brandName:string
     <div className="flex items-center justify-between"><div><h2 className="text-xl font-semibold">UGC Studio</h2><p className="text-xs text-muted">{brandName} · campaign production</p></div><Button size="sm" disabled={disabled||!c} onClick={()=>setSettingsOpen(true)}>Settings</Button></div>
 
     <label className="text-xs text-muted">Import campaign JSON <input type="file" accept=".json,application/json" disabled={disabled} onChange={e=>{const f=e.target.files?.[0];e.target.value='';if(f)void run('Importing',async()=>{if(f.size>5*1024*1024)throw Error('JSON too large');const incoming=parseV2(JSON.parse(await f.text()));save([...current.current,...incoming.filter(x=>!current.current.some(c=>c.id===x.id))]);liveJobs.current=[];setActiveId(incoming[0]!.id);setShotId('');setPreview('');});}}/></label>
-    <div className="flex flex-wrap items-center gap-2 text-xs"><span className={syncError?'text-bad':'text-muted'}>{syncError?'Not synced':saving?'Saving changes…':shared?'Saved to database · revision '+shared.revision:'Connecting…'}</span>{shared?.run&&<span>{shared.run.status} · {shared.run.detail}</span>}{running&&<Button size="sm" disabled={stopping} onClick={()=>void stopServer()}>Stop server production</Button>}{syncError&&<><span className="text-bad">{syncError}</span><Button size="sm" onClick={downloadRecovery}>Download local recovery</Button><Button size="sm" onClick={()=>void reloadShared().catch(e=>setSyncError(String(e)))}>Reload shared copy</Button></>}{!syncError&&<Button size="sm" onClick={downloadRecovery}>Download recovery copy</Button>}</div>
+    <div className="flex flex-wrap items-center gap-2 text-xs"><span className={syncError?'text-bad':'text-muted'}>{syncError?'Not synced':saving?'Saving changes…':shared?'Saved to database · revision '+shared.revision:'Connecting…'}</span>{shared?.run&&<span>{shared.run.status} · {shared.run.detail}</span>}{running&&<Button size="sm" disabled={stopping} onClick={()=>void stopServer()}>Stop server production</Button>}{syncError&&<><span className="text-bad">{syncError}</span><Button size="sm" onClick={downloadRecovery}>Download local recovery</Button><Button size="sm" onClick={()=>window.location.reload()}>Reload shared copy</Button></>}{!syncError&&<Button size="sm" onClick={downloadRecovery}>Download recovery copy</Button>}</div>
     {error&&<p role="alert" className="text-bad whitespace-pre-wrap">{error}</p>}{busy&&<p>{busy}…</p>}{note&&<p role="status">{note}</p>}
     <Select value={activeId} disabled={!!busy||uploading||stopping||!!syncError} onChange={e=>{liveJobs.current=[];setActiveId(e.target.value);setShotId('');setPick('');setRefChoice('');setPreview('');}}><option value="">Select campaign</option>{campaigns.map(x=><option key={x.id} value={x.id}>{x.brand} — {x.product}</option>)}</Select>
 
@@ -353,11 +353,11 @@ export function UgcV2Studio({brandId,brandName}:{brandId:string;brandName:string
           <Button disabled={disabled||!!blockers.length} onClick={()=>void run('Submitting videos',()=>renderAll(c.id))}>Generate missing / changed shots</Button>
           <Button disabled={disabled||!rights} onClick={()=>void run('Submitting speech',()=>generateAudio(c.id))}>Generate audio</Button>
           <Button disabled={disabled||!rights} onClick={()=>{setTab('Final edit');void run('Assembling',()=>assemble(c.id));}}>Assemble</Button>
-          <Button disabled={stopping||(!busy&&!h3Shots.some(s=>['QUEUED','RUNNING'].includes(videoJob(s)?.status??''))&&!c.shots.some(s=>audio(s)?.status==='QUEUED'||voiceJobById(s.speechCandidate?.jobId)?.status==='QUEUED'))} onClick={()=>void stopCampaign(c.id)}>Stop production</Button>
+          <Button disabled={running||stopping||(!busy&&!h3Shots.some(s=>['QUEUED','RUNNING'].includes(videoJob(s)?.status??''))&&!c.shots.some(s=>audio(s)?.status==='QUEUED'||voiceJobById(s.speechCandidate?.jobId)?.status==='QUEUED'))} onClick={()=>void stopCampaign(c.id)}>Stop production</Button>
           <Button size="sm" disabled={disabled} onClick={()=>{setTab('Queue');void run('Checking outputs',async()=>{for(const x of get(c.id).shots.filter(s=>s.type==='h3'&&s.job&&!s.pending&&videoJob(s)?.status==='SUCCEEDED')){if(stopRequested.current)break;await inspect(c.id,x.id);}});}}>Check rendered audio</Button>
         </div>
         {!!blockers.length&&<p className="text-xs text-amber-400">{blockers.join(' · ')}</p>}{progress&&busy&&<p className="text-xs text-muted">{progress}</p>}
-        {!rights&&<label className="flex gap-2 text-xs"><input type="checkbox" checked={rights} onChange={e=>confirmRights(c.id,e.target.checked)}/>Confirm usage rights for this campaign</label>}
+        {!rights&&<label className="flex gap-2 text-xs"><input type="checkbox" disabled={disabled} checked={rights} onChange={e=>confirmRights(c.id,e.target.checked)}/>Confirm usage rights for this campaign</label>}
         <nav aria-label="UGC workspace" className="flex flex-wrap gap-1 border-t border-border pt-2">{(['Storyboard','Assets','Audio','Queue','Final edit'] as const).map(t=><Button key={t} size="sm" variant={tab===t?'primary':'ghost'} disabled={uploading} onClick={()=>{setPick('');setTab(t);}}>{t}</Button>)}</nav>
       </div>
       <fieldset disabled={disabled} className="space-y-3">
@@ -403,13 +403,13 @@ export function UgcV2Studio({brandId,brandName}:{brandId:string;brandName:string
 </>}
       {tab==='Audio'&&<Card><CardTitle>VoiceStudio recordings</CardTitle><div className="my-2 max-w-xl rounded-md border border-border p-3">{voicePicker(c)}<p className="mt-1 text-xs text-muted">Choose the campaign voice here or override it for an individual shot. Existing recordings are unchanged.</p></div><p className="text-xs text-muted">Each H3 shot has one optional audio input. Lock and purpose are independent; choose the route in Storyboard. Final Edit controls whether clip audio or additional narration is retained.</p><div className="divide-y divide-border">{c.shots.map(x=><div key={x.id} className="grid gap-2 py-3 lg:grid-cols-[120px_1fr_260px]"><div><b>{x.id}</b><p className="text-xs text-muted">{x.mode} · {x.durationSec}s</p></div><p className="text-sm">{x.script}</p><div>{x.voiceJob&&<audio controls preload="none" className="w-full" src={'/api/v1/comfy/jobs/'+x.voiceJob+'/audio'}/>}<p className="text-xs">{audio(x)?.status??(!needsVoice(x)?'Not required':'Missing')} · {audio(x)?.durationMs??'—'} ms</p>{speechTakes(c,x)}</div></div>)}</div></Card>}
       {tab==='Queue'&&<Card><CardTitle>Render queue and diagnostics</CardTitle><p className="text-xs text-muted">Real H3 job receipts; no inferred GPU progress. Audio signal is not proof of correct words or lip-sync.</p>{h3Shots.map(x=><div key={x.id} className="my-2 rounded border border-border p-3"><div className="flex flex-wrap items-center justify-between gap-2"><b>{x.id} · {videoJob(x)?.status??(x.pending?'Admission uncertain':'Not submitted')}</b><div className="flex gap-2"><Button size="sm" disabled={!x.job||x.pending} onClick={()=>void run('Inspecting '+x.id,async()=>{await inspect(c.id,x.id);})}>Inspect audio</Button><Button size="sm" onClick={()=>{setShotId(x.id);setTab('Storyboard');}}>Open shot</Button></div></div><p className="break-all text-xs text-muted">{x.job} {videoJob(x)?.error}</p><AudioRoute shot={x} ready={ready(x)}/>{!!x.previousJobs?.length&&<details><summary className="text-xs cursor-pointer">Previous takes ({x.previousJobs.length})</summary>{x.previousJobs.map(j=><a key={j} className="block break-all text-xs text-accent" href={'/api/v1/comfy/jobs/'+j+'/video'} target="_blank" rel="noreferrer">{j}</a>)}</details>}</div>)}</Card>}
-      {tab==='Final edit'&&<><Timeline edit campaign={c} selected={s.id} onSelect={id=>{setShotId(id);setTab('Storyboard');}}/>{c.shots.some(x=>!dialogueVerified(x))&&<Notice tone="warn">Verify required H3 audio renders in Queue before assembly. A successful video job alone does not establish audible speech.</Notice>}      <Card><CardTitle>Saved exports</CardTitle>{(shared?.exports??[]).filter(e=>e.campaignId===c.id).map(e=><div key={e.id} className="my-2 flex flex-wrap items-center gap-2"><span className="text-xs text-muted">{new Date(e.createdAt).toLocaleString()} · {(e.byteSize/1048576).toFixed(1)} MB · revision {e.sourceRevision}</span><Button size="sm" onClick={()=>setPreview('/api/v1/comfy/ugc/exports/'+e.id)}>Preview</Button><a className="text-xs text-accent" href={'/api/v1/comfy/ugc/exports/'+e.id} download={c.id+'-'+e.id+'.mp4'}>Download</a></div>)}{!(shared?.exports??[]).some(e=>e.campaignId===c.id)&&<p className="text-xs text-muted">No saved exports yet.</p>}</Card><Card><CardTitle>Final edit · audio tracks</CardTitle><p className="text-xs text-muted">Choose how every clip contributes audio. Locked narration should normally retain clip audio, not add the same recording twice. Mixing native sound under narration retains the entire generated soundtrack, including any unexpected speech.</p>
+      {tab==='Final edit'&&<><Timeline edit campaign={c} selected={s.id} onSelect={id=>{setShotId(id);setTab('Storyboard');}}/>{c.shots.some(x=>!dialogueVerified(x))&&<Notice tone="warn">Verify required H3 audio renders in Queue before assembly. A successful video job alone does not establish audible speech.</Notice>}      <Card><CardTitle>Saved exports</CardTitle>{(shared?.exports??[]).filter(e=>e.campaignId===c.id).map(e=><div key={e.id} className="my-2 flex flex-wrap items-center gap-2"><span className="text-xs text-muted">{new Date(e.createdAt).toLocaleString()} · {(e.byteSize/1048576).toFixed(1)} MB · revision {e.sourceRevision} · {(c.exportReviews?.[e.id]??[]).length===checks.length?'Reviewed':'Draft'}</span><Button size="sm" onClick={()=>setPreview('/api/v1/comfy/ugc/exports/'+e.id)}>Preview</Button><a className="text-xs text-accent" href={'/api/v1/comfy/ugc/exports/'+e.id} download={c.id+'-'+e.id+'.mp4'}>Download</a></div>)}{!(shared?.exports??[]).some(e=>e.campaignId===c.id)&&<p className="text-xs text-muted">No saved exports yet.</p>}</Card><Card><CardTitle>Final edit · audio tracks</CardTitle><p className="text-xs text-muted">Choose how every clip contributes audio. Locked narration should normally retain clip audio, not add the same recording twice. Mixing native sound under narration retains the entire generated soundtrack, including any unexpected speech.</p>
       <div className="divide-y divide-border">{c.shots.map(x=><div key={x.id} className="grid gap-2 py-3 lg:grid-cols-[90px_1fr_1fr_1fr]"><div><b>{x.id}</b><p className="text-xs text-muted">{x.durationSec}s</p></div><Field label="Final audio"><Select value={audioRoute(x).edit} onChange={e=>shot(c.id,x.id,{editAudio:e.target.value as EditAudio})}>{x.type==='h3'&&<option value="clip">Keep generated clip audio</option>}<option value="narration">Replace with VoiceStudio narration</option>{x.type==='h3'&&<option value="mix">Mix clip sound + narration</option>}<option value="mute">Mute clip</option></Select></Field><Gain label="Clip volume" value={x.clipGain??1} onChange={v=>shot(c.id,x.id,{clipGain:v})}/><Gain label="Narration volume" value={x.narrationGain??1} onChange={v=>shot(c.id,x.id,{narrationGain:v})}/>{routingError(x)&&<p className="text-xs text-bad lg:col-span-4">{routingError(x)}</p>}</div>)}</div>
       {(['music','roomtone','sfx'] as const).map(k=><div key={k}><p>{k} {c[k]?'selected':'not selected'}</p><Button size="sm" onClick={()=>setPick('audio:'+k)}>Choose audio</Button>{c[k]&&<><audio controls src={'/api/v1/files/'+c[k]+'/stream'}/><Gain label="Track volume" fallback={k==='music'?0.12:k==='roomtone'?0.05:0.35} value={c[k==='music'?'musicGain':k==='roomtone'?'roomtoneGain':'sfxGain']??(k==='music'?0.12:k==='roomtone'?0.05:0.35)} onChange={v=>patch(c.id,{[k==='music'?'musicGain':k==='roomtone'?'roomtoneGain':'sfxGain']:v})}/><Button size="sm" onClick={()=>patch(c.id,{[k]:undefined})}>Remove</Button></>}</div>)}
       {pick.startsWith('audio:')&&<ProfileLibraryPicker kind="AUDIO" selectedIds={[]} disabled={false} onAdded={id=>{const k=pick.slice(6);if(['music','roomtone','sfx'].includes(k))patch(c.id,{[k]:id});setPick('');}}/>}
       <Field label="SFX position (seconds; align with accepted footage)"><Input type="number" min={0} max={c.duration} step={0.1} value={c.sfxAt??sfxAt} onChange={e=>{setSfxAt(Number(e.target.value));patch(c.id,{sfxAt:Number(e.target.value)});}}/></Field>
       <Button disabled={!rights||disabled} onClick={()=>void run('Assembling final MP4',()=>assemble(c.id))}>Assemble final video</Button>
-      {preview&&<><video controls className="max-h-96" src={preview}/><a className="text-accent" href={preview} download={c.id+'.mp4'}>Download assembled MP4</a>{checks.map(check=><label key={check} className="flex gap-2"><input type="checkbox" checked={c.review?.includes(check)??false} onChange={e=>patch(c.id,{review:e.target.checked?[...(c.review??[]),check]:(c.review??[]).filter(x=>x!==check)})}/>{check}</label>)}<p>{c.review?.length===checks.length?'Manual campaign review complete':'Not yet approved'}</p></>}
+      {preview&&<><video controls className="max-h-96" src={preview}/><a className="text-accent" href={preview} download={c.id+'.mp4'}>Download assembled MP4</a>{selectedExportId&&checks.map(check=><label key={check} className="flex gap-2"><input type="checkbox" checked={exportReview.includes(check)} onChange={e=>{const review=e.target.checked?[...exportReview,check]:exportReview.filter(x=>x!==check);patch(c.id,{review,exportReviews:{...c.exportReviews,[selectedExportId]:review}});}}/>{check}</label>)}<p>{exportReview.length===checks.length?'Manual review complete for this export':'Not yet approved'}</p></>}
       </Card>
 </>}
       </fieldset>

@@ -32,7 +32,7 @@ export type Shot = {
 export type SmartRange={startFrame:number;endFrame:number};
 export type SmartShot={id:string;frames:number;startFrame:number;endFrame:number;protected:boolean;reason:string;activity:SmartRange[];speechActivity?:SmartRange[];speechDetector?:'webrtc-vad'|'energy-fallback'|'not-speech';black:SmartRange[];freeze:SmartRange[];contactSheet?:string;narrationOffsetFrames:number;meanMotion:number;};
 export type SmartPlan={version:1;fps:30;fingerprint:string;analysisExportId?:string;shots:SmartShot[];normalize:boolean;fade:boolean;};
-export type SmartReport={durationSec:number;black:SmartRange[];freeze:SmartRange[];quiet:SmartRange[];integratedLufs:number|null;truePeakDb:number|null;warnings:string[];originalDurationSec?:number;removedSec?:number;sourceExportId?:string;cuts?:{id:string;startFrame:number;endFrame:number;narrationOffsetFrames:number}[]};
+export type SmartReport={durationSec:number;black:SmartRange[];freeze:SmartRange[];quiet:SmartRange[];integratedLufs:number|null;truePeakDb:number|null;warnings:string[];boundaryGaps?:{afterShot:string;beforeShot:string;seconds:number;protectedAction:boolean}[];originalDurationSec?:number;removedSec?:number;sourceExportId?:string;cuts?:{id:string;startFrame:number;endFrame:number;narrationOffsetFrames:number}[]};
 export type Campaign = {
   id: string; brand: string; product: string; creator: string; duration: number; assets: Asset[];
   shots: Shot[]; source: Record<string, unknown>; projectId?: string; projectPending?: boolean;

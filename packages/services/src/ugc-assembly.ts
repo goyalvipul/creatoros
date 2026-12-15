@@ -184,6 +184,19 @@ export async function assembleUgc(ctx:Ctx,body:z.infer<typeof ugcAssemblyInput>,
 }
 
 export const ugcDiagnosticInput=z.object({projectId:uuid,jobId:uuid,voiceJobId:uuid.optional()}).strict();
+/** Interpret only the explicit server-authored routing suffix, including the legacy browser form. */
+export function savedAudioPurpose(prompt:string):'dialogue'|'narration'|'music'|'reference'|null {
+  const markers=['AUDIO ROUTING OVERRIDE (supersedes earlier audio directions only): ','AUDIO ROUTING OVERRIDE: '];
+  const marker=markers.map(value=>({value,index:prompt.lastIndexOf(value)})).sort((a,b)=>b.index-a.index)[0];
+  if(!marker||marker.index<0)return null;
+  const suffix=prompt.slice(marker.index+marker.value.length).trim();
+  if(suffix.endsWith('On-camera spoken dialogue, synchronized naturally to the speech.')||suffix.endsWith('Natural synchronized dialogue.'))return 'dialogue';
+  if(['Speech is off-screen narration; no visible person speaks.','Narration is added separately in editing.','Natural non-speech sounds only; narration added separately.','Off-screen narration; no visible speech.'].some(x=>suffix.endsWith(x)))return 'narration';
+  if(suffix.endsWith('Use the audio as music, not spoken dialogue.')||suffix.endsWith('Music, not dialogue.'))return 'music';
+  if(suffix.endsWith('Use sound appropriate to the visual action; no invented speech unless explicitly scripted.')||suffix.endsWith('Natural sound; no invented speech.'))return 'reference';
+  return null;
+}
+
 export async function inspectUgcAudio(ctx:Ctx,body:z.infer<typeof ugcDiagnosticInput>){
   if(busy.has(ctx.orgId))throw new AppError(409,'UGC_BUSY','Another UGC media check is running.');
   busy.add(ctx.orgId);let dir:string|undefined;
@@ -193,8 +206,7 @@ export async function inspectUgcAudio(ctx:Ctx,body:z.infer<typeof ugcDiagnosticI
     if(!job)throw fail('H3 job not found in this project.');
     const segment=job.settings?.segments?.[0];
     const prompt=segment?.prompt??'';
-    const override=prompt.split('AUDIO ROUTING OVERRIDE (supersedes earlier audio directions only): ').at(-1)??'';
-    const savedPurpose=prompt.includes('AUDIO ROUTING OVERRIDE (supersedes earlier audio directions only): ')?(override.includes('On-camera spoken dialogue, synchronized naturally to the speech.')?'dialogue':override.includes('Speech is off-screen narration; no visible person speaks.')||override.includes('Narration is added separately in editing.')?'narration':override.includes('Use the audio as music, not spoken dialogue.')?'music':override.includes('Use sound appropriate to the visual action; no invented speech unless explicitly scripted.')?'reference':null):null;
+    const savedPurpose=savedAudioPurpose(prompt);
     const receipt={savedPurpose,status:job.status,error:job.error??null,workerId:job.settings?.workerId??null,
       audioName:segment?.audioUploadName??null,audioFileId:segment?.audioFileId??null,
       uploadWorkerId:segment?.audioUploadWorkerId??null,lockRequested:segment?.audioLocked??null,

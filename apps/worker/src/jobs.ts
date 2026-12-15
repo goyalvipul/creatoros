@@ -358,6 +358,10 @@ export const JOB_TABLE = {
   'drive-sync': jobDriveSync,
   'publish-due': jobDuePublishes,
   ltx: jobLtx,
+  ugc: async (d: WorkerDeps) => {
+    const { runDueUgc } = await import('@creatoros/services');
+    return runDueUgc(d.db, d.env);
+  },
   production: async (d: WorkerDeps) => {
     const services = await import('@creatoros/services');
     await services.runDueLocalImages(d.db, d.env);

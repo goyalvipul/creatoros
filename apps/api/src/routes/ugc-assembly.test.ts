@@ -36,3 +36,17 @@ it('allows a speech-only export without background music',()=>{
   const {musicId: _musicId,...withoutMusic}=base;
   expect(ugcAssemblyInput.safeParse({...withoutMusic,clips:[{id:'S01',duration:7,jobId:id,mode:'dialogue'}]}).success).toBe(true);
 });
+
+describe('Independent final audio routing',()=>{
+  it('retains rendered narration without adding another voice file',()=>{
+    expect(ugcAssemblyInput.safeParse({...base,clips:[{id:'S04',duration:5,jobId:id,mode:'vo',editAudio:'clip'}]}).success).toBe(true);
+  });
+  it('mixes native sound with narration and bounded gain controls',()=>{
+    expect(ugcAssemblyInput.safeParse({...base,musicGain:0.2,clips:[{id:'S04',duration:5,jobId:id,mode:'vo',editAudio:'mix',voiceJobId:id,clipGain:0.25,narrationGain:1}]}).success).toBe(true);
+    expect(ugcAssemblyInput.safeParse({...base,musicGain:3,clips:[{id:'S04',duration:5,jobId:id,mode:'vo',editAudio:'clip'}]}).success).toBe(false);
+  });
+  it('rejects duplicate narration on retained clip audio and invalid photo mix',()=>{
+    expect(ugcAssemblyInput.safeParse({...base,clips:[{id:'S04',duration:5,jobId:id,mode:'vo',editAudio:'clip',voiceJobId:id}]}).success).toBe(false);
+    expect(ugcAssemblyInput.safeParse({...base,clips:[{id:'S02',duration:5,photoId:id,mode:'vo',editAudio:'mix',voiceJobId:id}]}).success).toBe(false);
+  });
+});

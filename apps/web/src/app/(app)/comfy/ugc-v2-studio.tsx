@@ -26,6 +26,8 @@ export function UgcV2Studio({brandId,brandName}:{brandId:string;brandName:string
   const [note,setNote]=useState('');
   const [rights,setRights]=useState(false);
   const [pick,setPick]=useState('');
+  const [newAsset,setNewAsset]=useState('');
+  const [refChoice,setRefChoice]=useState('');
   const [preview,setPreview]=useState('');
   const [sfxAt,setSfxAt]=useState(20.8);
   const profile=useApi<{referenceFileIds:string[];productionDefaults?:{voiceStudio?:{workerId:string;profileId:string;profileRevision:string;speed:number}}}>('/ai/profile/effective',{query:{brandId},keepPreviousData:false});
@@ -40,7 +42,7 @@ export function UgcV2Studio({brandId,brandName}:{brandId:string;brandName:string
   useEffect(()=>()=>{if(preview)URL.revokeObjectURL(preview);},[preview]);
   function save(next:Campaign[]){localStorage.setItem(key,JSON.stringify(next));current.current=next;setCampaigns(next);}
   function get(id:string){const c=current.current.find(c=>c.id===id);if(!c)throw Error('Campaign missing');return c;}
-  function patch(id:string,p:Partial<Campaign>){save(current.current.map(c=>c.id===id?{...c,...p}:c));}
+  function patch(id:string,p:Partial<Campaign>){if (!('review' in p)) {setPreview('');p={...p,review:[]};}save(current.current.map(c=>c.id===id?{...c,...p}:c));}
   function shot(id:string,sid:string,p:Partial<Shot>){patch(id,{shots:get(id).shots.map(s=>s.id===sid?{...s,...p}:s)});}
   function asset(id:string,aid:string,fileId:string){const c=get(id);if(c.shots.some(s=>s.pending||s.job))throw Error('Create a new campaign revision before replacing assets used by submitted jobs.');patch(id,{assets:c.assets.map(a=>a.id===aid?{...a,fileId,approved:false}:a)});}
   async function run(label:string,fn:()=>Promise<void>){if(lock.current||uploading)return;lock.current=true;setBusy(label);setError('');setNote('');try{await fn();}catch(e){setError(e instanceof Error?e.message:String(e));}finally{lock.current=false;setBusy('');}}
@@ -74,6 +76,7 @@ export function UgcV2Studio({brandId,brandName}:{brandId:string;brandName:string
     if(!rights||!h3.data?.ready||!c.videoWorker||!h3.data.workers.some(w=>w.id===c.videoWorker&&w.enabled))throw Error('Confirm rights and select available H3 worker.');
     if(!s||s.type!=='h3'||s.pending||(s.job&&!terminal(h3.data.jobs.find(j=>j.id===s.job))))throw Error('Shot not eligible. Reconcile uncertain or active job first.');
     if(!c.shots.every(ready))throw Error('All required speech must be complete and fit the timeline.');
+    if(c.assets.some(a=>!a.approved||!a.fileId))throw Error('Bind and approve every campaign asset before the first render.');
     const bindings=renderReferences(c,s,profile.data?.referenceFileIds?.[0]);
     const projectId=await project(id),workerId=c.videoWorker;
     const upload=s.mode==='dialogue'?await stage(workerId,s.voiceJob!):null;
@@ -98,15 +101,15 @@ export function UgcV2Studio({brandId,brandName}:{brandId:string;brandName:string
     if(!c.music)throw Error('Select licensed/original music before assembly.');
     const res=await fetch('/api/v1/comfy/ugc/assemble',{method:'POST',headers:{'content-type':'application/json','x-requested-with':'creatoros'},body:JSON.stringify({projectId:c.projectId,clips,musicId:c.music,roomtoneId:c.roomtone,sfxId:c.sfx,sfxAt:c.sfxAt??sfxAt,disclosure:'Independent AI-generated concept ad',productLabel:c.brand+' '+c.product})});
     if(!res.ok){const e=await res.json().catch(()=>null);throw Error(e?.error?.message??'Assembly failed');}
-    setPreview(URL.createObjectURL(await res.blob()));patch(id,{review:[]});setNote('Assembled MP4. Review and download before leaving this page.');
+    patch(id,{review:[]});setPreview(URL.createObjectURL(await res.blob()));setNote('Assembled MP4. Review and download before leaving this page.');
   }
   if(!loaded)return <p>Loading V2 campaigns…</p>;
   return <div className="space-y-4 p-3">
-    <CardTitle>UGC V2 · Independent shots and final edit</CardTitle>
+    <CardTitle>UGC V2 · {brandName} · Independent shots and final edit</CardTitle>
     <Notice>Campaign drafts and take selections are saved in this browser. Jobs use real server queues. Reference mode is not a literal starting-frame guarantee; confirm worker behavior before approving footage.</Notice>
     <label>Import V2 JSON <input type="file" accept=".json,application/json" disabled={disabled} onChange={e=>{const f=e.target.files?.[0];e.target.value='';if(f)void run('Importing',async()=>{if(f.size>5*1024*1024)throw Error('JSON too large');const incoming=parseV2(JSON.parse(await f.text()));save([...current.current,...incoming.filter(x=>!current.current.some(c=>c.id===x.id))]);setActiveId(incoming[0]!.id);setShotId('');setPreview('');});}}/></label>
     {error&&<p role="alert" className="text-bad whitespace-pre-wrap">{error}</p>}{busy&&<p>{busy}…</p>}{note&&<p role="status">{note}</p>}
-    <Select value={activeId} disabled={disabled} onChange={e=>{setActiveId(e.target.value);setShotId('');setPick('');setPreview('');}}><option value="">Select campaign</option>{campaigns.map(x=><option key={x.id} value={x.id}>{x.brand} — {x.product}</option>)}</Select>
+    <Select value={activeId} disabled={disabled} onChange={e=>{setActiveId(e.target.value);setShotId('');setPick('');setRefChoice('');setPreview('');setRights(false);}}><option value="">Select campaign</option>{campaigns.map(x=><option key={x.id} value={x.id}>{x.brand} — {x.product}</option>)}</Select>
     {c&&s&&<fieldset disabled={disabled} className="space-y-4">
       <Card><CardTitle>{c.brand} — {c.product}</CardTitle><p>{c.creator} · {c.duration}s · {c.shots.length} shots · {c.assets.length} assets</p>
       <label className="flex gap-2"><input type="checkbox" checked={rights} onChange={e=>setRights(e.target.checked)}/>I have rights to use these assets, voice and soundtrack.</label>
@@ -122,6 +125,7 @@ export function UgcV2Studio({brandId,brandName}:{brandId:string;brandName:string
       {id&&<label className="flex gap-1 text-xs"><input type="checkbox" checked={!!a.approved} disabled={c.shots.some(s=>!!s.job||s.pending)} onChange={e=>patch(c.id,{assets:get(c.id).assets.map(x=>x.id===a.id?{...x,fileId:id,approved:e.target.checked}:x)})}/>Approve reference</label>}</div>;})}</div>
       {pick&&c.assets.some(a=>a.id===pick)&&<div><Button size="sm" onClick={()=>setPick('')}>Close picker</Button><ProfileLibraryPicker kind="IMAGE" selectedIds={[]} disabled={false} onAdded={id=>{asset(c.id,pick,id);setPick('');}}/></div>}
       <ExistingMatches campaign={c} onMatch={(a,id)=>asset(c.id,a,id)}/>
+      {!c.shots.some(s=>s.job||s.pending)&&<div className="flex gap-2"><Input value={newAsset} placeholder="Additional reference filename" onChange={e=>setNewAsset(e.target.value)}/><Button disabled={!newAsset.trim()} onClick={()=>{const name=filename(newAsset.trim());if(c.assets.some(a=>filename(a.path).toLowerCase()===name.toLowerCase())){setError('Asset filename already exists.');return;}const id=crypto.randomUUID();patch(c.id,{assets:[...c.assets,{id,kind:'generated_scene',path:name}]});setNewAsset('');setPick(id);}}>Add asset</Button></div>}
       </Card>
       <Card><CardTitle>Speech and shots</CardTitle><Button disabled={!rights} onClick={()=>void run('Generating all speech',()=>generateAudio(c.id))}>Generate all audio</Button>
       <div className="flex flex-wrap gap-2">{c.shots.map(x=><Button key={x.id} variant={x.id===s.id?'primary':'secondary'} onClick={()=>setShotId(x.id)}>{x.id} · {x.durationSec}s · {x.type==='photo'?'Photo':h3.data?.jobs.find(j=>j.id===x.job)?.status??(x.pending?'Uncertain':'H3')} · {ready(x)?'Audio ready':'Audio pending'}</Button>)}</div>
@@ -129,7 +133,8 @@ export function UgcV2Studio({brandId,brandName}:{brandId:string;brandName:string
       {terminal(audio(s))&&!s.job&&!s.pending&&<Button size="sm" onClick={()=>shot(c.id,s.id,{voiceJob:undefined,voiceRequest:undefined})}>Clear speech for retry</Button>}
       {s.type==='h3'&&<>
         <Field label="H3 binding (choose explicitly)"><Select value={s.binding??''} disabled={s.pending||!!s.job} onChange={e=>shot(c.id,s.id,{binding:e.target.value==='ref'?'ref':e.target.value==='i2v'?'i2v':undefined})}><option value="">Choose binding</option><option value="ref">All model references (start image is guide only)</option><option value="i2v">One literal start image (other model refs not attached)</option></Select></Field>
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">{s.references.map((r,i)=>{const a=c.assets.find(a=>a.id===r.asset_id);return <div key={i} className="border border-border rounded p-2"><p className="text-xs">{r.order} · {r.asset_id} · {r.role} · {r.target}</p>{a?.fileId&&<LibraryImage fileId={a.fileId} className="aspect-square" contain/>}<p className="text-xs">{a?.approved?'Approved':'Needs approval'}</p></div>;})}</div>
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">{s.references.map((r,i)=>{const a=c.assets.find(a=>a.id===r.asset_id);return <div key={i} className="border border-border rounded p-2"><p className="text-xs">{r.order} · {r.asset_id} · {r.role} · {r.target}</p>{a?.fileId&&<LibraryImage fileId={a.fileId} className="aspect-square" contain/>}<p className="text-xs">{a?.approved?'Approved':'Needs approval'}</p>{!s.pending&&!s.job&&r.target!=='start_frame'&&<div className="space-y-1"><Select value={r.target} onChange={e=>shot(c.id,s.id,{references:s.references.map((x,j)=>j===i?{...x,target:e.target.value}:x)})}><option value="model_reference">Model reference</option><option value="image_generation_only">Image generation only</option><option value="qa_only">QA only</option><option value="edit_source">Edit source</option></Select><Input value={r.role} onChange={e=>shot(c.id,s.id,{references:s.references.map((x,j)=>j===i?{...x,role:e.target.value}:x)})}/><div className="flex gap-1"><Button size="sm" disabled={i<=1} onClick={()=>{const refs=[...s.references];[refs[i-1],refs[i]]=[refs[i]!,refs[i-1]!];shot(c.id,s.id,{references:refs.map((x,j)=>({...x,order:j+1}))});}}>Up</Button><Button size="sm" onClick={()=>shot(c.id,s.id,{references:s.references.filter((_,j)=>j!==i).map((x,j)=>({...x,order:j+1}))})}>Remove</Button></div></div>}</div>;})}</div>
+        {!s.pending&&!s.job&&<div className="flex gap-2"><Select value={refChoice} onChange={e=>setRefChoice(e.target.value)}><option value="">Select another registered asset</option>{c.assets.filter(a=>!s.references.some(r=>r.asset_id===a.id)).map(a=><option key={a.id} value={a.id}>{filename(a.path)}</option>)}</Select><Button disabled={!refChoice||!c.assets.some(a=>a.id===refChoice)||s.references.some(r=>r.asset_id===refChoice)} onClick={()=>{shot(c.id,s.id,{references:[...s.references,{asset_id:refChoice,role:'additional reference',target:'model_reference',order:s.references.length+1}]});setRefChoice('');}}>Add reference</Button></div>}
         <Field label="H3 prompt"><Textarea rows={7} value={s.prompt} disabled={s.pending||!!s.job} onChange={e=>shot(c.id,s.id,{prompt:e.target.value})}/></Field>
         <Button disabled={!rights||!s.binding||s.pending||!c.shots.every(ready)||(!!s.job&&!terminal(h3.data?.jobs.find(j=>j.id===s.job)))} onClick={()=>void run('Queueing '+s.id,()=>render(c.id,s.id))}>{s.job?'Regenerate this shot':'Generate this shot'}</Button>
         {s.pending&&<Notice tone="warn">Admission uncertain. Inspect H3 history; no automatic replay.</Notice>}

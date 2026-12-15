@@ -98,7 +98,7 @@ export async function analyzeSmartParts(parts:SmartPart[],root:string,fingerprin
     const protect=p.protect||!p.spoken;
     const trim=proposeTrim(p.frames,activity,samples,protect,p.photo);
     // Preserve opening disclosure for at least the first 3 seconds where possible.
-    if(i===0)trim.startFrame=0;
+    if(i===0){trim.startFrame=0;trim.endFrame=Math.max(trim.endFrame,Math.min(90,p.frames));}
     const sheet=join(root,'contact-'+i+'.jpg');
     await ff([...input(p.path),'-an','-vf','fps='+String(8/(p.frames/FPS))+',scale=120:214:force_original_aspect_ratio=decrease,pad=120:214:(ow-iw)/2:(oh-ih)/2,tile=4x2:padding=2:margin=2','-frames:v','1','-q:v','5',sheet]);
     const bytes=await readFile(sheet);
@@ -113,6 +113,7 @@ export function validateSmartParts(parts:SmartPart[],plan:SmartPlan){
   for(let i=0;i<parts.length;i++){
     const p=parts[i]!,s=plan.shots[i]!;
     if(s.id!==p.id||s.frames!==p.frames||![s.startFrame,s.endFrame,s.narrationOffsetFrames].every(Number.isInteger)||s.startFrame<0||s.endFrame>p.frames||s.endFrame-s.startFrame<15)throw Error(p.id+': invalid trim.');
+    if(i===0&&(s.startFrame!==0||s.endFrame<Math.min(90,p.frames)))throw Error('Keep opening disclosure.');
     if(s.protected&&(s.startFrame!==0||s.endFrame!==p.frames))throw Error(p.id+': protected shot cannot be trimmed.');
     if(s.narrationOffsetFrames&&(!p.independentNarration||Math.abs(s.narrationOffsetFrames)>15))throw Error(p.id+': only independent narration can be shifted by up to 15 frames.');
     for(const a of s.activity){
@@ -133,7 +134,8 @@ export async function renderSmartParts(parts:SmartPart[],plan:SmartPlan,root:str
   for(let i=0;i<parts.length;i++){
     const p=parts[i]!,s=plan.shots[i]!,duration=s.endFrame-s.startFrame;
     const video=join(root,'smart-v-'+i+'.mp4'),audio=join(root,'smart-a-'+i+'.wav');
-    await ff([...input(p.path),'-an','-vf','trim=start_frame='+s.startFrame+':end_frame='+s.endFrame+',setpts=PTS-STARTPTS','-frames:v',String(duration),'-c:v','libx264','-preset','ultrafast','-threads','2','-pix_fmt','yuv420p',video]);
+    if(s.startFrame===0&&s.endFrame===p.frames)await ff([...input(p.path),'-an','-c:v','copy',video]);
+    else await ff([...input(p.path),'-an','-vf','trim=start_frame='+s.startFrame+':end_frame='+s.endFrame+',setpts=PTS-STARTPTS','-frames:v',String(duration),'-c:v','libx264','-preset','ultrafast','-threads','2','-pix_fmt','yuv420p',video]);
     let gain=0;
     if(plan.normalize&&p.spoken&&p.normalizeSpeech!==false){const l=await loudness(p.path);if(l.integratedLufs!==null)gain=clamp(-16-l.integratedLufs,-12,12);}
     const filters=['atrim=start='+f(s.startFrame)+':end='+f(s.endFrame),'asetpts=PTS-STARTPTS','aresample=48000','aformat=channel_layouts=stereo','volume='+gain+'dB','alimiter=limit=0.84:latency=1'];

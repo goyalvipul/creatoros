@@ -31,7 +31,7 @@ export function UgcV2Studio({brandId,brandName}:{brandId:string;brandName:string
   const [uploading,setUploading]=useState(false);
   const [error,setError]=useState('');
   const [note,setNote]=useState('');
-  const [inspection,setInspection]=useState<Record<string,{state:'running'|'done'|'error';message:string}>>({});
+  const [inspection,setInspection]=useState<Record<string,{state:'running'|'done'|'error';message:string;jobId?:string}>>({});
   const [previewApproved,setPreviewApproved]=useState(false);
   const [rights,setRights]=useState(false);
   const [pick,setPick]=useState('');
@@ -144,7 +144,7 @@ export function UgcV2Studio({brandId,brandName}:{brandId:string;brandName:string
     const s={...original,binding:defaultBinding(original)};
     if(!rights||!h3.data?.ready||!c.videoWorker||!h3.data.workers.some(w=>w.id===c.videoWorker&&w.enabled))throw Error('Confirm rights and select available H3 worker.');
     if(!s||s.type!=='h3'||s.pending||(s.job&&!terminal(videoJob(s))))throw Error('Shot not eligible. Reconcile uncertain or active job first.');
-    if(!c.shots.every(ready))throw Error('All required speech must be complete and fit the timeline.');
+    if(!ready(s))throw Error(s.id+' required speech must be complete and fit the shot.');
     if(c.assets.some(a=>!a.approved||!a.fileId))throw Error('Bind and approve every campaign asset before the first render.');
     const bindings=renderReferences(c,s,profile.data?.referenceFileIds?.[0]);
     const projectId=await project(id),workerId=c.videoWorker;
@@ -161,16 +161,16 @@ export function UgcV2Studio({brandId,brandName}:{brandId:string;brandName:string
   }
   async function inspect(id:string,sid:string){
     const c=get(id),s=c.shots.find(x=>x.id===sid),key=id+':'+sid;
-    setInspection(prev=>({...prev,[key]:{state:'running',message:'Fetching saved H3 input and decoding source/output audio…'}}));
+    setInspection(prev=>({...prev,[key]:{state:'running',jobId:s?.job,message:'Fetching saved H3 input and decoding source/output audio…'}}));
     try{
       if(!s?.job||!c.projectId||s.pending)throw Error('No confirmed H3 job to inspect.');
       const d=await post<AudioDiagnostic>('/comfy/ugc/audio-diagnostics',{projectId:c.projectId,jobId:s.job,voiceJobId:s.audioReceipt?.voiceJob??(audioRoute(s).source==='voice'&&!s.audioDirty?s.voiceJob:undefined)});
       const checked={...s,diagnostic:d,diagnosticJob:s.job};
       shot(id,sid,{diagnostic:d,diagnosticJob:s.job,...(!dialogueVerified(checked)?{accepted:false}:{})});
       const message=d.status!=='SUCCEEDED'?'Job is '+d.status+'.':!d.output?.stream?'No audio stream in the rendered MP4.':d.output.signal!==true?'Output is silent or signal unverified.':d.sourceError?'Output has signal; source comparison unavailable: '+d.sourceError:d.comparison?('Audio inspected · waveform correlation '+d.comparison.correlation.toFixed(2)+'. '+(d.comparison.correlation>=0.8?'Waveforms resemble each other after alignment; review playback.':'Source and output differ; compare playback before approval.')):'Output has signal; original waveform comparison unavailable.';
-      setInspection(prev=>({...prev,[key]:{state:'done',message}}));setNote(sid+' — '+message);
+      setInspection(prev=>({...prev,[key]:{state:'done',jobId:s.job,message}}));setNote(sid+' — '+message);
       return d;
-    }catch(e){const message=e instanceof Error?e.message:String(e);setInspection(prev=>({...prev,[key]:{state:'error',message}}));throw e;}
+    }catch(e){const message=e instanceof Error?e.message:String(e);setInspection(prev=>({...prev,[key]:{state:'error',jobId:s?.job,message}}));throw e;}
   }
   async function inspectAll(id:string){
     const failures:string[]=[];let count=0;
@@ -182,7 +182,7 @@ export function UgcV2Studio({brandId,brandName}:{brandId:string;brandName:string
     if(failures.length)setError(failures.join('\n'));
   }
   function inspectionResult(c:Campaign,s:Shot){
-    const state=inspection[c.id+':'+s.id],d=s.diagnosticJob===s.job?s.diagnostic:undefined;
+    const stored=inspection[c.id+':'+s.id],state=stored?.jobId===s.job?stored:undefined,d=s.diagnosticJob===s.job?s.diagnostic:undefined;
     if(!state&&!d?.inspectedAt)return null;
     return <div role="status" aria-live="polite" className={'my-2 rounded-md border p-2 text-xs '+(state?.state==='error'?'border-red-500/40 text-bad':'border-border bg-panel2')}>
       <b>{state?.state==='running'?'Inspecting…':state?.state==='error'?'Inspection failed':'Inspection result'}</b>
@@ -327,7 +327,7 @@ export function UgcV2Studio({brandId,brandName}:{brandId:string;brandName:string
     const entries=c.shots.filter(s=>s.voiceJob||s.audioReceipt?.voiceJob).map(s=>{
       const d=s.diagnosticJob===s.job?s.diagnostic:undefined;
       const attached=d?.attachedVoiceJobId??s.audioReceipt?.voiceJob;
-      const rendered=s.type==='h3'&&audioRoute(s).source==='voice'&&s.job?attached:undefined;
+      const rendered=s.type==='h3'&&s.job?attached:undefined;
       const selected=voiceJobById(s.voiceJob),used=voiceJobById(rendered);
       const playback=rendered?used:selected;
       return {s,selected,used,rendered,playback};
@@ -391,7 +391,7 @@ export function UgcV2Studio({brandId,brandName}:{brandId:string;brandName:string
       {tab==='Storyboard'&&<>
         <div className="grid gap-3 xl:grid-cols-[minmax(180px,1fr)_minmax(260px,1.4fr)_minmax(260px,1.1fr)]">
           <Card><CardTitle>Storyboard</CardTitle><div className="mt-2 space-y-2">{c.shots.map(x=>{const a=c.assets.find(a=>a.id===(x.firstFrame??x.photo));return <div key={x.id} className={'rounded-lg border p-2 '+(x.id===s.id?'border-accent bg-panel2':'border-border')}><button type="button" className="flex w-full items-center gap-2 text-left" onClick={()=>{setShotId(x.id);setRefChoice('');}}>{a?.fileId&&<LibraryImage fileId={a.fileId} className="h-16 w-12 shrink-0 rounded" contain/>}<span className="min-w-0 flex-1"><b className="text-sm">{x.id} · {x.type==='photo'?'Product photo':x.mode==='dialogue'?'Dialogue':'B-roll'}</b><span className="block text-xs text-muted">{x.startSec}–{x.endSec}s · {x.references.length} refs</span><span className="block text-xs text-sky-400">{ready(x)?'Speech ready':'Speech pending'} · {x.type==='photo'?'Photo insert':videoJob(x)?.status??(x.pending?'Uncertain':'Not queued')}</span>{x.type==='h3'&&x.job&&<span className="block text-xs text-amber-400">{x.audioDirty?'Audio changed — rerender':dialogueVerified(x)?'Audio route ready':'Audio needs verification'}</span>}</span></button></div>;})}</div></Card>
-          <Card><CardTitle>{s.id} · Preview</CardTitle><div className="mt-2 flex min-h-48 items-center justify-center rounded-lg bg-black/30 p-2">{videoJob(s)?.status==='SUCCEEDED'?<video key={s.job} controls playsInline className="max-h-[420px] w-full" src={'/api/v1/comfy/jobs/'+s.job+'/video'}/>:c.assets.find(a=>a.id===(s.firstFrame??s.photo))?.fileId?<LibraryImage fileId={c.assets.find(a=>a.id===(s.firstFrame??s.photo))!.fileId!} className="h-[320px] w-full rounded" contain/>:<p className="text-muted">No preview</p>}</div><p className="mt-2 text-xs text-muted">{videoJob(s)?.status==='SUCCEEDED'?'Raw H3 output — post-production narration and music are not included.':s.type==='photo'?'Original photo — no H3 render required.':'Prepared reference image — not generated footage.'}</p><div className="mt-2 flex flex-wrap gap-2">{s.type==='h3'&&<Button variant="primary" disabled={!!blockers.length||s.pending||!!s.job&&!terminal(videoJob(s))} onClick={()=>void run('Rendering '+s.id,()=>render(c.id,s.id))}>{s.job?'Regenerate shot':'Generate shot'}</Button>}{s.job&&<Button disabled={s.pending} onClick={()=>void run('Inspecting '+s.id,async()=>{await inspect(c.id,s.id);})}>{inspection[c.id+':'+s.id]?.state==='running'?'Inspecting…':'Inspect audio'}</Button>}</div>{inspectionResult(c,s)}{s.pending&&<Notice tone="warn">Admission uncertain; reconcile in job history before retrying.</Notice>}{s.job&&<p className="break-all text-xs text-muted">Job {s.job} · {videoJob(s)?.status??'Not in recent history'} {videoJob(s)?.error}</p>}{videoJob(s)?.status==='SUCCEEDED'&&<label className="mt-2 flex gap-2 text-xs"><input type="checkbox" checked={!!s.accepted&&dialogueVerified(s)} disabled={!dialogueVerified(s)} onChange={e=>shot(c.id,s.id,{accepted:e.target.checked})}/>Accept take after playback and lip-sync/handling review</label>}</Card>
+          <Card><CardTitle>{s.id} · Preview</CardTitle><div className="mt-2 flex min-h-48 items-center justify-center rounded-lg bg-black/30 p-2">{videoJob(s)?.status==='SUCCEEDED'?<video key={s.job} controls playsInline className="max-h-[420px] w-full" src={'/api/v1/comfy/jobs/'+s.job+'/video'}/>:c.assets.find(a=>a.id===(s.firstFrame??s.photo))?.fileId?<LibraryImage fileId={c.assets.find(a=>a.id===(s.firstFrame??s.photo))!.fileId!} className="h-[320px] w-full rounded" contain/>:<p className="text-muted">No preview</p>}</div><p className="mt-2 text-xs text-muted">{videoJob(s)?.status==='SUCCEEDED'?'Raw H3 output — post-production narration and music are not included.':s.type==='photo'?'Original photo — no H3 render required.':'Prepared reference image — not generated footage.'}</p><div className="mt-2 flex flex-wrap gap-2">{s.type==='h3'&&<Button variant="primary" disabled={!rights||!h3.data?.ready||!c.videoWorker||!ready(s)||!!routingError(s)||c.assets.some(a=>!a.approved||!a.fileId)||s.pending||!!s.job&&!terminal(videoJob(s))} onClick={()=>void run('Rendering '+s.id,()=>render(c.id,s.id))}>{s.job?'Regenerate shot':'Generate shot'}</Button>}{s.job&&<Button disabled={s.pending} onClick={()=>void run('Inspecting '+s.id,async()=>{await inspect(c.id,s.id);})}>{inspection[c.id+':'+s.id]?.state==='running'?'Inspecting…':'Inspect audio'}</Button>}</div>{inspectionResult(c,s)}{s.pending&&<Notice tone="warn">Admission uncertain; reconcile in job history before retrying.</Notice>}{s.job&&<p className="break-all text-xs text-muted">Job {s.job} · {videoJob(s)?.status??'Not in recent history'} {videoJob(s)?.error}</p>}{videoJob(s)?.status==='SUCCEEDED'&&<label className="mt-2 flex gap-2 text-xs"><input type="checkbox" checked={!!s.accepted&&dialogueVerified(s)} disabled={!dialogueVerified(s)} onChange={e=>shot(c.id,s.id,{accepted:e.target.checked})}/>Accept take after playback and lip-sync/handling review</label>}</Card>
           <Card><CardTitle>{s.id} · Audio routing</CardTitle><p className="mt-2 text-sm">{s.script||'No speech'}</p>{s.voiceJob&&<audio className="my-2 w-full" controls preload="metadata" key={s.voiceJob} src={'/api/v1/comfy/jobs/'+s.voiceJob+'/audio'}/>}<p className="text-xs text-muted">{audio(s)?.status??'No recording'} · {audio(s)?.durationMs??'—'} ms / {s.durationSec*1000} ms {audio(s)?.error}</p>{speechTakes(c,s)}
           {s.type==='h3'&&<div className="mt-3 space-y-2 rounded-lg border border-border p-2">
             <div className="flex items-center justify-between"><b className="text-sm">H3 audio input</b><span className="text-xs text-muted">Max 1 file</span></div>

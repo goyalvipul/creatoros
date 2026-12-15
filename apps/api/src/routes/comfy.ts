@@ -110,7 +110,7 @@ export async function comfyRoutes(app: FastifyInstance, deps: AppDeps): Promise<
   const route = makeRouter(app, deps);
   const idParam = z.object({ id: uuid });
   const ugcBrand=z.object({brandId:uuid});
-  route({method:'GET',url:'/comfy/ugc/workspaces/:brandId',tag:'ComfyUI',summary:'Shared UGC campaign workspace',role:'OWNER',params:ugcBrand},({ctx,params})=>getUgcWorkspace(ctx,params.brandId));
+  route({method:'GET',url:'/comfy/ugc/workspaces/:brandId',tag:'ComfyUI',summary:'Shared UGC campaign workspace',role:'OWNER',params:ugcBrand},({ctx,params,reply})=>{reply.header('cache-control','private, no-store');return getUgcWorkspace(ctx,params.brandId);});
   route({method:'PUT',url:'/comfy/ugc/workspaces/:brandId',tag:'ComfyUI',summary:'Save UGC workspace using expected revision',role:'OWNER',params:ugcBrand,body:ugcSaveInput,bodyLimit:12*1024*1024},({ctx,params,body})=>saveUgcWorkspace(ctx,params.brandId,body));
   route({method:'POST',url:'/comfy/ugc/workspaces/:brandId/start',tag:'ComfyUI',summary:'Queue durable UGC production',role:'OWNER',params:ugcBrand,body:ugcStartInput},({ctx,params,body})=>startUgcRun(ctx,params.brandId,body));
   route({method:'POST',url:'/comfy/ugc/workspaces/:brandId/stop',tag:'ComfyUI',summary:'Stop scheduling further UGC work',role:'OWNER',params:ugcBrand},({ctx,params})=>stopUgcRun(ctx,params.brandId));

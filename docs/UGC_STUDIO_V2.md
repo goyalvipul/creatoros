@@ -61,7 +61,7 @@ New integration tests cover isolated organization/creator data, exact IDs and ma
 
 ## Smart Edit Studio (migration 0083)
 
-This stacked implementation depends on PR #65's shared workspace and worker. It also carries forward the audio evidence, restore and blocker-navigation changes from PR #66. Reconcile those PRs before merging into main; do not deploy the stacked branch without the database migration and worker image.
+PR #65's shared workspace and worker are already merged into main. PR #67 consolidates PR #66's audio evidence, restore, blocker-navigation and regression tests with Smart Edit. Merge only PR #67 after validation; do not merge PR #66 separately. Deploy the additive smart-edit migration 0083 and worker image with the API and web build.
 
 ### Production workflow
 
@@ -78,3 +78,11 @@ This stacked implementation depends on PR #65's shared workspace and worker. It 
 The worker Docker image installs a pinned WebRTC VAD wheel with published SHA256 checksums for Debian CPython 3.11 x86_64/aarch64. No per-edit paid API call or additional GPU is required. Remotion Player and core are pinned to 4.0.550 with published npm registry integrity. Remotion is free for eligible individuals/teams up to three; confirm licensing if the organization grows. FFmpeg remains the export renderer; no paid Remotion Editor Starter is used. The browser cut preview does not perform Remotion rendering. See https://www.remotion.dev/pricing.
 
 The local synthetic FFmpeg smoke test exercised silence/freeze detection, actual contact sheets, frame-aligned cuts, independent audio placement, fade/limiter, mix and final duration/loudness. A local WebRTC VAD 2.0.14 test on synthetic speech excluded one-second leading/trailing silence. The pinned worker image, exact application branch build, CI regression tests, actual PWA playback and YSL acceptance still need validation. No real campaign has been rendered or modified by this development change. Never claim automated semantic visual inspection or exact voice preservation based on VAD/motion alone.
+
+## Consolidated audio inspection and recovery
+
+Inspect audio displays progress, result, failure and checked time for the selected render. The API decodes source and output for peak/mean levels and bounded, gain-insensitive waveform correlation. The staged VoiceStudio filename identifies the actual attached speech job where available; otherwise the requested source is explicitly unverified. Both the original browser and durable worker audio-purpose receipts are recognized. Correlation does not establish speaker identity, transcript or lip-sync.
+
+Final edit reports technical blockers across the whole campaign and links to the affected shot. Preview assembly does not require manual approval and never submits H3 work. Revert to rendered audio is available only when the saved input, purpose, lock and relevant signal are verified; it preserves the original render and clears acceptance for review. Identical route selection no longer marks a take outdated. Manual review is tracked for each saved export. Existing campaign state, original assets and previous take IDs stay intact.
+
+Regression tests include PR #66's waveform and recovery cases, durable-worker receipt compatibility and PR #65's non-overwriting migration tests. Full CI and actual campaign acceptance remain deployment gates.

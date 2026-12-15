@@ -152,3 +152,10 @@ export async function inspectUgcAudio(ctx:Ctx,body:z.infer<typeof ugcDiagnosticI
     return {...receipt,output,source};
   }finally{if(dir)await rm(dir,{recursive:true,force:true}).catch(()=>{});busy.delete(ctx.orgId);}
 }
+
+export async function ugcProjectJobs(ctx:Ctx,projectId:string){
+  const result=await ctx.db.execute(sql`select id,status,error,provider,settings->'audioDurationMs' as "durationMs"
+    from generation_jobs where org_id=${ctx.orgId} and project_id=${projectId}
+    and provider in ('comfyui-h3','comfyui-voicestudio-tts') order by created_at desc limit 300`);
+  return {jobs:result.rows};
+}

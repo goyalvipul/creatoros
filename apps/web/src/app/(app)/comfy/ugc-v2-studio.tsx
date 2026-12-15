@@ -4,7 +4,7 @@ import { api, post, useApi } from '@/lib/api';
 import { Button, Card, CardTitle, Input, Field, Select, Notice, Textarea, Dialog } from '@/components/ui';
 import { LibraryImage } from '@/components/library-image';
 import { ProfileUpload, ProfileLibraryPicker } from '../settings/creator-production-assets';
-import { filename, matchAsset, parseV2, renderReferences, defaultBinding, dialogueVerified, audioRoute, needsVoice, routingError, type AudioSource, type AudioPurpose, type EditAudio, type AudioDiagnostic, type Campaign, type Shot } from './ugc-v2-model';
+import { filename, matchAsset, parseV2, renderReferences, defaultBinding, dialogueVerified, audioRoute, needsVoice, routingError, speechFits, selectSpeechTake, type SpeechTakeRequest, type AudioSource, type AudioPurpose, type EditAudio, type AudioDiagnostic, type Campaign, type Shot } from './ugc-v2-model';
 
 type Job = {id:string;status:string;durationMs?:number;error?:string;provider?:string};
 type Voice = {id:string;name:string;revision:string};
@@ -65,8 +65,9 @@ export function UgcV2Studio({brandId,brandName}:{brandId:string;brandName:string
     patch(id,{projectId:p.id,projectPending:false});await projects.mutate();return p.id;
   }
   function voice(c:Campaign){const d=profile.data?.productionDefaults?.voiceStudio;const w=voices.data?.find(w=>w.id===(c.voiceWorker??d?.workerId));const v=w?.profiles.find(v=>v.id===(c.voiceId??d?.profileId)&&v.revision===(c.voiceRevision??d?.profileRevision));return {w,v,speed:d?.speed??1};}
-  function audio(s:Shot){return liveJobs.current.find(j=>j.id===s.voiceJob)??projectJobs.data?.jobs.find(j=>j.id===s.voiceJob)??speech.data?.find(j=>j.id===s.voiceJob);}
-  function ready(s:Shot){const a=audio(s);return !needsVoice(s)||(a?.status==='SUCCEEDED'&&typeof a.durationMs==='number'&&a.durationMs>0&&a.durationMs<=s.durationSec*1000);}
+  function voiceJobById(id?:string){return id?liveJobs.current.find(j=>j.id===id)??projectJobs.data?.jobs.find(j=>j.id===id)??speech.data?.find(j=>j.id===id):undefined;}
+  function audio(s:Shot){return voiceJobById(s.voiceJob);}
+  function ready(s:Shot){return !needsVoice(s)||speechFits(audio(s),s.durationSec);}
   const videoJob=(s:Shot)=>liveJobs.current.find(j=>j.id===s.job)??projectJobs.data?.jobs.find(j=>j.id===s.job)??h3.data?.jobs.find(j=>j.id===s.job);
   async function generateAudio(id:string){
     const c=get(id),{w,v,speed}=voice(c);if(c.shots.every(s=>!needsVoice(s)||s.voiceJob))return;if(!rights||!w?.available||!v)throw Error('Choose a saved voice and confirm rights.');
@@ -76,6 +77,42 @@ export function UgcV2Studio({brandId,brandName}:{brandId:string;brandName:string
       const res=await post<{job:{id:string}}>('/comfy/audio/voicestudio',{requestId,workerId:w.id,projectId,brandId,profileId:v.id,profileRevision:v.revision,text:s.script,speed,rightsConfirmed:true});
       shot(id,s.id,{voiceJob:res.job.id});
     }await speech.mutate();setNote('Speech admitted. Check completion and measured durations.');
+  }
+  // Alternative takes do not invalidate the active recording, accepted video, or assembled preview until explicitly selected.
+  function candidatePatch(id:string,sid:string,p:Partial<Shot>){
+    const c=get(id);patch(id,{review:c.review??[],shots:c.shots.map(s=>s.id===sid?{...s,...p}:s)});
+  }
+  async function regenerateSpeech(id:string,sid:string){
+    const c=get(id),s=c.shots.find(x=>x.id===sid);
+    if(!s||!s.script.trim())throw Error('This shot has no speech script.');
+    if(!rights)throw Error('Confirm usage rights before regenerating speech.');
+    if(s.pending||s.job&&!terminal(videoJob(s)))throw Error('Wait for the active video job first.');
+    if(s.voiceRequest&&!s.voiceJob)throw Error('The original speech admission is uncertain. Use Generate audio to reconcile it first.');
+    if(s.voiceJob&&!terminal(audio(s)))throw Error('Wait for the current speech recording first.');
+    let candidate=s.speechCandidate;
+    if(candidate?.jobId&&!terminal(voiceJobById(candidate.jobId)))throw Error('An alternate recording is already queued or running.');
+    const projectId=await project(id);
+    if(!candidate||candidate.jobId){
+      const {w,v,speed}=voice(c);
+      if(!w?.available||!v)throw Error('Select an available VoiceStudio worker and saved voice in Settings.');
+      const next:SpeechTakeRequest={requestId:crypto.randomUUID(),workerId:w.id,profileId:v.id,profileRevision:v.revision,text:s.script,speed};
+      candidatePatch(id,sid,{speechCandidate:next,previousVoiceJobs:[...new Set([...(s.previousVoiceJobs??[]),...(candidate?.jobId?[candidate.jobId]:[])])]});
+      candidate=next;
+    }
+    const {requestId,workerId,profileId,profileRevision,text,speed}=candidate;
+    // Retrying uncertain admission reuses the exact saved request, not a new job or changed profile.
+    const res=await post<{job:{id:string}}>('/comfy/audio/voicestudio',{requestId,workerId,projectId,brandId,profileId,profileRevision,text,speed,rightsConfirmed:true});
+    candidatePatch(id,sid,{speechCandidate:{...candidate,jobId:res.job.id}});
+    await Promise.all([speech.mutate(),projectJobs.mutate()]);
+    setNote(sid+' alternate speech admitted. Preview it and choose Use this take when ready. Current audio is unchanged.');
+  }
+  function useSpeech(id:string,sid:string,jobId:string){
+    const s=get(id).shots.find(x=>x.id===sid);
+    if(!s||s.pending||s.job&&!terminal(videoJob(s)))return;
+    if(s.speechCandidate?.jobId!==jobId&&!s.previousVoiceJobs?.includes(jobId))return;
+    if(!speechFits(voiceJobById(jobId),s.durationSec)){setError('Choose a completed recording that fits the shot duration.');return;}
+    shot(id,sid,selectSpeechTake(s,jobId));
+    setNote(sid+' speech selected. '+(s.job&&audioRoute(s).source==='voice'?'Regenerate only this video shot to use the new recording.':'No H3 regeneration is required for post-production narration.'));
   }
   async function stage(worker:string,job:string){
     const res=await fetch('/api/v1/comfy/jobs/'+encodeURIComponent(job)+'/audio');if(!res.ok)throw Error('Speech download failed');
@@ -106,7 +143,7 @@ export function UgcV2Studio({brandId,brandName}:{brandId:string;brandName:string
   async function inspect(id:string,sid:string){
     const c=get(id),s=c.shots.find(x=>x.id===sid);
     if(!s?.job||!c.projectId||s.pending)throw Error('No confirmed H3 job to inspect.');
-    const d=await post<AudioDiagnostic>('/comfy/ugc/audio-diagnostics',{projectId:c.projectId,jobId:s.job,voiceJobId:audioRoute(s).source==='voice'?s.voiceJob:undefined});
+    const d=await post<AudioDiagnostic>('/comfy/ugc/audio-diagnostics',{projectId:c.projectId,jobId:s.job,voiceJobId:s.audioReceipt?.voiceJob??(audioRoute(s).source==='voice'&&!s.audioDirty?s.voiceJob:undefined)});
     shot(id,sid,{diagnostic:d,diagnosticJob:s.job,...(!dialogueVerified({...s,diagnostic:d,diagnosticJob:s.job})?{accepted:false}:{})});
     return d;
   }
@@ -147,6 +184,8 @@ export function UgcV2Studio({brandId,brandName}:{brandId:string;brandName:string
       const c=get(id),latest=c.projectId?await api<{jobs:Job[]}>('/comfy/ugc/projects/'+c.projectId+'/jobs'):{jobs:[]},problems:string[]=[];
       for(const s of c.shots){
         const voice=latest.jobs.find(j=>j.id===s.voiceJob);
+        const alternate=latest.jobs.find(j=>j.id===s.speechCandidate?.jobId);
+        if(alternate?.status==='QUEUED'){try{await post('/comfy/voicestudio/jobs/'+alternate.id+'/cancel');}catch(e){problems.push(s.id+' alternate speech: '+String(e instanceof Error?e.message:e));}}
         if(voice?.status==='QUEUED'){try{await post('/comfy/voicestudio/jobs/'+voice.id+'/cancel');}catch(e){problems.push(s.id+' speech: '+String(e instanceof Error?e.message:e));}}
         const j=latest.jobs.find(j=>j.id===s.job);
         if(j&&['QUEUED','RUNNING'].includes(j.status)){
@@ -225,6 +264,26 @@ export function UgcV2Studio({brandId,brandName}:{brandId:string;brandName:string
     setProgress('Assembling unapproved draft');setTab('Final edit');await assemble(id,true);setProgress('');
     liveJobs.current=[];await Promise.all([projectJobs.mutate(),h3.mutate(),speech.mutate()]);
   }
+  function speechTakes(c:Campaign,x:Shot){
+    const alternate=x.speechCandidate,job=voiceJobById(alternate?.jobId);
+    const busyTake=!!alternate?.jobId&&!terminal(job);
+    const blocked=x.pending||!!x.job&&!terminal(videoJob(x))||!!x.voiceJob&&!terminal(audio(x))||!!x.voiceRequest&&!x.voiceJob;
+    if(!x.script.trim()&&!x.voiceJob)return null;
+    return <div className="my-2 space-y-2">
+      <Button size="sm" disabled={disabled||!rights||blocked||busyTake||!x.script.trim()} onClick={()=>void run('Regenerating speech '+x.id,()=>regenerateSpeech(c.id,x.id))}>{alternate&&!alternate.jobId?'Retry audio submission':x.voiceJob?'Regenerate audio':'Generate shot audio'}</Button>
+      {!rights&&<p className="text-xs text-muted">Confirm usage rights to generate audio.</p>}
+      {blocked&&<p className="text-xs text-muted">Wait for the active shot or reconcile the original speech job.</p>}
+      {alternate&&<div className="space-y-1 rounded-md border border-border p-2">
+        <div className="flex items-center justify-between"><b className="text-xs">New audio take</b><span className="text-xs text-muted">{job?.status??(alternate.jobId?'Awaiting job status':'Submission uncertain')}</span></div>
+        {job?.status==='SUCCEEDED'&&<audio key={alternate.jobId} className="w-full" controls preload="metadata" src={'/api/v1/comfy/jobs/'+alternate.jobId+'/audio'}/>}
+        <p className="text-xs text-muted">{job?.durationMs??'—'} / {x.durationSec*1000} ms {job?.error??''}</p>
+        {job?.status==='SUCCEEDED'&&!speechFits(job,x.durationSec)&&<p className="text-xs text-bad">Recording is too long or duration is unverified. Generate another take.</p>}
+        <Button size="sm" variant="primary" disabled={disabled||blocked||!speechFits(job,x.durationSec)} onClick={()=>alternate.jobId&&useSpeech(c.id,x.id,alternate.jobId)}>Use this take</Button>
+        <p className="text-xs text-muted">Current recording stays selected until you approve a replacement.</p>
+      </div>}
+      {!!x.previousVoiceJobs?.length&&<details className="rounded-md border border-border p-2"><summary className="cursor-pointer text-xs">Previous audio takes ({x.previousVoiceJobs.length})</summary>{x.previousVoiceJobs.filter(id=>id!==x.voiceJob&&id!==alternate?.jobId).map(id=>{const j=voiceJobById(id);return <div key={id} className="mt-2 space-y-1"><p className="break-all text-xs text-muted">{j?.status??'Status unavailable'} · {j?.durationMs??'—'} ms</p>{j?.status==='SUCCEEDED'&&<audio className="w-full" controls preload="none" src={'/api/v1/comfy/jobs/'+id+'/audio'}/>}<Button size="sm" disabled={disabled||blocked||!speechFits(j,x.durationSec)} onClick={()=>useSpeech(c.id,x.id,id)}>Use previous take</Button></div>;})}</details>}
+    </div>;
+  }
   if(!loaded)return <p>Loading V2 campaigns…</p>;
   return <div className="space-y-4 p-3">
     <div className="flex items-center justify-between"><div><h2 className="text-xl font-semibold">UGC Studio</h2><p className="text-xs text-muted">{brandName} · campaign production</p></div><Button size="sm" disabled={disabled||!c} onClick={()=>setSettingsOpen(true)}>Settings</Button></div>
@@ -244,7 +303,7 @@ export function UgcV2Studio({brandId,brandName}:{brandId:string;brandName:string
           <Button disabled={disabled||!!blockers.length} onClick={()=>void run('Submitting videos',()=>renderAll(c.id))}>Generate missing / changed shots</Button>
           <Button disabled={disabled||!rights} onClick={()=>void run('Submitting speech',()=>generateAudio(c.id))}>Generate audio</Button>
           <Button disabled={disabled||!rights} onClick={()=>{setTab('Final edit');void run('Assembling',()=>assemble(c.id));}}>Assemble</Button>
-          <Button disabled={stopping||(!busy&&!h3Shots.some(s=>['QUEUED','RUNNING'].includes(videoJob(s)?.status??''))&&!c.shots.some(s=>audio(s)?.status==='QUEUED'))} onClick={()=>void stopCampaign(c.id)}>Stop production</Button>
+          <Button disabled={stopping||(!busy&&!h3Shots.some(s=>['QUEUED','RUNNING'].includes(videoJob(s)?.status??''))&&!c.shots.some(s=>audio(s)?.status==='QUEUED'||voiceJobById(s.speechCandidate?.jobId)?.status==='QUEUED'))} onClick={()=>void stopCampaign(c.id)}>Stop production</Button>
           <Button size="sm" disabled={disabled} onClick={()=>{setTab('Queue');void run('Checking outputs',async()=>{for(const x of get(c.id).shots.filter(s=>s.type==='h3'&&s.job&&!s.pending&&videoJob(s)?.status==='SUCCEEDED')){if(stopRequested.current)break;await inspect(c.id,x.id);}});}}>Check rendered audio</Button>
         </div>
         {!!blockers.length&&<p className="text-xs text-amber-400">{blockers.join(' · ')}</p>}{progress&&busy&&<p className="text-xs text-muted">{progress}</p>}
@@ -256,7 +315,7 @@ export function UgcV2Studio({brandId,brandName}:{brandId:string;brandName:string
         <div className="grid gap-3 xl:grid-cols-[minmax(180px,1fr)_minmax(260px,1.4fr)_minmax(260px,1.1fr)]">
           <Card><CardTitle>Storyboard</CardTitle><div className="mt-2 space-y-2">{c.shots.map(x=>{const a=c.assets.find(a=>a.id===(x.firstFrame??x.photo));return <div key={x.id} className={'rounded-lg border p-2 '+(x.id===s.id?'border-accent bg-panel2':'border-border')}><button type="button" className="flex w-full items-center gap-2 text-left" onClick={()=>{setShotId(x.id);setRefChoice('');}}>{a?.fileId&&<LibraryImage fileId={a.fileId} className="h-16 w-12 shrink-0 rounded" contain/>}<span className="min-w-0 flex-1"><b className="text-sm">{x.id} · {x.type==='photo'?'Product photo':x.mode==='dialogue'?'Dialogue':'B-roll'}</b><span className="block text-xs text-muted">{x.startSec}–{x.endSec}s · {x.references.length} refs</span><span className="block text-xs text-sky-400">{ready(x)?'Speech ready':'Speech pending'} · {x.type==='photo'?'Photo insert':videoJob(x)?.status??(x.pending?'Uncertain':'Not queued')}</span>{x.type==='h3'&&x.job&&<span className="block text-xs text-amber-400">{x.audioDirty?'Audio changed — rerender':dialogueVerified(x)?'Audio route ready':'Audio needs verification'}</span>}</span></button></div>;})}</div></Card>
           <Card><CardTitle>{s.id} · Preview</CardTitle><div className="mt-2 flex min-h-48 items-center justify-center rounded-lg bg-black/30 p-2">{videoJob(s)?.status==='SUCCEEDED'?<video key={s.job} controls playsInline className="max-h-[420px] w-full" src={'/api/v1/comfy/jobs/'+s.job+'/video'}/>:c.assets.find(a=>a.id===(s.firstFrame??s.photo))?.fileId?<LibraryImage fileId={c.assets.find(a=>a.id===(s.firstFrame??s.photo))!.fileId!} className="h-[320px] w-full rounded" contain/>:<p className="text-muted">No preview</p>}</div><p className="mt-2 text-xs text-muted">{videoJob(s)?.status==='SUCCEEDED'?'Raw H3 output — post-production narration and music are not included.':s.type==='photo'?'Original photo — no H3 render required.':'Prepared reference image — not generated footage.'}</p><div className="mt-2 flex flex-wrap gap-2">{s.type==='h3'&&<Button variant="primary" disabled={!!blockers.length||s.pending||!!s.job&&!terminal(videoJob(s))} onClick={()=>void run('Rendering '+s.id,()=>render(c.id,s.id))}>{s.job?'Regenerate shot':'Generate shot'}</Button>}{s.job&&<Button disabled={s.pending} onClick={()=>void run('Inspecting '+s.id,async()=>{await inspect(c.id,s.id);})}>Inspect audio</Button>}</div>{s.pending&&<Notice tone="warn">Admission uncertain; reconcile in job history before retrying.</Notice>}{s.job&&<p className="break-all text-xs text-muted">Job {s.job} · {videoJob(s)?.status??'Not in recent history'} {videoJob(s)?.error}</p>}{videoJob(s)?.status==='SUCCEEDED'&&<label className="mt-2 flex gap-2 text-xs"><input type="checkbox" checked={!!s.accepted&&dialogueVerified(s)} disabled={!dialogueVerified(s)} onChange={e=>shot(c.id,s.id,{accepted:e.target.checked})}/>Accept take after playback and lip-sync/handling review</label>}</Card>
-          <Card><CardTitle>{s.id} · Audio routing</CardTitle><p className="mt-2 text-sm">{s.script||'No speech'}</p>{s.voiceJob&&<audio className="my-2 w-full" controls preload="none" src={'/api/v1/comfy/jobs/'+s.voiceJob+'/audio'}/>}<p className="text-xs text-muted">{audio(s)?.status??'No recording'} · {audio(s)?.durationMs??'—'} ms / {s.durationSec*1000} ms {audio(s)?.error}</p>
+          <Card><CardTitle>{s.id} · Audio routing</CardTitle><p className="mt-2 text-sm">{s.script||'No speech'}</p>{s.voiceJob&&<audio className="my-2 w-full" controls preload="metadata" key={s.voiceJob} src={'/api/v1/comfy/jobs/'+s.voiceJob+'/audio'}/>}<p className="text-xs text-muted">{audio(s)?.status??'No recording'} · {audio(s)?.durationMs??'—'} ms / {s.durationSec*1000} ms {audio(s)?.error}</p>{speechTakes(c,s)}
           {s.type==='h3'&&<div className="mt-3 space-y-2 rounded-lg border border-border p-2">
             <div className="flex items-center justify-between"><b className="text-sm">H3 audio input</b><span className="text-xs text-muted">Max 1 file</span></div>
             <fieldset disabled={s.pending||!!s.job&&!terminal(videoJob(s))} className="space-y-2">
@@ -292,7 +351,7 @@ export function UgcV2Studio({brandId,brandName}:{brandId:string;brandName:string
       {!c.shots.some(s=>s.job||s.pending)&&<div className="flex gap-2"><Input value={newAsset} placeholder="Additional reference filename" onChange={e=>setNewAsset(e.target.value)}/><Button disabled={!newAsset.trim()} onClick={()=>{const name=filename(newAsset.trim());if(c.assets.some(a=>filename(a.path).toLowerCase()===name.toLowerCase())){setError('Asset filename already exists.');return;}const id=crypto.randomUUID();patch(c.id,{assets:[...c.assets,{id,kind:'generated_scene',path:name}]});setNewAsset('');setPick(id);}}>Add asset</Button></div>}
       </Card>
 </>}
-      {tab==='Audio'&&<Card><CardTitle>VoiceStudio recordings</CardTitle><p className="text-xs text-muted">Each H3 shot has one optional audio input. Lock and purpose are independent; choose the route in Storyboard. Final Edit controls whether clip audio or additional narration is retained.</p><div className="divide-y divide-border">{c.shots.map(x=><div key={x.id} className="grid gap-2 py-3 lg:grid-cols-[120px_1fr_260px]"><div><b>{x.id}</b><p className="text-xs text-muted">{x.mode} · {x.durationSec}s</p></div><p className="text-sm">{x.script}</p><div>{x.voiceJob&&<audio controls preload="none" className="w-full" src={'/api/v1/comfy/jobs/'+x.voiceJob+'/audio'}/>}<p className="text-xs">{audio(x)?.status??(!needsVoice(x)?'Not required':'Missing')} · {audio(x)?.durationMs??'—'} ms</p>{terminal(audio(x))&&!x.job&&!x.pending&&<Button size="sm" onClick={()=>shot(c.id,x.id,{voiceJob:undefined,voiceRequest:undefined})}>Clear speech for retry</Button>}</div></div>)}</div></Card>}
+      {tab==='Audio'&&<Card><CardTitle>VoiceStudio recordings</CardTitle><p className="text-xs text-muted">Each H3 shot has one optional audio input. Lock and purpose are independent; choose the route in Storyboard. Final Edit controls whether clip audio or additional narration is retained.</p><div className="divide-y divide-border">{c.shots.map(x=><div key={x.id} className="grid gap-2 py-3 lg:grid-cols-[120px_1fr_260px]"><div><b>{x.id}</b><p className="text-xs text-muted">{x.mode} · {x.durationSec}s</p></div><p className="text-sm">{x.script}</p><div>{x.voiceJob&&<audio controls preload="none" className="w-full" src={'/api/v1/comfy/jobs/'+x.voiceJob+'/audio'}/>}<p className="text-xs">{audio(x)?.status??(!needsVoice(x)?'Not required':'Missing')} · {audio(x)?.durationMs??'—'} ms</p>{speechTakes(c,x)}</div></div>)}</div></Card>}
       {tab==='Queue'&&<Card><CardTitle>Render queue and diagnostics</CardTitle><p className="text-xs text-muted">Real H3 job receipts; no inferred GPU progress. Audio signal is not proof of correct words or lip-sync.</p>{h3Shots.map(x=><div key={x.id} className="my-2 rounded border border-border p-3"><div className="flex flex-wrap items-center justify-between gap-2"><b>{x.id} · {videoJob(x)?.status??(x.pending?'Admission uncertain':'Not submitted')}</b><div className="flex gap-2"><Button size="sm" disabled={!x.job||x.pending} onClick={()=>void run('Inspecting '+x.id,async()=>{await inspect(c.id,x.id);})}>Inspect audio</Button><Button size="sm" onClick={()=>{setShotId(x.id);setTab('Storyboard');}}>Open shot</Button></div></div><p className="break-all text-xs text-muted">{x.job} {videoJob(x)?.error}</p><AudioRoute shot={x} ready={ready(x)}/>{!!x.previousJobs?.length&&<details><summary className="text-xs cursor-pointer">Previous takes ({x.previousJobs.length})</summary>{x.previousJobs.map(j=><a key={j} className="block break-all text-xs text-accent" href={'/api/v1/comfy/jobs/'+j+'/video'} target="_blank" rel="noreferrer">{j}</a>)}</details>}</div>)}</Card>}
       {tab==='Final edit'&&<><Timeline edit campaign={c} selected={s.id} onSelect={id=>{setShotId(id);setTab('Storyboard');}}/>{c.shots.some(x=>!dialogueVerified(x))&&<Notice tone="warn">Verify required H3 audio renders in Queue before assembly. A successful video job alone does not establish audible speech.</Notice>}      <Card><CardTitle>Final edit · audio tracks</CardTitle><p className="text-xs text-muted">Choose how every clip contributes audio. Locked narration should normally retain clip audio, not add the same recording twice. Mixing native sound under narration retains the entire generated soundtrack, including any unexpected speech.</p>
       <div className="divide-y divide-border">{c.shots.map(x=><div key={x.id} className="grid gap-2 py-3 lg:grid-cols-[90px_1fr_1fr_1fr]"><div><b>{x.id}</b><p className="text-xs text-muted">{x.durationSec}s</p></div><Field label="Final audio"><Select value={audioRoute(x).edit} onChange={e=>shot(c.id,x.id,{editAudio:e.target.value as EditAudio})}>{x.type==='h3'&&<option value="clip">Keep generated clip audio</option>}<option value="narration">Replace with VoiceStudio narration</option>{x.type==='h3'&&<option value="mix">Mix clip sound + narration</option>}<option value="mute">Mute clip</option></Select></Field><Gain label="Clip volume" value={x.clipGain??1} onChange={v=>shot(c.id,x.id,{clipGain:v})}/><Gain label="Narration volume" value={x.narrationGain??1} onChange={v=>shot(c.id,x.id,{narrationGain:v})}/>{routingError(x)&&<p className="text-xs text-bad lg:col-span-4">{routingError(x)}</p>}</div>)}</div>

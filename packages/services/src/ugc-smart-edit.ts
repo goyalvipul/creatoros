@@ -71,12 +71,28 @@ export function proposeTrim(frames:number,activity:SmartRange[],motionSamples:nu
   if(end-start<15)return {startFrame:0,endFrame:frames,reason:'Proposed cut too short; full shot retained.'};
   return {startFrame:start,endFrame:end,reason:start||end<frames?'Quiet edge trimmed with activity padding; motion veto applied.':'No safely removable quiet edge detected.'};
 }
-export type SmartPart={id:string;path:string;frames:number;protect:boolean;photo:boolean;spoken:boolean;independentNarration:boolean};
+async function detectSpeech(path:string,root:string,i:number,frames:number):Promise<{ranges:SmartRange[];detector:'webrtc-vad'|'energy-fallback'}>{
+  const pcm=join(root,'vad-'+i+'.pcm');
+  try{
+    await ff([...input(path),'-vn','-ac','1','-ar','16000','-f','s16le',pcm]);
+    const script='import sys,json,webrtcvad\nraw=open(sys.argv[1],"rb").read()\nv=webrtcvad.Vad(1)\nsize=960\nresult=[]\nstart=None\nfor i in range(len(raw)//size):\n  active=v.is_speech(raw[i*size:(i+1)*size],16000)\n  if active and start is None: start=i\n  if not active and start is not None: result.append([start*0.03,i*0.03]); start=None\nif start is not None: result.append([start*0.03,len(raw)//size*0.03])\nprint(json.dumps(result))';
+    const {stdout}=await exec(process.env.UGC_VAD_PYTHON??'/opt/ugc-vad/bin/python',['-c',script,pcm],{timeout:15000,maxBuffer:65536});
+    const values=JSON.parse(stdout) as [number,number][];
+    return {ranges:values.map(([a,b])=>({startFrame:clamp(Math.floor(a*FPS),0,frames),endFrame:clamp(Math.ceil(b*FPS),0,frames)})).filter(r=>r.endFrame>r.startFrame),detector:'webrtc-vad'};
+  }catch{return {ranges:[],detector:'energy-fallback'};}
+}
+export function mergeActivity(ranges:SmartRange[]):SmartRange[]{
+  const out:SmartRange[]=[];
+  for(const r of [...ranges].sort((a,b)=>a.startFrame-b.startFrame)){const last=out.at(-1);if(last&&r.startFrame<=last.endFrame)last.endFrame=Math.max(last.endFrame,r.endFrame);else out.push({...r});}return out;
+}
+export type SmartPart={id:string;path:string;frames:number;protect:boolean;photo:boolean;spoken:boolean;independentNarration:boolean;normalizeSpeech?:boolean};
 export async function analyzeSmartParts(parts:SmartPart[],root:string,fingerprint:string):Promise<SmartPlan>{
   const shots:SmartShot[]=[];
   for(let i=0;i<parts.length;i++){
     const p=parts[i]!,silence=silenceRanges(await log(p.path,['silencedetect=n=-42dB:d=0.18']),p.frames);
-    const activity=activityRanges(silence,p.frames);
+    const speech=p.spoken?await detectSpeech(p.path,root,i,p.frames):{ranges:[],detector:'energy-fallback' as const};
+    // Union VAD and energy to protect soft consonants, sound effects and uncertain audio.
+    const activity=mergeActivity([...activityRanges(silence,p.frames),...speech.ranges]);
     const visual=await log(p.path,['blackdetect=d=0.12:pix_th=0.10','freezedetect=n=-50dB:d=0.6'],false);
     const samples=p.photo?[]:await motion(p.path);
     const protect=p.protect||!p.spoken;
@@ -86,7 +102,7 @@ export async function analyzeSmartParts(parts:SmartPart[],root:string,fingerprin
     const sheet=join(root,'contact-'+i+'.jpg');
     await ff([...input(p.path),'-an','-vf','fps='+String(8/(p.frames/FPS))+',scale=120:214:force_original_aspect_ratio=decrease,pad=120:214:(ow-iw)/2:(oh-ih)/2,tile=4x2:padding=2:margin=2','-frames:v','1','-q:v','5',sheet]);
     const bytes=await readFile(sheet);
-    shots.push({id:p.id,frames:p.frames,...trim,protected:protect,activity,black:blackRanges(visual,p.frames),freeze:p.photo?[]:freezeRanges(visual,p.frames),contactSheet:bytes.length<=100000?'data:image/jpeg;base64,'+bytes.toString('base64'):undefined,narrationOffsetFrames:0,meanMotion:samples.length?samples.reduce((a,b)=>a+b,0)/samples.length:0});
+    shots.push({id:p.id,frames:p.frames,...trim,protected:protect,activity,speechActivity:speech.ranges,speechDetector:p.spoken?speech.detector:'not-speech',black:blackRanges(visual,p.frames),freeze:p.photo?[]:freezeRanges(visual,p.frames),contactSheet:bytes.length<=100000?'data:image/jpeg;base64,'+bytes.toString('base64'):undefined,narrationOffsetFrames:0,meanMotion:samples.length?samples.reduce((a,b)=>a+b,0)/samples.length:0});
   }
   return {version:1,fps:30,fingerprint,shots,normalize:true,fade:true};
 }
@@ -119,7 +135,7 @@ export async function renderSmartParts(parts:SmartPart[],plan:SmartPlan,root:str
     const video=join(root,'smart-v-'+i+'.mp4'),audio=join(root,'smart-a-'+i+'.wav');
     await ff([...input(p.path),'-an','-vf','trim=start_frame='+s.startFrame+':end_frame='+s.endFrame+',setpts=PTS-STARTPTS','-frames:v',String(duration),'-c:v','libx264','-preset','ultrafast','-threads','2','-pix_fmt','yuv420p',video]);
     let gain=0;
-    if(plan.normalize&&p.spoken){const l=await loudness(p.path);if(l.integratedLufs!==null)gain=clamp(-16-l.integratedLufs,-12,12);}
+    if(plan.normalize&&p.spoken&&p.normalizeSpeech!==false){const l=await loudness(p.path);if(l.integratedLufs!==null)gain=clamp(-16-l.integratedLufs,-12,12);}
     const filters=['atrim=start='+f(s.startFrame)+':end='+f(s.endFrame),'asetpts=PTS-STARTPTS','aresample=48000','aformat=channel_layouts=stereo','volume='+gain+'dB','alimiter=limit=0.84:latency=1'];
     if(plan.fade)filters.push('afade=t=in:st=0:d=0.025','afade=t=out:st='+Math.max(0,duration/FPS-0.025)+':d=0.025');
     const position=cursor+s.narrationOffsetFrames;
@@ -157,5 +173,11 @@ export async function finalSmartReport(path:string,duration:number,hasExpectedPh
   else if(l.integratedLufs<-23||l.integratedLufs>-12)warnings.push('Final loudness outside suggested review band (-23 to -12 LUFS).');
   if(l.truePeakDb!==null&&l.truePeakDb>-1)warnings.push('True peak above -1 dBTP.');
   warnings.push('Visual semantics, speech identity, lip sync and product handling require playback review. Audio activity is not word-level speech recognition.');
-  return {durationSec:duration,black,freeze,quiet,...l,warnings};
+  const {stdout}=await exec('ffprobe',['-v','error','-protocol_whitelist','file,pipe','-show_format','-show_streams','-of','json',path],{timeout:15000,maxBuffer:256*1024});
+  const meta=JSON.parse(stdout) as {format:{duration?:string};streams:{codec_type:string;width?:number;height?:number;avg_frame_rate?:string}[]};
+  const actual=Number(meta.format.duration),video=meta.streams.find(s=>s.codec_type==='video');
+  if(!Number.isFinite(actual)||Math.abs(actual-duration)>0.15)warnings.push('Export duration differs from edit plan.');
+  if(!video||video.width!==1080||video.height!==1920)warnings.push('Unexpected video geometry.');
+  if(!meta.streams.some(s=>s.codec_type==='audio'))warnings.push('Final audio stream missing.');
+  return {durationSec:Number.isFinite(actual)?actual:duration,black,freeze,quiet,...l,warnings};
 }

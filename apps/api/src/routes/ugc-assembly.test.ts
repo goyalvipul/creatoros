@@ -31,3 +31,8 @@ describe('UGC assembly input', () => {
     }).success).toBe(false);
   });
 });
+
+it('allows a speech-only export without background music',()=>{
+  const {musicId: _musicId,...withoutMusic}=base;
+  expect(ugcAssemblyInput.safeParse({...withoutMusic,clips:[{id:'S01',duration:7,jobId:id,mode:'dialogue'}]}).success).toBe(true);
+});

@@ -12,7 +12,7 @@ const uuid=z.uuid();
 export const ugcAssemblyInput=z.object({
   projectId:uuid,
   clips:z.array(z.object({id:z.string().min(1).max(120),duration:z.number().min(1).max(10),jobId:uuid.optional(),photoId:uuid.optional(),mode:z.enum(['dialogue','vo','nat']),voiceJobId:uuid.optional()}).strict()).min(1).max(16),
-  musicId:uuid,roomtoneId:uuid.optional(),sfxId:uuid.optional(),sfxAt:z.number().min(0).max(160),
+  musicId:uuid.optional(),roomtoneId:uuid.optional(),sfxId:uuid.optional(),sfxAt:z.number().min(0).max(160),
   disclosure:z.string().min(1).max(180),productLabel:z.string().min(1).max(200),
 }).strict().superRefine((v,c)=>{
   if(v.clips.reduce((n,s)=>n+s.duration,0)>120)c.addIssue({code:'custom',message:'Assembly limited to 120 seconds'});
@@ -28,6 +28,16 @@ async function ff(args:string[]){await exec('ffmpeg',['-nostdin','-v','error','-
 async function probe(path:string){
   const {stdout}=await exec('ffprobe',['-v','error','-protocol_whitelist','file,pipe','-show_streams','-show_format','-of','json',path],{timeout:15000,maxBuffer:256*1024});
   return JSON.parse(stdout) as {streams:{codec_type:string;duration?:string}[];format:{duration?:string}};
+}
+// A stream alone is not evidence of speech; detect near-silent decoded signal.
+export async function audioSignal(path:string){
+  const info=await probe(path);
+  const stream=info.streams.some(s=>s.codec_type==='audio');
+  if(!stream)return {stream:false,peakDb:null,signal:false};
+  const {stderr}=await exec('ffmpeg',['-nostdin','-v','info','-protocol_whitelist','file,pipe','-i',path,'-map','0:a:0','-af','volumedetect','-t','120','-f','null','-'],{timeout:30000,maxBuffer:256*1024});
+  const match=stderr.match(/max_volume:\s*(-?[\d.]+) dB/);
+  const peakDb=match?Number(match[1]):null;
+  return {stream:true,peakDb,signal:peakDb===null?null:peakDb>-50};
 }
 const input=(path:string)=>['-protocol_whitelist','file,pipe','-i',path];
 async function responseBytes(response:Response,limit:number){
@@ -65,7 +75,7 @@ export async function assembleUgc(ctx:Ctx,body:z.infer<typeof ugcAssemblyInput>)
         const info=await probe(source);
         if(!info.streams.some(s=>s.codec_type==='video')||Number(info.format.duration)<d-0.12)throw fail('Shot too short or missing video: '+clip.id);
         audio=info.streams.some(s=>s.codec_type==='audio');
-        if(clip.mode==='dialogue'&&!audio)throw fail('Accepted dialogue clip has no audio: '+clip.id);
+        if(clip.mode==='dialogue'){const check=await audioSignal(source);if(!check.stream||check.signal!==true)throw fail('Dialogue missing, silent or unverified: '+clip.id+'. Inspect output audio and regenerate if necessary.');}
       }
       const args=clip.photoId?['-loop','1','-framerate','30',...input(source)]:input(source);
       let audioIndex=0;
@@ -74,6 +84,7 @@ export async function assembleUgc(ctx:Ctx,body:z.infer<typeof ugcAssemblyInput>)
         if(wav.bytes.length>30*1024*1024)throw fail('Narration exceeds size limit.');
         const voice=join(root,'voice-'+i);await writeFile(voice,wav.bytes,{mode:0o600});
         const info=await probe(voice);const seconds=Number(info.format.duration);
+        if((await audioSignal(voice)).signal!==true)throw fail('Narration silent or unverified: '+clip.id);
         if(!Number.isFinite(seconds)||seconds>d+0.01||seconds<=0)throw fail('Narration does not fit: '+clip.id);
         args.push(...input(voice));audioIndex=1;
       }else if(!audio){args.push('-f','lavfi','-i','anullsrc=r=48000:cl=stereo');audioIndex=1;}
@@ -100,13 +111,44 @@ export async function assembleUgc(ctx:Ctx,body:z.infer<typeof ugcAssemblyInput>)
       filters.push('['+index+':a]aresample=48000,volume='+gain+(delay?',adelay='+Math.round(delay*1000)+':all=1':'')+',atrim=0:'+duration+',apad=whole_dur='+duration+(kind==='music'?',afade=t=in:st=0:d=0.2,afade=t=out:st='+Math.max(0,duration-0.6)+':d=0.6':'')+'['+label+']');
       labels.push('['+label+']');
     }
-    await track(body.musicId,'music',0.12,true);
+    if(body.musicId)await track(body.musicId,'music',0.12,true);
     if(body.roomtoneId)await track(body.roomtoneId,'roomtone',0.05,true);
     if(body.sfxId)await track(body.sfxId,'sfx',0.35,false,body.sfxAt);
-    filters.push(labels.join('')+'amix=inputs='+labels.length+':duration=first:normalize=0,alimiter=limit=0.89[a]');
+    filters.push(labels.length===1?'[0:a]alimiter=limit=0.89[a]':labels.join('')+'amix=inputs='+labels.length+':duration=first:normalize=0,alimiter=limit=0.89[a]');
     const final=join(root,'final.mp4');
     await ff([...args,'-filter_complex',filters.join(';'),'-map','0:v:0','-map','[a]','-t',String(duration),'-c:v','copy','-c:a','aac','-b:a','192k','-movflags','+faststart',final]);
     const result=await readFile(final);if(!result.length||result.length>200*1024*1024)throw fail('Final export exceeds download limit.');
     return result;
+  }finally{if(dir)await rm(dir,{recursive:true,force:true}).catch(()=>{});busy.delete(ctx.orgId);}
+}
+
+export const ugcDiagnosticInput=z.object({projectId:uuid,jobId:uuid,voiceJobId:uuid.optional()}).strict();
+export async function inspectUgcAudio(ctx:Ctx,body:z.infer<typeof ugcDiagnosticInput>){
+  if(busy.has(ctx.orgId))throw new AppError(409,'UGC_BUSY','Another UGC media check is running.');
+  busy.add(ctx.orgId);let dir:string|undefined;
+  try{
+    const result=await ctx.db.execute(sql`select status,error,settings from generation_jobs where id=${body.jobId} and org_id=${ctx.orgId} and project_id=${body.projectId} and provider='comfyui-h3'`);
+    const job=result.rows[0] as {status:string;error?:string;settings?:{workerId?:string;segments?:{audioUploadName?:string;audioUploadWorkerId?:string;audioFileId?:string;audioLocked?:boolean}[]}}|undefined;
+    if(!job)throw fail('H3 job not found in this project.');
+    const segment=job.settings?.segments?.[0];
+    const receipt={status:job.status,error:job.error??null,workerId:job.settings?.workerId??null,
+      audioName:segment?.audioUploadName??null,audioFileId:segment?.audioFileId??null,
+      uploadWorkerId:segment?.audioUploadWorkerId??null,lockRequested:segment?.audioLocked??null,
+      attached:!!(segment?.audioUploadName||segment?.audioFileId)};
+    if(job.status!=='SUCCEEDED')return {...receipt,output:null,source:null};
+    dir=await mkdtemp(join(tmpdir(),'kk-ugc-check-'));
+    const {upstream}=await openLtxVideo(ctx.db,ctx.orgId,body.jobId);
+    const file=join(dir,'video.mp4');
+    await writeFile(file,await responseBytes(upstream,160*1024*1024),{mode:0o600});
+    const output=await audioSignal(file);
+    let source:null|Awaited<ReturnType<typeof audioSignal>>=null;
+    if(body.voiceJobId){
+      const valid=await ctx.db.execute(sql`select id from generation_jobs where id=${body.voiceJobId} and org_id=${ctx.orgId} and project_id=${body.projectId} and status='SUCCEEDED'`);
+      if(!valid.rows.length)throw fail('Speech job not found in this project.');
+      const wav=await openQwenAudio(ctx.db,ctx.env.attachmentsDir,ctx.orgId,body.voiceJobId);
+      if(wav.bytes.length>30*1024*1024)throw fail('Speech exceeds diagnostic size limit.');
+      const voice=join(dir,'speech');await writeFile(voice,wav.bytes,{mode:0o600});source=await audioSignal(voice);
+    }
+    return {...receipt,output,source};
   }finally{if(dir)await rm(dir,{recursive:true,force:true}).catch(()=>{});busy.delete(ctx.orgId);}
 }

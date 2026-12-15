@@ -4,6 +4,7 @@ import { UgcMediaVideo } from './ugc-ux';
 import { Player } from '@remotion/player';
 import { AbsoluteFill, Html5Video, Sequence } from 'remotion';
 import { Button, Card, CardTitle } from '@/components/ui';
+import { useApi } from '@/lib/api';
 import {
   audioRoute,
   smartFrames,
@@ -77,6 +78,7 @@ const rangeText = (ranges: { startFrame: number; endFrame: number }[]) =>
 export function SmartEditor({
   campaign: c,
   exports,
+  processingRun,
   disabled,
   blockers,
   onChange,
@@ -91,6 +93,20 @@ export function SmartEditor({
 }: {
   campaign: Campaign;
   exports: SmartExport[];
+  processingRun?: {
+    mode?: string;
+    status: string;
+    detail: string;
+    processing?: {
+      label: string;
+      target: 'ubuntu' | 'windows';
+      stage: string;
+      phase: string;
+      transferredBytes: number;
+      reusedBytes: number;
+      encoder?: 'cpu' | 'nvenc';
+    };
+  } | null;
   disabled: boolean;
   blockers: AssemblyIssue[];
   onChange: (p: SmartPlan) => void;
@@ -104,6 +120,20 @@ export function SmartEditor({
   exportPanel: ReactNode;
 }) {
   const p = c.smartPlan;
+  const processing = processingRun?.processing;
+  const isProcessing =
+    ['QUEUED', 'RUNNING'].includes(processingRun?.status ?? '') &&
+    ['analyze', 'smart', 'assemble', 'complete'].includes(processingRun?.mode ?? '');
+  const processingSettings = useApi<{
+    settings: { worker: string; rootId: string | null };
+    roots: { id: string; label: string; state: string }[];
+  }>('/comfy/video-processing/settings');
+  const target = processingSettings.data?.settings;
+  const configuredWorker = !target
+    ? 'Loading settings…'
+    : target.worker === 'ubuntu'
+      ? 'Ubuntu — CPU'
+      : (processingSettings.data?.roots.find((r) => r.id === target.rootId)?.label ?? 'Windows worker');
   const [expanded, setExpanded] = useState('');
   const [previewMode, setPreviewMode] = useState<'original' | 'proposed' | 'optimized'>('original');
   const [fallback, setFallback] = useState(false);
@@ -149,16 +179,43 @@ export function SmartEditor({
             </div>
             <div className="flex flex-wrap gap-2">
               <Button disabled={disabled || !!hard.length} onClick={onAnalyze}>
-                Analyze footage
+                {isProcessing && processingRun?.mode === 'analyze' ? 'Analyzing footage…' : 'Analyze footage'}
               </Button>
               <Button
                 variant="primary"
                 disabled={disabled || !p || !!issues.length || !!hard.length}
                 onClick={onApply}
               >
-                Apply smart edit
+                {isProcessing && processingRun?.mode === 'smart'
+                  ? 'Applying smart edit…'
+                  : 'Apply smart edit'}
               </Button>
             </div>
+          </div>
+          <div className="mt-3 rounded-lg border border-border p-3 text-xs" role="status" aria-live="polite">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <b>Processing: {isProcessing && processing ? processing.label : configuredWorker}</b>
+              <a className="text-accent" href="/settings?tab=video-processing">
+                Video processing settings
+              </a>
+            </div>
+            {isProcessing && (
+              <p className="mt-2 text-sm">
+                {processing?.stage ?? processingRun?.detail ?? 'Waiting for processing worker'}
+              </p>
+            )}
+            {isProcessing && processing?.target === 'windows' && (
+              <p className="mt-1 text-muted">
+                Transferred {(processing.transferredBytes / 1048576).toFixed(1)} MB · reused{' '}
+                {(processing.reusedBytes / 1048576).toFixed(1)} MB
+              </p>
+            )}
+            {!isProcessing && processing && (
+              <p className="mt-1 text-muted">
+                Last run: {processingRun?.status} · {processing.label}
+                {processing.encoder ? ' · ' + processing.encoder.toUpperCase() : ''} · {processingRun?.detail}
+              </p>
+            )}
           </div>
           {blockers.map((b, i) => (
             <div

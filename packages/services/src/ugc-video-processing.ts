@@ -1,0 +1,375 @@
+import { createHash } from 'node:crypto';
+import { sql } from '@creatoros/db';
+import { z } from 'zod';
+import { getDeviceSigningKey, signAgentFetch } from './devices';
+import { reachableScannerEndpoint, scannerEndpoints } from './scanner-endpoints';
+import { faceAgentPath } from './face-agent-media';
+import { badRequest, AppError, type Ctx } from './types';
+import { readUgcMedia, ugcMediaNames, validateUgcMedia } from './ugc-assembly';
+import type { UgcAssembly, SmartAssemblyOptions } from './ugc-media-core';
+import type { SmartPlan, SmartReport } from '@creatoros/domain/ugc-model';
+import type { VideoManifest } from './ugc-video-worker';
+
+export const videoProcessingInput = z
+  .object({
+    worker: z.enum(['ubuntu', 'windows', 'auto']),
+    rootId: z.uuid().nullable(),
+    encoder: z.enum(['auto', 'cpu', 'nvenc']),
+    cacheGB: z.number().int().min(5).max(500),
+    retentionDays: z.number().int().min(1).max(90),
+    reuseLocalMedia: z.boolean(),
+    ubuntuFallback: z.boolean(),
+    concurrency: z.literal(1),
+  })
+  .strict()
+  .refine((v) => v.worker === 'ubuntu' || !!v.rootId, 'Choose an indexed Windows processing root.');
+export type VideoProcessingSettings = z.infer<typeof videoProcessingInput>;
+const defaults: VideoProcessingSettings = {
+  worker: 'ubuntu',
+  rootId: null,
+  encoder: 'auto',
+  cacheGB: 100,
+  retentionDays: 7,
+  reuseLocalMedia: true,
+  ubuntuFallback: false,
+  concurrency: 1,
+};
+type Root = {
+  id: string;
+  deviceId: string;
+  path: string;
+  os: string;
+  urls: string[];
+  hint: string | null;
+  label: string;
+  state: string;
+};
+type Agent = { root: Root; base: string; key: string };
+type Receipt = {
+  state: 'MISSING' | 'RUNNING' | 'SUCCEEDED' | 'FAILED' | 'STOPPED';
+  stage: string;
+  name?: string;
+  error?: string;
+  result?: { sha: string; size: number; encoder: 'cpu' | 'nvenc'; plan?: SmartPlan; report?: SmartReport };
+};
+export type ProcessingRun = {
+  jobId: string;
+  target: 'ubuntu' | 'windows';
+  label: string;
+  stage: string;
+  config: VideoProcessingSettings;
+  startedAt: string;
+  files: VideoManifest['files'];
+  phase: 'prepare' | 'stage' | 'dispatch' | 'poll' | 'retrieve' | 'done';
+  transferredBytes: number;
+  reusedBytes: number;
+  encoder?: 'cpu' | 'nvenc';
+};
+async function roots(ctx: Ctx): Promise<Root[]> {
+  const r = await ctx.db.execute(
+    sql`select r.id,r.device_id as "deviceId",r.display_path as path,r.path_os as os,d.listen_urls as urls,d.tailscale_hint as hint,d.display_name as label,d.state from storage_roots r join devices d on d.id=r.device_id and d.org_id=r.org_id where r.org_id=${ctx.orgId} and r.state='ACTIVE' and r.retired_at is null and r.path_os='windows' and d.revoked_at is null`,
+  );
+  return (r.rows as Root[]).filter(
+    (r) =>
+      r.path
+        .replace(/[\\/]+$/, '')
+        .split(/[\\/]/)
+        .at(-1)
+        ?.toLowerCase() === 'kemokemprocessing',
+  );
+}
+export async function getVideoProcessingSettings(ctx: Ctx) {
+  const r = await ctx.db.execute(
+    sql`select settings->'videoProcessing' as value from organizations where id=${ctx.orgId}`,
+  );
+  const value = videoProcessingInput.safeParse(r.rows[0]?.value);
+  const choices = await roots(ctx);
+  return {
+    settings: value.success
+      ? value.data
+      : { ...defaults, rootId: choices.length === 1 ? choices[0]!.id : null },
+    roots: choices.map(({ id, path, label, state }) => ({ id, path, label, state })),
+  };
+}
+export async function saveVideoProcessingSettings(ctx: Ctx, settings: VideoProcessingSettings) {
+  if (settings.rootId && !(await roots(ctx)).some((r) => r.id === settings.rootId))
+    throw badRequest('Choose an active KemokemProcessing root in your library.');
+  await ctx.db.execute(
+    sql`update organizations set settings=jsonb_set(settings,'{videoProcessing}',${JSON.stringify(settings)}::jsonb,true),updated_at=now() where id=${ctx.orgId}`,
+  );
+  return getVideoProcessingSettings(ctx);
+}
+async function resolveAgent(ctx: Ctx, rootId: string | null): Promise<Agent> {
+  const root = (await roots(ctx)).find((r) => r.id === rootId && r.state === 'ONLINE');
+  if (!root)
+    throw new AppError(
+      503,
+      'VIDEO_WORKER_OFFLINE',
+      'Selected video processing worker is offline or its root is inactive.',
+    );
+  const key = await getDeviceSigningKey(ctx.env, root.deviceId, ctx.db);
+  const base = await reachableScannerEndpoint(
+    scannerEndpoints(root.urls, root.hint, ctx.env.processEnv.AGENT_LOOPBACK_HOST),
+  );
+  if (!key || !base)
+    throw new AppError(
+      503,
+      'VIDEO_WORKER_OFFLINE',
+      'Selected video processing worker is not reachable or paired.',
+    );
+  return { root, base, key };
+}
+async function call<T>(agent: Agent, payload: Record<string, unknown>): Promise<T> {
+  const body = JSON.stringify({ ...payload, root: agent.root.id });
+  const exp = Math.floor(Date.now() / 1000) + 240;
+  const url = new URL('/v1/video-processing', agent.base);
+  url.search = new URLSearchParams({
+    exp: String(exp),
+    sig: signAgentFetch(
+      agent.key,
+      'video-processing-v1',
+      createHash('sha256').update(body).digest('hex'),
+      exp,
+    ),
+  }).toString();
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body,
+      redirect: 'error',
+      signal: AbortSignal.timeout(120000),
+    });
+  } catch {
+    throw new AppError(503, 'VIDEO_WORKER_OFFLINE', 'Processing worker connection interrupted.');
+  }
+  if (!response.ok)
+    throw new AppError(
+      response.status,
+      'VIDEO_WORKER',
+      (await response.text()).slice(0, 300) || 'Video processing worker request failed.',
+    );
+  return (await response.json()) as T;
+}
+async function transfer(url: URL, init: RequestInit) {
+  try {
+    return await fetch(url, init);
+  } catch {
+    throw new AppError(503, 'VIDEO_WORKER_OFFLINE', 'Video transfer interrupted; retrying the file.');
+  }
+}
+function signedFile(agent: Agent, route: 'upload' | 'stream', name: string) {
+  const path = faceAgentPath(agent.root, name);
+  const exp = Math.floor(Date.now() / 1000) + 300;
+  const url = new URL('/v1/' + route, agent.base);
+  url.search = new URLSearchParams({
+    root: agent.root.id,
+    path,
+    exp: String(exp),
+    sig: signAgentFetch(agent.key, agent.root.id, path, exp),
+  }).toString();
+  return url;
+}
+export async function beginVideoProcessing(ctx: Ctx, jobId: string): Promise<ProcessingRun> {
+  const { settings, roots: choices } = await getVideoProcessingSettings(ctx);
+  const target = settings.worker === 'ubuntu' ? 'ubuntu' : 'windows';
+  return {
+    jobId,
+    target,
+    label:
+      target === 'ubuntu'
+        ? 'Ubuntu — CPU'
+        : (choices.find((r) => r.id === settings.rootId)?.label ?? 'Windows worker'),
+    stage: 'Selecting processing worker',
+    config: settings,
+    startedAt: new Date().toISOString(),
+    files: {},
+    phase: 'prepare',
+    transferredBytes: 0,
+    reusedBytes: 0,
+  };
+}
+async function stageOne(ctx: Ctx, agent: Agent, p: ProcessingRun, body: UgcAssembly, name: string) {
+  const bytes = await readUgcMedia(ctx, body, name);
+  if (!bytes.length) throw badRequest('Empty media: ' + name);
+  const sha = createHash('sha256').update(bytes).digest('hex'),
+    size = bytes.length;
+  let local: { rootId: string; path: string } | undefined;
+  if (p.config.reuseLocalMedia) {
+    const r = await ctx.db.execute(
+      sql`select f.root_id as "rootId",f.display_path as path from file_instances f join storage_roots r on r.id=f.root_id and r.org_id=f.org_id where f.org_id=${ctx.orgId} and f.device_id=${agent.root.deviceId} and f.full_hash=${sha} and f.hash_alg='sha256' and f.size=${size} and f.availability='AVAILABLE' and f.archived_at is null and r.state='ACTIVE' and r.retired_at is null limit 1`,
+    );
+    local = r.rows[0] as typeof local;
+  }
+  const query = {
+    action: 'cache',
+    sha,
+    size,
+    ...(local ? { sourceRoot: local.rootId, sourcePath: local.path } : {}),
+  };
+  let hit = await call<{ hit: boolean }>(agent, query);
+  if (hit.hit) {
+    p.reusedBytes += size;
+  } else {
+    const response = await transfer(signedFile(agent, 'upload', '.kemokem-processing/cache/' + sha), {
+      method: 'POST',
+      headers: { 'content-type': 'application/octet-stream', 'content-length': String(size) },
+      body: new Uint8Array(bytes),
+      redirect: 'error',
+      signal: AbortSignal.timeout(300000),
+    });
+    if (!response.ok && response.status !== 409)
+      throw badRequest('Video cache upload failed (' + response.status + ').');
+    hit = await call<{ hit: boolean }>(agent, { action: 'cache', sha, size });
+    if (!hit.hit) throw badRequest('Transferred video input failed checksum validation.');
+    p.transferredBytes += size;
+  }
+  p.files[name] = { sha, size };
+}
+export async function advanceVideoProcessing(
+  ctx: Ctx,
+  p: ProcessingRun,
+  body: UgcAssembly,
+  smart: Omit<SmartAssemblyOptions, 'onPlan' | 'onReport'>,
+): Promise<{ bytes: Buffer; plan?: SmartPlan; report?: SmartReport } | null> {
+  if (p.target !== 'windows') throw badRequest('Remote processing not selected.');
+  let agent: Agent;
+  try {
+    agent = await resolveAgent(ctx, p.config.rootId);
+    if (p.phase === 'prepare') {
+      await validateUgcMedia(ctx, body);
+      await call(agent, {
+        action: 'prepare',
+        cacheGB: p.config.cacheGB,
+        retentionDays: p.config.retentionDays,
+      });
+      p.phase = 'stage';
+      p.stage = 'Preparing source media';
+      return null;
+    }
+  } catch (e) {
+    if (
+      p.phase === 'prepare' &&
+      p.config.ubuntuFallback &&
+      e instanceof AppError &&
+      [404, 503].includes(e.status)
+    ) {
+      p.target = 'ubuntu';
+      p.label = 'Ubuntu — CPU fallback';
+      p.stage = 'Selected Windows worker unavailable; fallback enabled';
+      return null;
+    }
+    if (
+      e instanceof AppError &&
+      [409, 503].includes(e.status) &&
+      Date.now() - Date.parse(p.startedAt) < 30 * 60_000
+    ) {
+      p.stage = e.status === 409 ? 'Waiting for worker capacity' : 'Waiting for processing worker connection';
+      return null;
+    }
+    throw e;
+  }
+  try {
+    if (p.phase === 'stage') {
+      const names = ugcMediaNames(body),
+        next = names.find((n) => !p.files[n]);
+      if (next) {
+        p.stage = 'Staging media ' + (Object.keys(p.files).length + 1) + '/' + names.length;
+        await stageOne(ctx, agent, p, body, next);
+        p.stage = 'Staged ' + Object.keys(p.files).length + '/' + names.length + ' media files';
+        return null;
+      }
+      p.phase = 'dispatch';
+      p.stage = 'Submitting edit recipe';
+      return null;
+    }
+    if (p.phase === 'dispatch') {
+      const manifest: VideoManifest = {
+        version: 1,
+        job: p.jobId,
+        body,
+        files: p.files,
+        smart,
+        encoder: p.config.encoder,
+      };
+      await call<Receipt>(agent, { action: 'start', job: p.jobId, manifest });
+      p.phase = 'poll';
+      p.stage = 'Remote processing started';
+      return null;
+    }
+    const status = await call<Receipt>(agent, { action: 'status', job: p.jobId });
+    if (status.state === 'MISSING')
+      throw badRequest('Remote processing receipt missing; retry as a new job.');
+    if (status.state === 'FAILED' || status.state === 'STOPPED')
+      throw badRequest(status.error ?? status.stage);
+    p.stage = status.stage;
+    if (status.state === 'RUNNING') return null;
+    if (status.state !== 'SUCCEEDED' || !status.result || status.name !== 'ugc-' + p.jobId + '.mp4')
+      throw badRequest('Invalid processing receipt.');
+    if (p.phase !== 'retrieve') {
+      p.phase = 'retrieve';
+      p.stage = 'Retrieving verified MP4 from ' + p.label;
+      return null;
+    }
+    const result = status.result;
+    if (
+      !/^[a-f0-9]{64}$/.test(result.sha) ||
+      !Number.isSafeInteger(result.size) ||
+      result.size <= 0 ||
+      result.size > 200 * 1024 * 1024
+    )
+      throw badRequest('Invalid remote output size or checksum.');
+    const response = await transfer(signedFile(agent, 'stream', status.name), {
+      redirect: 'error',
+      signal: AbortSignal.timeout(300000),
+    });
+    if (!response.ok || !response.body) throw badRequest('Cannot retrieve completed MP4.');
+    const reader = response.body.getReader(),
+      chunks: Buffer[] = [],
+      hash = createHash('sha256');
+    let size = 0;
+    try {
+      for (;;) {
+        const r = await reader.read();
+        if (r.done) break;
+        size += r.value.length;
+        if (size > result.size) throw badRequest('Remote output exceeds receipt.');
+        hash.update(r.value);
+        chunks.push(Buffer.from(r.value));
+      }
+    } finally {
+      await reader.cancel().catch(() => {});
+    }
+    if (size !== result.size || hash.digest('hex') !== result.sha)
+      throw badRequest('Remote output checksum mismatch.');
+    if (smart.mode === 'analyze' && !result.plan)
+      throw badRequest('Remote analysis did not produce a cut plan.');
+    if (!result.report) throw badRequest('Remote output missing quality report.');
+    await ctx.db.execute(
+      sql`update storage_roots set scan_requested_at=now(),updated_at=now() where id=${agent.root.id} and org_id=${ctx.orgId} and state='ACTIVE' and retired_at is null`,
+    );
+    p.phase = 'done';
+    p.stage = 'Verified MP4 returned to Ubuntu';
+    p.encoder = result.encoder;
+    return { bytes: Buffer.concat(chunks), plan: result.plan, report: result.report };
+  } catch (e) {
+    if (
+      e instanceof AppError &&
+      [409, 503].includes(e.status) &&
+      Date.now() - Date.parse(p.startedAt) < 30 * 60_000
+    ) {
+      p.stage =
+        e.status === 409 ? 'Waiting for worker capacity' : 'Worker connection interrupted; will retry';
+      return null;
+    }
+    throw e;
+  }
+}
+export async function cancelVideoProcessing(ctx: Ctx, p: ProcessingRun) {
+  if (p.target !== 'windows' || ['prepare', 'stage', 'done'].includes(p.phase)) return true;
+  const agent = await resolveAgent(ctx, p.config.rootId);
+  await call(agent, { action: 'cancel', job: p.jobId });
+  const status = await call<Receipt>(agent, { action: 'status', job: p.jobId });
+  return status.state !== 'RUNNING';
+}

@@ -78,6 +78,9 @@ import {
   openUgcExport,
   ugcSaveInput,
   ugcStartInput,
+  getVideoProcessingSettings,
+  saveVideoProcessingSettings,
+  videoProcessingInput,
 } from '@creatoros/services';
 import type { AppDeps } from '../http';
 import { ctxFor, makeRouter, originAllowed } from '../http';
@@ -125,6 +128,28 @@ export async function comfyRoutes(app: FastifyInstance, deps: AppDeps): Promise<
   const route = makeRouter(app, deps);
   const idParam = z.object({ id: uuid });
   const ugcBrand = z.object({ brandId: uuid });
+  route(
+    {
+      method: 'GET',
+      url: '/comfy/video-processing/settings',
+      tag: 'ComfyUI',
+      summary: 'Kemokem video processing settings',
+      role: 'OWNER',
+    },
+    ({ ctx }) => getVideoProcessingSettings(ctx),
+  );
+  route(
+    {
+      method: 'PUT',
+      url: '/comfy/video-processing/settings',
+      tag: 'ComfyUI',
+      summary: 'Save Kemokem video processing settings',
+      role: 'OWNER',
+      body: videoProcessingInput,
+    },
+    ({ ctx, body }) => saveVideoProcessingSettings(ctx, body),
+  );
+
   route(
     {
       method: 'GET',

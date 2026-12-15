@@ -29,6 +29,13 @@ import { h3Form } from './h3-form';
 import { openQwenAudio } from './qwen';
 import { uploadLtxInput } from './comfy';
 import { assembleUgc, inspectUgcAudio, ugcAssemblyInput, ugcProjectJobs } from './ugc-assembly';
+import {
+  beginVideoProcessing,
+  advanceVideoProcessing,
+  cancelVideoProcessing,
+  type ProcessingRun,
+} from './ugc-video-processing';
+import type { SmartAssemblyOptions } from './ugc-media-core';
 
 const uuid = z.uuid();
 const id = z.string().min(1).max(120);
@@ -172,6 +179,8 @@ type Run = {
   defaultVoice?: VoiceSelection & { speed: number };
   exportId?: string;
   startedAt: string;
+  processing?: ProcessingRun;
+  stopRequested?: boolean;
 };
 type Workspace = { revision: number; campaigns: Campaign[]; run: Run | null };
 const active = (r: Run | null) => r?.status === 'QUEUED' || r?.status === 'RUNNING';
@@ -351,7 +360,7 @@ export async function startUgcRun(ctx: Ctx, brandId: string, input: z.infer<type
 export async function stopUgcRun(ctx: Ctx, brandId: string) {
   await brandCheck(ctx, brandId);
   await ctx.db.execute(
-    sql`update ugc_workspaces set run=run||'{"status":"STOPPED","detail":"Stopped scheduling further work; submitted GPU jobs remain in Queue."}'::jsonb,revision=revision+1,updated_at=now() where org_id=${ctx.orgId} and brand_id=${brandId} and run->>'status' in ('QUEUED','RUNNING')`,
+    sql`update ugc_workspaces set run=run||case when run->'processing'->>'target'='windows' and run->'processing'->>'phase' in ('dispatch','poll','retrieve') then '{"stopRequested":true,"detail":"Cancelling remote processing; waiting for worker acknowledgement."}'::jsonb else '{"status":"STOPPED","detail":"Stopped scheduling further work; submitted GPU jobs remain in Queue."}'::jsonb end,revision=revision+1,updated_at=now() where org_id=${ctx.orgId} and brand_id=${brandId} and run->>'status' in ('QUEUED','RUNNING')`,
   );
   return getUgcWorkspace(ctx, brandId);
 }
@@ -408,23 +417,49 @@ async function exportFile(
         (!!c.sfx && (c.sfxAt ?? 20.8) >= s.startSec && (c.sfxAt ?? 20.8) < s.endSec),
     )
     .map((s) => s.id);
-  const result: { report?: SmartReport } = {};
-  const bytes = await assembleUgc(ctx, body, {
+  const exportId =
+    kind === 'original' && run.mode === 'complete' ? (run.originalExportId ??= randomUUID()) : run.id;
+  const smart: Omit<SmartAssemblyOptions, 'onPlan' | 'onReport'> = {
     mode: kind === 'optimized' ? 'apply' : analyze ? 'analyze' : 'report',
     fingerprint,
     protectedIds,
     plan: c.smartPlan,
-    onPlan: (p) => {
-      c.smartPlan = p;
-    },
-    onReport: (r) => {
-      result.report = r;
-      c.smartReport = r;
-    },
-  });
-  const report = result.report;
-  const exportId =
-    kind === 'original' && run.mode === 'complete' ? (run.originalExportId ??= randomUUID()) : run.id;
+  };
+  if (!run.processing || run.processing.jobId !== exportId) {
+    run.processing = await beginVideoProcessing(ctx, exportId);
+    run.detail = run.processing.label + ': ' + run.processing.stage;
+    return false;
+  }
+  const processing = run.processing;
+  let bytes: Buffer;
+  let report: SmartReport | undefined;
+  if (processing.target === 'windows') {
+    const result = await advanceVideoProcessing(ctx, processing, body, smart);
+    run.detail = processing.label + ': ' + processing.stage;
+    if (!result) return false;
+    bytes = result.bytes;
+    report = result.report;
+    if (result.plan) c.smartPlan = result.plan;
+    if (report) c.smartReport = report;
+  } else {
+    if (processing.phase === 'prepare') {
+      processing.phase = 'stage';
+      processing.stage = 'Processing footage on Ubuntu (CPU)';
+      run.detail = processing.label + ': ' + processing.stage;
+      return false;
+    }
+    bytes = await assembleUgc(ctx, body, {
+      ...smart,
+      onPlan: (p) => {
+        c.smartPlan = p;
+      },
+      onReport: (r) => {
+        report = r;
+        c.smartReport = r;
+      },
+    });
+    processing.encoder = 'cpu';
+  }
   if (analyze && c.smartPlan) c.smartPlan.analysisExportId = exportId;
   if (report && kind === 'optimized' && c.smartPlan) {
     report.originalDurationSec = c.duration;
@@ -448,6 +483,9 @@ async function exportFile(
   );
   run.exportId = exportId;
   c.review = [];
+  processing.phase = 'done';
+  processing.stage = 'Export saved and ready to play';
+  return true;
 }
 export async function openUgcExport(ctx: Ctx, exportId: string) {
   const r = await ctx.db.execute(
@@ -461,6 +499,21 @@ export async function openUgcExport(ctx: Ctx, exportId: string) {
 }
 async function advance(ctx: Ctx, brandId: string, w: Workspace) {
   const run = w.run!;
+  if (run.stopRequested && run.processing) {
+    try {
+      if (!(await cancelVideoProcessing(ctx, run.processing))) {
+        run.detail = 'Cancelling remote processing; waiting for worker acknowledgement.';
+        return;
+      }
+    } catch {
+      run.detail = 'Cancellation pending: waiting for processing worker connection.';
+      return;
+    }
+    run.status = 'STOPPED';
+    run.processing.stage = 'Stopped; no server export registered';
+    run.detail = 'Remote processing stopped.';
+    return;
+  }
   const c = w.campaigns.find((c) => c.id === run.campaignId);
   if (!c || !c.rightsConfirmed) throw badRequest('Campaign or rights confirmation missing.');
   run.status = 'RUNNING';
@@ -696,12 +749,8 @@ async function advance(ctx: Ctx, brandId: string, w: Workspace) {
     run.detail = 'Selected footage rendered and checked. Review playback before final assembly.';
     return;
   }
-  if (run.detail !== 'Assembling final MP4') {
-    run.detail = 'Assembling final MP4';
-    return;
-  }
-  if (run.mode === 'complete' && !run.originalExportId) {
-    await exportFile(ctx, brandId, c, run, w.revision, 'original', true);
+  if (run.mode === 'complete' && (!run.originalExportId || run.exportId !== run.originalExportId)) {
+    if (!(await exportFile(ctx, brandId, c, run, w.revision, 'original', true))) return;
     run.detail = 'Original preview and suggested smart edit saved.';
     return;
   }
@@ -709,8 +758,9 @@ async function advance(ctx: Ctx, brandId: string, w: Workspace) {
     if (!c.smartPlan) throw badRequest('Analyze source footage first.');
     const issues = smartPlanIssues(c.smartPlan, c);
     if (issues.length) throw badRequest(issues.join('; '));
-    await exportFile(ctx, brandId, c, run, w.revision, 'optimized');
-  } else await exportFile(ctx, brandId, c, run, w.revision, 'original', run.mode === 'analyze');
+    if (!(await exportFile(ctx, brandId, c, run, w.revision, 'optimized'))) return;
+  } else if (!(await exportFile(ctx, brandId, c, run, w.revision, 'original', run.mode === 'analyze')))
+    return;
   run.status = 'SUCCEEDED';
   run.detail =
     run.mode === 'analyze'

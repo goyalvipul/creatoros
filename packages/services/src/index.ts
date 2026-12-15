@@ -125,3 +125,5 @@ export * from './face-refine';
 export * from './ugc-assembly';
 
 export * from './ugc-workspace';
+
+export * from './ugc-video-processing';

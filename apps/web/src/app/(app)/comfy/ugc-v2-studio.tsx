@@ -45,6 +45,16 @@ type SharedRun = {
   detail: string;
   exportId?: string;
   startedAt?: string;
+  mode?: string;
+  processing?: {
+    label: string;
+    target: 'ubuntu' | 'windows';
+    stage: string;
+    phase: string;
+    transferredBytes: number;
+    reusedBytes: number;
+    encoder?: 'cpu' | 'nvenc';
+  };
 };
 type ExportRow = SmartExport;
 type SharedWorkspace = {
@@ -2078,6 +2088,7 @@ export function UgcV2Studio({ brandId, brandName }: { brandId: string; brandName
                   key={c.id}
                   campaign={c}
                   exports={shared?.exports ?? []}
+                  processingRun={shared?.run?.campaignId === c.id ? shared.run : null}
                   disabled={disabled}
                   blockers={assemblyBlockers}
                   onChange={(p) => patch(c.id, { smartPlan: p })}

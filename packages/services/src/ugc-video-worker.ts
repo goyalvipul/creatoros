@@ -1,0 +1,124 @@
+/** Standalone, fixed-recipe media processor. No database, credentials, network, shell, or arbitrary commands. */
+import { createHash } from 'node:crypto';
+import { createReadStream } from 'node:fs';
+import { copyFile, readFile, writeFile, stat, rename, mkdir } from 'node:fs/promises';
+import { join, dirname, resolve } from 'node:path';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { z } from 'zod';
+import { processUgcMedia, ugcAssemblyInput, type SmartAssemblyOptions } from './ugc-media-core';
+import type { SmartPlan, SmartReport } from '@creatoros/domain/ugc-model';
+import type { UgcEncoder } from './ugc-smart-edit';
+
+const manifestSchema = z
+  .object({
+    version: z.literal(1),
+    job: z.uuid(),
+    body: ugcAssemblyInput,
+    files: z.record(
+      z.string().regex(/^(source-\d+|voice-\d+|music|roomtone|sfx)$/),
+      z
+        .object({
+          sha: z.string().regex(/^[a-f0-9]{64}$/),
+          size: z
+            .number()
+            .int()
+            .positive()
+            .max(160 * 1024 * 1024),
+        })
+        .strict(),
+    ),
+    smart: z
+      .object({
+        mode: z.enum(['analyze', 'apply', 'report']),
+        fingerprint: z.string().max(600000),
+        protectedIds: z.array(z.string().max(120)).max(16),
+        plan: z.custom<SmartPlan>().optional(),
+      })
+      .strict(),
+    encoder: z.enum(['auto', 'cpu', 'nvenc']),
+  })
+  .strict();
+export type VideoManifest = z.infer<typeof manifestSchema>;
+
+async function digest(path: string) {
+  const hash = createHash('sha256');
+  for await (const chunk of createReadStream(path)) hash.update(chunk);
+  return hash.digest('hex');
+}
+async function encoderFor(requested: VideoManifest['encoder']): Promise<UgcEncoder> {
+  if (requested === 'cpu') return 'cpu';
+  try {
+    await promisify(execFile)(
+      process.env.UGC_FFMPEG || 'ffmpeg',
+      [
+        '-nostdin',
+        '-v',
+        'error',
+        '-f',
+        'lavfi',
+        '-i',
+        'color=size=128x128:rate=30',
+        '-frames:v',
+        '1',
+        '-c:v',
+        'h264_nvenc',
+        '-f',
+        'null',
+        '-',
+      ],
+      { timeout: 15000 },
+    );
+    return 'nvenc';
+  } catch {
+    if (requested === 'nvenc') throw Error('NVENC encoding is unavailable on this worker.');
+    return 'cpu';
+  }
+}
+async function main() {
+  const jobDir = resolve(process.argv[2] ?? '');
+  const raw = await readFile(join(jobDir, 'manifest.json'), 'utf8');
+  const manifest = manifestSchema.parse(JSON.parse(raw));
+  if (manifest.job !== jobDir.split(/[\\/]/).at(-1)) throw Error('Job directory mismatch.');
+  const cache = join(dirname(dirname(jobDir)), 'cache');
+  const work = join(jobDir, 'work');
+  await mkdir(work, { recursive: true });
+  const status = (stage: string) => process.stdout.write(JSON.stringify({ stage }) + '\n');
+  status('Checking encoder capabilities');
+  const encoder = await encoderFor(manifest.encoder);
+  let plan: SmartPlan | undefined, report: SmartReport | undefined;
+  const smart: SmartAssemblyOptions = {
+    ...manifest.smart,
+    onPlan: (p) => {
+      plan = p;
+    },
+    onReport: (r) => {
+      report = r;
+    },
+  };
+  const final = await processUgcMedia(
+    work,
+    manifest.body,
+    async (name, dest) => {
+      const entry = manifest.files[name];
+      if (!entry) throw Error('Missing input: ' + name);
+      const source = join(cache, entry.sha);
+      if ((await stat(source)).size !== entry.size || (await digest(source)) !== entry.sha)
+        throw Error('Cached input failed integrity check: ' + name);
+      await copyFile(source, dest);
+      // Check the materialized copy as well, in case the cache changed during copy.
+      if ((await digest(dest)) !== entry.sha) throw Error('Input changed during copy.');
+    },
+    smart,
+    encoder,
+    status,
+  );
+  const result = { encoder, plan, report, sha: await digest(final), size: (await stat(final)).size };
+  await rename(final, join(jobDir, 'result.mp4'));
+  await writeFile(join(jobDir, 'result.json'), JSON.stringify(result), { mode: 0o600 });
+  status('Output validated');
+}
+main().catch((e) => {
+  console.error(e instanceof Error ? e.message : 'Video processing failed');
+  process.exitCode = 1;
+});

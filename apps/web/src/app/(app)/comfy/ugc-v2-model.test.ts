@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseV2, matchAsset, renderReferences, defaultBinding, dialogueVerified } from './ugc-v2-model';
+import { parseV2, matchAsset, renderReferences, defaultBinding, dialogueVerified, audioRoute, needsVoice, routingError } from './ugc-v2-model';
 const fixture=()=>({schema_version:'kemokem-ugc/2.0-proposed',campaigns:[{
  id:'mehak_ysl_libre_50ml_natural_v03',brand:'YSL Beauty',product:'Libre Eau de Parfum — original 50 mL spray',creator:'Mehak Thakur',aspectRatio:'9:16',final_duration_sec:32,
  asset_registry:Array.from({length:9},(_,i)=>({id:'A0'+(i+1),kind:i===0?'creator_reference':'generated_scene',path:'frames/a'+(i+1)+'.png'})),
@@ -44,5 +44,37 @@ describe('Automatic binding and audio evidence',()=>{
     expect(dialogueVerified({...shot,diagnosticJob:'take-1',diagnostic:{...d,output:{stream:true,peakDb:-91,signal:false}}})).toBe(false);
     expect(dialogueVerified({...shot,diagnosticJob:'take-1',diagnostic:{...d,attached:false}})).toBe(false);
     expect(dialogueVerified({...shot,mode:'vo'})).toBe(true);
+  });
+});
+
+describe('Independent H3 routing',()=>{
+  it('preserves preexisting dialogue and post-narration defaults',()=>{
+    const c=parseV2(fixture())[0]!;
+    expect(audioRoute(c.shots[0]!)).toMatchObject({source:'voice',lock:true,edit:'clip'});
+    expect(audioRoute(c.shots[3]!)).toMatchObject({source:'native',lock:false,edit:'narration'});
+    expect(audioRoute(c.shots[1]!)).toMatchObject({source:'native',lock:false,edit:'narration'});
+  });
+  it('allows locked offscreen narration and unlocked reference without requiring a second audio track',()=>{
+    const s={...parseV2(fixture())[0]!.shots[3]!,audioSource:'voice' as const,audioLock:true,editAudio:'clip' as const};
+    expect(audioRoute(s)).toMatchObject({source:'voice',lock:true,purpose:'narration',edit:'clip'});
+    expect(needsVoice(s)).toBe(true);
+    expect(routingError(s)).toBeNull();
+    expect(audioRoute({...s,audioLock:false}).lock).toBe(false);
+    expect(routingError({...s,editAudio:'mix'})).toContain('duplicate');
+  });
+  it('does not request VoiceStudio speech for native clip audio',()=>{
+    const s={...parseV2(fixture())[0]!.shots[0]!,audioSource:'native' as const,editAudio:'clip' as const,audioLock:true};
+    expect(audioRoute(s).lock).toBe(false);
+    expect(needsVoice(s)).toBe(false);
+    expect(dialogueVerified(s)).toBe(false);
+  });
+  it('does not verify a changed route against a previous take',()=>{
+    const s={...parseV2(fixture())[0]!.shots[3]!,audioDirty:true,job:'prior'};
+    expect(dialogueVerified(s)).toBe(false);
+  });
+  it('requires a library file and permits native ambience under post narration',()=>{
+    const s=parseV2(fixture())[0]!.shots[3]!;
+    expect(routingError({...s,audioSource:'library'})).toContain('library');
+    expect(routingError({...s,editAudio:'mix'})).toBeNull();
   });
 });

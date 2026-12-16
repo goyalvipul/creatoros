@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { captionDesignSchema, captionWordFields } from './ugc-captions';
+import { captionDesignSchema, captionWordFields, captionTranslationSchema } from './ugc-captions';
 
 const color = z.string().regex(/^#[0-9a-fA-F]{6}$/);
 const frame = z.number().int().min(0).max(3600);
@@ -71,6 +71,7 @@ export const creativeCompositionSchema = z
     style: creativeStyleSchema,
     tracks: z.array(creativeOverlaySchema).max(24),
     words: z.array(wordSchema).max(2000),
+    captionTranslation: captionTranslationSchema.optional(),
     beats: z.array(frame).max(1200),
     autoTranscribe: z.boolean(),
     autoBeats: z.boolean(),
@@ -87,6 +88,14 @@ export const creativeCompositionSchema = z
       c.addIssue({ code: 'custom', message: 'Track, word or beat exceeds source duration' });
     if (v.beats.some((b, i) => i > 0 && b <= v.beats[i - 1]!))
       c.addIssue({ code: 'custom', message: 'Beat frames must be strictly increasing' });
+    if (
+      v.captionTranslation?.cues.some(
+        (cue, i) =>
+          cue.endFrame > v.durationFrames ||
+          (i > 0 && cue.startFrame < v.captionTranslation!.cues[i - 1]!.endFrame),
+      )
+    )
+      c.addIssue({ code: 'custom', message: 'Translation cues overlap or exceed source duration' });
     if (v.words.some((w, i) => i > 0 && w.startFrame < v.words[i - 1]!.startFrame))
       c.addIssue({ code: 'custom', message: 'Words must be ordered by time' });
   });

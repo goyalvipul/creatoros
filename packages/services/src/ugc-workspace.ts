@@ -1,3 +1,4 @@
+import { applyCaptionVocabulary } from '@creatoros/domain/ugc-captions';
 import { randomUUID } from 'node:crypto';
 import {
   creativeCompositionSchema,
@@ -547,7 +548,7 @@ function recipeFor(c: Campaign, mode: Run['mode'] = 'creative'): CreativeRecipe 
   if (mode === 'caption-transcribe' || mode === 'caption-render') {
     const draft = c.captionSourceId ? c.captionDrafts?.[c.captionSourceId] : undefined;
     if (!draft?.style.captionDesign) throw badRequest('Select a caption source and save its design first.');
-    if (mode === 'caption-render' && !draft.words.length)
+    if (mode === 'caption-render' && !draft.words.some((w) => !w.hidden))
       throw badRequest('Generate or import captions before rendering.');
     return creativeRecipeSchema.parse({
       composition: { ...draft, autoTranscribe: mode === 'caption-transcribe', autoBeats: false, tracks: [] },
@@ -615,7 +616,15 @@ async function advanceCreative(ctx: Ctx, brandId: string, c: Campaign, run: Run,
     const id = recipe.composition.sourceExportId;
     c.captionDrafts = {
       ...c.captionDrafts,
-      [id]: { ...recipe.composition, words: result.creative.words, autoTranscribe: false },
+      [id]: {
+        ...recipe.composition,
+        captionTranslation: undefined,
+        words: applyCaptionVocabulary(
+          result.creative.words,
+          recipe.composition.style.captionDesign?.vocabulary,
+        ),
+        autoTranscribe: false,
+      },
     };
     p.phase = 'done';
     p.stage = 'Transcript saved';

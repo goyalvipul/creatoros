@@ -105,6 +105,31 @@ try {
     const { captionPresets } = await import('../../../packages/domain/src/ugc-captions.ts');
     recipe.composition.style.captionDesign = captionPresets[2].design;
   }
+  if (process.env.UGC_CAPTION_P1_SMOKE === '1') {
+    const { captionPresets, captionFontUploadSchema } =
+      await import('../../../packages/domain/src/ugc-captions.ts');
+    const font = await readFile(
+      new URL('../node_modules/@fontsource/anton/files/anton-latin-400-normal.woff2', import.meta.url),
+    );
+    recipe.composition.style.captionDesign = {
+      ...captionPresets[4].design,
+      motionBlur: 0.7,
+      customFont: captionFontUploadSchema.parse({
+        name: 'Anton test',
+        format: 'woff2',
+        data: font.toString('base64'),
+        use: 'both',
+      }),
+    };
+    recipe.composition.words[0].animation = 'bounce';
+    recipe.composition.words[1].icon = 'emoji-love';
+    recipe.composition.words[1].animation = 'slide';
+    recipe.composition.captionTranslation = {
+      language: 'hi',
+      mode: 'bilingual',
+      cues: [{ startFrame: 0, endFrame: 30, text: 'अपनी खास खुशबू खोजें' }],
+    };
+  }
   await writeFile(join(dir, 'creative-recipe.json'), JSON.stringify(recipe));
   execFileSync(process.execPath, [join(dirname(fileURLToPath(import.meta.url)), 'render.mjs'), dir], {
     stdio: 'inherit',

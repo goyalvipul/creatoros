@@ -1,4 +1,5 @@
 'use client';
+import { captionDownloadDecision } from '@creatoros/domain/ugc-captions';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import type { SmartExport } from './ugc-smart-editor';
@@ -129,6 +130,38 @@ export function UgcV2Studio({ brandId, brandName }: { brandId: string; brandName
   const [saving, setSaving] = useState(false);
   const serverPath = '/comfy/ugc/workspaces/' + brandId;
   const running = shared?.run?.status === 'QUEUED' || shared?.run?.status === 'RUNNING';
+  const [captionDownload, setCaptionDownload] = useState<{ runId: string; campaignId: string } | null>(null);
+  const downloadedCaptionRun = useRef('');
+  useEffect(() => {
+    const decision = captionDownloadDecision(captionDownload, shared?.run, shared?.exports ?? []);
+    if (decision.action === 'wait') return;
+    setCaptionDownload(null);
+    if (
+      decision.action === 'clear' ||
+      !captionDownload ||
+      downloadedCaptionRun.current === captionDownload.runId
+    )
+      return;
+    downloadedCaptionRun.current = captionDownload.runId;
+    const a = document.createElement('a');
+    a.href = '/api/v1/comfy/ugc/exports/' + encodeURIComponent(decision.id) + '?download=1';
+    a.download = 'kemokem-' + decision.id + '.mp4';
+    document.body.append(a);
+    a.click();
+    a.remove();
+  }, [captionDownload, shared]);
+
+  const postProduction = tab === 'Captions' || tab === 'Final edit';
+  // Keep cached job/worker data available for settings and validation. Only pause periodic
+  // voice/H3 refreshes when post-production has no generation job to monitor.
+  const captionOrAssemblyRun =
+    running &&
+    ['assemble', 'analyze', 'smart', 'creative', 'caption-transcribe', 'caption-render'].includes(
+      shared?.run?.mode ?? '',
+    );
+  const slowProviderPolling = postProduction && !settingsOpen && (!running || captionOrAssemblyRun);
+  const workspacePollPolicy = useRef({ running: false, postProduction: false });
+  workspacePollPolicy.current = { running: !!running, postProduction };
   const pollPaused = useRef(false);
   const [pick, setPick] = useState('');
   const [newAsset, setNewAsset] = useState('');
@@ -142,13 +175,17 @@ export function UgcV2Studio({ brandId, brandName }: { brandId: string; brandName
       voiceStudio?: { workerId: string; profileId: string; profileRevision: string; speed: number };
     };
   }>('/ai/profile/effective', { query: { brandId }, keepPreviousData: false });
-  const voices = useApi<Worker[]>('/comfy/voicestudio/workers', { refreshInterval: 10000 });
-  const speech = useApi<Job[]>('/comfy/voicestudio/creators/' + brandId + '/jobs', { refreshInterval: 3000 });
+  const voices = useApi<Worker[]>('/comfy/voicestudio/workers', {
+    refreshInterval: slowProviderPolling ? 0 : 10000,
+  });
+  const speech = useApi<Job[]>('/comfy/voicestudio/creators/' + brandId + '/jobs', {
+    refreshInterval: slowProviderPolling ? 0 : 3000,
+  });
   const h3 = useApi<{
     ready: boolean;
     workers: { id: string; label: string; enabled: boolean }[];
     jobs: Job[];
-  }>('/comfy/h3', { refreshInterval: 5000 });
+  }>('/comfy/h3', { refreshInterval: slowProviderPolling ? 0 : 5000 });
   const projects = useApi<{ id: string; title: string }[]>('/projects', {
     query: { brandId },
     keepPreviousData: false,
@@ -156,7 +193,7 @@ export function UgcV2Studio({ brandId, brandName }: { brandId: string; brandName
   const activeProject = campaigns.find((c) => c.id === activeId)?.projectId;
   const projectJobs = useApi<{ jobs: Job[] }>(
     activeProject ? '/comfy/ugc/projects/' + activeProject + '/jobs' : null,
-    { refreshInterval: 3000, keepPreviousData: false },
+    { refreshInterval: slowProviderPolling ? 0 : 3000, keepPreviousData: false },
   );
   useEffect(() => {
     return () => {
@@ -238,7 +275,13 @@ export function UgcV2Studio({ brandId, brandName }: { brandId: string; brandName
       }
     }
     void initial();
-    const timer = setInterval(() => {
+    let inFlight = false,
+      lastRequest = 0;
+    function poll(force = false) {
+      const policy = workspacePollPolicy.current;
+      const interval = policy.postProduction && !policy.running ? 12000 : 3000;
+      if (inFlight || (!force && Date.now() - lastRequest < interval) || (!policy.running && document.hidden))
+        return;
       if (
         cancelled ||
         !initialized ||
@@ -249,6 +292,8 @@ export function UgcV2Studio({ brandId, brandName }: { brandId: string; brandName
       )
         return;
       const before = revision.current;
+      inFlight = true;
+      lastRequest = Date.now();
       void api<SharedWorkspace>(serverPath)
         .then((data) => {
           if (!cancelled) {
@@ -268,11 +313,20 @@ export function UgcV2Studio({ brandId, brandName }: { brandId: string; brandName
         })
         .catch((e: unknown) => {
           if (!cancelled) setPollError(e instanceof Error ? e.message : String(e));
+        })
+        .finally(() => {
+          inFlight = false;
         });
-    }, 3000);
+    }
+    const timer = setInterval(() => poll(), 3000);
+    const onVisible = () => {
+      if (!document.hidden) poll(true);
+    };
+    document.addEventListener('visibilitychange', onVisible);
     return () => {
       cancelled = true;
       clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisible);
     };
   }, [key, serverPath, adopt]);
   useEffect(
@@ -768,6 +822,7 @@ export function UgcV2Studio({ brandId, brandName }: { brandId: string; brandName
       | 'caption-transcribe'
       | 'caption-render',
     shotId?: string,
+    downloadCaption = false,
   ) {
     await flush();
     const d = profile.data?.productionDefaults?.voiceStudio;
@@ -786,6 +841,8 @@ export function UgcV2Studio({ brandId, brandName }: { brandId: string; brandName
         : undefined,
     });
     adopt(data);
+    if (downloadCaption && mode === 'caption-render' && data.run?.id && data.run.campaignId === id)
+      setCaptionDownload({ runId: data.run.id, campaignId: id });
     if (mode === 'caption-transcribe' || mode === 'caption-render') setTab('Captions');
     else if (mode === 'analyze' || mode === 'smart' || mode === 'assemble' || mode === 'creative')
       setTab('Final edit');
@@ -2391,7 +2448,8 @@ export function UgcV2Studio({ brandId, brandName }: { brandId: string; brandName
                   captionDrafts: { ...latest.captionDrafts, [spec.sourceExportId]: spec },
                 });
               }}
-              onRun={(spec, mode) =>
+              progress={shared?.run?.processing?.stage || shared?.run?.detail}
+              onRun={(spec, mode, download) =>
                 void run(
                   mode === 'caption-transcribe'
                     ? 'Queueing caption transcription'
@@ -2402,7 +2460,7 @@ export function UgcV2Studio({ brandId, brandName }: { brandId: string; brandName
                       captionSourceId: spec.sourceExportId,
                       captionDrafts: { ...latest.captionDrafts, [spec.sourceExportId]: spec },
                     });
-                    await startServer(c.id, mode);
+                    await startServer(c.id, mode, undefined, download);
                   },
                 )
               }

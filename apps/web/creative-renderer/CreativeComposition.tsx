@@ -16,8 +16,7 @@ import {
   type CreativeOverlay,
 } from '@creatoros/domain/ugc-creative';
 import { CaptionLayer } from './CaptionLayer';
-import '@fontsource/inter/700.css';
-import '@fontsource/montserrat/700.css';
+import { useCreativeBaseFont } from './font-loader';
 
 const media = (src: string) => (src.startsWith('asset:') ? staticFile(src.slice(6)) : src);
 export type CreativeProps = {
@@ -146,6 +145,10 @@ export function CreativeComposition({ spec, src, photos, guides = false, muted =
   const frame = useCurrentFrame();
   const { width, height } = useVideoConfig();
   const style = spec.style;
+  const fontReady = useCreativeBaseFont(
+    style.font,
+    spec.tracks.length > 0 || (!style.captionDesign && style.captions !== 'none'),
+  );
   const group = captionGroups(spec.words).find(
     (g) => frame >= g[0]!.startFrame && frame < g.at(-1)!.endFrame,
   );
@@ -157,13 +160,11 @@ export function CreativeComposition({ spec, src, photos, guides = false, muted =
       ) : (
         <Html5Video src={media(src)} muted={muted} pauseWhenBuffering style={videoStyle} />
       )}
-      {spec.tracks.map((t) => (
-        <Track key={t.id} track={t} spec={spec} photos={photos} />
-      ))}
+      {fontReady && spec.tracks.map((t) => <Track key={t.id} track={t} spec={spec} photos={photos} />)}
       {style.captionDesign && style.captions !== 'none' && (
-        <CaptionLayer words={spec.words} design={style.captionDesign} />
+        <CaptionLayer words={spec.words} design={style.captionDesign} translation={spec.captionTranslation} />
       )}
-      {!style.captionDesign && style.captions !== 'none' && group && (
+      {fontReady && !style.captionDesign && style.captions !== 'none' && group && (
         <div
           style={{
             position: 'absolute',

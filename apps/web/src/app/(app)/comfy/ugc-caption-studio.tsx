@@ -1,10 +1,9 @@
 'use client';
-import { useRef, useState, type PointerEvent } from 'react';
-import { Player, type PlayerRef } from '@remotion/player';
+import { useRef, useState, useEffect, type PointerEvent } from 'react';
+import type { PlayerRef } from '@remotion/player';
+import { DeferredUgcPreview, SamplePreview, useUgcPreviewPolicy } from './ugc-preview';
 import { Button, Card, Notice } from '@/components/ui';
-import { put, useApi } from '@/lib/api';
-import { CreativeComposition as Composition } from '../../../../creative-renderer/CreativeComposition';
-import { CaptionSample } from '../../../../creative-renderer/CaptionLayer';
+import { post, put, useApi } from '@/lib/api';
 import {
   captionFonts,
   captionPresets,
@@ -13,6 +12,15 @@ import {
   importCaptionSrt,
   exportCaptionSrt,
   type CaptionDesign,
+  type CaptionTranslation,
+  captionFontUploadSchema,
+  wordAnimations,
+  captionIcons,
+  isCaptionFiller,
+  applyCaptionVocabulary,
+  captionTranslationCues,
+  importTranslationSrt,
+  exportTranslationSrt,
 } from '@creatoros/domain/ugc-captions';
 import {
   newCreativeComposition,
@@ -101,26 +109,44 @@ export function CaptionStudio({
   onRun,
   onStop,
   running,
+  progress,
 }: {
   campaign: Campaign;
   brandId: string;
   exports: SmartExport[];
   disabled: boolean;
   onSave: (spec: CreativeComposition) => void;
-  onRun: (spec: CreativeComposition, mode: 'caption-transcribe' | 'caption-render') => void;
+  onRun: (
+    spec: CreativeComposition,
+    mode: 'caption-transcribe' | 'caption-render',
+    download?: boolean,
+  ) => void;
   onStop: () => void;
   running: boolean;
+  progress?: string;
 }) {
   const [selected, setSelected] = useState(c.captionSourceId ?? '');
   const [draft, setDraft] = useState<CreativeComposition | null>(null);
-  const [tab, setTab] = useState<'styles' | 'type' | 'words'>('styles');
-  const [hover, setHover] = useState('');
+  const [tab, setTab] = useState<'styles' | 'type' | 'words' | 'language'>('styles');
+  const [sample, setSample] = useState('');
+  const policy = useUgcPreviewPolicy();
+  const [seek, setSeek] = useState<{ frame: number; serial: number }>();
+  useEffect(() => {
+    if (!policy.visible || tab !== 'styles') setSample('');
+  }, [policy.visible, tab]);
   const [guides, setGuides] = useState(true);
   const [positioning, setPositioning] = useState(false);
   const [name, setName] = useState('');
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [wordPage, setWordPage] = useState(0);
+  const [language, setLanguage] = useState<CaptionTranslation['language']>('en');
+  const [heard, setHeard] = useState('');
+  const [preferred, setPreferred] = useState('');
+  const [translating, setTranslating] = useState(false);
+  const [fontLoading, setFontLoading] = useState(false);
+  const translationFile = useRef<HTMLInputElement>(null);
+  const fontFile = useRef<HTMLInputElement>(null);
   const player = useRef<PlayerRef>(null),
     stage = useRef<HTMLDivElement>(null),
     file = useRef<HTMLInputElement>(null);
@@ -148,10 +174,17 @@ export function CaptionStudio({
     : null;
   const design = spec?.style.captionDesign ?? creatorDefault;
   const groups = spec ? captionPhrases(spec.words, design.maxWords) : [];
+  const fillerCount = spec?.words.filter((w) => isCaptionFiller(w.text) && !w.hidden).length ?? 0;
+  const activeTranslation = spec?.captionTranslation;
+  const blocked = disabled || translating || fontLoading;
   function update(p: Partial<CreativeComposition>) {
     if (disabled) return;
     if (spec) {
-      setDraft({ ...spec, ...p });
+      const changed =
+        p.words &&
+        JSON.stringify(p.words.map((w) => [w.text, w.startFrame, w.endFrame, !!w.hidden])) !==
+          JSON.stringify(spec.words.map((w) => [w.text, w.startFrame, w.endFrame, !!w.hidden]));
+      setDraft({ ...spec, ...p, ...(changed ? { captionTranslation: undefined } : {}) });
       setMessage('Unsaved changes');
     }
   }
@@ -165,7 +198,9 @@ export function CaptionStudio({
   function setPreset(d: CaptionDesign) {
     if (disabled) return;
     if (spec) {
-      setDraft(withDesign(spec, { ...d, language: design.language }));
+      setDraft(
+        withDesign(spec, { ...d, language: design.language, vocabulary: d.vocabulary ?? design.vocabulary }),
+      );
       setMessage('Unsaved changes');
     }
   }
@@ -194,15 +229,16 @@ export function CaptionStudio({
       onSave(s);
     }
     setSelected(id);
+    setSeek(undefined);
     setDraft(null);
     setWordPage(0);
     setMessage('');
     setError('');
   }
-  function run(mode: 'caption-transcribe' | 'caption-render') {
+  function run(mode: 'caption-transcribe' | 'caption-render', download = false) {
     const s = validated();
     if (!s) return;
-    if (mode === 'caption-render' && !s.words.length) {
+    if (mode === 'caption-render' && !s.words.some((w) => !w.hidden)) {
       setError('Generate or import captions first.');
       return;
     }
@@ -214,14 +250,16 @@ export function CaptionStudio({
       return;
     setDraft(null);
     setMessage('');
-    onRun(s, mode);
+    onRun(s, mode, download);
   }
   function word(i: number, p: Partial<CreativeWord>) {
     if (spec) update({ words: spec.words.map((w, j) => (j === i ? { ...w, ...p } : w)) });
   }
   function drag(e: PointerEvent<HTMLButtonElement>) {
     if (disabled || !positioning || !stage.current) return;
-    const bounds = stage.current.getBoundingClientRect();
+    const bounds = (
+      stage.current.querySelector('[data-preview-frame]') ?? stage.current
+    ).getBoundingClientRect();
     style({
       x: Math.round(Math.max(10, Math.min(90, ((e.clientX - bounds.left) / bounds.width) * 100))),
       y: Math.round(Math.max(10, Math.min(90, ((e.clientY - bounds.top) / bounds.height) * 100))),
@@ -278,6 +316,114 @@ export function CaptionStudio({
     a.click();
     setTimeout(() => URL.revokeObjectURL(href), 1000);
   }
+  function addVocabulary() {
+    if (!heard.trim() || !preferred.trim()) return;
+    const v = (design.vocabulary ?? []).filter(
+      (x) => x.heard.toLocaleLowerCase() !== heard.trim().toLocaleLowerCase(),
+    );
+    if (v.length >= 60) {
+      setError('Vocabulary limit is 60 entries.');
+      return;
+    }
+    style({ vocabulary: [...v, { heard: heard.trim(), preferred: preferred.trim() }] });
+    setHeard('');
+    setPreferred('');
+  }
+  async function translate() {
+    if (!spec || blocked) return;
+    const cues = captionTranslationCues(spec.words, design.maxWords);
+    if (!cues.length) {
+      setError('Generate captions first.');
+      return;
+    }
+    if (
+      !window.confirm(
+        'Send only the current caption text to your configured Gemini provider? This can incur API charges and counts toward your AI metadata allowance. No video or audio is sent.',
+      )
+    )
+      return;
+    setTranslating(true);
+    setError('');
+    try {
+      const data = await post<{ texts: string[] }>('/comfy/ugc/captions/translate', {
+        language,
+        phrases: cues.map((c) => c.text),
+        acceptBillable: true,
+      });
+      if (data.texts.length !== cues.length) throw Error('Translation count mismatch.');
+      update({
+        captionTranslation: {
+          language,
+          mode: 'bilingual',
+          cues: cues.map((c, i) => ({ ...c, text: data.texts[i]! })),
+        },
+      });
+      setMessage('Translation ready. Review each cue and save your draft.');
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setTranslating(false);
+    }
+  }
+  async function importTranslation(f: File | undefined) {
+    if (!f || !spec || blocked) return;
+    try {
+      if (f.size > 500000) throw Error('SRT exceeds size limit.');
+      const cues = importTranslationSrt(await f.text(), spec.durationFrames);
+      update({ captionTranslation: { language, mode: 'bilingual', cues } });
+      setMessage('Translation imported. Review timing and save.');
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      if (translationFile.current) translationFile.current.value = '';
+    }
+  }
+  function downloadTranslation() {
+    if (!activeTranslation?.cues.length) return;
+    const href = URL.createObjectURL(
+      new Blob([exportTranslationSrt(activeTranslation.cues)], {
+        type: 'application/x-subrip;charset=utf-8',
+      }),
+    );
+    const a = document.createElement('a');
+    a.href = href;
+    a.download = 'captions-' + activeTranslation.language + '.srt';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(href), 1000);
+  }
+  async function uploadFont(f: File | undefined) {
+    if (!f || !spec || blocked) return;
+    setFontLoading(true);
+    setError('');
+    try {
+      if (f.size > 262144) throw Error('Choose a licensed font up to 256 KiB. WOFF2 is recommended.');
+      if (
+        !window.confirm(
+          'Confirm you have the rights to embed this font in exported commercial videos and save it in your private workspace.',
+        )
+      )
+        return;
+      const format = f.name.split('.').at(-1)?.toLowerCase();
+      const bytes = new Uint8Array(await f.arrayBuffer());
+      let binary = '';
+      for (let i = 0; i < bytes.length; i += 8192)
+        binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
+      const font = captionFontUploadSchema.parse({
+        name: f.name.slice(0, 80),
+        format,
+        data: btoa(binary),
+        use: 'both',
+      });
+      await new FontFace('KemokemUploadValidation', bytes.buffer).load();
+      style({ customFont: font });
+      setMessage('Licensed font loaded; save draft or preset to reuse.');
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setFontLoading(false);
+      if (fontFile.current) fontFile.current.value = '';
+    }
+  }
   return (
     <Card className="min-w-0 space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-3">
@@ -290,18 +436,26 @@ export function CaptionStudio({
         </div>
         <div className="flex flex-wrap gap-2">
           {running ? <Button onClick={onStop}>Stop processing</Button> : null}
-          <Button disabled={disabled || !spec} onClick={save}>
+          <Button disabled={blocked || !spec} onClick={save}>
             Save draft
           </Button>
           <Button
             variant="primary"
-            disabled={disabled || !spec?.words.length}
+            disabled={blocked || !spec?.words.some((w) => !w.hidden)}
             onClick={() => run('caption-render')}
           >
             Render captioned video
           </Button>
+          <Button
+            variant="primary"
+            disabled={blocked || !spec?.words.some((w) => !w.hidden)}
+            onClick={() => run('caption-render', true)}
+          >
+            Render &amp; Download
+          </Button>
         </div>
       </div>
+      {running && <Notice tone="info">{progress || 'Caption processing in progress…'}</Notice>}
       {!spec || !source ? (
         <Notice tone="info">
           Create an Original or Smart Edit export in Final Edit first. Choose an uncaptioned source to avoid
@@ -314,7 +468,7 @@ export function CaptionStudio({
               Source video
               <select
                 className={field}
-                disabled={disabled}
+                disabled={blocked}
                 value={source.id}
                 onChange={(e) => selectSource(e.target.value)}
               >
@@ -335,7 +489,7 @@ export function CaptionStudio({
                 Speech language
                 <select
                   className={field}
-                  disabled={disabled}
+                  disabled={blocked}
                   value={design.language}
                   onChange={(e) => style({ language: e.target.value as CaptionDesign['language'] })}
                 >
@@ -345,7 +499,7 @@ export function CaptionStudio({
                   <option value="pa">Punjabi</option>
                 </select>
               </label>
-              <Button disabled={disabled} onClick={() => run('caption-transcribe')}>
+              <Button disabled={blocked} onClick={() => run('caption-transcribe')}>
                 {spec.words.length ? 'Regenerate captions' : 'Generate captions'}
               </Button>
             </div>
@@ -361,65 +515,59 @@ export function CaptionStudio({
           <div className="grid min-w-0 items-start gap-4 xl:grid-cols-[minmax(260px,0.85fr)_minmax(0,1.65fr)]">
             <div className="space-y-3 xl:sticky xl:top-3">
               <div className="overflow-hidden rounded-xl border border-border bg-black p-2">
-                <div ref={stage} className="relative mx-auto max-w-[340px] aspect-[9/16]">
-                  <Player
+                <div ref={stage} className="relative mx-auto max-w-[340px]">
+                  <DeferredUgcPreview
                     key={source.id}
-                    ref={player}
-                    component={Composition}
-                    inputProps={{
-                      spec,
-                      src: new URL(url(source.id), window.location.origin).href,
-                      photos: {},
-                      guides,
-                    }}
-                    fps={30}
-                    durationInFrames={spec.durationFrames}
-                    compositionWidth={1080}
-                    compositionHeight={1920}
+                    spec={spec}
+                    guides={guides}
                     controls={!positioning}
-                    style={{ width: '100%', height: '100%' }}
+                    playerRef={player}
+                    seek={seek}
                   />
                   {positioning && (
-                    <button
-                      type="button"
-                      aria-label="Drag caption position; arrow keys also move it"
-                      className="absolute z-10 h-9 w-9 -translate-x-1/2 -translate-y-1/2 touch-none cursor-move rounded-full border-2 border-white bg-black/70 text-white shadow-lg"
-                      style={{ left: design.x + '%', top: design.y + '%' }}
-                      disabled={disabled}
-                      onPointerDown={(e) => {
-                        e.currentTarget.setPointerCapture(e.pointerId);
-                        drag(e);
-                      }}
-                      onPointerMove={(e) => {
-                        if (e.currentTarget.hasPointerCapture(e.pointerId)) drag(e);
-                      }}
-                      onPointerUp={(e) => e.currentTarget.releasePointerCapture(e.pointerId)}
-                      onKeyDown={(e) => {
-                        const delta = e.shiftKey ? 5 : 1;
-                        if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) {
-                          e.preventDefault();
-                          style({
-                            x: Math.max(
-                              10,
-                              Math.min(
-                                90,
-                                design.x +
-                                  (e.key === 'ArrowLeft' ? -delta : e.key === 'ArrowRight' ? delta : 0),
+                    <div className="pointer-events-none absolute inset-x-0 top-0 aspect-[9/16]">
+                      <button
+                        type="button"
+                        aria-label="Drag caption position; arrow keys also move it"
+                        className="pointer-events-auto absolute z-10 h-9 w-9 -translate-x-1/2 -translate-y-1/2 touch-none cursor-move rounded-full border-2 border-white bg-black/70 text-white shadow-lg"
+                        style={{ left: design.x + '%', top: design.y + '%' }}
+                        disabled={blocked}
+                        onPointerDown={(e) => {
+                          e.currentTarget.setPointerCapture(e.pointerId);
+                          drag(e);
+                        }}
+                        onPointerMove={(e) => {
+                          if (e.currentTarget.hasPointerCapture(e.pointerId)) drag(e);
+                        }}
+                        onPointerUp={(e) => e.currentTarget.releasePointerCapture(e.pointerId)}
+                        onKeyDown={(e) => {
+                          const delta = e.shiftKey ? 5 : 1;
+                          if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) {
+                            e.preventDefault();
+                            style({
+                              x: Math.max(
+                                10,
+                                Math.min(
+                                  90,
+                                  design.x +
+                                    (e.key === 'ArrowLeft' ? -delta : e.key === 'ArrowRight' ? delta : 0),
+                                ),
                               ),
-                            ),
-                            y: Math.max(
-                              10,
-                              Math.min(
-                                90,
-                                design.y + (e.key === 'ArrowUp' ? -delta : e.key === 'ArrowDown' ? delta : 0),
+                              y: Math.max(
+                                10,
+                                Math.min(
+                                  90,
+                                  design.y +
+                                    (e.key === 'ArrowUp' ? -delta : e.key === 'ArrowDown' ? delta : 0),
+                                ),
                               ),
-                            ),
-                          });
-                        }
-                      }}
-                    >
-                      ✥
-                    </button>
+                            });
+                          }
+                        }}
+                      >
+                        ✥
+                      </button>
+                    </div>
                   )}
                 </div>
               </div>
@@ -430,7 +578,7 @@ export function CaptionStudio({
                 </label>
                 <Button
                   size="sm"
-                  disabled={disabled}
+                  disabled={blocked}
                   onClick={() => {
                     player.current?.pause();
                     setPositioning((x) => !x);
@@ -448,9 +596,9 @@ export function CaptionStudio({
                 is retained.
               </p>
             </div>
-            <fieldset disabled={disabled} className="min-w-0 space-y-3">
+            <fieldset disabled={blocked} className="min-w-0 space-y-3">
               <div className="flex gap-1 rounded-lg border border-border bg-panel2 p-1">
-                {(['styles', 'type', 'words'] as const).map((t) => (
+                {(['styles', 'type', 'words', 'language'] as const).map((t) => (
                   <button
                     key={t}
                     type="button"
@@ -461,7 +609,13 @@ export function CaptionStudio({
                     aria-pressed={t === tab}
                     onClick={() => setTab(t)}
                   >
-                    {t === 'styles' ? 'Templates' : t === 'type' ? 'Typography' : 'Transcript'}
+                    {t === 'styles'
+                      ? 'Templates'
+                      : t === 'type'
+                        ? 'Typography'
+                        : t === 'language'
+                          ? 'Language'
+                          : 'Transcript'}
                   </button>
                 ))}
               </div>
@@ -471,54 +625,62 @@ export function CaptionStudio({
                     <div>
                       <h3 className="font-semibold">Animated caption styles</h3>
                       <p className="text-xs text-muted">
-                        Hover or focus to play a sample. Select to apply instantly.
+                        Select to apply instantly. Play a sample only when needed.
                       </p>
                     </div>
                     <span className="text-xs text-muted">17 presets</span>
                   </div>
                   <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4">
                     {captionPresets.map((p) => {
-                      const play = hover === p.id || (!hover && design.preset === p.id);
+                      const play = policy.visible && sample === p.id;
                       return (
-                        <button
-                          type="button"
+                        <div
                           key={p.id}
-                          onMouseEnter={() => setHover(p.id)}
-                          onMouseLeave={() => setHover('')}
-                          onFocus={() => setHover(p.id)}
-                          onBlur={() => setHover('')}
-                          onClick={() => setPreset(p.design)}
-                          aria-pressed={design.preset === p.id}
                           className={
-                            'min-w-0 rounded-xl overflow-hidden text-left border transition ' +
-                            (design.preset === p.id
-                              ? 'border-accent ring-1 ring-accent'
-                              : 'border-border hover:border-accent/60')
+                            'min-w-0 rounded-xl overflow-hidden border ' +
+                            (design.preset === p.id ? 'border-accent ring-1 ring-accent' : 'border-border')
                           }
                         >
-                          <div className="pointer-events-none aspect-[4/3] overflow-hidden bg-[#25232b]">
-                            <Player
-                              key={p.id + ':' + String(play)}
-                              component={CaptionSample}
-                              inputProps={{ design: { ...p.design, y: 50 } }}
-                              compositionWidth={1080}
-                              compositionHeight={810}
-                              durationInFrames={75}
-                              fps={30}
-                              autoPlay={play}
-                              loop
-                              controls={false}
-                              initialFrame={35}
-                              style={{ width: '100%', height: '100%' }}
-                            />
-                          </div>
-                          <div className="p-2">
-                            <b className="block text-xs">{p.name}</b>
-                            <span className="block text-[10px] leading-tight text-muted">
-                              {p.description}
-                            </span>
-                          </div>
-                        </button>
+                          <button
+                            type="button"
+                            className="block w-full text-left"
+                            aria-pressed={design.preset === p.id}
+                            onClick={() => setPreset(p.design)}
+                          >
+                            <div className="pointer-events-none aspect-[4/3] overflow-hidden bg-[#25232b]">
+                              {play ? (
+                                <SamplePreview design={p.design} />
+                              ) : (
+                                <img
+                                  src={'/caption-previews/' + p.id + '.webp'}
+                                  alt={p.name + ' caption example'}
+                                  width={360}
+                                  height={270}
+                                  loading="lazy"
+                                  decoding="async"
+                                  className="w-full h-full object-cover"
+                                />
+                              )}
+                            </div>
+                            <div className="p-2">
+                              <b className="block text-xs">{p.name}</b>
+                              <span className="block text-[10px] leading-tight text-muted">
+                                {p.description}
+                              </span>
+                            </div>
+                          </button>
+                          <button
+                            type="button"
+                            aria-label={(play ? 'Stop ' : 'Animate ') + p.name}
+                            className="w-full border-t border-border py-1.5 text-xs text-muted hover:text-fg"
+                            onClick={() => {
+                              player.current?.pause();
+                              setSample(play ? '' : p.id);
+                            }}
+                          >
+                            {play ? 'Stop sample' : 'Play sample'}
+                          </button>
+                        </div>
                       );
                     })}
                   </div>
@@ -530,6 +692,14 @@ export function CaptionStudio({
                       max={2}
                       step={0.1}
                       onChange={(speed) => style({ speed })}
+                    />
+                    <Range
+                      name="Motion blur"
+                      value={design.motionBlur ?? 0}
+                      min={0}
+                      max={1}
+                      step={0.1}
+                      onChange={(motionBlur) => style({ motionBlur })}
                     />
                     <Range
                       name="Animation intensity"
@@ -603,6 +773,51 @@ export function CaptionStudio({
                 <>
                   <h3 className="font-semibold">Typography & finish</h3>
                   <div className="grid grid-cols-2 gap-3">
+                    <div className="col-span-2 space-y-2 rounded-lg border border-border p-3">
+                      <h4 className="font-semibold text-sm">Licensed custom font</h4>
+                      <p className="text-xs text-muted">
+                        Upload one WOFF2, TTF or OTF (256 KiB max). The font is embedded in this draft and
+                        saved presets. Bundled Indic fonts remain the fallback.
+                      </p>
+                      <input
+                        hidden
+                        type="file"
+                        ref={fontFile}
+                        accept=".woff2,.ttf,.otf"
+                        onChange={(e) => void uploadFont(e.target.files?.[0])}
+                      />
+                      <div className="flex flex-wrap gap-2">
+                        <Button size="sm" onClick={() => fontFile.current?.click()}>
+                          {fontLoading ? 'Checking font…' : 'Upload licensed font'}
+                        </Button>
+                        {design.customFont && (
+                          <Button size="sm" onClick={() => style({ customFont: undefined })}>
+                            Remove font
+                          </Button>
+                        )}
+                      </div>
+                      {design.customFont && (
+                        <label className={label}>
+                          {design.customFont.name}
+                          <select
+                            className={field}
+                            value={design.customFont.use}
+                            onChange={(e) =>
+                              style({
+                                customFont: {
+                                  ...design.customFont!,
+                                  use: e.target.value as 'main' | 'accent' | 'both',
+                                },
+                              })
+                            }
+                          >
+                            <option value="main">Main words</option>
+                            <option value="accent">Emphasis words</option>
+                            <option value="both">All words</option>
+                          </select>
+                        </label>
+                      )}
+                    </div>
                     {(['font', 'accentFont'] as const).map((k) => (
                       <label key={k} className={label}>
                         {k === 'font' ? 'Main font' : 'Emphasis font'}
@@ -782,6 +997,42 @@ export function CaptionStudio({
                       </Button>
                     </div>
                   </div>
+                  <div className="rounded-lg border border-border p-3 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <h4 className="font-semibold text-sm">Filler-word candidates</h4>
+                        <p className="text-xs text-muted">
+                          {fillerCount} visible candidates. Hide from captions only; audio is unchanged.
+                        </p>
+                      </div>
+                      <Button
+                        size="sm"
+                        disabled={!fillerCount}
+                        onClick={() => {
+                          if (
+                            window.confirm(
+                              'Hide detected filler-word candidates from captions? You can restore them individually. Translation will need review or regeneration.',
+                            )
+                          )
+                            update({
+                              words: spec.words.map((w) =>
+                                isCaptionFiller(w.text) ? { ...w, hidden: true } : w,
+                              ),
+                            });
+                        }}
+                      >
+                        Hide candidates
+                      </Button>
+                    </div>
+                    {spec.words.some((w) => w.hidden) && (
+                      <Button
+                        size="sm"
+                        onClick={() => update({ words: spec.words.map((w) => ({ ...w, hidden: false })) })}
+                      >
+                        Restore hidden words
+                      </Button>
+                    )}
+                  </div>
                   {!spec.words.length ? (
                     <Notice tone="info">
                       Generate captions using Whisper, import an SRT, or add words manually.
@@ -795,7 +1046,7 @@ export function CaptionStudio({
                           className="flex w-full gap-2 rounded px-2 py-1 text-left text-xs hover:bg-panel2"
                           onClick={() => {
                             player.current?.pause();
-                            player.current?.seekTo(g[0]!.startFrame);
+                            setSeek((old) => ({ frame: g[0]!.startFrame, serial: (old?.serial ?? 0) + 1 }));
                             setWordPage(Math.floor(spec.words.indexOf(g[0]!) / 20));
                           }}
                         >
@@ -816,7 +1067,7 @@ export function CaptionStudio({
                               className="font-mono text-xs text-accent"
                               onClick={() => {
                                 player.current?.pause();
-                                player.current?.seekTo(w.startFrame);
+                                setSeek((old) => ({ frame: w.startFrame, serial: (old?.serial ?? 0) + 1 }));
                               }}
                             >
                               {stamp(w.startFrame)}
@@ -894,6 +1145,49 @@ export function CaptionStudio({
                               </select>
                             </label>
                           </div>
+                          <div className="grid grid-cols-2 gap-2">
+                            <label className={label}>
+                              Word animation
+                              <select
+                                className={field}
+                                value={w.animation ?? 'inherit'}
+                                onChange={(e) =>
+                                  word(j, { animation: e.target.value as CreativeWord['animation'] })
+                                }
+                              >
+                                {wordAnimations.map((a) => (
+                                  <option key={a} value={a}>
+                                    {a}
+                                  </option>
+                                ))}
+                              </select>
+                            </label>
+                            <label className={label}>
+                              Animated icon / emoji
+                              <select
+                                className={field}
+                                value={w.icon ?? ''}
+                                onChange={(e) =>
+                                  word(j, { icon: (e.target.value || undefined) as CreativeWord['icon'] })
+                                }
+                              >
+                                <option value="">None</option>
+                                {captionIcons.map((a) => (
+                                  <option key={a} value={a}>
+                                    {a.replace('emoji-', 'Emoji: ')}
+                                  </option>
+                                ))}
+                              </select>
+                            </label>
+                            <label className="col-span-2 flex items-center gap-2 text-xs">
+                              <input
+                                type="checkbox"
+                                checked={!!w.hidden}
+                                onChange={(e) => word(j, { hidden: e.target.checked })}
+                              />
+                              Hide from captions{isCaptionFiller(w.text) ? ' · possible filler' : ''}
+                            </label>
+                          </div>
                           <div className="flex gap-2 items-center text-xs">
                             <input
                               aria-label="Word color"
@@ -949,6 +1243,171 @@ export function CaptionStudio({
                   </div>
                 </>
               )}
+              {tab === 'language' && (
+                <>
+                  <div className="rounded-xl border border-border p-3 space-y-3">
+                    <h3 className="font-semibold">Vocabulary &amp; pronunciation hints</h3>
+                    <p className="text-xs text-muted">
+                      Preferred spelling is sent to local Whisper as a hint. Apply dictionary corrects exact
+                      recognized tokens without changing their timing. Save a custom preset to reuse your
+                      dictionary.
+                    </p>
+                    <div className="grid grid-cols-2 gap-2">
+                      <input
+                        aria-label="Recognized word"
+                        className={field}
+                        placeholder="Heard: Yessel"
+                        value={heard}
+                        maxLength={80}
+                        onChange={(e) => setHeard(e.target.value)}
+                      />
+                      <input
+                        aria-label="Preferred spelling"
+                        className={field}
+                        placeholder="Preferred: YSL"
+                        value={preferred}
+                        maxLength={80}
+                        onChange={(e) => setPreferred(e.target.value)}
+                      />
+                    </div>
+                    <div className="flex gap-2">
+                      <Button size="sm" disabled={!heard.trim() || !preferred.trim()} onClick={addVocabulary}>
+                        Add entry
+                      </Button>
+                      <Button
+                        size="sm"
+                        disabled={!design.vocabulary?.length || !spec.words.length}
+                        onClick={() =>
+                          update({ words: applyCaptionVocabulary(spec.words, design.vocabulary) })
+                        }
+                      >
+                        Apply dictionary
+                      </Button>
+                    </div>
+                    {(design.vocabulary ?? []).map((v, i) => (
+                      <div className="flex items-center justify-between gap-2 text-sm" key={i}>
+                        <span>
+                          {v.heard} → <b>{v.preferred}</b>
+                        </span>
+                        <Button
+                          size="sm"
+                          onClick={() => style({ vocabulary: design.vocabulary?.filter((_, j) => i !== j) })}
+                        >
+                          Remove
+                        </Button>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="rounded-xl border border-border p-3 space-y-3">
+                    <h3 className="font-semibold">Translation &amp; bilingual captions</h3>
+                    <p className="text-xs text-muted">
+                      Translated subtitles use phrase-level timing, not invented word timings. Editing source
+                      words or hiding fillers clears the translation to prevent stale captions. No speech or
+                      audio is changed.
+                    </p>
+                    <label className={label}>
+                      Target language
+                      <select
+                        className={field}
+                        value={language}
+                        onChange={(e) => setLanguage(e.target.value as CaptionTranslation['language'])}
+                      >
+                        <option value="en">English</option>
+                        <option value="hi">Hindi</option>
+                        <option value="pa">Punjabi</option>
+                        <option value="es">Spanish</option>
+                        <option value="fr">French</option>
+                        <option value="de">German</option>
+                      </select>
+                    </label>
+                    <div className="flex flex-wrap gap-2">
+                      <Button
+                        size="sm"
+                        disabled={!groups.length || translating}
+                        onClick={() => void translate()}
+                      >
+                        {translating ? 'Translating…' : 'Translate with Gemini'}
+                      </Button>
+                      <input
+                        hidden
+                        type="file"
+                        accept=".srt,text/plain"
+                        ref={translationFile}
+                        onChange={(e) => void importTranslation(e.target.files?.[0])}
+                      />
+                      <Button size="sm" onClick={() => translationFile.current?.click()}>
+                        Import translated SRT
+                      </Button>
+                      {activeTranslation && (
+                        <Button size="sm" onClick={downloadTranslation}>
+                          Export translated SRT
+                        </Button>
+                      )}
+                    </div>
+                    <p className="text-xs text-muted">
+                      Gemini is optional and may be billable. Only text is sent after confirmation; importing
+                      SRT is entirely local.
+                    </p>
+                    {activeTranslation && (
+                      <>
+                        <label className={label}>
+                          Display mode · {activeTranslation.language.toUpperCase()}
+                          <select
+                            className={field}
+                            value={activeTranslation.mode}
+                            onChange={(e) =>
+                              update({
+                                captionTranslation: {
+                                  ...activeTranslation,
+                                  mode: e.target.value as CaptionTranslation['mode'],
+                                },
+                              })
+                            }
+                          >
+                            <option value="off">Original only</option>
+                            <option value="bilingual">Original + translation</option>
+                            <option value="translated">Translation only</option>
+                          </select>
+                        </label>
+                        <div className="max-h-[420px] overflow-auto space-y-2">
+                          {activeTranslation.cues.map((cue, i) => (
+                            <label className={label} key={i}>
+                              <button
+                                type="button"
+                                className="text-accent"
+                                onClick={() => {
+                                  player.current?.pause();
+                                  setSeek((old) => ({
+                                    frame: cue.startFrame,
+                                    serial: (old?.serial ?? 0) + 1,
+                                  }));
+                                }}
+                              >
+                                {stamp(cue.startFrame)} – {stamp(cue.endFrame)}
+                              </button>
+                              <textarea
+                                className={field}
+                                maxLength={300}
+                                value={cue.text}
+                                onChange={(e) =>
+                                  update({
+                                    captionTranslation: {
+                                      ...activeTranslation,
+                                      cues: activeTranslation.cues.map((c, j) =>
+                                        i === j ? { ...c, text: e.target.value } : c,
+                                      ),
+                                    },
+                                  })
+                                }
+                              />
+                            </label>
+                          ))}
+                        </div>
+                      </>
+                    )}
+                  </div>
+                </>
+              )}
             </fieldset>
           </div>
           {results.length > 0 && (
@@ -966,7 +1425,7 @@ export function CaptionStudio({
                   <a className="text-accent" href={url(e.id)} target="_blank" rel="noreferrer">
                     Play
                   </a>
-                  <a className="text-accent" href={url(e.id)} download>
+                  <a className="text-accent" href={url(e.id) + '?download=1'} download>
                     Download MP4
                   </a>
                 </div>

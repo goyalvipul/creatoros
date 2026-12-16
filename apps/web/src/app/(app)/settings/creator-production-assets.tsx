@@ -56,7 +56,15 @@ export function CreatorThumb({ fileId, label = 'Reference image' }: { fileId: st
   return <LibraryImage fileId={fileId} alt={label} className="aspect-square rounded-lg" contain />;
 }
 /** Selected asset labels always resolve from the permanent indexed file ID. */
-export function ProfileFileLabel({ fileId, verify = false, displayName }: { fileId: string; verify?: boolean; displayName?: string }) {
+export function ProfileFileLabel({
+  fileId,
+  verify = false,
+  displayName,
+}: {
+  fileId: string;
+  verify?: boolean;
+  displayName?: string;
+}) {
   const file = useApi<{ fileName: string; deviceName?: string; effectiveAvailability?: string }>(
     '/files/' + encodeURIComponent(fileId),
     { keepPreviousData: false },
@@ -66,7 +74,9 @@ export function ProfileFileLabel({ fileId, verify = false, displayName }: { file
   return (
     <div className="mt-1 min-w-0 space-y-1">
       <p className="truncate text-xs font-medium" title={file.data?.fileName ?? fileId}>
-        {displayName || file.data?.fileName || (file.error ? 'Indexed file unavailable' : 'Loading filename…')}
+        {displayName ||
+          file.data?.fileName ||
+          (file.error ? 'Indexed file unavailable' : 'Loading filename…')}
       </p>
       {file.data?.deviceName && (
         <p className="truncate text-[11px] text-muted">
@@ -411,8 +421,12 @@ export function ProfileAssets({
     if (replaceId) {
       onChange((previous) => ({
         ...previous,
-        assets: previous.assets.filter((a) => !(a.role === role && a.fileId === fileId && a.fileId !== replaceId)).map((a) => a.role === role && a.fileId === replaceId ? { ...a, fileId } : a),
-        assetNames: previous.assetNames?.filter((a) => a.role !== role || a.fileId !== fileId || a.fileId === replaceId).map((a) => a.role === role && a.fileId === replaceId ? { ...a, fileId } : a),
+        assets: previous.assets
+          .filter((a) => !(a.role === role && a.fileId === fileId && a.fileId !== replaceId))
+          .map((a) => (a.role === role && a.fileId === replaceId ? { ...a, fileId } : a)),
+        assetNames: previous.assetNames
+          ?.filter((a) => a.role !== role || a.fileId !== fileId || a.fileId === replaceId)
+          .map((a) => (a.role === role && a.fileId === replaceId ? { ...a, fileId } : a)),
       }));
       setReplaceId(null);
       setRole(null);
@@ -420,7 +434,9 @@ export function ProfileAssets({
     }
     onChange((previous) => ({
       ...previous,
-      assetNames: previous.assetNames?.filter((a) => role !== 'AVATAR' || a.role !== role || a.fileId === fileId),
+      assetNames: previous.assetNames?.filter(
+        (a) => role !== 'AVATAR' || a.role !== role || a.fileId === fileId,
+      ),
       assets: [
         ...previous.assets.filter((a) => !(a.role === role && (a.fileId === fileId || role === 'AVATAR'))),
         { role, fileId, instructions: '' },
@@ -434,106 +450,136 @@ export function ProfileAssets({
       <Field label="Filter assets">
         <Select value={filter} onChange={(e) => setFilter(e.target.value as Role | '')}>
           <option value="">All assets</option>
-          {roles.map((r) => <option key={r} value={r}>{roleLabels[r]}</option>)}
+          {roles.map((r) => (
+            <option key={r} value={r}>
+              {roleLabels[r]}
+            </option>
+          ))}
         </Select>
       </Field>
       <div className="mt-2 grid items-start gap-2 sm:grid-cols-2 xl:grid-cols-3">
-        {roles.filter((r) => !filter || r === filter).map((r) => {
-          const entries = value.assets.filter((a) => a.role === r);
-          return (
-            <section key={r} className="min-w-0 rounded-lg border border-border p-3">
-              <div className="flex items-center justify-between gap-2">
-                <h3 className="text-sm font-medium">{roleLabels[r]}</h3>
-                <span className="text-xs text-muted">{entries.length}</span>
-              </div>
-              {entries.map((a, index) => (
-                <div key={a.fileId} className="mt-2 space-y-1">
-                  {kind === 'IMAGE' ? (
-                    <div className="max-w-24">
-                      <CreatorThumb fileId={a.fileId} label={roleLabels[r]} />
-                    </div>
-                  ) : (
-                    <audio
-                      controls
-                      preload="none"
-                      className="w-full"
-                      src={'/api/v1/files/' + a.fileId + '/stream'}
+        {roles
+          .filter((r) => !filter || r === filter)
+          .map((r) => {
+            const entries = value.assets.filter((a) => a.role === r);
+            return (
+              <section key={r} className="min-w-0 rounded-lg border border-border p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-sm font-medium">{roleLabels[r]}</h3>
+                  <span className="text-xs text-muted">{entries.length}</span>
+                </div>
+                {entries.map((a, index) => (
+                  <div key={a.fileId} className="mt-2 space-y-1">
+                    {kind === 'IMAGE' ? (
+                      <div className="max-w-24">
+                        <CreatorThumb fileId={a.fileId} label={roleLabels[r]} />
+                      </div>
+                    ) : (
+                      <audio
+                        controls
+                        preload="none"
+                        className="w-full"
+                        src={'/api/v1/files/' + a.fileId + '/stream'}
+                      />
+                    )}
+                    <ProfileFileLabel
+                      fileId={a.fileId}
+                      displayName={
+                        value.assetNames?.find((n) => n.role === r && n.fileId === a.fileId)?.name ||
+                        roleLabels[r] + (entries.length > 1 ? ' ' + (index + 1) : '')
+                      }
                     />
-                  )}
-                  <ProfileFileLabel fileId={a.fileId} displayName={value.assetNames?.find((n) => n.role === r && n.fileId === a.fileId)?.name || roleLabels[r] + (entries.length > 1 ? ' ' + (index + 1) : '')} />
-                  <Input
-                    aria-label={roleLabels[r] + ' display name'}
-                    placeholder="Friendly asset name"
-                    maxLength={120}
-                    value={value.assetNames?.find((n) => n.role === r && n.fileId === a.fileId)?.name ?? ''}
-                    disabled={disabled}
-                    onChange={(e) => {
-                      const name = e.target.value;
-                      onChange((previous) => ({
-                        ...previous,
-                        assetNames: [
-                          ...(previous.assetNames ?? []).filter((n) => n.role !== r || n.fileId !== a.fileId),
-                          ...(name.trim() ? [{ role: r, fileId: a.fileId, name }] : []),
-                        ],
-                      }));
-                    }}
-                  />
-                  <Input
-                    aria-label={roleLabels[r] + ' instructions'}
-                    placeholder="Intended use"
-                    maxLength={1000}
-                    value={a.instructions}
-                    disabled={disabled}
-                    onChange={(e) =>
-                      onChange({
-                        ...value,
-                        assets: value.assets.map((x) =>
-                          x.fileId === a.fileId && x.role === r ? { ...x, instructions: e.target.value } : x,
-                        ),
-                      })
-                    }
-                  />
-                  {!disabled && (
-                    <div className="flex flex-wrap gap-1">
-                    <Button size="sm" onClick={() => { setRole(r); setReplaceId(a.fileId); setSource('LIBRARY'); }}>Replace</Button>
-                    <Button
-                      size="sm"
-                      onClick={() =>
+                    <Input
+                      aria-label={roleLabels[r] + ' display name'}
+                      placeholder="Friendly asset name"
+                      maxLength={120}
+                      value={value.assetNames?.find((n) => n.role === r && n.fileId === a.fileId)?.name ?? ''}
+                      disabled={disabled}
+                      onChange={(e) => {
+                        const name = e.target.value;
+                        onChange((previous) => ({
+                          ...previous,
+                          assetNames: [
+                            ...(previous.assetNames ?? []).filter(
+                              (n) => n.role !== r || n.fileId !== a.fileId,
+                            ),
+                            ...(name.trim() ? [{ role: r, fileId: a.fileId, name }] : []),
+                          ],
+                        }));
+                      }}
+                    />
+                    <Input
+                      aria-label={roleLabels[r] + ' instructions'}
+                      placeholder="Intended use"
+                      maxLength={1000}
+                      value={a.instructions}
+                      disabled={disabled}
+                      onChange={(e) =>
                         onChange({
                           ...value,
-                          assets: value.assets.filter((x) => x.fileId !== a.fileId || x.role !== r),
-                          assetNames: value.assetNames?.filter((x) => x.fileId !== a.fileId || x.role !== r),
+                          assets: value.assets.map((x) =>
+                            x.fileId === a.fileId && x.role === r
+                              ? { ...x, instructions: e.target.value }
+                              : x,
+                          ),
                         })
                       }
-                    >
-                      Remove
-                    </Button>
-                    </div>
-                  )}
-                </div>
-              ))}
-              {!entries.length && <p className="my-2 text-xs text-muted">No references yet</p>}
-              {!disabled && (
-                <Button
-                  size="sm"
-                  className="mt-2"
-                  onClick={() => {
-                    setRole(r);
-                    setReplaceId(null);
-                    setSource('LIBRARY');
-                  }}
-                >
-                  {r === 'AVATAR' && entries.length ? 'Replace' : '+ Add'}
-                </Button>
-              )}
-            </section>
-          );
-        })}
+                    />
+                    {!disabled && (
+                      <div className="flex flex-wrap gap-1">
+                        <Button
+                          size="sm"
+                          onClick={() => {
+                            setRole(r);
+                            setReplaceId(a.fileId);
+                            setSource('LIBRARY');
+                          }}
+                        >
+                          Replace
+                        </Button>
+                        <Button
+                          size="sm"
+                          onClick={() =>
+                            onChange({
+                              ...value,
+                              assets: value.assets.filter((x) => x.fileId !== a.fileId || x.role !== r),
+                              assetNames: value.assetNames?.filter(
+                                (x) => x.fileId !== a.fileId || x.role !== r,
+                              ),
+                            })
+                          }
+                        >
+                          Remove
+                        </Button>
+                      </div>
+                    )}
+                  </div>
+                ))}
+                {!entries.length && <p className="my-2 text-xs text-muted">No references yet</p>}
+                {!disabled && (
+                  <Button
+                    size="sm"
+                    className="mt-2"
+                    onClick={() => {
+                      setRole(r);
+                      setReplaceId(null);
+                      setSource('LIBRARY');
+                    }}
+                  >
+                    {r === 'AVATAR' && entries.length ? 'Replace' : '+ Add'}
+                  </Button>
+                )}
+              </section>
+            );
+          })}
       </div>
       {role && !disabled && (
         <div className="mt-3 space-y-2 rounded-xl border border-border p-3">
           <div className="flex items-center justify-between">
-            <strong className="text-sm">{replaceId ? 'Replace in ' : 'Add to '}{roleLabels[role]}</strong>
+            <strong className="text-sm">
+              {replaceId ? 'Replace in ' : 'Add to '}
+              {roleLabels[role]}
+            </strong>
             <Button size="sm" onClick={() => setRole(null)}>
               Close
             </Button>
@@ -627,7 +673,9 @@ export function ProfileVoice({
             }}
           >
             <option value="">Choose worker</option>
-            {worker && !workers.data?.some((w) => w.id === worker) && <option value={worker}>Saved worker (not currently listed)</option>}
+            {worker && !workers.data?.some((w) => w.id === worker) && (
+              <option value={worker}>Saved worker (not currently listed)</option>
+            )}
             {(workers.data ?? []).map((w) => (
               <option key={w.id} value={w.id} disabled={!w.available}>
                 {w.label}
@@ -638,7 +686,9 @@ export function ProfileVoice({
         <Field label="Locked profile">
           <Select value={profile} disabled={disabled} onChange={(e) => setProfile(e.target.value)}>
             <option value="">Choose locked voice</option>
-            {profile && !chosen?.profiles.some((p) => p.id === profile && p.locked) && <option value={profile}>Saved profile ({profile})</option>}
+            {profile && !chosen?.profiles.some((p) => p.id === profile && p.locked) && (
+              <option value={profile}>Saved profile ({profile})</option>
+            )}
             {(chosen?.profiles ?? [])
               .filter((p) => p.locked)
               .map((p) => (

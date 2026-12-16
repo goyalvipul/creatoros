@@ -59,7 +59,6 @@ Failed/cancelled face jobs retain retry scratch for seven days. After expiry the
 4. Use Retry remaining on the prior 413 job. Verify that the submitted graph loads `kk_face_...mp4` locally, not an HTTP video upload. Check the completed output's resolution, FPS, frame count, and original audio. Test one Library source on a second agent and a final result larger than 50 MiB. Check Library playback and duplicate-safe save. CI uses fixture video and loopback HTTP, not the actual GPU or network.
 5. On any failure, stop new face jobs. Preserve original video, identity and completed output. Restore the prior binary/config or remove the mapping and recreate API/worker to return to legacy mode; do not remove the stored pairing. Do not run two agents on the same port.
 
-
 ## Face Refinement workspace UX refresh
 
 The standalone HTML mockup is a design reference only. The application uses the existing API, Library

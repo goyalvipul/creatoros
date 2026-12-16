@@ -69,7 +69,6 @@ Every completed VoiceStudio job (Creative Studio, owner API and Agent Studio nar
 
 Deployment: rebuild/redeploy API and web. Validate UI and agent narration with the same approved profile, playback/download/project attachment, unchanged duration, filter failure handling and result replay. Listening review remains required: noise reduction is not a guarantee of artifact-free audio.
 
-
 ## Standalone voice design (manual Creative Studio)
 
 Select **Design a voice from a description**, choose a compatible paired Windows worker, enter the description and script (script up to 4000 characters), set speed, confirm authorization and Generate audio. There is no Kemokem-specific description character limit; normal HTTP request-size and installed model/API constraints still apply. Descriptions are sent intact rather than silently truncated. Creator and project are not required or modified. Standalone history retains the description, script, speed, progress and downloadable WAV. Saved profiles and creator-bound automated narration remain unchanged.
@@ -81,6 +80,7 @@ The web diagnostics show scanner version from the paired device heartbeat, desig
 Deployment: rebuild API and web FIRST (the prior strict poll schema rejects the new report fields), then install/restart the updated paired Windows scanner agent on the RTX 3060. No database migration. Do not reinstall VoiceStudio merely because an old scanner protocol is reported. Verify the new protocol appears in Creative Studio, and if description is missing, inspect the installed local OpenAPI schema before deciding whether VoiceStudio itself needs upgrading.
 
 Release gates:
+
 - Run TypeScript and Go tests/CI; confirm saved profile synthesis works with both old and updated scanner agents.
 - On RTX 3060, check connection without starting synthesis. Verify the reported API version and description support and verify that a stale or legacy report cannot admit a design job.
 - Generate two contrasting original voices with the same short text, including a description longer than 1000 characters. Listen to confirm the description is honored and no saved voice is selected. Confirm full description is retained in history/reuse and no profile, project or publishing record changes.

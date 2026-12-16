@@ -53,7 +53,9 @@ describe('VoiceStudio agent contract', () => {
     };
     expect(voiceStudioInput.parse(input).voiceDescription).toBe('Deep, warm narrator with a measured pace.');
     expect(voiceStudioInput.safeParse({ ...input, voiceDescription: '   ' }).success).toBe(false);
-    expect(voiceStudioInput.parse({ ...input, voiceDescription: 'x'.repeat(8000) }).voiceDescription).toBe('x'.repeat(8000));
+    expect(voiceStudioInput.parse({ ...input, voiceDescription: 'x'.repeat(8000) }).voiceDescription).toBe(
+      'x'.repeat(8000),
+    );
     expect(voiceStudioInput.safeParse({ ...input, profileId: 'test-voice' }).success).toBe(false);
     expect(voiceStudioInput.safeParse({ ...input, profileRevision: 'a'.repeat(64) }).success).toBe(false);
     expect(voiceStudioInput.safeParse({ ...input, brandId: input.workerId }).success).toBe(false);
@@ -62,16 +64,39 @@ describe('VoiceStudio agent contract', () => {
     expect(voiceStudioInput.safeParse({ ...input, rightsConfirmed: false }).success).toBe(false);
   });
   it('rejects old positive capability reports and distinguishes explicit failures', () => {
-    const base = { operation: 'voicestudio.poll', available: true, blocked: false, resident: false, freeMiB: 11000, profiles: [] };
+    const base = {
+      operation: 'voicestudio.poll',
+      available: true,
+      blocked: false,
+      resident: false,
+      freeMiB: 11000,
+      profiles: [],
+    };
     const old = voiceStudioPollInput.parse({ ...base, voiceDesign: true });
     expect(voiceDesignSupported(old)).toBe(false);
     expect(voiceDesignReason(old)).toContain('Update the Windows scanner agent');
-    const missing = voiceStudioPollInput.parse({ ...base, voiceDesign: false, designProtocol: 2, designStatus: 'description_missing', voiceStudioVersion: '0.5.8' });
+    const missing = voiceStudioPollInput.parse({
+      ...base,
+      voiceDesign: false,
+      designProtocol: 2,
+      designStatus: 'description_missing',
+      voiceStudioVersion: '0.5.8',
+    });
     expect(voiceDesignSupported(missing)).toBe(false);
     expect(voiceDesignReason(missing)).toContain('description field');
-    const unavailable = voiceStudioPollInput.parse({ ...base, voiceDesign: false, designProtocol: 2, designStatus: 'schema_unavailable' });
+    const unavailable = voiceStudioPollInput.parse({
+      ...base,
+      voiceDesign: false,
+      designProtocol: 2,
+      designStatus: 'schema_unavailable',
+    });
     expect(voiceDesignReason(unavailable)).toContain('OpenAPI');
-    const current = voiceStudioPollInput.parse({ ...base, voiceDesign: true, designProtocol: 2, designStatus: 'compatible' });
+    const current = voiceStudioPollInput.parse({
+      ...base,
+      voiceDesign: true,
+      designProtocol: 2,
+      designStatus: 'compatible',
+    });
     expect(voiceDesignSupported(current)).toBe(true);
     expect(voiceDesignReason(current)).toBeNull();
   });

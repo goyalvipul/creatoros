@@ -133,32 +133,39 @@ export function CreatorProfiles({ initialBrandId }: { initialBrandId: string | n
       <div className="grid items-start gap-4 lg:grid-cols-[220px_minmax(0,1fr)]">
         <aside className="min-w-0 rounded-xl border border-border bg-panel p-2 lg:sticky lg:top-3">
           <p className="px-2 py-2 text-xs font-medium text-muted">CREATORS</p>
-          <Input aria-label="Search creators" placeholder="Search creators…" value={search} onChange={(e) => setSearch(e.target.value)} />
+          <Input
+            aria-label="Search creators"
+            placeholder="Search creators…"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+          />
           <nav aria-label="Creators" className="flex gap-1 overflow-x-auto lg:flex-col">
-            {[{ id: '', name: 'Workspace default' }, ...brands.filter((b) => b.active !== false)].filter((b) => b.id === selected || b.name.toLowerCase().includes(search.trim().toLowerCase())).map((b) => (
-              <button
-                type="button"
-                key={b.id}
-                disabled={saving}
-                aria-current={selected === b.id ? 'page' : undefined}
-                className={
-                  'flex shrink-0 items-center gap-2 rounded-lg border px-2 py-2 text-left text-sm lg:w-full ' +
-                  (selected === b.id
-                    ? 'border-accent bg-panel2 font-semibold'
-                    : 'border-transparent hover:bg-panel2')
-                }
-                onClick={() => {
-                  if (dirty && !window.confirm('Discard unsaved creator changes?')) return;
-                  setDirty(false);
-                  setSelected(b.id);
-                }}
-              >
-                <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-panel2 text-xs font-semibold">
-                  {b.name.slice(0, 1)}
-                </span>
-                <span className="min-w-0 truncate">{b.name}</span>
-              </button>
-            ))}
+            {[{ id: '', name: 'Workspace default' }, ...brands.filter((b) => b.active !== false)]
+              .filter((b) => b.id === selected || b.name.toLowerCase().includes(search.trim().toLowerCase()))
+              .map((b) => (
+                <button
+                  type="button"
+                  key={b.id}
+                  disabled={saving}
+                  aria-current={selected === b.id ? 'page' : undefined}
+                  className={
+                    'flex shrink-0 items-center gap-2 rounded-lg border px-2 py-2 text-left text-sm lg:w-full ' +
+                    (selected === b.id
+                      ? 'border-accent bg-panel2 font-semibold'
+                      : 'border-transparent hover:bg-panel2')
+                  }
+                  onClick={() => {
+                    if (dirty && !window.confirm('Discard unsaved creator changes?')) return;
+                    setDirty(false);
+                    setSelected(b.id);
+                  }}
+                >
+                  <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-panel2 text-xs font-semibold">
+                    {b.name.slice(0, 1)}
+                  </span>
+                  <span className="min-w-0 truncate">{b.name}</span>
+                </button>
+              ))}
           </nav>
         </aside>
         <main className="min-w-0">
@@ -232,7 +239,8 @@ function ProfileEditor({
     description: brand?.description ?? '',
     pillars: (brand?.contentPillars ?? []).join('\n'),
   };
-  const update = (key: string, next: unknown) => setDraft((previous) => ({ ...(previous ?? value), [key]: next }));
+  const update = (key: string, next: unknown) =>
+    setDraft((previous) => ({ ...(previous ?? value), [key]: next }));
   const updateProduction = (
     next: ProductionDefaults | ((previous: ProductionDefaults) => ProductionDefaults),
   ) =>
@@ -256,7 +264,7 @@ function ProfileEditor({
       const refs = current.referenceFileIds;
       if (replaceReference) {
         if (refs.includes(id) && id !== replaceReference) return current;
-        return { ...current, referenceFileIds: refs.map((ref) => ref === replaceReference ? id : ref) };
+        return { ...current, referenceFileIds: refs.map((ref) => (ref === replaceReference ? id : ref)) };
       }
       return { ...current, referenceFileIds: [...new Set([...refs, id])].slice(0, 8) };
     });
@@ -351,8 +359,7 @@ function ProfileEditor({
           {[
             {
               label: 'Identity',
-              detail:
-                canonicalCount + ' canonical images',
+              detail: canonicalCount + ' canonical images',
               target: 'Visuals',
             },
             {
@@ -385,7 +392,15 @@ function ProfileEditor({
             <button
               type="button"
               key={item.label}
-              onClick={() => { if (item.target === 'Advanced') { setAdvanced(true); setAdvancedTab('Production'); } else { setAdvanced(false); setTab(item.target); } }}
+              onClick={() => {
+                if (item.target === 'Advanced') {
+                  setAdvanced(true);
+                  setAdvancedTab('Production');
+                } else {
+                  setAdvanced(false);
+                  setTab(item.target);
+                }
+              }}
               className="min-w-0 rounded-lg border border-border p-2 text-left hover:bg-panel2"
             >
               <span className="block text-xs text-muted">{item.label}</span>
@@ -408,15 +423,39 @@ function ProfileEditor({
       )}
       <div className="flex flex-wrap items-center gap-1 rounded-lg border border-border bg-panel p-1.5">
         {['Profile', 'Visuals', 'Audio', 'Instructions'].map((t) => (
-          <Button key={t} size="sm" variant={!advanced && tab === t ? 'primary' : undefined} onClick={() => { setAdvanced(false); setTab(t); }}>
+          <Button
+            key={t}
+            size="sm"
+            variant={!advanced && tab === t ? 'primary' : undefined}
+            onClick={() => {
+              setAdvanced(false);
+              setTab(t);
+            }}
+          >
             {t}
           </Button>
         ))}
-        <Button className="ml-auto" size="sm" variant={advanced ? 'primary' : undefined} onClick={() => setAdvanced(!advanced)}>Advanced</Button>
+        <Button
+          className="ml-auto"
+          size="sm"
+          variant={advanced ? 'primary' : undefined}
+          onClick={() => setAdvanced(!advanced)}
+        >
+          Advanced
+        </Button>
       </div>
       {advanced && (
         <div className="flex flex-wrap gap-1">
-          {['Production', 'Identity sharing', 'JSON', ...(owner ? ['History'] : [])].map((t) => <Button key={t} size="sm" variant={advancedTab === t ? 'primary' : undefined} onClick={() => setAdvancedTab(t)}>{t}</Button>)}
+          {['Production', 'Identity sharing', 'JSON', ...(owner ? ['History'] : [])].map((t) => (
+            <Button
+              key={t}
+              size="sm"
+              variant={advancedTab === t ? 'primary' : undefined}
+              onClick={() => setAdvancedTab(t)}
+            >
+              {t}
+            </Button>
+          ))}
         </div>
       )}
       {brand && !advanced && tab === 'Profile' && (
@@ -459,17 +498,44 @@ function ProfileEditor({
       {!advanced && tab === 'Instructions' && owner && (
         <Card>
           <CardTitle>Instruction templates</CardTitle>
-          <p className="text-xs text-muted">Fill empty instruction fields only. Existing identity and voice rules are preserved.</p>
+          <p className="text-xs text-muted">
+            Fill empty instruction fields only. Existing identity and voice rules are preserved.
+          </p>
           <div className="flex flex-wrap gap-2">
             {[
-              { name: 'Music & performance', tone: 'Expressive, grounded, confident.', visualNotes: 'Natural motion, coherent lighting and intentional performance framing.' },
-              { name: 'Spoken content', tone: 'Warm, conversational and candid.', visualNotes: 'Natural expressions, stable framing and believable delivery.' },
-              { name: 'Animated series', tone: 'Consistent character personality and age-appropriate delivery.', visualNotes: 'Maintain established character proportions, continuity and readable staging.' },
+              {
+                name: 'Music & performance',
+                tone: 'Expressive, grounded, confident.',
+                visualNotes: 'Natural motion, coherent lighting and intentional performance framing.',
+              },
+              {
+                name: 'Spoken content',
+                tone: 'Warm, conversational and candid.',
+                visualNotes: 'Natural expressions, stable framing and believable delivery.',
+              },
+              {
+                name: 'Animated series',
+                tone: 'Consistent character personality and age-appropriate delivery.',
+                visualNotes: 'Maintain established character proportions, continuity and readable staging.',
+              },
             ].map((template) => (
-              <Button key={template.name} size="sm" disabled={busy} onClick={() => setDraft((previous) => {
-                const current = previous ?? value;
-                return { ...current, tone: current.tone || template.tone, visualNotes: current.visualNotes || template.visualNotes };
-              })}>{template.name}</Button>
+              <Button
+                key={template.name}
+                size="sm"
+                disabled={busy}
+                onClick={() =>
+                  setDraft((previous) => {
+                    const current = previous ?? value;
+                    return {
+                      ...current,
+                      tone: current.tone || template.tone,
+                      visualNotes: current.visualNotes || template.visualNotes,
+                    };
+                  })
+                }
+              >
+                {template.name}
+              </Button>
             ))}
           </div>
         </Card>
@@ -515,42 +581,74 @@ function ProfileEditor({
         <Card>
           <CardTitle>Series cast (optional)</CardTitle>
           <p className="text-xs text-muted">
-            For animated series, link separate character profiles. Each character retains independent canonical images, voice and instructions. This is a cast directory; existing render workflows still resolve one creator identity at a time.
+            For animated series, link separate character profiles. Each character retains independent
+            canonical images, voice and instructions. This is a cast directory; existing render workflows
+            still resolve one creator identity at a time.
           </p>
           <details className="mt-2">
-            <summary className="cursor-pointer text-sm font-medium">{value.productionDefaults.castBrandIds?.length ?? 0} additional characters · Manage cast</summary>
+            <summary className="cursor-pointer text-sm font-medium">
+              {value.productionDefaults.castBrandIds?.length ?? 0} additional characters · Manage cast
+            </summary>
             <div className="mt-2 space-y-2">
-              {creators.filter((creator) => creator.id !== brandId && creator.active !== false).map((creator) => {
-                const selected = value.productionDefaults.castBrandIds?.includes(creator.id) ?? false;
-                return (
-                  <div key={creator.id} className="flex flex-wrap items-center gap-2">
-                    <label className="flex flex-1 items-center gap-2 text-sm">
-                      <input
-                        type="checkbox"
-                        checked={selected}
-                        disabled={!owner || busy || (!selected && (value.productionDefaults.castBrandIds?.length ?? 0) >= 16)}
-                        onChange={(e) => {
-                          const checked = e.target.checked;
+              {creators
+                .filter((creator) => creator.id !== brandId && creator.active !== false)
+                .map((creator) => {
+                  const selected = value.productionDefaults.castBrandIds?.includes(creator.id) ?? false;
+                  return (
+                    <div key={creator.id} className="flex flex-wrap items-center gap-2">
+                      <label className="flex flex-1 items-center gap-2 text-sm">
+                        <input
+                          type="checkbox"
+                          checked={selected}
+                          disabled={
+                            !owner ||
+                            busy ||
+                            (!selected && (value.productionDefaults.castBrandIds?.length ?? 0) >= 16)
+                          }
+                          onChange={(e) => {
+                            const checked = e.target.checked;
+                            updateProduction((previous) => ({
+                              ...previous,
+                              castBrandIds: checked
+                                ? [...new Set([...(previous.castBrandIds ?? []), creator.id])].slice(0, 16)
+                                : (previous.castBrandIds ?? []).filter((id) => id !== creator.id),
+                            }));
+                          }}
+                        />
+                        {creator.name}
+                      </label>
+                      {selected && (
+                        <a
+                          className="text-xs underline"
+                          href={'/creator-profiles?brandId=' + encodeURIComponent(creator.id)}
+                        >
+                          Manage character
+                        </a>
+                      )}
+                    </div>
+                  );
+                })}
+              {(value.productionDefaults.castBrandIds ?? [])
+                .filter((id) => !creators.some((creator) => creator.id === id && creator.active !== false))
+                .map((id) => (
+                  <div key={id} className="flex items-center justify-between gap-2 text-xs">
+                    Character no longer available
+                    {owner && (
+                      <Button
+                        size="sm"
+                        disabled={busy}
+                        onClick={() =>
                           updateProduction((previous) => ({
                             ...previous,
-                            castBrandIds: checked
-                              ? [...new Set([...(previous.castBrandIds ?? []), creator.id])].slice(0, 16)
-                              : (previous.castBrandIds ?? []).filter((id) => id !== creator.id),
-                          }));
-                        }}
-                      />
-                      {creator.name}
-                    </label>
-                    {selected && <a className="text-xs underline" href={'/creator-profiles?brandId=' + encodeURIComponent(creator.id)}>Manage character</a>}
+                            castBrandIds: (previous.castBrandIds ?? []).filter((item) => item !== id),
+                          }))
+                        }
+                      >
+                        Remove link
+                      </Button>
+                    )}
                   </div>
-                );
-              })}
-              {(value.productionDefaults.castBrandIds ?? []).filter((id) => !creators.some((creator) => creator.id === id && creator.active !== false)).map((id) => (
-                <div key={id} className="flex items-center justify-between gap-2 text-xs">
-                  Character no longer available
-                  {owner && <Button size="sm" disabled={busy} onClick={() => updateProduction((previous) => ({ ...previous, castBrandIds: (previous.castBrandIds ?? []).filter((item) => item !== id) }))}>Remove link</Button>}
-                </div>
-              ))}
+                ))}
             </div>
           </details>
         </Card>
@@ -590,7 +688,9 @@ function ProfileEditor({
                     }
                     if (options.assets) {
                       next.productionDefaults.assets = [...sourceDefaults.assets];
-                      next.productionDefaults.assetNames = sourceDefaults.assetNames ? [...sourceDefaults.assetNames] : undefined;
+                      next.productionDefaults.assetNames = sourceDefaults.assetNames
+                        ? [...sourceDefaults.assetNames]
+                        : undefined;
                     }
                     if (options.voice) {
                       next.productionDefaults.voiceStudio = resolved.productionDefaults.voiceStudio;
@@ -652,7 +752,10 @@ function ProfileEditor({
                 <Button
                   size="sm"
                   disabled={busy || value.referenceFileIds.length >= 8}
-                  onClick={() => { setReplaceReference(null); setReferenceSource(referenceSource === 'LIBRARY' ? null : 'LIBRARY'); }}
+                  onClick={() => {
+                    setReplaceReference(null);
+                    setReferenceSource(referenceSource === 'LIBRARY' ? null : 'LIBRARY');
+                  }}
                 >
                   + From Library
                 </Button>
@@ -660,7 +763,10 @@ function ProfileEditor({
                   <Button
                     size="sm"
                     disabled={busy || value.referenceFileIds.length >= 8}
-                    onClick={() => { setReplaceReference(null); setReferenceSource(referenceSource === 'UPLOAD' ? null : 'UPLOAD'); }}
+                    onClick={() => {
+                      setReplaceReference(null);
+                      setReferenceSource(referenceSource === 'UPLOAD' ? null : 'UPLOAD');
+                    }}
                   >
                     Upload
                   </Button>
@@ -673,16 +779,36 @@ function ProfileEditor({
             Verify source to check the actual image supplied to the executor. Wardrobe, locations and props
             belong in creative assets.
           </p>
-          {owner && !value.productionDefaults.sharedIdentity && value.productionDefaults.assets.some((a) => a.role === 'AVATAR' && !value.referenceFileIds.includes(a.fileId)) && (
-            <Button size="sm" disabled={busy || value.referenceFileIds.length >= 8} onClick={() => {
-              const avatar = value.productionDefaults.assets.find((a) => a.role === 'AVATAR');
-              if (!avatar || !window.confirm('Approve this profile picture as a canonical identity reference?')) return;
-              setDraft((previous) => {
-                const current = previous ?? value;
-                return { ...current, referenceFileIds: [...new Set([...current.referenceFileIds, avatar.fileId])].slice(0, 8) };
-              });
-            }}>Use profile picture as canonical identity</Button>
-          )}
+          {owner &&
+            !value.productionDefaults.sharedIdentity &&
+            value.productionDefaults.assets.some(
+              (a) => a.role === 'AVATAR' && !value.referenceFileIds.includes(a.fileId),
+            ) && (
+              <Button
+                size="sm"
+                disabled={busy || value.referenceFileIds.length >= 8}
+                onClick={() => {
+                  const avatar = value.productionDefaults.assets.find((a) => a.role === 'AVATAR');
+                  if (
+                    !avatar ||
+                    !window.confirm('Approve this profile picture as a canonical identity reference?')
+                  )
+                    return;
+                  setDraft((previous) => {
+                    const current = previous ?? value;
+                    return {
+                      ...current,
+                      referenceFileIds: [...new Set([...current.referenceFileIds, avatar.fileId])].slice(
+                        0,
+                        8,
+                      ),
+                    };
+                  });
+                }}
+              >
+                Use profile picture as canonical identity
+              </Button>
+            )}
           {!value.referenceFileIds.length && (
             <div className="rounded-lg border border-dashed border-border p-5 text-center">
               <p className="text-sm font-medium">No canonical references selected</p>
@@ -701,8 +827,30 @@ function ProfileEditor({
                 <ProfileFileLabel fileId={id} verify={owner} />
                 {owner && (
                   <div className="mt-2 flex flex-wrap gap-1">
-                    {index > 0 && <Button size="sm" disabled={busy} onClick={() => update('referenceFileIds', [id, ...value.referenceFileIds.filter((ref) => ref !== id)])}>Make primary</Button>}
-                    <Button size="sm" disabled={busy} onClick={() => { setReplaceReference(id); setReferenceSource('LIBRARY'); }}>Replace</Button>
+                    {index > 0 && (
+                      <Button
+                        size="sm"
+                        disabled={busy}
+                        onClick={() =>
+                          update('referenceFileIds', [
+                            id,
+                            ...value.referenceFileIds.filter((ref) => ref !== id),
+                          ])
+                        }
+                      >
+                        Make primary
+                      </Button>
+                    )}
+                    <Button
+                      size="sm"
+                      disabled={busy}
+                      onClick={() => {
+                        setReplaceReference(id);
+                        setReferenceSource('LIBRARY');
+                      }}
+                    >
+                      Replace
+                    </Button>
                     <Button size="sm" disabled={busy || index === 0} onClick={() => move(index, -1)}>
                       ↑
                     </Button>
@@ -734,11 +882,30 @@ function ProfileEditor({
             <div className="mt-3 space-y-2">
               <div className="flex items-center justify-between">
                 <strong className="text-sm">
-                  {replaceReference ? 'Replace selected canonical image' : referenceSource === 'LIBRARY' ? 'Select canonical references' : 'Upload canonical references'}
+                  {replaceReference
+                    ? 'Replace selected canonical image'
+                    : referenceSource === 'LIBRARY'
+                      ? 'Select canonical references'
+                      : 'Upload canonical references'}
                 </strong>
                 <div className="flex gap-1">
-                  {replaceReference && brandId && <Button size="sm" onClick={() => setReferenceSource(referenceSource === 'LIBRARY' ? 'UPLOAD' : 'LIBRARY')}>{referenceSource === 'LIBRARY' ? 'Upload instead' : 'From Library'}</Button>}
-                  <Button size="sm" onClick={() => { setReplaceReference(null); setReferenceSource(null); }}>Close</Button>
+                  {replaceReference && brandId && (
+                    <Button
+                      size="sm"
+                      onClick={() => setReferenceSource(referenceSource === 'LIBRARY' ? 'UPLOAD' : 'LIBRARY')}
+                    >
+                      {referenceSource === 'LIBRARY' ? 'Upload instead' : 'From Library'}
+                    </Button>
+                  )}
+                  <Button
+                    size="sm"
+                    onClick={() => {
+                      setReplaceReference(null);
+                      setReferenceSource(null);
+                    }}
+                  >
+                    Close
+                  </Button>
                 </div>
               </div>
               {referenceSource === 'LIBRARY' ? (
@@ -1029,28 +1196,45 @@ function ProfileEditor({
 }
 
 function CreatorProfileHistory({ brandId }: { brandId: string | null }) {
-  const history = useApi<{ id: string; at: string; before: unknown; after: unknown }[]>('/ai/profile/history', {
-    query: { brandId },
-    keepPreviousData: false,
-  });
+  const history = useApi<{ id: string; at: string; before: unknown; after: unknown }[]>(
+    '/ai/profile/history',
+    {
+      query: { brandId },
+      keepPreviousData: false,
+    },
+  );
   return (
     <Card>
       <div className="flex items-center justify-between gap-2">
         <CardTitle>Configuration history</CardTitle>
-        <Button size="sm" disabled={history.isValidating} onClick={() => void history.mutate()}>Refresh</Button>
+        <Button size="sm" disabled={history.isValidating} onClick={() => void history.mutate()}>
+          Refresh
+        </Button>
       </div>
-      <p className="text-xs text-muted">Latest 50 saved revisions, including redacted before and after snapshots. History starts with the first save after this feature is deployed. It never modifies an existing workflow.</p>
+      <p className="text-xs text-muted">
+        Latest 50 saved revisions, including redacted before and after snapshots. History starts with the
+        first save after this feature is deployed. It never modifies an existing workflow.
+      </p>
       {history.error && <Notice tone="bad">{history.error.message}</Notice>}
       {!history.data && !history.error && <p className="text-xs text-muted">Loading history…</p>}
       {history.data?.length === 0 && <p className="text-sm text-muted">No saved revisions yet.</p>}
       {history.data?.map((entry) => (
         <details key={entry.id} className="mt-2 rounded-md border border-border p-2">
-          <summary className="cursor-pointer text-sm font-medium">{new Date(entry.at).toLocaleString()}</summary>
+          <summary className="cursor-pointer text-sm font-medium">
+            {new Date(entry.at).toLocaleString()}
+          </summary>
           <div className="mt-2 grid gap-2 md:grid-cols-2">
-            {([['Before', entry.before], ['After', entry.after]] as const).map(([label, snapshot]) => (
+            {(
+              [
+                ['Before', entry.before],
+                ['After', entry.after],
+              ] as const
+            ).map(([label, snapshot]) => (
               <div key={label} className="min-w-0">
                 <p className="text-xs font-medium">{label}</p>
-                <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words text-xs">{JSON.stringify(snapshot, null, 2)}</pre>
+                <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words text-xs">
+                  {JSON.stringify(snapshot, null, 2)}
+                </pre>
               </div>
             ))}
           </div>

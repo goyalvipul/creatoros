@@ -1,5 +1,6 @@
 """Local only: load a provisioned faster-whisper model directory, never download a model."""
-import json, os, sys
+import json, os, sys, wave
+import numpy as np
 from pathlib import Path
 from faster_whisper import WhisperModel
 model_path = Path(os.environ["UGC_WHISPER_MODEL"]).resolve(strict=True)
@@ -7,7 +8,12 @@ if not model_path.is_dir():
     raise ValueError("UGC_WHISPER_MODEL must be a local model directory")
 device = os.environ.get("UGC_WHISPER_DEVICE", "cpu")
 model = WhisperModel(str(model_path), device=device, compute_type="float16" if device=="cuda" else "int8", local_files_only=True)
-segments, _ = model.transcribe(sys.argv[1], word_timestamps=True, vad_filter=True, condition_on_previous_text=False)
+# The renderer supplies mono 16 kHz signed PCM; bypass PyAV decoding.
+with wave.open(sys.argv[1], "rb") as wav:
+    if (wav.getnchannels(), wav.getsampwidth(), wav.getframerate()) != (1, 2, 16000):
+        raise ValueError("Expected mono 16-bit PCM at 16 kHz")
+    audio = np.frombuffer(wav.readframes(wav.getnframes()), dtype="<i2").astype(np.float32) / 32768.0
+segments, _ = model.transcribe(audio, word_timestamps=True, vad_filter=True, condition_on_previous_text=False)
 limit = int(sys.argv[3])
 words=[]
 for seg in segments:

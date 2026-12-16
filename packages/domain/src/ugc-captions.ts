@@ -148,6 +148,7 @@ export const captionDesignSchema = z
     autoEmphasis: z.boolean(),
     language: z.enum(['auto', 'en', 'hi', 'pa']),
     motionBlur: z.number().min(0).max(1).optional(),
+    motionBlurMode: z.enum(['soft', 'temporal']).optional(),
     vocabulary: captionVocabularySchema.optional(),
     customFont: captionFontUploadSchema.optional(),
   })
@@ -719,9 +720,13 @@ export const captionSpeakerStylesSchema = z
   .max(8)
   .refine((v) => new Set(v.map((s) => s.speaker)).size === v.length, 'Duplicate speaker style');
 export type CaptionSpeakerStyle = z.infer<typeof captionSpeakerStyleSchema>;
+export const captionDepthModes = ['person', 'refined', 'foreground'] as const;
+export const captionDepthModeSchema = z.enum(captionDepthModes);
+export type CaptionDepthMode = z.infer<typeof captionDepthModeSchema>;
 export const captionDepthSchema = z
   .object({
     enabled: z.boolean(),
+    mode: captionDepthModeSchema.optional(),
     threshold: z.number().min(0.15).max(0.85),
     feather: z.number().min(0.02).max(0.4),
   })

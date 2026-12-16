@@ -9,6 +9,7 @@ import {
   defaultCaptionDepth,
   type CaptionSpeakerStyle,
   type CaptionDepth,
+  type CaptionDepthMode,
   captionPresets,
   captionPhrases,
   defaultCaptionDesign,
@@ -121,7 +122,7 @@ export function CaptionStudio({
   onSave: (spec: CreativeComposition) => void;
   onRun: (
     spec: CreativeComposition,
-    mode: 'caption-transcribe' | 'caption-render',
+    mode: 'caption-transcribe' | 'caption-render' | 'caption-depth-preview',
     download?: boolean,
   ) => void;
   onStop: () => void;
@@ -187,6 +188,17 @@ export function CaptionStudio({
   const design = spec?.style.captionDesign ?? creatorDefault;
   const groups = spec ? captionPhrases(spec.words, design.maxWords) : [];
   const depth = spec?.captionDepth ?? defaultCaptionDepth;
+  const depthMode = depth.mode ?? 'person';
+  const [maskOnly, setMaskOnly] = useState(false);
+  const mattePath = spec && depth.enabled ? '/comfy/ugc/exports/' + spec.sourceExportId + '/depth/' + depthMode : null;
+  const matte = useApi<{ ready: boolean; revision?: string }>(mattePath ? mattePath + '/status' : null, {
+    refreshInterval: running ? 3000 : 0,
+    keepPreviousData: false,
+  });
+  const matteSrc = mattePath && matte.data?.ready ? '/api/v1' + mattePath + '?v=' + encodeURIComponent(matte.data.revision ?? '') : undefined;
+  useEffect(() => {
+    if (!running && mattePath) void matte.mutate();
+  }, [running, mattePath, matte.mutate]);
   const speakerIds = [
     ...new Set([
       ...(spec?.words.flatMap((w) => (w.speaker === undefined ? [] : [w.speaker])) ?? []),
@@ -279,7 +291,7 @@ export function CaptionStudio({
     setMessage('');
     setError('');
   }
-  function run(mode: 'caption-transcribe' | 'caption-render', download = false) {
+  function run(mode: 'caption-transcribe' | 'caption-render' | 'caption-depth-preview', download = false) {
     const checked = validated();
     if (!checked) return;
     const s = { ...checked, captionAnalyzeSpeakers: false };
@@ -665,6 +677,8 @@ export function CaptionStudio({
                     controls={!positioning}
                     playerRef={player}
                     seek={seek}
+                    matteSrc={matteSrc}
+                    maskOnly={maskOnly}
                   />
                   {positioning && (
                     <div className="pointer-events-none absolute inset-x-0 top-0 aspect-[9/16]">
@@ -738,8 +752,7 @@ export function CaptionStudio({
                 is retained.
                 {depth.enabled && (
                   <span className="block mt-1 text-accent">
-                    Depth Layer is applied on the worker during export. Live preview shows placement without
-                    the foreground matte.
+                    {matteSrc ? 'Live depth preview uses the cached foreground matte.' : 'Generate a depth preview in Advanced to see captions behind the subject.'}
                   </span>
                 )}
               </p>
@@ -795,6 +808,13 @@ export function CaptionStudio({
                           step={0.1}
                           onChange={(speed) => style({ speed })}
                         />
+                        <label className={label}>
+                          Motion blur mode
+                          <select className={field} value={design.motionBlurMode ?? 'soft'} onChange={(e) => style({ motionBlurMode: e.target.value === 'temporal' ? 'temporal' : 'soft' })}>
+                            <option value="soft">Soft blur</option>
+                            <option value="temporal">Temporal (5 exposure samples)</option>
+                          </select>
+                        </label>
                         <Range
                           name="Motion blur"
                           value={design.motionBlur ?? 0}
@@ -1397,11 +1417,27 @@ export function CaptionStudio({
                           </label>
                         </div>
                         <div className="rounded-lg bg-panel2 p-3 text-xs text-muted">
-                          Runs on the processing worker with a local foreground segmentation model. This is an
-                          export effect, not a browser segmentation preview. Render the video to inspect
-                          edges, especially hair, hands and product shots. Use the existing X/Y placement and
-                          any caption template.
+                          Generate a confidence matte once for this source and mode. Edit position, text,
+                          typography, threshold and feather live without regenerating the matte.
                         </div>
+                        <label className={label}>
+                          Depth quality
+                          <select className={field} value={depthMode} onChange={(e) => changeDepth({ mode: e.target.value as CaptionDepthMode })}>
+                            <option value="person">Person</option>
+                            <option value="refined">Refined person / hair edges</option>
+                            <option value="foreground">General foreground / products</option>
+                          </select>
+                        </label>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Button size="sm" disabled={!depth.enabled || blocked || !!matteSrc} onClick={() => run('caption-depth-preview')}>
+                            {matteSrc ? 'Cached depth preview ready' : 'Generate depth preview'}
+                          </Button>
+                          <label className="flex items-center gap-2 text-xs">
+                            <input type="checkbox" disabled={!matteSrc} checked={maskOnly && !!matteSrc} onChange={(e) => setMaskOnly(e.target.checked)} />
+                            Show mask
+                          </label>
+                        </div>
+                        {matte.error && <p className="text-xs text-bad">Unable to check cached depth preview.</p>}
                         <Range
                           name="Subject confidence threshold"
                           value={depth.threshold}
@@ -1425,9 +1461,9 @@ export function CaptionStudio({
                           Reset mask settings
                         </Button>
                         <p className="text-xs text-muted">
-                          Requires the optional depth model on the selected worker. All caption text,
-                          including translations, is behind detected people when enabled; disable for normal
-                          foreground captions.
+                          Person mode uses the existing local segmenter. Refined mode improves uncertain
+                          edges. General foreground requires a compatible local ONNX model. Review the matte
+                          on product shots before rendering.
                         </p>
                       </div>
                       <div className="rounded-xl border border-border p-3 space-y-3">

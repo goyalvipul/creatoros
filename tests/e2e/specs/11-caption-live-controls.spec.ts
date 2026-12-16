@@ -75,13 +75,11 @@ test('caption preview pins beside scrolling controls and stacks on narrow screen
     if (!panel.closest('.studio-wrap')) {
       const card = panel.parentElement?.parentElement;
       if (!card?.parentElement) throw Error('Caption Studio card missing');
-      const shell = document.createElement('div');
-      shell.dataset.ux = 'v5';
-      const studio = document.createElement('div');
-      studio.className = 'studio-wrap studio-page studio-ugc';
-      card.parentElement.insertBefore(shell, card);
-      shell.append(studio);
-      studio.append(card);
+      // Decorate existing ancestors without reparenting React-managed nodes.
+      const studio = card.parentElement;
+      if (!studio.parentElement) throw Error('Caption Studio wrapper missing');
+      studio.parentElement.dataset.ux = 'v5';
+      studio.classList.add('studio-wrap', 'studio-page', 'studio-ugc');
     }
   });
   const studio = page.locator('.studio-wrap.studio-ugc');

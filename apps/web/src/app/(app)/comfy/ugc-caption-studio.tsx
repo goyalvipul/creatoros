@@ -1,10 +1,9 @@
 'use client';
-import { useRef, useState, type PointerEvent } from 'react';
-import { Player, type PlayerRef } from '@remotion/player';
+import { useRef, useState, useEffect, type PointerEvent } from 'react';
+import type { PlayerRef } from '@remotion/player';
+import { DeferredUgcPreview, SamplePreview, useUgcPreviewPolicy } from './ugc-preview';
 import { Button, Card, Notice } from '@/components/ui';
 import { post, put, useApi } from '@/lib/api';
-import { CreativeComposition as Composition } from '../../../../creative-renderer/CreativeComposition';
-import { CaptionSample } from '../../../../creative-renderer/CaptionLayer';
 import {
   captionFonts,
   captionPresets,
@@ -129,7 +128,12 @@ export function CaptionStudio({
   const [selected, setSelected] = useState(c.captionSourceId ?? '');
   const [draft, setDraft] = useState<CreativeComposition | null>(null);
   const [tab, setTab] = useState<'styles' | 'type' | 'words' | 'language'>('styles');
-  const [hover, setHover] = useState('');
+  const [sample, setSample] = useState('');
+  const policy = useUgcPreviewPolicy();
+  const [seek, setSeek] = useState<{ frame: number; serial: number }>();
+  useEffect(() => {
+    if (!policy.visible || tab !== 'styles') setSample('');
+  }, [policy.visible, tab]);
   const [guides, setGuides] = useState(true);
   const [positioning, setPositioning] = useState(false);
   const [name, setName] = useState('');
@@ -225,6 +229,7 @@ export function CaptionStudio({
       onSave(s);
     }
     setSelected(id);
+    setSeek(undefined);
     setDraft(null);
     setWordPage(0);
     setMessage('');
@@ -252,7 +257,9 @@ export function CaptionStudio({
   }
   function drag(e: PointerEvent<HTMLButtonElement>) {
     if (disabled || !positioning || !stage.current) return;
-    const bounds = stage.current.getBoundingClientRect();
+    const bounds = (
+      stage.current.querySelector('[data-preview-frame]') ?? stage.current
+    ).getBoundingClientRect();
     style({
       x: Math.round(Math.max(10, Math.min(90, ((e.clientX - bounds.left) / bounds.width) * 100))),
       y: Math.round(Math.max(10, Math.min(90, ((e.clientY - bounds.top) / bounds.height) * 100))),
@@ -508,65 +515,59 @@ export function CaptionStudio({
           <div className="grid min-w-0 items-start gap-4 xl:grid-cols-[minmax(260px,0.85fr)_minmax(0,1.65fr)]">
             <div className="space-y-3 xl:sticky xl:top-3">
               <div className="overflow-hidden rounded-xl border border-border bg-black p-2">
-                <div ref={stage} className="relative mx-auto max-w-[340px] aspect-[9/16]">
-                  <Player
+                <div ref={stage} className="relative mx-auto max-w-[340px]">
+                  <DeferredUgcPreview
                     key={source.id}
-                    ref={player}
-                    component={Composition}
-                    inputProps={{
-                      spec,
-                      src: new URL(url(source.id), window.location.origin).href,
-                      photos: {},
-                      guides,
-                    }}
-                    fps={30}
-                    durationInFrames={spec.durationFrames}
-                    compositionWidth={1080}
-                    compositionHeight={1920}
+                    spec={spec}
+                    guides={guides}
                     controls={!positioning}
-                    style={{ width: '100%', height: '100%' }}
+                    playerRef={player}
+                    seek={seek}
                   />
                   {positioning && (
-                    <button
-                      type="button"
-                      aria-label="Drag caption position; arrow keys also move it"
-                      className="absolute z-10 h-9 w-9 -translate-x-1/2 -translate-y-1/2 touch-none cursor-move rounded-full border-2 border-white bg-black/70 text-white shadow-lg"
-                      style={{ left: design.x + '%', top: design.y + '%' }}
-                      disabled={blocked}
-                      onPointerDown={(e) => {
-                        e.currentTarget.setPointerCapture(e.pointerId);
-                        drag(e);
-                      }}
-                      onPointerMove={(e) => {
-                        if (e.currentTarget.hasPointerCapture(e.pointerId)) drag(e);
-                      }}
-                      onPointerUp={(e) => e.currentTarget.releasePointerCapture(e.pointerId)}
-                      onKeyDown={(e) => {
-                        const delta = e.shiftKey ? 5 : 1;
-                        if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) {
-                          e.preventDefault();
-                          style({
-                            x: Math.max(
-                              10,
-                              Math.min(
-                                90,
-                                design.x +
-                                  (e.key === 'ArrowLeft' ? -delta : e.key === 'ArrowRight' ? delta : 0),
+                    <div className="pointer-events-none absolute inset-x-0 top-0 aspect-[9/16]">
+                      <button
+                        type="button"
+                        aria-label="Drag caption position; arrow keys also move it"
+                        className="pointer-events-auto absolute z-10 h-9 w-9 -translate-x-1/2 -translate-y-1/2 touch-none cursor-move rounded-full border-2 border-white bg-black/70 text-white shadow-lg"
+                        style={{ left: design.x + '%', top: design.y + '%' }}
+                        disabled={blocked}
+                        onPointerDown={(e) => {
+                          e.currentTarget.setPointerCapture(e.pointerId);
+                          drag(e);
+                        }}
+                        onPointerMove={(e) => {
+                          if (e.currentTarget.hasPointerCapture(e.pointerId)) drag(e);
+                        }}
+                        onPointerUp={(e) => e.currentTarget.releasePointerCapture(e.pointerId)}
+                        onKeyDown={(e) => {
+                          const delta = e.shiftKey ? 5 : 1;
+                          if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) {
+                            e.preventDefault();
+                            style({
+                              x: Math.max(
+                                10,
+                                Math.min(
+                                  90,
+                                  design.x +
+                                    (e.key === 'ArrowLeft' ? -delta : e.key === 'ArrowRight' ? delta : 0),
+                                ),
                               ),
-                            ),
-                            y: Math.max(
-                              10,
-                              Math.min(
-                                90,
-                                design.y + (e.key === 'ArrowUp' ? -delta : e.key === 'ArrowDown' ? delta : 0),
+                              y: Math.max(
+                                10,
+                                Math.min(
+                                  90,
+                                  design.y +
+                                    (e.key === 'ArrowUp' ? -delta : e.key === 'ArrowDown' ? delta : 0),
+                                ),
                               ),
-                            ),
-                          });
-                        }
-                      }}
-                    >
-                      ✥
-                    </button>
+                            });
+                          }
+                        }}
+                      >
+                        ✥
+                      </button>
+                    </div>
                   )}
                 </div>
               </div>
@@ -624,54 +625,62 @@ export function CaptionStudio({
                     <div>
                       <h3 className="font-semibold">Animated caption styles</h3>
                       <p className="text-xs text-muted">
-                        Hover or focus to play a sample. Select to apply instantly.
+                        Select to apply instantly. Play a sample only when needed.
                       </p>
                     </div>
                     <span className="text-xs text-muted">17 presets</span>
                   </div>
                   <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4">
                     {captionPresets.map((p) => {
-                      const play = hover === p.id || (!hover && design.preset === p.id);
+                      const play = policy.visible && sample === p.id;
                       return (
-                        <button
-                          type="button"
+                        <div
                           key={p.id}
-                          onMouseEnter={() => setHover(p.id)}
-                          onMouseLeave={() => setHover('')}
-                          onFocus={() => setHover(p.id)}
-                          onBlur={() => setHover('')}
-                          onClick={() => setPreset(p.design)}
-                          aria-pressed={design.preset === p.id}
                           className={
-                            'min-w-0 rounded-xl overflow-hidden text-left border transition ' +
-                            (design.preset === p.id
-                              ? 'border-accent ring-1 ring-accent'
-                              : 'border-border hover:border-accent/60')
+                            'min-w-0 rounded-xl overflow-hidden border ' +
+                            (design.preset === p.id ? 'border-accent ring-1 ring-accent' : 'border-border')
                           }
                         >
-                          <div className="pointer-events-none aspect-[4/3] overflow-hidden bg-[#25232b]">
-                            <Player
-                              key={p.id + ':' + String(play)}
-                              component={CaptionSample}
-                              inputProps={{ design: { ...p.design, y: 50 } }}
-                              compositionWidth={1080}
-                              compositionHeight={810}
-                              durationInFrames={75}
-                              fps={30}
-                              autoPlay={play}
-                              loop
-                              controls={false}
-                              initialFrame={35}
-                              style={{ width: '100%', height: '100%' }}
-                            />
-                          </div>
-                          <div className="p-2">
-                            <b className="block text-xs">{p.name}</b>
-                            <span className="block text-[10px] leading-tight text-muted">
-                              {p.description}
-                            </span>
-                          </div>
-                        </button>
+                          <button
+                            type="button"
+                            className="block w-full text-left"
+                            aria-pressed={design.preset === p.id}
+                            onClick={() => setPreset(p.design)}
+                          >
+                            <div className="pointer-events-none aspect-[4/3] overflow-hidden bg-[#25232b]">
+                              {play ? (
+                                <SamplePreview design={p.design} />
+                              ) : (
+                                <img
+                                  src={'/caption-previews/' + p.id + '.webp'}
+                                  alt={p.name + ' caption example'}
+                                  width={360}
+                                  height={270}
+                                  loading="lazy"
+                                  decoding="async"
+                                  className="w-full h-full object-cover"
+                                />
+                              )}
+                            </div>
+                            <div className="p-2">
+                              <b className="block text-xs">{p.name}</b>
+                              <span className="block text-[10px] leading-tight text-muted">
+                                {p.description}
+                              </span>
+                            </div>
+                          </button>
+                          <button
+                            type="button"
+                            aria-label={(play ? 'Stop ' : 'Animate ') + p.name}
+                            className="w-full border-t border-border py-1.5 text-xs text-muted hover:text-fg"
+                            onClick={() => {
+                              player.current?.pause();
+                              setSample(play ? '' : p.id);
+                            }}
+                          >
+                            {play ? 'Stop sample' : 'Play sample'}
+                          </button>
+                        </div>
                       );
                     })}
                   </div>
@@ -1037,7 +1046,7 @@ export function CaptionStudio({
                           className="flex w-full gap-2 rounded px-2 py-1 text-left text-xs hover:bg-panel2"
                           onClick={() => {
                             player.current?.pause();
-                            player.current?.seekTo(g[0]!.startFrame);
+                            setSeek((old) => ({ frame: g[0]!.startFrame, serial: (old?.serial ?? 0) + 1 }));
                             setWordPage(Math.floor(spec.words.indexOf(g[0]!) / 20));
                           }}
                         >
@@ -1058,7 +1067,7 @@ export function CaptionStudio({
                               className="font-mono text-xs text-accent"
                               onClick={() => {
                                 player.current?.pause();
-                                player.current?.seekTo(w.startFrame);
+                                setSeek((old) => ({ frame: w.startFrame, serial: (old?.serial ?? 0) + 1 }));
                               }}
                             >
                               {stamp(w.startFrame)}
@@ -1368,7 +1377,10 @@ export function CaptionStudio({
                                 className="text-accent"
                                 onClick={() => {
                                   player.current?.pause();
-                                  player.current?.seekTo(cue.startFrame);
+                                  setSeek((old) => ({
+                                    frame: cue.startFrame,
+                                    serial: (old?.serial ?? 0) + 1,
+                                  }));
                                 }}
                               >
                                 {stamp(cue.startFrame)} – {stamp(cue.endFrame)}

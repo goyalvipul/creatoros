@@ -555,3 +555,5 @@ UGC clean exports: the workspace no longer injects a default disclosure overlay 
 Caption Studio P0 candidate: see docs/kemokem-video-processing.md. Separate UGC captioning from Smart Edit, preserve original exports and use existing signed job lifecycle. No migration; update Windows agent, worker bundle and renderer dependencies together. Real campaign acceptance remains required.
 
 Caption Studio P1: see docs/kemokem-video-processing.md. Preserve P0 and original audio. Translation requires configured Gemini and explicit consent; no live paid calls during validation. Render & Download is browser-session scoped and tied to the returned run ID. Update worker and renderer together; no new Go agent required.
+
+PR #75 lightweight PWA preview update: static caption thumbnails, on-demand players and shared lazy fonts; bounded private 360p playback proxy only, original media remains the export source. See docs/kemokem-video-processing.md. 38/38 frame parity and P1 smoke passed; installed-PWA acceptance pending.

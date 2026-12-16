@@ -19,41 +19,7 @@ import {
   type CaptionTranslation,
 } from '@creatoros/domain/ugc-captions';
 import { CaptionIcon } from './CaptionIcon';
-import '@fontsource/inter/400.css';
-import '@fontsource/inter/700.css';
-import '@fontsource/inter/900.css';
-import '@fontsource/montserrat/400.css';
-import '@fontsource/montserrat/700.css';
-import '@fontsource/montserrat/900.css';
-import '@fontsource/anton/400.css';
-import '@fontsource/bebas-neue/400.css';
-import '@fontsource/poppins/400.css';
-import '@fontsource/poppins/700.css';
-import '@fontsource/poppins/900.css';
-import '@fontsource/oswald/400.css';
-import '@fontsource/oswald/700.css';
-import '@fontsource/barlow-condensed/400.css';
-import '@fontsource/barlow-condensed/700.css';
-import '@fontsource/barlow-condensed/900.css';
-import '@fontsource/playfair-display/400.css';
-import '@fontsource/playfair-display/400-italic.css';
-import '@fontsource/playfair-display/700.css';
-import '@fontsource/playfair-display/900.css';
-import '@fontsource/cormorant-garamond/400.css';
-import '@fontsource/cormorant-garamond/400-italic.css';
-import '@fontsource/cormorant-garamond/700.css';
-import '@fontsource/caveat/400.css';
-import '@fontsource/caveat/700.css';
-import '@fontsource/noto-sans-devanagari/400.css';
-import '@fontsource/noto-sans-devanagari/700.css';
-import '@fontsource/noto-sans-gurmukhi/400.css';
-import '@fontsource/noto-sans-gurmukhi/700.css';
-import '@fontsource/roboto-mono/400.css';
-import '@fontsource/roboto-mono/700.css';
-import '@fontsource/dm-sans/400.css';
-import '@fontsource/dm-sans/700.css';
-import '@fontsource/dm-sans/900.css';
-import '@fontsource/archivo-black/400.css';
+import { loadBundledFont } from './font-loader';
 
 const single = new Set(['Anton', 'Bebas Neue', 'Archivo Black']);
 const noBlack = new Set([
@@ -197,8 +163,17 @@ export function CaptionLayer({
   const [loaded, setLoaded] = useState(false);
   const fontData = d.customFont?.data;
   const family = useMemo(() => uploadedFamily(fontData), [fontData]);
-  const [handle] = useState(() =>
-    getRemotionEnvironment().isRendering ? delayRender('Loading bundled caption fonts') : null,
+  const sourceText = useMemo(
+    () =>
+      words
+        .filter((w) => !w.hidden)
+        .map((w) => w.text)
+        .join(' '),
+    [words],
+  );
+  const translationText = useMemo(
+    () => (translation && translation.mode !== 'off' ? translation.cues.map((c) => c.text).join(' ') : ''),
+    [translation],
   );
   const group = useMemo(() => captionPhrases(words, d.maxWords), [words, d.maxWords]);
   const current = group.find(
@@ -206,14 +181,29 @@ export function CaptionLayer({
   );
   useEffect(() => {
     let dead = false;
+    const handle = getRemotionEnvironment().isRendering ? delayRender('Loading bundled caption fonts') : null;
     let uploaded: FontFace | undefined;
     setLoaded(false);
-    const faces = new Set<string>();
-    for (const f of [d.font, d.accentFont, 'Inter', 'Noto Sans Devanagari', 'Noto Sans Gurmukhi'] as const) {
-      for (const w of [d.weight, d.accentWeight]) faces.add(weightFor(f, w) + ' 60px "' + f + '"');
+    const requests = new Map<string, { family: string; weight: string; italic: boolean; text: string }>();
+    function add(family: string, weight: string, italic: boolean, text: string) {
+      const key = family + ':' + weight + ':' + italic;
+      const previous = requests.get(key);
+      requests.set(key, { family, weight, italic, text: (previous?.text ?? '') + text });
     }
-    for (const f of [d.font, d.accentFont])
-      if (['Playfair Display', 'Cormorant Garamond'].includes(f)) faces.add('italic 400 60px "' + f + '"');
+    // Load the normal and accent faces; only request Indic fonts for scripts present.
+    for (const f of [d.font, d.accentFont]) {
+      for (const w of [d.weight, d.accentWeight]) add(f, weightFor(f, w), false, sourceText || 'Caption');
+      if (['Playfair Display', 'Cormorant Garamond'].includes(f))
+        add(f, '400', true, sourceText || 'Caption');
+    }
+    for (const f of ['Noto Sans Devanagari', 'Noto Sans Gurmukhi'] as const) {
+      const text = (sourceText + ' ' + translationText)
+        .split(/\s+/u)
+        .filter((t) => captionFont(t, 'Inter') === f)
+        .join(' ');
+      if (text) for (const w of [d.weight, d.accentWeight, '400']) add(f, weightFor(f, w), false, text);
+    }
+    if (translationText) add('Inter', '400', false, translationText);
     const custom = d.customFont;
     const loadCustom = async () => {
       if (!custom) return;
@@ -222,7 +212,10 @@ export function CaptionLayer({
       await uploaded.load();
       if (!dead) document.fonts.add(uploaded);
     };
-    Promise.all([...Array.from(faces, (f) => document.fonts.load(f, 'Caption हिन्दी ਪੰਜਾਬੀ')), loadCustom()])
+    Promise.all([
+      ...Array.from(requests.values(), (r) => loadBundledFont(r.family, r.weight, r.italic, r.text)),
+      loadCustom(),
+    ])
       .then(() => {
         if (!dead) setLoaded(true);
         if (handle !== null) continueRender(handle);
@@ -235,7 +228,7 @@ export function CaptionLayer({
       dead = true;
       if (uploaded) document.fonts.delete(uploaded);
     };
-  }, [d.font, d.accentFont, d.weight, d.accentWeight, d.customFont, family, handle]);
+  }, [d.font, d.accentFont, d.weight, d.accentWeight, d.customFont, family, sourceText, translationText]);
   const scale = width / 1080;
   const maxWidth = (Math.min(d.width, 2 * Math.min(d.x, 100 - d.x) - 3) * width) / 100;
   const boxWidth = Math.max(width * 0.12, maxWidth);
@@ -606,16 +599,16 @@ export function CaptionLayer({
     </>
   );
 }
+const sampleWords = [
+  { text: 'Find', startFrame: 0, endFrame: 15 },
+  { text: 'your', startFrame: 15, endFrame: 30 },
+  { text: 'signature', startFrame: 30, endFrame: 53, emphasis: true },
+  { text: 'style.', startFrame: 53, endFrame: 75 },
+];
 export function CaptionSample({ design }: { design: CaptionDesign }) {
-  const words = [
-    { text: 'Find', startFrame: 0, endFrame: 15 },
-    { text: 'your', startFrame: 15, endFrame: 30 },
-    { text: 'signature', startFrame: 30, endFrame: 53, emphasis: true },
-    { text: 'style.', startFrame: 53, endFrame: 75 },
-  ];
   return (
     <AbsoluteFill style={{ background: 'radial-gradient(ellipse at 35% 15%, #6f5b52, #20242c 65%)' }}>
-      <CaptionLayer words={words} design={design} />
+      <CaptionLayer words={sampleWords} design={design} />
     </AbsoluteFill>
   );
 }

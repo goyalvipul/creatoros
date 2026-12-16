@@ -14,6 +14,7 @@ export async function bundleForJob(jobDir, publicDir, status = console.log) {
     'apps/web/creative-renderer/CreativeComposition.tsx',
     'apps/web/creative-renderer/CaptionLayer.tsx',
     'apps/web/creative-renderer/CaptionIcon.tsx',
+    'apps/web/creative-renderer/font-loader.ts',
     'packages/domain/src/ugc-captions.ts',
     'packages/domain/src/ugc-creative.ts',
     'apps/web/package.json',

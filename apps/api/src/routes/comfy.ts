@@ -1,6 +1,7 @@
 import { Readable } from 'node:stream';
 import { createReadStream } from 'node:fs';
 import { sendUgcVideo } from '../ugc-export-media';
+import { prepareUgcPreview } from '../ugc-preview-media';
 import { attachmentHeaders } from '../attachment';
 import multipart from '@fastify/multipart';
 import type { FastifyInstance } from 'fastify';
@@ -271,19 +272,36 @@ export async function comfyRoutes(app: FastifyInstance, deps: AppDeps): Promise<
       .header('x-content-type-options', 'nosniff')
       .send(photo.bytes);
   });
+  route(
+    {
+      method: 'POST',
+      url: '/comfy/ugc/exports/:id/prepare-preview',
+      tag: 'ComfyUI',
+      summary: 'Prepare a private low-resolution playback proxy',
+      role: 'OWNER',
+      params: idParam,
+      body: z.object({}).strict(),
+    },
+    async ({ ctx, params }) => {
+      await prepareUgcPreview(await openUgcExport(ctx, params.id));
+      return { ready: true };
+    },
+  );
   // Streaming replies must bypass the JSON-envelope router. Fastify does not
   // mark a streaming response sent until its headers are written.
   app.get('/comfy/ugc/exports/:id', async (req, reply) => {
     if (!req.session) throw unauthorized();
     if (req.session.role !== 'OWNER') throw forbidden();
     const { id } = idParam.parse(req.params);
-    const file = await openUgcExport(ctxFor(deps, req), id);
-    if (
-      z
-        .object({ download: z.literal('1').optional() })
-        .passthrough()
-        .parse(req.query).download === '1'
-    )
+    const original = await openUgcExport(ctxFor(deps, req), id);
+    const query = z
+      .object({ download: z.literal('1').optional(), preview: z.literal('1').optional() })
+      .passthrough()
+      .parse(req.query);
+    // Download always refers to the original immutable export, never a playback proxy.
+    const file =
+      query.preview === '1' && query.download !== '1' ? await prepareUgcPreview(original) : original;
+    if (query.download === '1')
       reply.header('content-disposition', 'attachment; filename="kemokem-' + id + '.mp4"');
     return sendUgcVideo(reply, req.headers.range, file);
   });

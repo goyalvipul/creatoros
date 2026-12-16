@@ -1,9 +1,9 @@
 'use client';
 import { useState, useRef, useEffect } from 'react';
-import { Player, type PlayerRef } from '@remotion/player';
+import type { PlayerRef } from '@remotion/player';
+import { DeferredUgcPreview } from './ugc-preview';
 import { Button, Card, CardTitle, Notice } from '@/components/ui';
 import { useApi, put, del } from '@/lib/api';
-import { CreativeComposition as Composition } from '../../../../creative-renderer/CreativeComposition';
 import {
   applyCreativeTemplate,
   builtinCreativeTemplates,
@@ -45,6 +45,7 @@ export function CreativeEditor({
   const [wordPage, setWordPage] = useState(0);
   const [templateJson, setTemplateJson] = useState('');
   const [compareId, setCompareId] = useState('');
+  const mainPreview = useRef<PlayerRef>(null);
   const path = '/comfy/ugc/templates/' + brandId;
   const library = useApi<Templates>(path);
   const ready = exports.filter(
@@ -250,25 +251,12 @@ export function CreativeEditor({
               </label>
               <div className="mx-auto max-w-[280px] overflow-hidden rounded-lg bg-black">
                 {ready.some((e) => e.id === spec.sourceExportId) && (
-                  <Player
-                    component={Composition}
-                    inputProps={{
-                      spec,
-                      src: new URL(source(spec.sourceExportId), window.location.origin).href,
-                      photos: Object.fromEntries(
-                        Object.entries(photoUrls).map(([k, v]) => [
-                          k,
-                          new URL(v, window.location.origin).href,
-                        ]),
-                      ),
-                      guides,
-                    }}
-                    fps={30}
-                    durationInFrames={spec.durationFrames}
-                    compositionWidth={1080}
-                    compositionHeight={1920}
-                    controls
-                    style={{ width: '100%' }}
+                  <DeferredUgcPreview
+                    key={spec.sourceExportId}
+                    spec={spec}
+                    photos={photoUrls}
+                    guides={guides}
+                    playerRef={mainPreview}
                   />
                 )}
               </div>
@@ -773,24 +761,15 @@ function FrameCompare({ item, photos }: { item: SmartExport; photos: Record<stri
       <div className="grid grid-cols-2 gap-2">
         <div>
           <p className="text-xs text-muted">Saved composition preview</p>
-          <Player
-            ref={preview}
-            component={Composition}
-            inputProps={{
-              spec,
-              src: new URL(source(spec.sourceExportId), window.location.origin).href,
-              photos: Object.fromEntries(
-                Object.entries(photos).map(([k, v]) => [k, new URL(v, window.location.origin).href]),
-              ),
-              guides: false,
-              muted: true,
-            }}
-            fps={30}
-            durationInFrames={spec.durationFrames}
-            compositionWidth={1080}
-            compositionHeight={1920}
+          <DeferredUgcPreview
+            spec={spec}
+            photos={photos}
+            guides={false}
             controls={false}
-            style={{ width: '100%' }}
+            playerRef={preview}
+            seek={{ frame, serial: frame }}
+            forceOriginal
+            muted
           />
         </div>
         <div>

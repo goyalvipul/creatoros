@@ -60,7 +60,7 @@ async function encoderFor(requested: VideoManifest['encoder']): Promise<UgcEncod
         '-f',
         'lavfi',
         '-i',
-        'color=size=128x128:rate=30',
+        'color=size=320x320:rate=30',
         '-frames:v',
         '1',
         '-c:v',

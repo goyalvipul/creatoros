@@ -102,11 +102,14 @@ export function LiveDepthMatte({
       }
       if (playing && confidence.paused && !confidence.seeking && !starting) {
         starting = true;
-        void confidence.play().catch(() => {
-          if (!cancelled) hide('failed');
-        }).finally(() => {
-          starting = false;
-        });
+        void confidence
+          .play()
+          .catch(() => {
+            if (!cancelled) hide('failed');
+          })
+          .finally(() => {
+            starting = false;
+          });
       }
       if (playing) confidence.playbackRate = original.playbackRate * clock.rate;
       if (original.seeking || confidence.seeking || confidence.readyState < 2 || !clock.aligned) {
@@ -114,7 +117,13 @@ export function LiveDepthMatte({
         return;
       }
       const { threshold, feather, maskOnly } = settings.current;
-      const key = [Math.round(original.currentTime * fps), Math.round(confidence.currentTime * fps), threshold, feather, maskOnly].join(':');
+      const key = [
+        Math.round(original.currentTime * fps),
+        Math.round(confidence.currentTime * fps),
+        threshold,
+        feather,
+        maskOnly,
+      ].join(':');
       if (key === previous && state === 'ready') return;
       try {
         if (threshold !== lastThreshold || feather !== lastFeather) {
@@ -160,7 +169,7 @@ export function LiveDepthMatte({
       cancelled = true;
       cancelAnimationFrame(request);
       confidence.pause();
-      plane.style.visibility = 'hidden';
+      plane.style.visibility = 'visible';
       out.style.visibility = 'hidden';
     };
   }, [source, captions, matteSrc, fps]);
@@ -185,8 +194,19 @@ export function LiveDepthMatte({
         style={{ width: '100%', height: '100%', visibility: 'hidden' }}
       />
       {status !== 'ready' && (
-        <div role="status" style={{ position: 'absolute', bottom: '5%', color: 'white', background: status === 'failed' ? '#933' : '#333', fontSize: 28 }}>
-          {status === 'failed' ? 'Depth preview unavailable. Reload preview.' : 'Synchronizing depth preview…'}
+        <div
+          role="status"
+          style={{
+            position: 'absolute',
+            bottom: '5%',
+            color: 'white',
+            background: status === 'failed' ? '#933' : '#333',
+            fontSize: 28,
+          }}
+        >
+          {status === 'failed'
+            ? 'Depth preview unavailable. Reload preview.'
+            : 'Synchronizing depth preview…'}
         </div>
       )}
     </AbsoluteFill>

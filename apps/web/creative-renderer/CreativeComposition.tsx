@@ -212,7 +212,15 @@ export function CreativeComposition({
         </div>
       )}
       {fontReady && spec.tracks.map((t) => <Track key={t.id} track={t} spec={spec} photos={photos} />)}
-      <div ref={captions} style={{ position: 'absolute', inset: 0, pointerEvents: 'none', visibility: liveDepth ? 'hidden' : 'visible' }}>
+      <div
+        ref={captions}
+        style={{
+          position: 'absolute',
+          inset: 0,
+          pointerEvents: 'none',
+          visibility: liveDepth ? 'hidden' : 'visible',
+        }}
+      >
         {style.captionDesign &&
           style.captions !== 'none' &&
           (spec.words.some((w) => w.speaker !== undefined) && spec.captionSpeakerStyles?.length ? (

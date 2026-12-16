@@ -13,8 +13,8 @@ import {
 } from '@creatoros/domain/ugc-creative';
 import { creativeSource, renderCreativeLocal, transcribeCreativeLocal } from './ugc-creative-media';
 import { readAgentFileBytes } from './agent-file';
-import { mkdir, rename, writeFile, stat } from 'node:fs/promises';
-import { join } from 'node:path';
+import { mkdir, rename, writeFile, stat, lstat } from 'node:fs/promises';
+import { basename, dirname, join, resolve, sep } from 'node:path';
 import { sql } from '@creatoros/db';
 import { z } from 'zod';
 import {
@@ -546,21 +546,37 @@ export async function openUgcExport(ctx: Ctx, exportId: string) {
   const r = await ctx.db.execute(
     sql`select id from ugc_exports where id=${exportId} and org_id=${ctx.orgId} and status='READY'`,
   );
-  if (!r.rows.length) throw notFound('UGC export');
-  const path = join(ctx.env.attachmentsDir, 'ugc-exports', ctx.orgId, exportId + '.mp4');
-  const info = await stat(path).catch(() => null);
+  const row = r.rows[0] as { id: string } | undefined;
+  if (!row) throw notFound('UGC export');
+  const id = uuid.parse(row.id);
+  const path = storedVideoPath(ctx, 'ugc-exports', id + '.mp4');
+  const info = await lstat(path).catch(() => null);
   if (!info?.isFile()) throw notFound('UGC export file');
-  return { path, size: info.size };
+  return { id, path, size: info.size };
+}
+
+// Generated media lives under a server-owned, organization-scoped directory.
+// Reject path components rather than silently translating them to other filenames.
+function storedVideoPath(ctx: Ctx, area: 'ugc-exports' | 'ugc-depth', filename: string) {
+  const orgId = uuid.parse(ctx.orgId);
+  const dir = resolve(ctx.env.attachmentsDir, area, orgId);
+  if (filename !== basename(filename) || !/^[a-zA-Z0-9.-]+\.mp4$/.test(filename))
+    throw badRequest('Invalid generated media filename.');
+  const path = resolve(dir, basename(filename));
+  if (!path.startsWith(dir + sep)) throw badRequest('Invalid generated media path.');
+  return path;
 }
 function mattePath(ctx: Ctx, sourceId: string, mode: CaptionDepthMode) {
-  return join(ctx.env.attachmentsDir, 'ugc-depth', ctx.orgId, sourceId + '-' + mode + '-v1.mp4');
+  const id = uuid.parse(sourceId);
+  const quality = captionDepthModeSchema.parse(mode);
+  return storedVideoPath(ctx, 'ugc-depth', id + '-' + quality + '-v1.mp4');
 }
 export async function openUgcMatte(ctx: Ctx, sourceId: string, mode: CaptionDepthMode) {
   const id = uuid.parse(sourceId);
   const validatedMode = captionDepthModeSchema.parse(mode);
-  await openUgcExport(ctx, id);
-  const path = mattePath(ctx, id, validatedMode);
-  const info = await stat(path).catch(() => null);
+  const source = await openUgcExport(ctx, id);
+  const path = mattePath(ctx, source.id, validatedMode);
+  const info = await lstat(path).catch(() => null);
   return info?.isFile() && info.size > 0 && info.size <= 64 * 1024 * 1024
     ? { path, size: info.size, revision: String(info.mtimeMs) }
     : null;
@@ -703,9 +719,10 @@ async function advanceCreative(ctx: Ctx, brandId: string, c: Campaign, run: Run,
       recipe.composition.sourceExportId,
       recipe.composition.captionDepth?.mode ?? 'person',
     );
-    await mkdir(join(ctx.env.attachmentsDir, 'ugc-depth', ctx.orgId), { recursive: true, mode: 0o700 });
-    await writeFile(path + '.' + run.id + '.tmp', result.bytes, { mode: 0o600 });
-    await rename(path + '.' + run.id + '.tmp', path);
+    await mkdir(dirname(path), { recursive: true, mode: 0o700 });
+    const temporary = path + '.' + randomUUID() + '.tmp';
+    await writeFile(temporary, result.bytes, { mode: 0o600, flag: 'wx' });
+    await rename(temporary, path);
     p.phase = 'done';
     p.stage = 'Foreground matte cached';
     run.status = 'SUCCEEDED';

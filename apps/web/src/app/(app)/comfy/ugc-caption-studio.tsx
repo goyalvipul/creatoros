@@ -1364,6 +1364,25 @@ export function CaptionStudio({
                   </div>
                   <div className="rounded-xl border border-border p-3 space-y-3">
                     <h3 className="font-semibold">Speaker detection &amp; styles</h3>
+                    <label className={label}>
+                      Expected speaker count
+                      <select
+                        className={field}
+                        value={spec.captionExpectedSpeakers ?? 0}
+                        onChange={(e) => update({ captionExpectedSpeakers: Number(e.target.value) })}
+                      >
+                        <option value={0}>Auto detect</option>
+                        {Array.from({ length: 8 }, (_, i) => (
+                          <option key={i} value={i + 1}>
+                            {i + 1}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <p className="text-xs text-muted">
+                      Set the actual number if known. Automatic clustering may split one voice into several
+                      labels.
+                    </p>
                     <p className="text-xs text-muted">
                       Automatically label the existing transcript without transcribing it again. Labels are
                       anonymous and editable. Up to eight speakers; uncertain words remain unassigned. No

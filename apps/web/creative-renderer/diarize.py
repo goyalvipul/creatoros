@@ -12,6 +12,9 @@ segmentation = Path(os.environ["UGC_DIARIZATION_SEGMENTATION"]).resolve(strict=T
 embedding = Path(os.environ["UGC_DIARIZATION_EMBEDDING"]).resolve(strict=True)
 if not segmentation.is_file() or not embedding.is_file():
     raise ValueError("Configure local diarization ONNX models.")
+expected = int(sys.argv[4]) if len(sys.argv) > 4 else 0
+if not 0 <= expected <= 8:
+    raise ValueError("Expected speaker count must be auto or 1–8.")
 config = sherpa_onnx.OfflineSpeakerDiarizationConfig(
     segmentation=sherpa_onnx.OfflineSpeakerSegmentationModelConfig(
         pyannote=sherpa_onnx.OfflineSpeakerSegmentationPyannoteModelConfig(
@@ -19,7 +22,7 @@ config = sherpa_onnx.OfflineSpeakerDiarizationConfig(
         )
     ),
     embedding=sherpa_onnx.SpeakerEmbeddingExtractorConfig(model=str(embedding)),
-    clustering=sherpa_onnx.FastClusteringConfig(num_clusters=-1, threshold=0.5),
+    clustering=sherpa_onnx.FastClusteringConfig(num_clusters=expected or -1, threshold=0.5),
     min_duration_on=0.3,
     min_duration_off=0.5,
 )

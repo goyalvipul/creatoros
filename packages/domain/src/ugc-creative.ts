@@ -81,6 +81,7 @@ export const creativeCompositionSchema = z
     captionSpeakerStyles: captionSpeakerStylesSchema.optional(),
     captionDepth: captionDepthSchema.optional(),
     captionAnalyzeSpeakers: z.boolean().optional(),
+    captionExpectedSpeakers: z.number().int().min(0).max(8).optional(),
     beats: z.array(frame).max(1200),
     autoTranscribe: z.boolean(),
     autoBeats: z.boolean(),

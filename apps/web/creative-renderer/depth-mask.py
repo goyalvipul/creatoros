@@ -43,9 +43,11 @@ try:
                 raise ValueError(f"Source ended before depth frame {i}.")
             image = mp.Image(image_format=mp.ImageFormat.SRGB, data=np.frombuffer(raw, dtype=np.uint8).reshape(h, w, 3))
             masks = segmenter.segment_for_video(image, round(i * 1000 / 30)).confidence_masks
-            if not masks or len(masks) != 2:
-                raise ValueError("Depth Layer requires the two-class selfie segmentation model.")
-            person = masks[1].numpy_view()
+            if not masks or len(masks) not in (1, 2):
+                raise ValueError("Depth Layer requires a selfie segmentation foreground confidence mask.")
+            # Legacy selfie models expose a single foreground probability; two-channel models
+            # expose background (0) and foreground (1). Only provision compatible selfie models.
+            person = np.squeeze(masks[-1].numpy_view())
             if person.shape != (h, w) or not np.isfinite(person).all():
                 raise ValueError("Invalid segmentation mask.")
             # Smooth transition around confidence threshold, without temporal trails across cuts.

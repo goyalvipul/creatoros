@@ -87,6 +87,7 @@ if (spec.captionAnalyzeSpeakers) {
       join(dir, 'speech.wav'),
       join(dir, 'speaker-segments.json'),
       String(spec.durationFrames),
+      String(spec.captionExpectedSpeakers ?? 0),
     ],
     {
       timeout: 5 * 60000,

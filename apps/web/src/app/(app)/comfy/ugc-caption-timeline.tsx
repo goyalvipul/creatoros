@@ -1,5 +1,6 @@
 'use client';
 import { useState } from 'react';
+import { TimelineClip } from './ugc-timeline-clip';
 import { Button } from '@/components/ui';
 import { ProfileFileLabel, ProfileLibraryPicker } from '../settings/creator-production-assets';
 import type { CreativeComposition, TimedText, TimedAudio } from '@creatoros/domain/ugc-creative';
@@ -83,40 +84,47 @@ export function CaptionTimeline({
     onChange({ textOverlays: texts.map((t) => (t.id === id ? { ...t, ...p } : t)) });
   const changeAudio = (id: string, p: Partial<TimedAudio>) =>
     onChange({ audioTracks: audio.map((t) => (t.id === id ? { ...t, ...p } : t)) });
-  const clip = (t: { id: string; startFrame: number; endFrame: number }, name: string, color: string) => (
-    <button
-      type="button"
-      key={t.id}
-      title={name + ' · ' + seconds(t.startFrame) + '–' + seconds(t.endFrame) + 's'}
-      className="relative block h-7 w-full rounded bg-panel2 text-left"
-      onClick={() => seek(t.startFrame)}
-    >
-      <span
-        className={'absolute inset-y-1 overflow-hidden rounded px-1 text-xs font-medium ' + color}
-        style={{
-          left: (100 * t.startFrame) / spec.durationFrames + '%',
-          width: (100 * (t.endFrame - t.startFrame)) / spec.durationFrames + '%',
-        }}
-      >
-        {name}
-      </span>
-    </button>
-  );
   return (
     <div className="min-w-0 space-y-4">
       <div className="space-y-2 rounded-xl border border-border p-3">
         <h3 className="text-sm font-semibold">Timeline · {seconds(spec.durationFrames)}s</h3>
         <p className="text-xs text-muted">
-          Click a clip to seek to its start. Text and audio use frame-accurate start/end times. The source
-          video and soundtrack are preserved.
+          Drag a clip to move it; pull either edge to change its duration. Click to seek. Arrow keys move or
+          resize the focused control by one frame (Shift: one second). Exact timing fields remain below.
         </p>
-        <div className="flex justify-between text-xs text-muted">
-          <span>0s</span>
-          <span>{seconds(spec.durationFrames / 2)}s</span>
-          <span>{seconds(spec.durationFrames)}s</span>
+        <div className="overflow-x-auto">
+          <div className="min-w-[480px] space-y-2 px-4 pb-2">
+            <div className="flex justify-between text-xs text-muted">
+              <span>0s</span>
+              <span>{seconds(spec.durationFrames / 2)}s</span>
+              <span>{seconds(spec.durationFrames)}s</span>
+            </div>
+            {texts.map((t, i) => (
+              <TimelineClip
+                key={'text-' + t.id}
+                item={t}
+                name={'Text ' + (i + 1) + ': ' + t.text}
+                color="bg-accent text-white"
+                duration={spec.durationFrames}
+                disabled={disabled}
+                seek={seek}
+                change={(p) => changeText(t.id, p)}
+              />
+            ))}
+            {audio.map((t, i) => (
+              <TimelineClip
+                key={'audio-' + t.id}
+                item={t}
+                name={'Audio ' + (i + 1)}
+                color="bg-emerald-700 text-white"
+                duration={spec.durationFrames}
+                disabled={disabled}
+                seek={seek}
+                change={(p) => changeAudio(t.id, p)}
+              />
+            ))}
+          </div>
         </div>
-        {texts.map((t) => clip(t, t.text, 'bg-accent text-white'))}
-        {audio.map((t, i) => clip(t, 'Audio ' + (i + 1), 'bg-emerald-700 text-white'))}
         {!texts.length && !audio.length && <p className="text-xs text-muted">No additional clips yet.</p>}
       </div>
       <div className="space-y-3">
@@ -245,9 +253,9 @@ export function CaptionTimeline({
           />
         )}
         <p className="text-xs text-muted">
-          Choose indexed music, speech or sound effects you have rights to use. Audio is mixed with the
-          existing soundtrack and stops at the clip end or when the file ends. Keep gains low when adding
-          music under speech.
+          Choose indexed music, speech or sound effects you have rights to use. Moving or resizing a clip
+          keeps its source trim-in unchanged. Audio is mixed with the existing soundtrack and stops at the
+          clip end or when the file ends. Keep gains low when adding music under speech.
         </p>
         {audio.map((t, i) => (
           <div className="space-y-2 rounded-xl border border-border p-3" key={t.id}>

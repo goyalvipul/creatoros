@@ -49,3 +49,47 @@ describe('shared animations', () => {
     ).toBe(false);
   });
 });
+
+import {
+  animationCatalog,
+  rankAnimations,
+  validateGeneratedAnimation,
+  animationResearchBriefSchema,
+} from './animation';
+describe('research-first resolver', () => {
+  it('ranks creator-saved configs alongside built-ins and rejects unavailable slots', () => {
+    const c = {
+      ...animationPresets[0]!.config,
+      profile: { intent: 'introduce', category: 'Showcase', visualTags: ['technical', 'clean'] },
+    };
+    const brief = {
+      intent: 'introduce',
+      availableSlots: 1,
+      visualTags: ['technical', 'clean'],
+      palette: [c.background.color],
+      durationFrames: 150,
+    };
+    const ranked = rankAnimations(
+      brief,
+      animationCatalog([{ id: '11111111-1111-4111-8111-111111111111', config: c }]),
+    );
+    expect(ranked[0]?.candidate.id).toBe('saved:11111111-1111-4111-8111-111111111111');
+    expect(ranked[0]?.decision).toBe('reuse');
+    expect(rankAnimations({ ...brief, availableSlots: 0 })).toEqual([]);
+    expect(rankAnimations({ ...brief, requiredEffects: ['rotate'] })).toEqual([]);
+  });
+  it('rejects malformed research and unsupported generated copy', () => {
+    expect(animationResearchBriefSchema.safeParse({ intent: 'hook', availableSlots: 7 }).success).toBe(false);
+    const c = animationPresets[0]!.config;
+    expect(() =>
+      validateGeneratedAnimation(c, { intent: 'introduce', availableSlots: 1, approvedText: [] }),
+    ).toThrow('approved research copy');
+    expect(
+      validateGeneratedAnimation(c, {
+        intent: 'introduce',
+        availableSlots: 1,
+        approvedText: c.layers.filter((l) => l.kind === 'text').map((l) => l.text),
+      }).profile?.intent,
+    ).toBe('introduce');
+  });
+});

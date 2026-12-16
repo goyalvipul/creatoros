@@ -21,6 +21,7 @@ import { badRequest, notFound, conflict, systemCtx, type Ctx, type Db, type Serv
 export const animationJobInput = z
   .object({
     config: animationConfigSchema,
+    projectId: z.uuid().optional(),
     bindings: z.array(z.uuid().nullable()).max(6),
     soundtrack: z
       .object({ fileId: z.uuid(), volume: z.number().min(0).max(1) })
@@ -76,7 +77,7 @@ export function standaloneRecipe(id: string, input: AnimationJobInput): Creative
 export async function listAnimationJobs(ctx: Ctx, brandId: string) {
   await checkBrand(ctx, brandId);
   const r = await ctx.db.execute(
-    sql`select id,name,status,detail,byte_size,created_at,updated_at,recipe->>'standaloneAspect' as aspect,report from animation_jobs where org_id=${ctx.orgId} and brand_id=${brandId} order by created_at desc limit 100`,
+    sql`select id,name,status,detail,project_id,byte_size,created_at,updated_at,recipe->>'standaloneAspect' as aspect,report from animation_jobs where org_id=${ctx.orgId} and brand_id=${brandId} order by created_at desc limit 100`,
   );
   return r.rows;
 }
@@ -84,6 +85,13 @@ export async function queueAnimationJob(ctx: Ctx, brandId: string, input: Animat
   await checkBrand(ctx, brandId);
   const id = randomUUID(),
     recipe = standaloneRecipe(id, input);
+  if (input.projectId) {
+    const target = await ctx.db.execute(
+      sql`select id from creative_projects where id=${input.projectId} and org_id=${ctx.orgId} and brand_id=${brandId} and deleted_at is null`,
+    );
+    if (!target.rows.length) throw badRequest('The production project must belong to this creator.');
+  }
+
   await ctx.db.transaction(async (tx) => {
     await tx.execute(sql`select id from brands where id=${brandId} and org_id=${ctx.orgId} for update`);
     const count = await tx.execute(
@@ -91,7 +99,7 @@ export async function queueAnimationJob(ctx: Ctx, brandId: string, input: Animat
     );
     if (Number(count.rows[0]?.count) >= 3) throw conflict('Up to 3 active animation renders per creator');
     await tx.execute(
-      sql`insert into animation_jobs(id,org_id,brand_id,name,recipe,status,detail) values(${id},${ctx.orgId},${brandId},${input.config.name},${JSON.stringify(recipe)}::jsonb,'QUEUED','Waiting for processing worker')`,
+      sql`insert into animation_jobs(id,org_id,brand_id,project_id,name,recipe,status,detail) values(${id},${ctx.orgId},${brandId},${input.projectId ?? null},${input.config.name},${JSON.stringify(recipe)}::jsonb,'QUEUED','Waiting for processing worker')`,
     );
   });
   return { id };
@@ -188,4 +196,39 @@ export async function runDueAnimations(db: Db, env: ServiceEnv) {
     });
   }
   return { checked: due.rows.length };
+}
+
+/** Completed output usage, not paid-ad conversion data. */
+export async function animationUsage(ctx: Ctx, brandId: string) {
+  await checkBrand(ctx, brandId);
+  const r = await ctx.db.execute(sql`
+ with uses as (
+ select j.id as export_id,'standalone' as kind,j.status,j.created_at,a
+ from animation_jobs j cross join lateral jsonb_array_elements(coalesce(j.recipe->'composition'->'animations','[]'::jsonb)) a
+ where j.org_id=${ctx.orgId} and j.brand_id=${brandId}
+ union all
+ select e.id,'campaign','READY',e.created_at,a
+ from ugc_exports e cross join lateral jsonb_array_elements(coalesce(e.composition->'animations','[]'::jsonb)) a
+ where e.org_id=${ctx.orgId} and e.brand_id=${brandId} and e.status='READY' and e.edit_kind='creative'
+ )
+ select coalesce(a->'config'->>'originPresetId','custom:'||(a->'config'->>'name')) as id,
+ max(a->'config'->>'name') as name,
+ count(*) filter(where status='READY')::int as completed_clips,
+ count(distinct export_id) filter(where status='READY')::int as completed_exports,
+ count(*) filter(where kind='standalone' and status='FAILED')::int as failed_renders,
+ coalesce(sum(((a->>'endFrame')::int-(a->>'startFrame')::int)/30.0) filter(where status='READY'),0)::float8 as rendered_seconds,
+ max(created_at) as last_used
+ from uses group by 1 order by completed_clips desc,last_used desc limit 100
+ `);
+  return r.rows;
+}
+export async function projectAnimationRenders(ctx: Ctx, projectId: string) {
+  const p = await ctx.db.execute(
+    sql`select id from creative_projects where id=${projectId} and org_id=${ctx.orgId} and deleted_at is null`,
+  );
+  if (!p.rows.length) throw notFound('Project');
+  const r = await ctx.db.execute(
+    sql`select id,name,status,detail,created_at,recipe->>'standaloneAspect' as aspect from animation_jobs where org_id=${ctx.orgId} and project_id=${projectId} order by created_at desc limit 100`,
+  );
+  return r.rows;
 }

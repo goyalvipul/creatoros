@@ -14,6 +14,7 @@ import {
 } from 'remotion';
 import {
   captionGroups,
+  sourceVideoSegments,
   type CreativeComposition as Spec,
   type CreativeOverlay,
 } from '@creatoros/domain/ugc-creative';
@@ -212,7 +213,33 @@ export function CreativeComposition({
   const videoStyle: React.CSSProperties = { width: '100%', height: '100%', objectFit: 'contain' };
   return (
     <AbsoluteFill style={{ backgroundColor: '#000' }}>
-      {getRemotionEnvironment().isRendering ? (
+      {spec.sourceGaps?.length ? (
+        sourceVideoSegments(spec).map((segment) => (
+          <Sequence
+            key={segment.from}
+            from={segment.from}
+            durationInFrames={segment.durationInFrames}
+            layout="none"
+          >
+            {getRemotionEnvironment().isRendering ? (
+              <OffthreadVideo
+                src={media(src)}
+                trimBefore={segment.trimBefore}
+                muted={muted}
+                style={videoStyle}
+              />
+            ) : (
+              <Html5Video
+                src={media(src)}
+                trimBefore={segment.trimBefore}
+                muted={muted}
+                pauseWhenBuffering
+                style={videoStyle}
+              />
+            )}
+          </Sequence>
+        ))
+      ) : getRemotionEnvironment().isRendering ? (
         <OffthreadVideo src={media(src)} muted={muted} style={videoStyle} />
       ) : (
         <div ref={source} style={{ position: 'absolute', inset: 0 }}>

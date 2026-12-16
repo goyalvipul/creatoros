@@ -73,3 +73,55 @@ describe('creative timeline', () => {
     expect(creativeCompositionSchema.safeParse(c).success).toBe(true);
   });
 });
+
+import { animationPresets } from './animation';
+import {
+  insertAnimationSegment,
+  removeAnimationSegment,
+  sourceDurationFrames,
+  sourceVideoSegments,
+} from './ugc-creative';
+describe('duration increasing animation inserts', () => {
+  const a = {
+    id: 'new-animation',
+    startFrame: 30,
+    endFrame: 180,
+    mode: 'replace' as const,
+    config: animationPresets[0]!.config,
+    assets: ['product'],
+  };
+  it('maps immutable source frames, shifts downstream audio/captions and reverses cleanly', () => {
+    const c = newCreativeComposition(source, 300);
+    c.words = [
+      { text: 'first', startFrame: 0, endFrame: 20 },
+      { text: 'next', startFrame: 30, endFrame: 45 },
+    ];
+    c.audioTracks = [
+      { id: 'music', fileId: source, startFrame: 30, endFrame: 300, trimBefore: 20, volume: 0.5 },
+    ];
+    c.beats = [10, 30, 200];
+    const r = insertAnimationSegment(c, a, 30);
+    expect(r.durationFrames).toBe(450);
+    expect(sourceDurationFrames(r)).toBe(300);
+    expect(sourceVideoSegments(r)).toEqual([
+      { from: 0, durationInFrames: 30, trimBefore: 0 },
+      { from: 180, durationInFrames: 270, trimBefore: 30 },
+    ]);
+    expect(r.words[1]?.startFrame).toBe(180);
+    expect(r.audioTracks?.[0]?.trimBefore).toBe(20);
+    expect(r.beats).toEqual([10, 180, 350]);
+    const back = removeAnimationSegment(r, a.id);
+    expect(back.words).toEqual(c.words);
+    expect(back.audioTracks).toEqual(c.audioTracks);
+    expect(back.durationFrames).toBe(300);
+    expect(back.sourceGaps).toEqual([]);
+  });
+  it('rejects cuts through existing clips, incompatible analysis and orphaned gaps', () => {
+    const c = newCreativeComposition(source, 300);
+    c.words = [{ text: 'midword', startFrame: 20, endFrame: 40 }];
+    expect(() => insertAnimationSegment(c, a, 30)).toThrow('Choose a cut');
+    const r = insertAnimationSegment({ ...c, words: [] }, a, 30);
+    expect(creativeCompositionSchema.safeParse({ ...r, animations: [] }).success).toBe(false);
+    expect(creativeCompositionSchema.safeParse({ ...r, autoBeats: true }).success).toBe(false);
+  });
+});

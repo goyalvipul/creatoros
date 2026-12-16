@@ -1052,6 +1052,17 @@ function SceneCard({
   const [mode, setMode] = useState(scene.mode === 'broll' ? 'broll' : 'vocal');
   const [continuity, setContinuity] = useState(scene.continuity === 'context' ? 'context' : 'shot');
   const [showPrior, setShowPrior] = useState(false);
+  const [animationOpen, setAnimationOpen] = useState(false);
+  const [animationId, setAnimationId] = useState('');
+  const animationRenders = useApi<{ id: string; name: string; aspect: string; durationFrames: number }[]>(
+    animationOpen ? '/long-videos/' + projectId + '/animations' : null,
+  );
+  const matchingAnimations = (animationRenders.data ?? []).filter(
+    (a) =>
+      a.aspect === (portrait ? '9:16' : '16:9') &&
+      a.durationFrames / 30 + 1 / 30 >= (scene.endMs - scene.startMs) / 1000,
+  );
+
   const [previewError, setPreviewError] = useState(false);
   const [repairing, setRepairing] = useState(false);
   const [previewRevision, setPreviewRevision] = useState(0);
@@ -1432,6 +1443,63 @@ function SceneCard({
         />
       </div>
       {scene.error ? <p className="mt-2 text-sm text-red-500">{scene.error}</p> : null}
+      <div className="mt-3 rounded border border-border p-2">
+        <Button size="sm" onClick={() => setAnimationOpen(!animationOpen)}>
+          {animationOpen ? 'Close animations' : '+ Add Animation'}
+        </Button>
+        {animationOpen && (
+          <div className="space-y-2 mt-2">
+            <p className="text-xs text-muted">
+              Use a rendered animation as this section’s visual take. The song and section timing are
+              preserved; audio from the animation is not used in the long-video export.
+            </p>
+            <button
+              className="text-accent text-xs"
+              onClick={() => {
+                window.location.hash = 'animation';
+              }}
+            >
+              Open Animation Studio
+            </button>
+            {animationRenders.error && <p className="text-xs text-bad">{animationRenders.error.message}</p>}
+            <Select value={animationId} onChange={(e) => setAnimationId(e.target.value)}>
+              <option value="">Choose a matching ready animation</option>
+              {matchingAnimations.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.name} · {(a.durationFrames / 30).toFixed(2)}s
+                </option>
+              ))}
+            </Select>
+            {animationRenders.data && !matchingAnimations.length && (
+              <p className="text-xs text-muted">
+                Render a clip for this creator, at least {((scene.endMs - scene.startMs) / 1000).toFixed(2)}s,
+                in {portrait ? '9:16' : '16:9'}.
+              </p>
+            )}
+            <Button
+              size="sm"
+              disabled={
+                !matchingAnimations.some((a) => a.id === animationId) ||
+                scene.status === 'QUEUED' ||
+                scene.status === 'RUNNING'
+              }
+              onClick={() => {
+                if (
+                  window.confirm(
+                    'Use this animation as the scene’s visual take? The previous take is retained. This section becomes B-roll.',
+                  )
+                )
+                  run(
+                    post('/long-videos/' + projectId + '/scenes/' + scene.id + '/animation', { animationId }),
+                  );
+              }}
+            >
+              Use in this scene
+            </Button>
+          </div>
+        )}
+      </div>
+
       <div className="mt-3 flex flex-wrap items-center gap-2">
         <Button
           onClick={() => run(post(`/long-videos/${projectId}/scenes/${scene.id}/generate`))}

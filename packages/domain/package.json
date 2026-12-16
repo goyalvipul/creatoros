@@ -10,7 +10,8 @@
     "./ugc-model": "./src/ugc-model.ts",
     "./ugc-creative": "./src/ugc-creative.ts",
     "./ugc-captions": "./src/ugc-captions.ts",
-    "./animation": "./src/animation.ts"
+    "./animation": "./src/animation.ts",
+    "./product-cutout": "./src/product-cutout.ts"
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",

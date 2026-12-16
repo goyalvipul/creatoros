@@ -1,5 +1,5 @@
 'use client';
-import { useState, useRef, useMemo, type PointerEvent } from 'react';
+import { useState, useRef, useMemo, useEffect, type PointerEvent } from 'react';
 import { Player, type PlayerRef } from '@remotion/player';
 import { AnimationPlayerScene } from '../../../../creative-renderer/AnimationScene';
 import {
@@ -9,14 +9,17 @@ import {
   animationMotions,
   makeAnimationLayer,
   requiredAnimationSlots,
-  recommendAnimations,
+  animationResearchBriefSchema,
+  animationCatalog,
+  rankAnimations,
+  type AnimationCandidate,
   type AnimationConfig,
   type AnimationLayer,
   type AnimationResearchBrief,
 } from '@creatoros/domain/animation';
 import { builtinCreativeTemplates, type CreativeTemplate } from '@creatoros/domain/ugc-creative';
 import { Button } from '@/components/ui';
-import { useApi, put, del, post } from '@/lib/api';
+import { api, useApi, put, del, post } from '@/lib/api';
 import { useWorkspace } from '@/lib/workspace';
 import { ProfileLibraryPicker } from '../settings/creator-production-assets';
 import { TimelineClip } from './ugc-timeline-clip';
@@ -310,6 +313,71 @@ export function AnimationEditor({
             change={(v) => resize(v * 30)}
           />
         </div>
+        <details className="rounded border border-border p-3">
+          <summary className="font-semibold text-sm">Reusable preset search profile</summary>
+          <p className="text-xs text-muted">
+            Tag this design by its purpose and visual style, not by a previous brand or campaign.
+          </p>
+          <label className={field}>
+            Intent
+            <input
+              className={input}
+              value={config.profile?.intent ?? ''}
+              maxLength={80}
+              placeholder="benefits, hook, action…"
+              onChange={(e) =>
+                patch({
+                  profile: {
+                    intent: e.target.value,
+                    category: config.profile?.category || 'Custom',
+                    visualTags: config.profile?.visualTags ?? [],
+                  },
+                })
+              }
+            />
+          </label>
+          <label className={field}>
+            Category
+            <input
+              className={input}
+              value={config.profile?.category ?? ''}
+              maxLength={80}
+              onChange={(e) =>
+                patch({
+                  profile: {
+                    intent: config.profile?.intent || 'custom',
+                    category: e.target.value,
+                    visualTags: config.profile?.visualTags ?? [],
+                  },
+                })
+              }
+            />
+          </label>
+          <label className={field}>
+            Visual tags (comma separated)
+            <input
+              className={input}
+              defaultValue={config.profile?.visualTags.join(', ') ?? ''}
+              key={config.name}
+              onBlur={(e) =>
+                patch({
+                  profile: {
+                    intent: config.profile?.intent || 'custom',
+                    category: config.profile?.category || 'Custom',
+                    visualTags: e.target.value
+                      .split(',')
+                      .map((s) => s.trim().slice(0, 40))
+                      .filter(Boolean)
+                      .slice(0, 12),
+                  },
+                })
+              }
+            />
+          </label>
+          <Button size="sm" onClick={() => patch({ profile: undefined })}>
+            Clear profile
+          </Button>
+        </details>
         <details open className="rounded border border-border p-3">
           <summary className="font-semibold text-sm">Background & camera</summary>
           <div className="mt-3 grid grid-cols-2 gap-3">
@@ -363,7 +431,7 @@ export function AnimationEditor({
           </div>
         </details>
         <div className="flex flex-wrap gap-2">
-          {(['image', 'text', 'shape', 'particles', 'light', 'line'] as const).map((k) => (
+          {(['image', 'text', 'shape', 'particles', 'light', 'line', 'box3d'] as const).map((k) => (
             <Button
               key={k}
               size="sm"
@@ -408,6 +476,100 @@ export function AnimationEditor({
                 onChange={(e) => layer({ text: e.target.value })}
               />
             </label>
+          )}
+          {l.kind === 'image' && (
+            <div className="space-y-2 rounded border border-border p-2">
+              <label className="flex gap-2 text-xs">
+                <input
+                  type="checkbox"
+                  checked={!!l.cutout}
+                  onChange={(e) =>
+                    layer({ cutout: e.target.checked ? { tolerance: 22, feather: 12 } : undefined })
+                  }
+                />{' '}
+                Remove uniform background automatically
+              </label>
+              {l.cutout && (
+                <>
+                  <p className="text-xs text-muted">
+                    Flat studio backgrounds only. Review the product edges; complex scenes need an original
+                    transparent cutout.
+                  </p>
+                  <label className="flex gap-2 text-xs">
+                    <input
+                      type="checkbox"
+                      checked={!!l.cutout.color}
+                      onChange={(e) =>
+                        layer({ cutout: { ...l.cutout!, color: e.target.checked ? '#FFFFFF' : undefined } })
+                      }
+                    />{' '}
+                    Choose background color instead of automatic corner sampling
+                  </label>
+                  {l.cutout.color && (
+                    <input
+                      aria-label="Background color"
+                      type="color"
+                      value={l.cutout.color}
+                      onChange={(e) => layer({ cutout: { ...l.cutout!, color: e.target.value } })}
+                    />
+                  )}
+                  <Num
+                    name="Cutout tolerance"
+                    value={l.cutout.tolerance}
+                    min={1}
+                    max={120}
+                    change={(v) => layer({ cutout: { ...l.cutout!, tolerance: v } })}
+                  />
+                  <Num
+                    name="Edge feather"
+                    value={l.cutout.feather}
+                    min={0}
+                    max={60}
+                    change={(v) => layer({ cutout: { ...l.cutout!, feather: v } })}
+                  />
+                </>
+              )}
+            </div>
+          )}
+          {l.kind === 'box3d' && l.box3d && (
+            <div className="space-y-2 rounded border border-border p-2">
+              <p className="text-xs text-muted">
+                3D box packaging requires six real, straight-on face images cropped to the face. Not suitable
+                for curved bottles or inferred unseen sides.
+              </p>
+              {['Front', 'Back', 'Left', 'Right', 'Top', 'Bottom'].map((name, i) => (
+                <Num
+                  key={name}
+                  name={name + ' image slot'}
+                  value={l.box3d!.faces[i]! + 1}
+                  min={1}
+                  max={6}
+                  change={(v) => {
+                    const faces = [...l.box3d!.faces] as typeof l.box3d.faces;
+                    faces[i] = v - 1;
+                    layer({ box3d: { ...l.box3d!, faces } });
+                  }}
+                />
+              ))}
+              {(
+                [
+                  ['depth', 5, 100, 1],
+                  ['yaw', -360, 360, 1],
+                  ['pitch', -80, 80, 1],
+                  ['turns', -2, 2, 0.1],
+                ] as const
+              ).map(([k, min, max, step]) => (
+                <Num
+                  key={k}
+                  name={'3D ' + k}
+                  min={min}
+                  max={max}
+                  step={step}
+                  value={l.box3d![k]}
+                  change={(v) => layer({ box3d: { ...l.box3d!, [k]: v } })}
+                />
+              ))}
+            </div>
           )}
           <div className="grid grid-cols-2 gap-3">
             {l.kind === 'image' && (
@@ -550,11 +712,33 @@ function WorkspaceAnimationStudio({ brandId }: { brandId: string }) {
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [research, setResearch] = useState('');
-  const [matches, setMatches] = useState<string[] | null>(null);
+  const [matchedBrief, setMatchedBrief] = useState<AnimationResearchBrief | null>(null);
+  const [candidateId, setCandidateId] = useState('');
+  const [acceptBillable, setAcceptBillable] = useState(false);
   const [busy, setBusy] = useState(false);
   const path = '/comfy/ugc/templates/' + brandId;
   const library = useApi<Saved>(path);
   const jobsPath = '/comfy/animations/' + brandId + '/jobs';
+  const [projectId, setProjectId] = useState('');
+  useEffect(() => {
+    const p = new URLSearchParams(window.location.hash.split('?')[1] ?? '').get('project');
+    if (p && /^[0-9a-f-]{36}$/i.test(p)) setProjectId(p);
+  }, []);
+  const target = useApi<{ id: string; title: string; brandId: string }>(
+    projectId ? '/projects/' + projectId : null,
+  );
+  const usage = useApi<
+    {
+      id: string;
+      name: string;
+      completedClips: number;
+      completedExports: number;
+      failedRenders: number;
+      renderedSeconds: number;
+      lastUsed: string;
+    }[]
+  >(tab === 'Usage' ? '/comfy/animations/' + brandId + '/usage' : null);
+
   type RenderJob = {
     id: string;
     name: string;
@@ -578,10 +762,13 @@ function WorkspaceAnimationStudio({ brandId }: { brandId: string }) {
       setError('');
       const data = animationConfigSchema.parse(config);
       if (!rights) throw Error('Confirm that you have rights to all images, music and claims.');
+      if (projectId && target.data?.brandId !== brandId)
+        throw Error('Select the creator owning this production project or clear the project link.');
       if (requiredAnimationSlots(data).some((i) => !bindings[i]))
         throw Error('Assign every required original image slot.');
       await post(jobsPath, {
         config: data,
+        ...(projectId ? { projectId } : {}),
         bindings: Array.from({ length: bindings.length }, (_, i) => bindings[i] || null),
         ...(soundtrack ? { soundtrack: { fileId: soundtrack, volume } } : {}),
         rightsConfirmed: true,
@@ -597,9 +784,55 @@ function WorkspaceAnimationStudio({ brandId }: { brandId: string }) {
   }
 
   const saved = (library.data?.saved ?? []).filter((s) => s.template.animationConfig);
+  const catalog = animationCatalog(saved.map((s) => ({ id: s.id, config: s.template.animationConfig! })));
+  const ranked = matchedBrief ? rankAnimations(matchedBrief, catalog) : [];
+  const animationPath = '/comfy/animations/' + brandId;
+  function downloadJson(data: unknown, name: string) {
+    const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = name;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+  async function exportCatalog() {
+    try {
+      downloadJson(await api(animationPath + '/catalog'), 'kemokem_animation_catalog.json');
+    } catch (e) {
+      setError(String(e));
+    }
+  }
+  function chooseCandidate(p: AnimationCandidate) {
+    select({
+      ...clone(p.config),
+      ...(p.intent ? { profile: { intent: p.intent, category: p.category, visualTags: p.visualTags } } : {}),
+    });
+  }
+  async function generateDraft() {
+    try {
+      const brief = animationResearchBriefSchema.parse(JSON.parse(research));
+      if (!acceptBillable) throw Error('Confirm AI use first.');
+      setBusy(true);
+      setError('');
+      const result = await post<{ config: AnimationConfig; attempts: number }>(animationPath + '/design', {
+        brief,
+        ...(candidateId ? { candidateId } : {}),
+        acceptBillable: true,
+      });
+      select(animationConfigSchema.parse(result.config));
+      setMessage(
+        'Validated editable AI draft. Review product assets and copy before saving or rendering. Attempts: ' +
+          result.attempts,
+      );
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
   const bind = (i: number, id: string) =>
     setBindings((old) => {
-      const next = [...old];
+      const next = Array.from({ length: Math.max(old.length, i + 1) }, (_, j) => old[j] ?? '');
       next[i] = id;
       return next;
     });
@@ -644,31 +877,26 @@ function WorkspaceAnimationStudio({ brandId }: { brandId: string }) {
   }
   function match() {
     try {
-      const b = JSON.parse(research) as AnimationResearchBrief;
-      if (
-        typeof b.intent !== 'string' ||
-        !Number.isInteger(b.availableSlots) ||
-        b.availableSlots < 0 ||
-        b.availableSlots > 6
-      )
-        throw Error('Use an independently researched intent and availableSlots (0–6).');
-      const found = recommendAnimations(b);
-      setMatches(found.map((p) => p.id));
-      setMessage(
-        found.length
-          ? 'Matching presets found. Review them against the research before using.'
-          : 'No matching preset. Customize an existing configuration or create/import a new one.',
-      );
+      const b = animationResearchBriefSchema.parse(JSON.parse(research));
+      setMatchedBrief(b);
+      setCandidateId('');
       setError('');
+      const results = rankAnimations(b, catalog);
+      setMessage(
+        results.length && results[0]!.decision !== 'create'
+          ? 'Review ranked matches against the independent research. Scores are heuristic fit, not conversion predictions.'
+          : 'No suitable match. Create a new draft or import one from your director kit.',
+      );
     } catch (e) {
       setError(String(e));
     }
   }
-  const choices = animationPresets.filter(
+  const choices = (
+    matchedBrief ? ranked.filter((r) => r.decision !== 'create').map((r) => r.candidate) : catalog
+  ).filter(
     (p) =>
       (category === 'All' || category === p.category) &&
-      (!matches || matches.includes(p.id)) &&
-      (p.config.name + ' ' + p.description).toLowerCase().includes(query.toLowerCase()),
+      (p.name + ' ' + p.description).toLowerCase().includes(query.toLowerCase()),
   );
   return (
     <section className="space-y-4 p-4">
@@ -679,7 +907,7 @@ function WorkspaceAnimationStudio({ brandId }: { brandId: string }) {
         </p>
       </div>
       <div className="flex flex-wrap gap-2">
-        {['Explore', 'Editor', 'My Configurations', 'Render History'].map((t) => (
+        {['Explore', 'Editor', 'My Configurations', 'Render History', 'Usage'].map((t) => (
           <Button key={t} size="sm" onClick={() => setTab(t)} disabled={tab === t}>
             {t}
           </Button>
@@ -695,19 +923,68 @@ function WorkspaceAnimationStudio({ brandId }: { brandId: string }) {
           {message}
         </p>
       )}
+      {projectId && (
+        <div className="rounded border border-border p-3 text-sm">
+          Production project: {target.data?.title ?? 'Loading project…'}{' '}
+          {target.data && target.data.brandId !== brandId && (
+            <span className="text-bad"> · Switch to the project’s creator before rendering.</span>
+          )}{' '}
+          <Button size="sm" onClick={() => setProjectId('')}>
+            Clear link
+          </Button>{' '}
+          <a className="text-accent" href={'/production/' + projectId}>
+            Back to project
+          </a>
+        </div>
+      )}
+      {tab === 'Usage' && (
+        <div className="space-y-3">
+          <p className="text-xs text-muted">
+            Verified completed exports and standalone failures. This is production usage, not CTR, ROAS or ad
+            conversion performance.
+          </p>
+          {usage.error && <p className="text-bad">{usage.error.message}</p>}
+          {!usage.data && <p>Loading usage…</p>}
+          {usage.data?.length === 0 && <p>No rendered animations yet.</p>}
+          {usage.data?.map((r) => (
+            <div key={r.id} className="rounded border border-border p-3">
+              <b>{r.name}</b>
+              <p className="text-xs text-muted">
+                {r.completedClips} completed clips · {r.completedExports} exports ·{' '}
+                {r.renderedSeconds.toFixed(1)} rendered seconds · {r.failedRenders} failed standalone renders
+              </p>
+            </div>
+          ))}
+        </div>
+      )}
       {tab === 'Explore' && (
         <>
           <details className="rounded-xl border border-border p-3">
             <summary>Independent campaign research matching</summary>
             <p className="text-xs text-muted mt-2">
-              Supply a research brief after product research. This is deterministic selection, not automated
-              web research. Supported intents:{' '}
+              Supply the research brief from the OpenArt director after independent product research. Matching
+              searches built-in and saved configurations. Supported built-in intents:{' '}
               {Array.from(new Set(animationPresets.map((p) => p.intent))).join(', ')}.
             </p>
             <textarea
               className={input + ' mt-2 font-mono'}
               rows={4}
-              placeholder={'{"intent":"benefits","availableSlots":2,"category":"Education"}'}
+              placeholder={JSON.stringify(
+                {
+                  intent: 'benefits',
+                  availableSlots: 1,
+                  category: 'Education',
+                  visualTags: ['technical', 'clean'],
+                  durationFrames: 150,
+                  aspect: '9:16',
+                  researchSummary: 'Independent product research',
+                  creativeDirection: 'Explain verified features with calm movement',
+                  approvedText: ['Verified feature'],
+                  sources: [],
+                },
+                null,
+                2,
+              )}
               value={research}
               onChange={(e) => setResearch(e.target.value)}
             />
@@ -718,13 +995,83 @@ function WorkspaceAnimationStudio({ brandId }: { brandId: string }) {
               <Button
                 size="sm"
                 onClick={() => {
-                  setMatches(null);
+                  setMatchedBrief(null);
+                  setCandidateId('');
                   setMessage('');
                 }}
               >
                 Clear match
               </Button>
+              <Button size="sm" onClick={() => void exportCatalog()}>
+                Download current catalog JSON
+              </Button>
             </div>
+            {matchedBrief && (
+              <div className="mt-3 space-y-2">
+                <p className="text-xs text-muted">
+                  Ranking: 30% objective, 25% visual direction, 20% assets/effects, 15% palette, 10% timing
+                  (only supplied criteria are scored). Missing assets/effects disqualify a candidate.
+                </p>
+                {ranked.slice(0, 8).map((r) => (
+                  <div key={r.candidate.id} className="rounded border border-border p-2 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <b>
+                        {r.candidate.name} · {r.candidate.source}
+                      </b>
+                      <span>
+                        {r.score}/100 · {r.decision}
+                      </span>
+                    </div>
+                    <p className="text-muted">
+                      {r.criteria.map((c) => c.name + ' ' + Math.round(c.fit * 100) + '%').join(' · ')}
+                    </p>
+                    <div className="flex gap-2 mt-1">
+                      <Button size="sm" onClick={() => chooseCandidate(r.candidate)}>
+                        Customize manually
+                      </Button>
+                      <Button size="sm" onClick={() => setCandidateId(r.candidate.id)}>
+                        Use as AI starting point
+                      </Button>
+                    </div>
+                  </div>
+                ))}
+                <label className={field}>
+                  AI draft starting point
+                  <select
+                    className={input}
+                    value={candidateId}
+                    onChange={(e) => setCandidateId(e.target.value)}
+                  >
+                    <option value="">New configuration from scratch</option>
+                    {ranked.map((r) => (
+                      <option key={r.candidate.id} value={r.candidate.id}>
+                        {r.candidate.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="flex gap-2 text-xs">
+                  <input
+                    type="checkbox"
+                    checked={acceptBillable}
+                    onChange={(e) => setAcceptBillable(e.target.checked)}
+                  />{' '}
+                  Send this research brief and approved copy to the configured Gemini provider; up to two
+                  billable attempts.
+                </label>
+                <Button size="sm" disabled={busy || !acceptBillable} onClick={() => void generateDraft()}>
+                  {busy
+                    ? 'Generating…'
+                    : candidateId
+                      ? 'Adapt selected configuration with AI'
+                      : 'Generate new configuration with AI'}
+                </Button>
+                <p className="text-xs text-muted">
+                  Gemini must be enabled in AI settings. No web research is performed by this button. Without
+                  a provider, import your director-kit JSON instead.
+                </p>
+              </div>
+            )}
           </details>
           <div className="flex gap-2">
             <input
@@ -738,7 +1085,7 @@ function WorkspaceAnimationStudio({ brandId }: { brandId: string }) {
               value={category}
               onChange={(e) => setCategory(e.target.value)}
             >
-              {['All', 'Showcase', 'Education', 'Persuasion', 'Effects', 'Conversion'].map((c) => (
+              {Array.from(new Set(['All', ...catalog.map((p) => p.category)])).map((c) => (
                 <option key={c}>{c}</option>
               ))}
             </select>
@@ -770,8 +1117,8 @@ function WorkspaceAnimationStudio({ brandId }: { brandId: string }) {
                           bindings.map((id, i) => [String(i), assets.find((a) => a.id === id)?.url ?? '']),
                         ),
                       }}
-                      compositionWidth={1080}
-                      compositionHeight={1920}
+                      compositionWidth={animationDimensions(p.config)[0]}
+                      compositionHeight={animationDimensions(p.config)[1]}
                       fps={30}
                       durationInFrames={p.config.durationFrames}
                       controls
@@ -796,7 +1143,7 @@ function WorkspaceAnimationStudio({ brandId }: { brandId: string }) {
                   {seconds(p.config.durationFrames)}s
                 </p>
                 <p className="text-xs">{p.description}</p>
-                <Button size="sm" onClick={() => select(p.config)}>
+                <Button size="sm" onClick={() => chooseCandidate(p)}>
                   Customize
                 </Button>
               </article>

@@ -121,6 +121,7 @@ export const creativeRecipeSchema = z
   .object({
     composition: creativeCompositionSchema,
     transcriptOnly: z.boolean().optional(),
+    depthPreviewOnly: z.boolean().optional(),
     photos: z.array(z.object({ assetId: id, fileId: z.uuid() }).strict()).max(12),
   })
   .strict()
@@ -136,6 +137,13 @@ export const creativeRecipeSchema = z
         code: 'custom',
         message: 'Transcript job must contain only source media and transcription',
       });
+    if (
+      v.depthPreviewOnly &&
+      (v.transcriptOnly || !v.composition.captionDepth?.enabled || v.composition.autoTranscribe ||
+        v.composition.autoBeats || v.composition.captionAnalyzeSpeakers || v.photos.length ||
+        v.composition.tracks.length)
+    )
+      c.addIssue({ code: 'custom', message: 'Depth preview requires an enabled caption-only composition.' });
     if (v.composition.captionAnalyzeSpeakers && !v.transcriptOnly)
       c.addIssue({ code: 'custom', message: 'Speaker analysis must be a transcript-only job.' });
     if (

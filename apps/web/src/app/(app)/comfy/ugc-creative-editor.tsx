@@ -80,14 +80,10 @@ export function CreativeEditor({
   }
   function add(kind: CreativeOverlay['kind']) {
     if (!spec || spec.tracks.length >= 24) return;
-    if (kind === 'endcard' && spec.durationFrames <= 90) {
-      setError('End cards require a source longer than three seconds.');
-      return;
-    }
     const end = kind === 'cta' || kind === 'endcard';
     const base = {
       id: crypto.randomUUID(),
-      startFrame: end ? Math.max(kind === 'endcard' ? 90 : 0, spec.durationFrames - 90) : 0,
+      startFrame: end ? Math.max(0, spec.durationFrames - 90) : 0,
       endFrame: end ? spec.durationFrames : Math.min(90, spec.durationFrames),
       x: 45,
       y: kind === 'cta' ? 63 : 42,

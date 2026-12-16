@@ -6,10 +6,17 @@ const base = {
   projectId: id,
   musicId: id,
   sfxAt: 0,
-  disclosure: 'Independent AI-generated concept ad',
   productLabel: 'YSL Libre',
 };
 describe('UGC assembly input', () => {
+  it('does not inject any disclosure by default and accepts explicit user text', () => {
+    const input = { ...base, clips: [{ id: 'S01', duration: 7, jobId: id, mode: 'dialogue' }] };
+    expect(ugcAssemblyInput.parse(input).disclosure).toBeUndefined();
+    expect(ugcAssemblyInput.parse({ ...input, disclosure: '' }).disclosure).toBe('');
+    expect(ugcAssemblyInput.parse({ ...input, disclosure: 'User supplied text' }).disclosure).toBe(
+      'User supplied text',
+    );
+  });
   it('accepts an independently rendered dialogue clip and original photo with narration', () => {
     expect(
       ugcAssemblyInput.safeParse({

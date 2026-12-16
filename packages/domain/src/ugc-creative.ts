@@ -83,8 +83,6 @@ export const creativeCompositionSchema = z
       v.beats.some((b) => b >= v.durationFrames)
     )
       c.addIssue({ code: 'custom', message: 'Track, word or beat exceeds source duration' });
-    if (v.tracks.some((t) => t.kind === 'endcard' && t.startFrame < 90))
-      c.addIssue({ code: 'custom', message: 'End cards must preserve the opening three-second disclosure' });
     if (v.beats.some((b, i) => i > 0 && b <= v.beats[i - 1]!))
       c.addIssue({ code: 'custom', message: 'Beat frames must be strictly increasing' });
     if (v.words.some((w, i) => i > 0 && w.startFrame < v.words[i - 1]!.startFrame))
@@ -198,12 +196,7 @@ export function applyCreativeTemplate(c: CreativeComposition, t: CreativeTemplat
       startFrame: Math.round(x.startFrame * ratio),
       endFrame: Math.min(c.durationFrames, Math.round(x.endFrame * ratio)),
     }))
-    .filter(
-      (x) =>
-        x.startFrame < c.durationFrames &&
-        x.endFrame > x.startFrame &&
-        (x.kind !== 'endcard' || x.startFrame >= 90),
-    );
+    .filter((x) => x.startFrame < c.durationFrames && x.endFrame > x.startFrame);
   return { ...c, style: { ...t.style }, tracks };
 }
 export function captionGroups(words: CreativeWord[]): CreativeWord[][] {

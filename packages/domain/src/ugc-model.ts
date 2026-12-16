@@ -526,8 +526,6 @@ export function smartPlanIssues(p: SmartPlan, c: Campaign): string[] {
       errors.push(s.id + ': invalid trim.');
       continue;
     }
-    if (i === 0 && (s.startFrame !== 0 || s.endFrame < Math.min(90, s.frames)))
-      errors.push(s.id + ': preserve opening disclosure.');
     if (s.protected && (s.startFrame !== 0 || s.endFrame !== s.frames))
       errors.push(s.id + ': protected action; unlock explicitly before trimming.');
     if (s.activity.some((a) => a.startFrame < s.startFrame || a.endFrame > s.endFrame))

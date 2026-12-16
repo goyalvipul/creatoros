@@ -52,7 +52,7 @@ describe('creative timeline', () => {
     }));
     expect(captionGroups(words).map((x) => x.length)).toEqual([5, 3]);
   });
-  it('protects the opening disclosure from full-screen end cards', () => {
+  it('allows user-controlled end-card timing without an opening disclosure constraint', () => {
     const c = newCreativeComposition(source, 300);
     c.tracks = [
       {
@@ -68,7 +68,7 @@ describe('creative timeline', () => {
         animation: 'fade',
       },
     ];
-    expect(creativeCompositionSchema.safeParse(c).success).toBe(false);
+    expect(creativeCompositionSchema.safeParse(c).success).toBe(true);
     c.tracks[0]!.startFrame = 210;
     expect(creativeCompositionSchema.safeParse(c).success).toBe(true);
   });

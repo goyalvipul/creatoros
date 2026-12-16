@@ -428,7 +428,6 @@ async function exportFile(
     roomtoneGain: c.roomtoneGain,
     sfxGain: c.sfxGain,
     sfxAt: c.sfxAt ?? 20.8,
-    disclosure: 'Independent AI-generated concept ad',
     productLabel: (c.brand + ' ' + c.product).slice(0, 200),
   });
   const fingerprint = smartFingerprint(c);

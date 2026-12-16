@@ -49,7 +49,7 @@ export const ugcAssemblyInput = z
     musicGain: gain.optional(),
     roomtoneGain: gain.optional(),
     sfxGain: gain.optional(),
-    disclosure: z.string().min(1).max(180),
+    disclosure: z.string().max(180).optional(),
     productLabel: z.string().min(1).max(200),
   })
   .strict()
@@ -162,7 +162,7 @@ export async function processUgcMedia(
   const textFile = join(root, 'disclosure.txt'),
     productFile = join(root, 'product.txt');
   await copyFile(fontFile, join(root, 'disclosure-font.ttf'));
-  await writeFile(textFile, body.disclosure, { mode: 0o600 });
+  if (body.disclosure?.trim()) await writeFile(textFile, body.disclosure, { mode: 0o600 });
   await writeFile(productFile, body.productLabel, { mode: 0o600 });
   const parts: string[] = [],
     smartParts: SmartPart[] = [];
@@ -228,7 +228,7 @@ export async function processUgcMedia(
       ":expansion=none:fontcolor=white:fontsize=31:box=1:boxcolor=black@0.65:boxborderw=10:x=(w-tw)/2:y=170:enable='lt(t," +
       until +
       ")'";
-    if (i === 0) vf += caption(textFile, Math.min(3, d));
+    if (i === 0 && body.disclosure?.trim()) vf += caption(textFile, Math.min(3, d));
     if (clip.photoId) vf += caption(productFile, d);
     const normalize = 'aresample=48000,aformat=channel_layouts=stereo,apad';
     const audioArgs = mix
@@ -326,8 +326,6 @@ export async function processUgcMedia(
           freeze: observed.shots[i]?.freeze ?? [],
         })),
       };
-      if (effectivePlan.shots[0]?.startFrame !== 0)
-        throw fail('Keep the opening disclosure; first shot must start at frame zero.');
       validateSmartParts(smartParts, effectivePlan);
     }
   }

@@ -378,7 +378,7 @@ export function SmartEditor({
                           max={Math.max(0, Math.min(lead, s.endFrame - 15))}
                           step={1}
                           value={s.startFrame}
-                          disabled={disabled || s.protected || i === 0}
+                          disabled={disabled || s.protected}
                           onChange={(e) => patch(s.id, { startFrame: Number(e.target.value) })}
                         />
                       </label>
@@ -388,10 +388,7 @@ export function SmartEditor({
                           aria-label={s.id + ' trim end'}
                           className="block w-full"
                           type="range"
-                          min={Math.min(
-                            s.frames,
-                            Math.max(tail, s.startFrame + 15, i === 0 ? Math.min(90, s.frames) : 0),
-                          )}
+                          min={Math.min(s.frames, Math.max(tail, s.startFrame + 15))}
                           max={s.frames}
                           step={1}
                           value={s.endFrame}
@@ -399,9 +396,6 @@ export function SmartEditor({
                           onChange={(e) => patch(s.id, { endFrame: Number(e.target.value) })}
                         />
                       </label>
-                      {i === 0 && (
-                        <p className="text-xs text-muted">Opening frames protected for disclosure.</p>
-                      )}
                       {canOffset && (
                         <label className="block text-xs">
                           Narration J/L offset · {s.narrationOffsetFrames} frames (

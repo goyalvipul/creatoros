@@ -383,7 +383,8 @@ export async function advanceVideoProcessing(
       throw badRequest('Remote output checksum mismatch.');
     if (smart.mode === 'analyze' && !result.plan)
       throw badRequest('Remote analysis did not produce a cut plan.');
-    if (!result.report) throw badRequest('Remote output missing quality report.');
+    if (!result.report && !('composition' in body && body.depthPreviewOnly))
+      throw badRequest('Remote output missing quality report.');
     const creative = 'composition' in body ? creativeCompositionSchema.parse(result.creative) : undefined;
     if (
       creative &&

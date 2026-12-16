@@ -32,4 +32,14 @@ jobs:
       - run: pnpm --filter @creatoros/services typecheck
       - run: pnpm --filter @creatoros/api typecheck
       - run: pnpm --filter @creatoros/web typecheck
+      - run: pnpm --filter @creatoros/web test:unit
       - run: python3 -m py_compile apps/web/creative-renderer/depth-mask.py
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: apps/scanner-agent/go.mod
+          cache-dependency-path: apps/scanner-agent/go.sum
+      - name: Validate scanner agent
+        working-directory: apps/scanner-agent
+        run: |
+          test -z "$(gofmt -l internal/server/video_processing.go)"
+          go test ./internal/server

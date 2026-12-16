@@ -731,7 +731,7 @@ export const captionDepthSchema = z
     feather: z.number().min(0.02).max(0.4),
   })
   .strict();
-export const defaultCaptionDepth = { enabled: false, threshold: 0.5, feather: 0.2 };
+export const defaultCaptionDepth: CaptionDepth = { enabled: false, threshold: 0.5, feather: 0.2 };
 export type CaptionDepth = z.infer<typeof captionDepthSchema>;
 export const captionSpeakerSegmentsSchema = z
   .array(

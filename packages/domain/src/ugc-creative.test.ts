@@ -125,3 +125,44 @@ describe('duration increasing animation inserts', () => {
     expect(creativeCompositionSchema.safeParse({ ...r, autoBeats: true }).success).toBe(false);
   });
 });
+
+import { newVideoLayer, videoLayerSchema, videoPoseAt, splitStudioVideo } from './ugc-creative';
+describe('studio video layers', () => {
+  it('splits a source with frame-accurate trim and preserves animated position', () => {
+    const v = {
+      ...newVideoLayer(source, 'v1', 0, 90),
+      trimBefore: 15,
+      keyframes: [{ frame: 60, x: 80, y: 50, width: 100, height: 100, rotation: 0, opacity: 1 }],
+    };
+    expect(videoPoseAt(v, 30).x).toBe(65);
+    const [a, b] = splitStudioVideo(v, 30, 'v2');
+    expect(a.endFrame).toBe(30);
+    expect(b.startFrame).toBe(30);
+    expect(b.trimBefore).toBe(45);
+    expect(b.x).toBe(65);
+    expect(b.keyframes?.[0]?.frame).toBe(30);
+    expect(videoLayerSchema.safeParse({ ...v, keyframes: [{ ...v.keyframes[0], frame: 90 }] }).success).toBe(
+      false,
+    );
+  });
+  it('validates full video composition and inserts between source clips', () => {
+    const s = newCreativeComposition(source, 90);
+    s.videoLayers = [newVideoLayer(source, 'v1', 0, 30), newVideoLayer(source, 'v2', 30, 90)];
+    const a = {
+      id: 'animation',
+      startFrame: 30,
+      endFrame: 180,
+      mode: 'replace' as const,
+      config: animationPresets[0]!.config,
+      assets: ['product'],
+    };
+    const out = insertAnimationSegment(s, a, 30);
+    expect(out.durationFrames).toBe(240);
+    expect(out.videoLayers?.[1]?.startFrame).toBe(180);
+    expect(out.sourceGaps).toBeUndefined();
+    expect(
+      creativeCompositionSchema.safeParse({ ...out, videoLayers: [...out.videoLayers!, out.videoLayers![0]] })
+        .success,
+    ).toBe(false);
+  });
+});

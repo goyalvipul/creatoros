@@ -22,6 +22,18 @@ import {
   queueAnimationJob,
   stopAnimationJob,
   openAnimationExport,
+  listVideoSources,
+  studioAudioWaveform,
+  addVideoSource,
+  openVideoSource,
+  listProjectVideoSources,
+  importVideoSource,
+  videoImportSchema,
+  listVideoProjects,
+  saveVideoProject,
+  videoProjectInput,
+  queueStudioVideo,
+  videoRenderInput,
   controlProductionRun,
   recoverProductionPlan,
   productionPlanStatus,
@@ -150,6 +162,126 @@ export async function comfyRoutes(app: FastifyInstance, deps: AppDeps): Promise<
   const route = makeRouter(app, deps);
   const idParam = z.object({ id: uuid });
   const ugcBrand = z.object({ brandId: uuid });
+  route(
+    {
+      method: 'GET',
+      url: '/comfy/animations/audio-waveform/:id',
+      tag: 'ComfyUI',
+      summary: 'Decode indexed audio waveform',
+      role: 'OWNER',
+      params: idParam,
+    },
+    ({ ctx, params }) => studioAudioWaveform(ctx, params.id),
+  );
+
+  route(
+    {
+      method: 'GET',
+      url: '/comfy/animations/:brandId/video-sources',
+      tag: 'ComfyUI',
+      summary: 'List reusable video sources',
+      role: 'OWNER',
+      params: ugcBrand,
+    },
+    ({ ctx, params }) => listVideoSources(ctx, params.brandId),
+  );
+  route(
+    {
+      method: 'GET',
+      url: '/comfy/animations/:brandId/production-videos',
+      tag: 'ComfyUI',
+      summary: 'List generated production videos',
+      role: 'OWNER',
+      params: ugcBrand,
+    },
+    ({ ctx, params }) => listProjectVideoSources(ctx, params.brandId),
+  );
+  route(
+    {
+      method: 'POST',
+      url: '/comfy/animations/:brandId/video-sources/import',
+      tag: 'ComfyUI',
+      summary: 'Import Library or production video',
+      role: 'OWNER',
+      params: ugcBrand,
+      body: videoImportSchema,
+    },
+    ({ ctx, params, body }) => importVideoSource(ctx, params.brandId, body),
+  );
+  route(
+    {
+      method: 'GET',
+      url: '/comfy/animations/:brandId/video-projects',
+      tag: 'ComfyUI',
+      summary: 'List saved editable video projects',
+      role: 'OWNER',
+      params: ugcBrand,
+    },
+    ({ ctx, params }) => listVideoProjects(ctx, params.brandId),
+  );
+  route(
+    {
+      method: 'PUT',
+      url: '/comfy/animations/:brandId/video-projects',
+      tag: 'ComfyUI',
+      summary: 'Save video project with revision check',
+      role: 'OWNER',
+      params: ugcBrand,
+      body: videoProjectInput,
+    },
+    ({ ctx, params, body }) => saveVideoProject(ctx, params.brandId, body),
+  );
+  route(
+    {
+      method: 'POST',
+      url: '/comfy/animations/:brandId/video-render',
+      tag: 'ComfyUI',
+      summary: 'Queue full video composition render',
+      role: 'OWNER',
+      params: ugcBrand,
+      body: videoRenderInput,
+    },
+    ({ ctx, params, body }) => queueStudioVideo(ctx, params.brandId, body),
+  );
+  app.post(
+    '/comfy/animations/:brandId/video-sources/upload',
+    { bodyLimit: 161 * 1024 * 1024 },
+    async (req, reply) => {
+      if (!req.session) throw unauthorized();
+      if (
+        req.session.role !== 'OWNER' ||
+        req.headers['x-requested-with'] !== 'creatoros' ||
+        !originAllowed(req, deps)
+      )
+        throw forbidden();
+      const { brandId } = ugcBrand.parse(req.params);
+      const incoming = await req.file({ limits: { fileSize: 160 * 1024 * 1024, files: 1 } });
+      if (!incoming) throw new AppError(400, 'BAD_REQUEST', 'Choose a video.');
+      const bytes = await incoming.toBuffer();
+      if (incoming.file.truncated) throw new AppError(413, 'MEDIA_TOO_LARGE', 'Video exceeds 160 MiB.');
+      const data = await addVideoSource(ctxFor(deps, req), brandId, incoming.filename, bytes);
+      return reply.send({ data, meta: { requestId: req.correlationId }, error: null });
+    },
+  );
+  app.get('/comfy/animations/video-sources/:id/stream', async (req, reply) => {
+    if (!req.session) throw unauthorized();
+    if (req.session.role !== 'OWNER') throw forbidden();
+    const { id } = idParam.parse(req.params);
+    return sendUgcVideo(reply, req.headers.range, await openVideoSource(ctxFor(deps, req), id));
+  });
+  app.get('/comfy/animations/video-sources/:id/thumb/:index', async (req, reply) => {
+    if (!req.session) throw unauthorized();
+    if (req.session.role !== 'OWNER') throw forbidden();
+    const { id, index } = z
+      .object({ id: uuid, index: z.coerce.number().int().min(0).max(7) })
+      .parse(req.params);
+    const file = await openVideoSource(ctxFor(deps, req), id, index);
+    return reply
+      .header('cache-control', 'private, max-age=3600')
+      .type('image/jpeg')
+      .send(createReadStream(file.path));
+  });
+
   route(
     {
       method: 'GET',

@@ -26,6 +26,8 @@ export function UgcAnimationTrack({
   seek,
   frame,
   change,
+  aspect = '9:16',
+  initialPreset,
 }: {
   spec: CreativeComposition;
   assets: Asset[];
@@ -34,12 +36,14 @@ export function UgcAnimationTrack({
   seek: (n: number) => void;
   frame: () => number;
   change: (spec: Partial<CreativeComposition>) => void;
+  aspect?: AnimationConfig['aspect'];
+  initialPreset?: string;
 }) {
   const [adding, setAdding] = useState(false);
   const [selected, setSelected] = useState('');
   const [draft, setDraft] = useState<AnimationClip | null>(null);
   const [error, setError] = useState('');
-  const [choice, setChoice] = useState('hero');
+  const [choice, setChoice] = useState(initialPreset ?? 'hero');
   const [insert, setInsert] = useState(false);
   const list = spec.animations ?? [];
   const start = () => {
@@ -51,7 +55,7 @@ export function UgcAnimationTrack({
     const startFrame = Math.max(0, Math.min(spec.durationFrames - 1, frame()));
     const c = {
       ...structuredClone(config),
-      aspect: '9:16' as const,
+      aspect,
       ...(animationPresets.some((p) => p.id === choice) ? { originPresetId: choice } : {}),
     };
     setDraft({
@@ -109,7 +113,8 @@ export function UgcAnimationTrack({
       <p className="text-xs text-muted">
         Editable visual clips. Replace covers the existing video without changing its audio or duration;
         overlay can use a transparent background. Insert adds runtime at a cut and shifts later clips.
-        Inserted segments lock their timeline interval; remove and reinsert to change their timing.
+        Inserted UGC segments lock their interval; in Video Editor, inserted segments are ordinary editable
+        clips.
       </p>
       <div className="flex flex-wrap gap-2">
         <select
@@ -215,7 +220,18 @@ export function UgcAnimationTrack({
               value={insert ? 'insert' : draft.mode}
               onChange={(e) => {
                 setInsert(e.target.value === 'insert');
-                setDraft({ ...draft, mode: e.target.value === 'overlay' ? 'overlay' : 'replace' });
+                setDraft({
+                  ...draft,
+                  mode: e.target.value === 'overlay' ? 'overlay' : 'replace',
+                  ...(e.target.value === 'overlay'
+                    ? {
+                        config: {
+                          ...draft.config,
+                          background: { ...draft.config.background, kind: 'transparent' },
+                        },
+                      }
+                    : {}),
+                });
               }}
             >
               <option value="replace">Replace visual footage</option>
@@ -261,7 +277,7 @@ export function UgcAnimationTrack({
               })
             }
             disabled={disabled}
-            lockedAspect
+            fixedAspect={aspect}
           />
         </div>
       )}

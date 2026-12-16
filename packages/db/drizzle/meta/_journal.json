@@ -610,6 +610,13 @@
       "when": 1797200000032,
       "tag": "0086_animation_project_link",
       "breakpoints": true
+    },
+    {
+      "idx": 87,
+      "version": "7",
+      "when": 1797200000033,
+      "tag": "0087_animation_video_projects",
+      "breakpoints": true
     }
   ]
 }

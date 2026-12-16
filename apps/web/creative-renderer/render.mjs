@@ -237,12 +237,23 @@ if (recipe.depthPreviewOnly) {
     );
     audioSources[track.id] = 'asset:' + file;
   }
+  const videoSources = Object.create(null);
+  const videoIds = [...new Set((spec.videoLayers ?? []).map((v) => v.assetId))];
+  for (const [i, id] of videoIds.entries()) {
+    const filename = 'video-' + i + '.mp4';
+    await copyFile(
+      join(dir, 'source-' + (recipe.photos.length + (spec.audioTracks?.length ?? 0) + i + 1)),
+      join(publicDir, filename),
+    );
+    videoSources[id] = 'asset:' + filename;
+  }
   const serveUrl = await bundleForJob(dir, publicDir, status);
   const inputProps = {
     spec,
     src: 'asset:base.mp4',
     photos,
     audioSources,
+    videoSources,
     guides: false,
     muted: false,
     ...(recipe.standaloneAspect ? { outputAspect: recipe.standaloneAspect } : {}),

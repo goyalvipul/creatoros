@@ -133,3 +133,5 @@ export * from './ugc-creative-templates';
 export * from './animation-jobs';
 
 export * from './animation-research';
+
+export * from './animation-video-projects';

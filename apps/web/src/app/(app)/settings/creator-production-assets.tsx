@@ -136,7 +136,7 @@ export function ProfileLibraryPicker({
   disabled,
   onAdded,
 }: {
-  kind: 'IMAGE' | 'AUDIO';
+  kind: 'IMAGE' | 'AUDIO' | 'VIDEO';
   selectedIds: string[];
   disabled: boolean;
   onAdded: (id: string) => void;
@@ -211,7 +211,9 @@ export function ProfileLibraryPicker({
       >
         {(library.data?.items ?? []).map((file) => (
           <div key={file.id} className="min-w-0 rounded-lg border border-border p-2">
-            {kind === 'IMAGE' && <CreatorThumb fileId={file.id} label={file.fileName} />}
+            {(kind === 'IMAGE' || kind === 'VIDEO') && (
+              <CreatorThumb fileId={file.id} label={file.fileName} />
+            )}
             <p title={file.fileName} className="mt-2 truncate text-xs font-medium">
               {file.fileName}
             </p>

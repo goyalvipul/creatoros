@@ -70,6 +70,20 @@ test('caption preview pins beside scrolling controls and stacks on narrow screen
   await expect(gallery).toBeVisible();
   await expect(gallery.getByRole('button', { name: /^Animate / })).toHaveCount(17);
   const pinned = page.getByTestId('caption-preview-panel');
+  // Exercise the production v5 Studio wrapper even when CI builds the legacy shell.
+  await pinned.evaluate((panel) => {
+    if (!panel.closest('.studio-wrap')) {
+      const card = panel.parentElement?.parentElement;
+      if (!card?.parentElement) throw Error('Caption Studio card missing');
+      // Decorate existing ancestors without reparenting React-managed nodes.
+      const studio = card.parentElement;
+      if (!studio.parentElement) throw Error('Caption Studio wrapper missing');
+      studio.parentElement.dataset.ux = 'v5';
+      studio.classList.add('studio-wrap', 'studio-page', 'studio-ugc');
+    }
+  });
+  const studio = page.locator('.studio-wrap.studio-ugc');
+  await expect(studio).toHaveCSS('overflow', 'clip');
   const pin = pinned.getByRole('button', { name: 'Unpin preview' });
   await expect(pin).toHaveAttribute('aria-pressed', 'true');
   await expect(pinned).toHaveCSS('position', 'sticky');
@@ -83,6 +97,8 @@ test('caption preview pins beside scrolling controls and stacks on narrow screen
   const first = await pinned.boundingBox();
   await page.evaluate(() => window.scrollBy(0, 150));
   await expect.poll(async () => Math.round((await pinned.boundingBox())!.y)).toBe(Math.round(first!.y));
+  await expect(video).toBeInViewport();
+  await controls.getByLabel('Animation speed').scrollIntoViewIfNeeded();
   await expect(video).toBeInViewport();
   await pin.click();
   await expect(pinned).toHaveCSS('position', 'static');

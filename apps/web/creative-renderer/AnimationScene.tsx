@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { loadBundledFont } from './font-loader';
+import { cutoutBackground } from '@creatoros/domain/product-cutout';
 import {
   AbsoluteFill,
   Audio,
@@ -34,16 +35,153 @@ function pose(l: AnimationLayer, local: number) {
     opacity: lerp(a.opacity, b.opacity),
   };
 }
+const cutoutCache = new Map<string, Promise<string>>();
+async function cutoutUrl(src: string, options: NonNullable<AnimationLayer['cutout']>) {
+  const key = src + '|' + JSON.stringify(options);
+  const cached = cutoutCache.get(key);
+  if (cached) return cached;
+  const task = (async () => {
+    const im = new Image();
+    im.src = media(src);
+    await im.decode();
+    const factor = Math.min(1, 2048 / Math.max(im.naturalWidth, im.naturalHeight));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(im.naturalWidth * factor));
+    canvas.height = Math.max(1, Math.round(im.naturalHeight * factor));
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw Error('Canvas unavailable');
+    ctx.drawImage(im, 0, 0, canvas.width, canvas.height);
+    const image = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    image.data.set(cutoutBackground(image.data, canvas.width, canvas.height, options));
+    ctx.putImageData(image, 0, 0);
+    return canvas.toDataURL('image/png');
+  })();
+  cutoutCache.set(key, task);
+  if (cutoutCache.size > 12) cutoutCache.delete(cutoutCache.keys().next().value!);
+  task.catch(() => {
+    cutoutCache.delete(key);
+  });
+  return task;
+}
+function ProductImage({ src, l }: { src: string; l: AnimationLayer }) {
+  const key = JSON.stringify(l.cutout ?? null),
+    [result, setResult] = useState<{ key: string; url: string } | null>(null),
+    [error, setError] = useState('');
+  useEffect(() => {
+    if (!l.cutout) return;
+    let current = true;
+    const handle = getRemotionEnvironment().isRendering
+      ? delayRender('Removing flat product background')
+      : null;
+    cutoutUrl(src, JSON.parse(key))
+      .then((url) => {
+        if (current) {
+          setResult({ key: src + key, url });
+          setError('');
+        }
+        if (handle !== null) continueRender(handle);
+      })
+      .catch((e) => {
+        if (handle !== null) cancelRender(e);
+        else if (current) setError('Background removal failed: ' + String(e));
+      });
+    return () => {
+      current = false;
+    };
+  }, [src, key, l.cutout]);
+  if (l.cutout && result?.key !== src + key)
+    return <span style={{ color: '#fff', fontSize: 28 }}>{error || 'Removing background…'}</span>;
+  return (
+    <Img
+      src={l.cutout ? result!.url : media(src)}
+      style={{
+        width: '100%',
+        height: '100%',
+        objectFit: 'contain',
+        borderRadius: l.radius + '%',
+        filter: 'drop-shadow(0 ' + l.shadow / 2 + 'px ' + l.shadow + 'px #0008)',
+      }}
+    />
+  );
+}
+function Box3d({
+  l,
+  images,
+  width,
+  height,
+  local,
+}: {
+  l: AnimationLayer;
+  images: Record<string, string>;
+  width: number;
+  height: number;
+  local: number;
+}) {
+  const model = l.box3d!;
+  const w = (width * l.width) / 100,
+    h = (height * l.height) / 100,
+    d = (w * model.depth) / 100;
+  const angle = model.yaw + (360 * model.turns * local) / Math.max(1, l.endFrame - l.startFrame - 1);
+  const faces = [
+    { w, h, t: 'translateZ(' + d / 2 + 'px)' },
+    { w, h, t: 'rotateY(180deg) translateZ(' + d / 2 + 'px)' },
+    { w: d, h, t: 'rotateY(-90deg) translateZ(' + w / 2 + 'px)' },
+    { w: d, h, t: 'rotateY(90deg) translateZ(' + w / 2 + 'px)' },
+    { w, h: d, t: 'rotateX(90deg) translateZ(' + h / 2 + 'px)' },
+    { w, h: d, t: 'rotateX(-90deg) translateZ(' + h / 2 + 'px)' },
+  ];
+  return (
+    <div style={{ width: '100%', height: '100%', perspective: Math.max(w, h) * 4 }}>
+      <div
+        style={{
+          width: '100%',
+          height: '100%',
+          position: 'relative',
+          transformStyle: 'preserve-3d',
+          transform: 'rotateX(' + model.pitch + 'deg) rotateY(' + angle + 'deg)',
+        }}
+      >
+        {faces.map((f, i) => (
+          <div
+            key={i}
+            style={{
+              position: 'absolute',
+              left: '50%',
+              top: '50%',
+              width: f.w,
+              height: f.h,
+              transform: 'translate(-50%,-50%) ' + f.t,
+              backfaceVisibility: 'hidden',
+              background: l.color,
+              overflow: 'hidden',
+            }}
+          >
+            {images[String(model.faces[i])] ? (
+              <Img
+                src={media(images[String(model.faces[i])]!)}
+                style={{ width: '100%', height: '100%', objectFit: 'fill' }}
+              />
+            ) : (
+              <div style={{ fontSize: 32, color: '#222' }}>Face {i + 1}</div>
+            )}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
 function Layer({
   l,
   frame,
   src,
+  images,
   width,
   height,
 }: {
   l: AnimationLayer;
   frame: number;
   src?: string;
+  images: Record<string, string>;
   width: number;
   height: number;
 }) {
@@ -102,20 +240,17 @@ function Layer({
     textAlign: l.align,
     boxSizing: 'border-box',
   };
+  if (l.kind === 'box3d')
+    return (
+      <div style={style}>
+        <Box3d l={l} images={images} width={width} height={height} local={local} />
+      </div>
+    );
   if (l.kind === 'image')
     return (
       <div style={style}>
         {src ? (
-          <Img
-            src={media(src)}
-            style={{
-              width: '100%',
-              height: '100%',
-              objectFit: 'contain',
-              borderRadius: l.radius + '%',
-              filter: 'drop-shadow(0 ' + l.shadow / 2 + 'px ' + l.shadow + 'px #0008)',
-            }}
-          />
+          <ProductImage src={src} l={l} />
         ) : (
           <div
             style={{
@@ -275,7 +410,15 @@ export function AnimationScene({
         {config.layers
           .filter((l) => l.kind !== 'text' || loadedFonts === fontKey)
           .map((l) => (
-            <Layer key={l.id} l={l} frame={f} src={images[String(l.slot)]} width={width} height={height} />
+            <Layer
+              key={l.id}
+              l={l}
+              frame={f}
+              src={images[String(l.slot)]}
+              images={images}
+              width={width}
+              height={height}
+            />
           ))}
       </AbsoluteFill>
     </AbsoluteFill>

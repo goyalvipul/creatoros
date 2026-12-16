@@ -4,10 +4,10 @@ import { tmpdir } from 'node:os';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { sql } from '@creatoros/db';
-import type { CreativeRecipe } from '@creatoros/domain/ugc-creative';
+import { sourceDurationFrames, type CreativeRecipe } from '@creatoros/domain/ugc-creative';
 import { readAgentFileBytes } from './agent-file';
 import { badRequest, type Ctx } from './types';
-import { processCreativeMedia, processCaptionTranscript } from './ugc-creative-core';
+import { processCreativeMedia, processCaptionTranscript, videoStudioAssetIds } from './ugc-creative-core';
 
 export async function creativeSource(ctx: Ctx, brandId: string, campaignId: string, recipe: CreativeRecipe) {
   const r = await ctx.db.execute(
@@ -17,7 +17,7 @@ export async function creativeSource(ctx: Ctx, brandId: string, campaignId: stri
   if (
     !row ||
     !row.report?.durationSec ||
-    Math.round(row.report.durationSec * 30) !== recipe.composition.durationFrames
+    Math.round(row.report.durationSec * 30) !== sourceDurationFrames(recipe.composition)
   )
     throw badRequest('Choose a validated original or optimized source export with matching duration.');
   if (Number(row.size) > 160 * 1024 * 1024)
@@ -87,6 +87,21 @@ export async function readCreativeMedia(ctx: Ctx, recipe: CreativeRecipe, name: 
     const media = await readAgentFileBytes(ctx.db, ctx.env, ctx.orgId, audio.fileId, 40 * 1024 * 1024);
     if (!media.mime.startsWith('audio/')) throw badRequest('Choose an indexed audio file.');
     return media.bytes;
+  }
+  if (recipe.videoStudio && index >= recipe.photos.length + (recipe.composition.audioTracks?.length ?? 0)) {
+    const id =
+      videoStudioAssetIds(recipe)[
+        index - recipe.photos.length - (recipe.composition.audioTracks?.length ?? 0)
+      ];
+    if (!id) throw badRequest('Unknown video source');
+    const r = await ctx.db.execute(
+      sql`select id from animation_sources where id=${id} and org_id=${ctx.orgId}`,
+    );
+    if (!r.rows.length) throw badRequest('Unavailable video source');
+    const path = join(ctx.env.attachmentsDir, 'animation-sources', ctx.orgId, id, 'video.mp4');
+    const size = (await stat(path)).size;
+    if (!size || size > 160 * 1024 * 1024) throw badRequest('Video source exceeds staging limit');
+    return readFile(path);
   }
   const photo = recipe.photos[index];
   if (!photo) throw badRequest('Unknown creative photo.');

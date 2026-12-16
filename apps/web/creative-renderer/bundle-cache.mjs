@@ -14,6 +14,7 @@ export async function bundleForJob(jobDir, publicDir, status = console.log) {
     'apps/web/creative-renderer/CreativeComposition.tsx',
     'apps/web/creative-renderer/AnimationScene.tsx',
     'packages/domain/src/animation.ts',
+    'packages/domain/src/product-cutout.ts',
     'apps/web/creative-renderer/LiveDepthMatte.tsx',
     'apps/web/creative-renderer/CaptionLayer.tsx',
     'apps/web/creative-renderer/CaptionIcon.tsx',

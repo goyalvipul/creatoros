@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile, copyFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import {
@@ -40,10 +40,11 @@ import {
   type SceneSpan,
 } from '@creatoros/domain';
 import { openAgentFile } from './agent-file';
+import { openAnimationExport } from './animation-jobs';
 import { notify } from './notifications';
 import { stopOwnedComfyPrompts } from './comfy-stop';
 import { contextTakeSpan, writeContextTake } from './long-video-takes';
-import { badRequest, notFound, type Ctx, type ServiceEnv } from './types';
+import { badRequest, notFound, conflict, type Ctx, type ServiceEnv } from './types';
 
 const AUDIO = new Set(['mp3', 'wav', 'm4a', 'flac', 'aac', 'ogg']);
 const IMAGE = new Set(['jpg', 'jpeg', 'png', 'webp']);
@@ -2269,6 +2270,9 @@ async function assembleExport(db: Ctx['db'], env: ServiceEnv, projectId: string)
   const dir = path.join(tmpdir(), `lv-${projectId}`);
   await mkdir(dir, { recursive: true });
   const list: string[] = [];
+  const hasAnimation = scenes.some((s) => s.takePath?.includes('-animation-'));
+  const portrait = h3AspectRatio(project.aspect)?.startsWith('9:16');
+  const [width, height] = portrait ? [1080, 1920] : [1920, 1080];
   for (const scene of scenes) {
     if (!scene.takePath) throw new Error(`Scene ${scene.position} has no video.`);
     let bytes: Buffer;
@@ -2297,6 +2301,20 @@ async function assembleExport(db: Ctx['db'], env: ServiceEnv, projectId: string)
       '-t',
       seconds,
       '-an',
+      ...(hasAnimation
+        ? [
+            '-vf',
+            'scale=' +
+              width +
+              ':' +
+              height +
+              ':force_original_aspect_ratio=decrease:force_divisible_by=2,pad=' +
+              width +
+              ':' +
+              height +
+              ':(ow-iw)/2:(oh-ih)/2,setsar=1',
+          ]
+        : []),
       '-c:v',
       'libx264',
       '-pix_fmt',
@@ -2354,4 +2372,84 @@ async function assembleExport(db: Ctx['db'], env: ServiceEnv, projectId: string)
     .update(longVideoProjects)
     .set({ exportStatus: 'READY', exportPath: rel, exportError: null, updatedAt: new Date() })
     .where(eq(longVideoProjects.id, projectId));
+}
+
+/** Use an immutable rendered animation as a visual-only take, retaining the song and prior take. */
+export async function listLongVideoAnimationRenders(ctx: Ctx, projectId: string) {
+  const project = await owned(ctx, projectId);
+  if (!project.brandId) return [];
+  const r = await ctx.db.execute(
+    sql`select id,name,recipe->>'standaloneAspect' as aspect,(recipe->'composition'->>'durationFrames')::int as duration_frames from animation_jobs where org_id=${ctx.orgId} and brand_id=${project.brandId} and status='READY' order by created_at desc limit 100`,
+  );
+  return r.rows;
+}
+export async function useLongVideoAnimation(
+  ctx: Ctx,
+  projectId: string,
+  sceneId: string,
+  animationId: string,
+) {
+  let pathToCleanup: string | undefined;
+  try {
+    return await ctx.db.transaction(async (tx) => {
+      const scoped = { ...ctx, db: tx };
+      await tx.execute(
+        sql`select id from long_video_projects where id=${projectId} and org_id=${ctx.orgId} for update`,
+      );
+      const project = await owned(scoped, projectId);
+      if (!project.brandId)
+        throw badRequest('Assign this long video to a creator before using an animation.');
+      if (project.batchState !== 'off' || ['QUEUED', 'RUNNING'].includes(project.exportStatus ?? ''))
+        throw conflict('Stop batch generation and export before replacing a scene.');
+      const locked = await tx.execute(
+        sql`select id from long_video_scenes where project_id=${projectId} and id=${sceneId} for update`,
+      );
+      if (!locked.rows.length) throw notFound('Scene');
+      const [scene] = await tx
+        .select()
+        .from(longVideoScenes)
+        .where(and(eq(longVideoScenes.projectId, projectId), eq(longVideoScenes.id, sceneId)));
+      if (!scene || ['QUEUED', 'RUNNING'].includes(scene.status))
+        throw conflict('Stop the scene render first.');
+      const r = await tx.execute(
+        sql`select recipe->>'standaloneAspect' as aspect,(recipe->'composition'->>'durationFrames')::int as frames from animation_jobs where id=${animationId} and org_id=${ctx.orgId} and brand_id=${project.brandId} and status='READY'`,
+      );
+      const a = r.rows[0] as { aspect: string; frames: number } | undefined;
+      const aspect = h3AspectRatio(project.aspect)?.startsWith('9:16') ? '9:16' : '16:9';
+      if (!a || a.aspect !== aspect)
+        throw badRequest('Choose a ready animation from this creator with matching aspect ratio.');
+      if (a.frames / 30 + 1 / 30 < (scene.endMs - scene.startMs) / 1000)
+        throw badRequest('The animation is shorter than this section. Render a longer clip.');
+      const file = await openAnimationExport(scoped, animationId);
+      const rel = 'long-videos/' + projectId + '/scenes/' + sceneId + '-animation-' + randomUUID() + '.mp4';
+      const abs = safeFile(ctx.env.attachmentsDir, rel);
+      await mkdir(path.dirname(abs), { recursive: true });
+      pathToCleanup = abs;
+      await copyFile(file.path, abs);
+      await tx
+        .update(longVideoScenes)
+        .set({
+          takePath: rel,
+          priorTakePath: scene.takePath ?? scene.priorTakePath,
+          priorJobId: scene.shownJobId ?? scene.jobId ?? scene.priorJobId,
+          shownJobId: null,
+          jobId: null,
+          mode: 'broll',
+          continuity: 'shot',
+          status: 'READY',
+          outdated: false,
+          error: null,
+          updatedAt: new Date(),
+        })
+        .where(eq(longVideoScenes.id, sceneId));
+      await tx
+        .update(longVideoProjects)
+        .set({ exportStatus: null, exportError: null, updatedAt: new Date() })
+        .where(eq(longVideoProjects.id, projectId));
+      return { ok: true, takePath: rel };
+    });
+  } catch (e) {
+    if (pathToCleanup) await rm(pathToCleanup, { force: true }).catch(() => {});
+    throw e;
+  }
 }

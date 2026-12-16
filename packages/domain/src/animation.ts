@@ -21,7 +21,32 @@ export const animationMotions = [
 export const animationLayerSchema = z
   .object({
     id: layerId,
-    kind: z.enum(['image', 'text', 'shape', 'particles', 'light', 'line']),
+    kind: z.enum(['image', 'text', 'shape', 'particles', 'light', 'line', 'box3d']),
+    cutout: z
+      .object({
+        color: hex.optional(),
+        tolerance: z.number().int().min(1).max(120),
+        feather: z.number().int().min(0).max(60),
+      })
+      .strict()
+      .optional(),
+    box3d: z
+      .object({
+        faces: z.tuple([
+          z.number().int().min(0).max(5),
+          z.number().int().min(0).max(5),
+          z.number().int().min(0).max(5),
+          z.number().int().min(0).max(5),
+          z.number().int().min(0).max(5),
+          z.number().int().min(0).max(5),
+        ]),
+        depth: z.number().min(5).max(100),
+        yaw: z.number().min(-360).max(360),
+        pitch: z.number().min(-80).max(80),
+        turns: z.number().min(-2).max(2),
+      })
+      .strict()
+      .optional(),
     text: z.string().max(300),
     slot: z.number().int().min(0).max(5),
     x: z.number().min(0).max(100),
@@ -60,6 +85,8 @@ export const animationLayerSchema = z
   })
   .strict()
   .superRefine((l, c) => {
+    if ((l.kind === 'box3d') !== !!l.box3d || (l.cutout && l.kind !== 'image'))
+      c.addIssue({ code: 'custom', message: '3D requires six explicit face slots; cutout is image-only' });
     if (
       l.endFrame <= l.startFrame ||
       l.keyframes.some(
@@ -68,10 +95,22 @@ export const animationLayerSchema = z
     )
       c.addIssue({ code: 'custom', message: 'Invalid layer timing or keyframes' });
   });
+export const animationProfileSchema = z
+  .object({
+    intent: z.string().min(1).max(80),
+    category: z.string().min(1).max(80),
+    visualTags: z.array(z.string().min(1).max(40)).max(12),
+  })
+  .strict();
 export const animationConfigSchema = z
   .object({
     version: z.literal(1),
     name: z.string().min(1).max(100),
+    profile: animationProfileSchema.optional(),
+    originPresetId: z
+      .string()
+      .regex(/^(?:saved:[a-fA-F0-9-]{36}|[a-z0-9-]{1,80})$/)
+      .optional(),
     durationFrames: z.number().int().min(15).max(1800),
     aspect: z.enum(['9:16', '16:9', '1:1']),
     background: z
@@ -131,6 +170,7 @@ export function requiredAnimationSlots(a: AnimationConfig) {
   return [
     ...new Set([
       ...a.layers.filter((l) => l.kind === 'image').map((l) => l.slot),
+      ...a.layers.flatMap((l) => l.box3d?.faces ?? []),
       ...(a.background.kind === 'image' ? [a.background.slot] : []),
     ]),
   ].sort((x, y) => x - y);
@@ -150,6 +190,17 @@ export function makeAnimationLayer(
   return {
     id,
     kind,
+    ...(kind === 'box3d'
+      ? {
+          box3d: {
+            faces: [0, 1, 2, 3, 4, 5] as [number, number, number, number, number, number],
+            depth: 35,
+            yaw: 20,
+            pitch: -8,
+            turns: 1,
+          },
+        }
+      : {}),
     text: '',
     slot: 0,
     x: 50,
@@ -589,24 +640,174 @@ export const animationPresets: Preset[] = [
     ],
   ),
 ];
-export type AnimationResearchBrief = {
+export const animationResearchBriefSchema = z
+  .object({
+    intent: z.string().min(1).max(80),
+    category: z.string().min(1).max(80).optional(),
+    availableSlots: z.number().int().min(0).max(6),
+    requiredEffects: z.array(z.enum(animationMotions)).max(9).optional(),
+    visualTags: z.array(z.string().min(1).max(40)).max(12).optional(),
+    palette: z.array(hex).max(6).optional(),
+    durationFrames: z.number().int().min(15).max(1800).optional(),
+    aspect: z.enum(['9:16', '16:9', '1:1']).optional(),
+    researchSummary: z.string().max(16000).optional(),
+    creativeDirection: z.string().max(4000).optional(),
+    approvedText: z.array(z.string().min(1).max(300)).max(24).optional(),
+    sources: z.array(z.string().url().max(1500)).max(20).optional(),
+  })
+  .strict();
+export type AnimationResearchBrief = z.infer<typeof animationResearchBriefSchema>;
+export type AnimationCandidate = {
+  id: string;
+  name: string;
+  category: string;
   intent: string;
-  category?: string;
-  availableSlots: number;
-  requiredEffects?: AnimationLayer['motion'][];
+  description: string;
+  config: AnimationConfig;
+  source: 'builtin' | 'saved';
+  visualTags: string[];
 };
-export function recommendAnimations(brief: AnimationResearchBrief) {
-  return animationPresets
-    .filter(
-      (p) =>
-        p.intent === brief.intent &&
-        requiredAnimationSlots(p.config).length <= brief.availableSlots &&
-        (!brief.requiredEffects?.length ||
-          brief.requiredEffects.every((m) => p.config.layers.some((l) => l.motion === m))),
-    )
-    .sort((a, b) => Number(b.category === brief.category) - Number(a.category === brief.category));
+const tags: Record<string, string[]> = {
+  hero: ['luxury', 'cinematic', 'slow', 'warm'],
+  float: ['playful', 'soft', 'floating'],
+  macro: ['detail', 'cinematic', 'close-up'],
+  minimal: ['minimal', 'clean', 'neutral'],
+  kinetic: ['energetic', 'bold', 'fast'],
+  lineup: ['colorful', 'collection'],
+  features: ['technical', 'clean', 'educational'],
+  ingredients: ['natural', 'soft', 'botanical'],
+  steps: ['educational', 'practical'],
+  breakdown: ['technical', 'educational'],
+  box: ['warm', 'unboxing'],
+  angles: ['technical', 'detail'],
+  problem: ['practical', 'story'],
+  compare: ['clean', 'technical'],
+  'before-after': ['proof', 'clean'],
+  review: ['warm', 'social-proof'],
+  evidence: ['bold', 'technical'],
+  comment: ['social-proof', 'casual'],
+  light: ['luxury', 'cinematic', 'dark'],
+  environment: ['energetic', 'bold'],
+  parallax: ['editorial', 'cinematic'],
+  montage: ['lifestyle', 'story'],
+  offer: ['bold', 'fast'],
+  bundle: ['playful', 'offer'],
+  cta: ['clean', 'conversion'],
+};
+export function animationCatalog(
+  saved: { id: string; config: AnimationConfig }[] = [],
+): AnimationCandidate[] {
+  return [
+    ...animationPresets.map((p) => ({
+      ...p,
+      config: { ...p.config, originPresetId: p.id },
+      name: p.config.name,
+      source: 'builtin' as const,
+      visualTags: tags[p.id] ?? [],
+    })),
+    ...saved.map((p) => ({
+      id: 'saved:' + p.id,
+      name: p.config.name,
+      category: p.config.profile?.category ?? 'Saved',
+      intent: p.config.profile?.intent ?? '',
+      description: 'Creator-saved configuration',
+      config: { ...p.config, originPresetId: 'saved:' + p.id },
+      source: 'saved' as const,
+      visualTags: p.config.profile?.visualTags ?? [],
+    })),
+  ];
 }
-
+const norm = (s: string) => s.trim().toLowerCase();
+const overlap = (wanted: string[], available: string[]) =>
+  wanted.length ? wanted.filter((t) => available.map(norm).includes(norm(t))).length / wanted.length : 1;
+function colorSimilarity(a: string, b: string) {
+  const aa = [1, 3, 5].map((i) => parseInt(a.slice(i, i + 2), 16)),
+    bb = [1, 3, 5].map((i) => parseInt(b.slice(i, i + 2), 16));
+  return 1 - Math.sqrt(aa.reduce((sum, n, i) => sum + (n - bb[i]!) ** 2, 0)) / (Math.sqrt(3) * 255);
+}
+export function rankAnimations(input: AnimationResearchBrief, candidates = animationCatalog()) {
+  const brief = animationResearchBriefSchema.parse(input);
+  return candidates
+    .flatMap((p) => {
+      const slots = requiredAnimationSlots(p.config);
+      const effects = p.config.layers.map((l) => l.motion);
+      // Eligibility is not a score. Missing slots/effects or a conflicting intent cannot be compensated by styling.
+      if (
+        (p.intent && norm(p.intent) !== norm(brief.intent)) ||
+        slots.some((i) => i >= brief.availableSlots) ||
+        (brief.aspect && p.config.aspect !== brief.aspect) ||
+        brief.requiredEffects?.some((m) => !effects.includes(m))
+      )
+        return [];
+      const criteria: { name: string; weight: number; fit: number }[] = [
+        { name: 'Creative intent', weight: 30, fit: p.intent ? 1 : 0 },
+        { name: 'Asset and effect feasibility', weight: 20, fit: 1 },
+      ];
+      if (brief.visualTags?.length || brief.category)
+        criteria.push({
+          name: 'Visual direction',
+          weight: 25,
+          fit: brief.visualTags?.length
+            ? overlap(brief.visualTags, p.visualTags)
+            : Number(norm(p.category) === norm(brief.category!)),
+        });
+      if (brief.palette?.length) {
+        const colors = [
+          p.config.background.color,
+          p.config.background.secondary,
+          ...p.config.layers.filter((l) => l.kind !== 'image').map((l) => l.color),
+        ];
+        criteria.push({
+          name: 'Brand palette',
+          weight: 15,
+          fit:
+            brief.palette.reduce((n, c) => n + Math.max(...colors.map((v) => colorSimilarity(c, v))), 0) /
+            brief.palette.length,
+        });
+      }
+      if (brief.durationFrames)
+        criteria.push({
+          name: 'Duration',
+          weight: 10,
+          fit:
+            Math.min(brief.durationFrames, p.config.durationFrames) /
+            Math.max(brief.durationFrames, p.config.durationFrames),
+        });
+      const score = Math.round(
+        (100 * criteria.reduce((n, c) => n + c.fit * c.weight, 0)) /
+          criteria.reduce((n, c) => n + c.weight, 0),
+      );
+      const decision = score >= 85 && p.intent ? 'reuse' : score >= 60 ? 'adapt' : 'create';
+      return [{ candidate: p, score, decision, criteria, requiredSlots: slots }];
+    })
+    .sort((a, b) => b.score - a.score || a.candidate.id.localeCompare(b.candidate.id));
+}
+export function recommendAnimations(brief: AnimationResearchBrief) {
+  return rankAnimations(brief)
+    .filter((r) => r.decision !== 'create')
+    .map((r) => r.candidate);
+}
+export function validateGeneratedAnimation(raw: unknown, brief: AnimationResearchBrief) {
+  const config = animationConfigSchema.parse(raw);
+  if (brief.aspect && config.aspect !== brief.aspect) throw Error('Aspect does not match research brief');
+  if (brief.durationFrames && config.durationFrames !== brief.durationFrames)
+    throw Error('Duration does not match research brief');
+  if (requiredAnimationSlots(config).some((i) => i >= brief.availableSlots))
+    throw Error('Image slot unavailable');
+  if (brief.requiredEffects?.some((m) => !config.layers.some((l) => l.motion === m)))
+    throw Error('Required motion missing');
+  const approved = new Set((brief.approvedText ?? []).map((s) => s.trim()));
+  if (config.layers.some((l) => l.kind === 'text' && l.text.trim() && !approved.has(l.text.trim())))
+    throw Error('On-screen text must exactly match approved research copy');
+  return animationConfigSchema.parse({
+    ...config,
+    profile: {
+      intent: brief.intent,
+      category: brief.category ?? 'Custom',
+      visualTags: brief.visualTags ?? [],
+    },
+  });
+}
 /** Optional independently researched plan attached to the original V2 campaign timing. */
 export const animationPlanSchema = z
   .array(animationClipSchema)

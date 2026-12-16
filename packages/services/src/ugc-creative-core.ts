@@ -1,15 +1,25 @@
 import { spawn } from 'node:child_process';
 import { readFile, writeFile, stat } from 'node:fs/promises';
 import { join, isAbsolute } from 'node:path';
-import { creativeCompositionSchema, type CreativeRecipe } from '@creatoros/domain/ugc-creative';
+import {
+  creativeCompositionSchema,
+  sourceDurationFrames,
+  type CreativeRecipe,
+} from '@creatoros/domain/ugc-creative';
 import { probe } from './ugc-media-core';
 import { finalSmartReport } from './ugc-smart-edit';
 
+export function videoStudioAssetIds(recipe: CreativeRecipe) {
+  return [...new Set((recipe.composition.videoLayers ?? []).map((v) => v.assetId))];
+}
 export function creativeMediaNames(recipe: CreativeRecipe) {
   return [
     'source-0',
     ...recipe.photos.map((_, i) => 'source-' + (i + 1)),
     ...(recipe.composition.audioTracks ?? []).map((_, i) => 'source-' + (recipe.photos.length + i + 1)),
+    ...videoStudioAssetIds(recipe).map(
+      (_, i) => 'source-' + (recipe.photos.length + (recipe.composition.audioTracks?.length ?? 0) + i + 1),
+    ),
   ];
 }
 async function runCreativeRecipe(
@@ -28,7 +38,7 @@ async function runCreativeRecipe(
   const info = await probe(join(root, 'source-0'));
   if (
     !info.streams.some((s) => s.codec_type === 'video') ||
-    Math.abs(Number(info.format.duration) - recipe.composition.durationFrames / 30) > 0.15
+    Math.abs(Number(info.format.duration) - sourceDurationFrames(recipe.composition) / 30) > 0.15
   )
     throw Error('Creative source duration does not match composition.');
   await new Promise<void>((resolve, reject) => {

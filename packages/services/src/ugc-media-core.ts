@@ -32,6 +32,7 @@ export const ugcAssemblyInput = z
             duration: z.number().min(1).max(10),
             jobId: uuid.optional(),
             photoId: uuid.optional(),
+            animationId: uuid.optional(),
             mode: z.enum(['dialogue', 'vo', 'nat']),
             voiceJobId: uuid.optional(),
             editAudio: editMode.optional(),
@@ -59,12 +60,13 @@ export const ugcAssemblyInput = z
     if (new Set(v.clips.map((s) => s.id)).size !== v.clips.length)
       c.addIssue({ code: 'custom', message: 'Duplicate clip IDs' });
     for (const s of v.clips) {
-      const edit = s.editAudio ?? (s.mode === 'vo' ? 'narration' : s.photoId ? 'mute' : 'clip');
+      const edit =
+        s.editAudio ?? (s.mode === 'vo' ? 'narration' : s.photoId || s.animationId ? 'mute' : 'clip');
       if (
-        !!s.jobId === !!s.photoId ||
+        [s.jobId, s.photoId, s.animationId].filter(Boolean).length !== 1 ||
         (!s.jobId && s.mode === 'dialogue') ||
         ['narration', 'mix'].includes(edit) !== !!s.voiceJobId ||
-        (!!s.photoId && ['clip', 'mix'].includes(edit)) ||
+        ((!!s.photoId || !!s.animationId) && ['clip', 'mix'].includes(edit)) ||
         (s.mode === 'dialogue' && edit === 'mix')
       )
         c.addIssue({ code: 'custom', message: 'Invalid clip source or audio mode: ' + s.id });
@@ -171,7 +173,9 @@ export async function processUgcMedia(
       d = clip.duration,
       source = join(root, 'source-' + i),
       out = join(root, 'part-' + i + '.mp4');
-    const edit = clip.editAudio ?? (clip.mode === 'vo' ? 'narration' : clip.photoId ? 'mute' : 'clip');
+    const edit =
+      clip.editAudio ??
+      (clip.mode === 'vo' ? 'narration' : clip.photoId || clip.animationId ? 'mute' : 'clip');
     let audio = false;
     progress?.('Preparing shot ' + (i + 1) + '/' + body.clips.length);
     await materialize('source-' + i, source);

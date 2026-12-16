@@ -13,7 +13,7 @@ import {
 } from '@creatoros/domain/ugc-creative';
 import { creativeSource, renderCreativeLocal, transcribeCreativeLocal } from './ugc-creative-media';
 import { readAgentFileBytes } from './agent-file';
-import { mkdir, rename, writeFile, stat, lstat } from 'node:fs/promises';
+import { mkdir, rename, writeFile, lstat } from 'node:fs/promises';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import { sql } from '@creatoros/db';
 import { z } from 'zod';

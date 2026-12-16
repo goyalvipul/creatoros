@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   assignCaptionSpeakers,
+  type CaptionWord,
   captionPhrases,
   captionSpeakerTracks,
   captionSpeakerStylesSchema,
@@ -10,7 +11,7 @@ import {
 } from './ugc-captions';
 import { creativeCompositionSchema, creativeRecipeSchema, newCreativeComposition } from './ugc-creative';
 const id = '11111111-1111-4111-8111-111111111111';
-const words = [
+const words: CaptionWord[] = [
   { text: 'Hello', startFrame: 0, endFrame: 10 },
   { text: 'world', startFrame: 10, endFrame: 20 },
   { text: 'again', startFrame: 20, endFrame: 30 },
@@ -29,7 +30,7 @@ describe('P2 caption workflow', () => {
     expect(out.map(({ speaker, ...rest }) => rest)).toEqual(words);
   });
   it('breaks groups across speakers even when explicitly joined', () => {
-    const tagged = [
+    const tagged: CaptionWord[] = [
       { ...words[0]!, speaker: 0 },
       { ...words[1]!, speaker: 1, joinPrevious: true },
       { ...words[2]!, speaker: 0 },

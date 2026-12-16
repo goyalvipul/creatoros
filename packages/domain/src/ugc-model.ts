@@ -829,3 +829,69 @@ export function remapAnimationPlan(c: Campaign, cuts: SmartReport['cuts']): Anim
     return { ...a, startFrame, endFrame: startFrame + a.endFrame - a.startFrame };
   });
 }
+
+/** Additional animation media must not modify inputs of previously generated footage. */
+export const animationAssetKinds = [
+  'animation_product',
+  'animation_background',
+  'animation_foreground',
+  'animation_detail',
+] as const;
+export type AnimationAssetKind = (typeof animationAssetKinds)[number];
+export function isAnimationAsset(a: Asset) {
+  return (animationAssetKinds as readonly string[]).includes(a.kind);
+}
+export function campaignAssetUsage(c: Campaign) {
+  const used = new Set<string>(),
+    locked = new Set<string>();
+  const clip = (a: AnimationClip) =>
+    requiredAnimationSlots(a.config).forEach((i) => {
+      if (a.assets[i]) used.add(a.assets[i]!);
+    });
+  for (const s of c.shots) {
+    const refs = [s.firstFrame, s.targetFrame, s.photo, ...s.references.map((r) => r.asset_id)].filter(
+      (x): x is string => !!x,
+    );
+    refs.forEach((id) => used.add(id));
+    if (s.job || s.pending || s.previousJobs?.length) refs.forEach((id) => locked.add(id));
+    if (s.animation) clip(s.animation);
+  }
+  (c.animationPlan ?? []).forEach(clip);
+  for (const draft of [
+    c.creative,
+    ...Object.values(c.creativeDrafts ?? {}),
+    ...Object.values(c.captionDrafts ?? {}),
+  ]) {
+    draft?.tracks.forEach((t) => {
+      if (t.kind === 'photo') used.add(t.assetId);
+    });
+    draft?.animations?.forEach(clip);
+  }
+  // Retain the conservative lock on original campaign inputs after H3 admission.
+  // Only newly registered animation media can be freely edited.
+  if (c.shots.some((s) => s.job || s.pending || s.previousJobs?.length))
+    c.assets.filter((a) => !isAnimationAsset(a)).forEach((a) => locked.add(a.id));
+  return { used, locked };
+}
+export function campaignAssetsReady(c: Campaign) {
+  const { used } = campaignAssetUsage(c);
+  return c.assets.every((a) => (isAnimationAsset(a) && !used.has(a.id)) || !!(a.approved && a.fileId));
+}
+export function animationAssetEditIssues(before: Campaign, after: Campaign): string[] {
+  const errors: string[] = [];
+  const { locked, used: previouslyUsed } = campaignAssetUsage(before),
+    { used } = campaignAssetUsage(after);
+  const next = new Map(after.assets.map((a) => [a.id, a]));
+  for (const a of before.assets) {
+    const n = next.get(a.id);
+    if (!n && used.has(a.id)) errors.push('Asset ' + a.path + ' is used by a scene or saved edit.');
+    if (n && isAnimationAsset(a) && a.fileId && previouslyUsed.has(a.id) && n.fileId !== a.fileId)
+      errors.push('Asset ' + a.path + ' is already bound. Add a new image and replace its scene slot.');
+    if (
+      locked.has(a.id) &&
+      (!n || n.fileId !== a.fileId || n.approved !== a.approved || n.kind !== a.kind || n.path !== a.path)
+    )
+      errors.push('Asset ' + a.path + ' is locked by generated footage. Add a new image instead.');
+  }
+  return errors;
+}

@@ -14,6 +14,10 @@ import {
   matchAsset,
   parseV2,
   animationRenderKey,
+  campaignAssetsReady,
+  campaignAssetUsage,
+  isAnimationAsset,
+  type AnimationAssetKind,
   promotePhotoAnimations,
   renderReferences,
   defaultBinding,
@@ -449,9 +453,34 @@ export function UgcV2Studio({
   }
   function asset(id: string, aid: string, fileId: string) {
     const c = get(id);
-    if (c.shots.some((s) => s.pending || s.job))
-      throw Error('Create a new campaign revision before replacing assets used by submitted jobs.');
+    const usage = campaignAssetUsage(c);
+    if (
+      usage.locked.has(aid) ||
+      (usage.used.has(aid) && c.assets.some((a) => a.id === aid && isAnimationAsset(a) && a.fileId))
+    )
+      throw Error(
+        'This image is already used. Add a new image and replace the individual scene slot instead.',
+      );
     patch(id, { assets: c.assets.map((a) => (a.id === aid ? { ...a, fileId, approved: false } : a)) });
+  }
+  function addAnimationAsset(id: string, fileId: string, name: string, kind: AnimationAssetKind) {
+    const c = get(id);
+    const existing = c.assets.find((a) => a.fileId === fileId && a.kind === kind);
+    if (existing) return existing.id;
+    if (c.assets.length >= 200) throw Error('Campaign asset limit reached (200).');
+    const aid = crypto.randomUUID();
+    patch(id, {
+      assets: [
+        ...c.assets,
+        { id: aid, kind, path: filename(name).slice(0, 500) || 'animation-image', fileId, approved: false },
+      ],
+    });
+    return aid;
+  }
+  function approveAnimationAsset(id: string, aid: string) {
+    const c = get(id);
+    if (campaignAssetUsage(c).locked.has(aid)) throw Error('Asset is locked by generated footage.');
+    patch(id, { assets: c.assets.map((a) => (a.id === aid && a.fileId ? { ...a, approved: true } : a)) });
   }
   async function run(label: string, fn: () => Promise<void>) {
     if (lock.current || uploading) return;
@@ -762,8 +791,7 @@ export function UgcV2Studio({
       (!h3.data?.ready || !h3.data.workers.some((w) => w.id === c.videoWorker && w.enabled))
     )
       problems.push('Select an available H3 worker.');
-    if (c.assets.some((a) => !a.approved || !a.fileId))
-      problems.push('Approve and bind all campaign assets.');
+    if (!campaignAssetsReady(c)) problems.push('Approve and bind all campaign assets.');
     if (c.shots.some((s) => !ready(s))) problems.push('Complete speech recordings and duration checks.');
     for (const x of c.shots.filter((s) => s.type === 'remotion')) {
       if (
@@ -1940,16 +1968,6 @@ export function UgcV2Studio({
                         </div>
                       </details>
                     )}
-                    {s.type === 'remotion' && s.animation && (
-                      <SceneAnimationEditor
-                        key={s.id}
-                        campaign={c}
-                        shot={s}
-                        brandId={brandId}
-                        disabled={disabled}
-                        onSave={(animation) => shot(c.id, s.id, { animation, accepted: false })}
-                      />
-                    )}
                     {s.type === 'photo' && (
                       <>
                         <Button
@@ -2004,6 +2022,26 @@ export function UgcV2Studio({
                     )}
                   </Card>
                 </div>
+                {s.type === 'remotion' && s.animation && (
+                  <SceneAnimationEditor
+                    key={c.id + ':' + s.id}
+                    campaign={c}
+                    shot={s}
+                    brandId={brandId}
+                    disabled={disabled}
+                    onBusyChange={setUploading}
+                    onAddAsset={(fileId, name, kind) => addAnimationAsset(c.id, fileId, name, kind)}
+                    onApproveAsset={(aid) => approveAnimationAsset(c.id, aid)}
+                    onSave={(animation) => shot(c.id, s.id, { animation, accepted: false })}
+                    canRegenerate={
+                      !blockers.length && !['QUEUED', 'RUNNING'].includes(videoJob(s)?.status ?? '')
+                    }
+                    onSaveAndRender={(animation) => {
+                      shot(c.id, s.id, { animation, accepted: false });
+                      void run('Rendering ' + s.id, () => render(c.id, s.id));
+                    }}
+                  />
+                )}
                 <Timeline campaign={c} selected={s.id} onSelect={setShotId} />
               </>
             )}
@@ -2016,20 +2054,22 @@ export function UgcV2Studio({
                     Exact filename matches only. Review each thumbnail before approval. Existing creator
                     reference is inherited when selected.
                   </p>
-                  {!c.shots.some((s) => s.job || s.pending) && (
+                  {!running && !syncError && (
                     <ProfileUpload
                       brandId={brandId}
                       kind="IMAGE"
-                      disabled={false}
+                      disabled={disabled}
                       onBusyChange={setUploading}
                       onAdded={() => {}}
                       onUploaded={(id, name) => {
                         const matches = get(c.id).assets.filter(
                           (a) => !a.fileId && filename(a.path).toLowerCase() === name.toLowerCase(),
                         );
-                        if (matches.length === 1) asset(c.id, matches[0]!.id, id);
+                        if (matches.length === 1 && !campaignAssetUsage(get(c.id)).locked.has(matches[0]!.id))
+                          asset(c.id, matches[0]!.id, id);
+                        else addAnimationAsset(c.id, id, name, 'animation_detail');
                       }}
-                      attachmentHint="Exact filenames are matched to unbound campaign assets."
+                      attachmentHint="Unmatched images are registered as additional animation assets. Approve them before use."
                     />
                   )}
                   <div className="my-3 flex flex-wrap gap-1" aria-label="Filter assets">
@@ -2091,10 +2131,44 @@ export function UgcV2Studio({
                               </div>
                             )}
                             <p className="break-all font-mono text-xs text-muted">{filename(a.path)}</p>
+                            {isAnimationAsset(a) && (
+                              <Button
+                                size="sm"
+                                disabled={
+                                  disabled ||
+                                  campaignAssetUsage(c).used.has(a.id) ||
+                                  campaignAssetUsage(c).locked.has(a.id)
+                                }
+                                onClick={() => {
+                                  const latest = get(c.id);
+                                  if (
+                                    campaignAssetUsage(latest).used.has(a.id) ||
+                                    campaignAssetUsage(latest).locked.has(a.id)
+                                  )
+                                    return;
+                                  if (
+                                    window.confirm(
+                                      'Remove this unused asset from the campaign? The Library file will remain.',
+                                    )
+                                  )
+                                    patch(c.id, { assets: latest.assets.filter((x) => x.id !== a.id) });
+                                }}
+                              >
+                                Remove unused animation asset
+                              </Button>
+                            )}
+                            {campaignAssetUsage(c).locked.has(a.id) && (
+                              <p className="text-xs text-muted">Locked by generated footage</p>
+                            )}
+
                             <div className="flex flex-wrap items-center justify-between gap-2">
                               <Button
                                 size="sm"
-                                disabled={c.shots.some((s) => !!s.job || s.pending)}
+                                disabled={
+                                  disabled ||
+                                  campaignAssetUsage(c).locked.has(a.id) ||
+                                  (isAnimationAsset(a) && !!a.fileId && campaignAssetUsage(c).used.has(a.id))
+                                }
                                 onClick={() => setPick(a.id)}
                               >
                                 Library
@@ -2104,7 +2178,7 @@ export function UgcV2Studio({
                                   <input
                                     type="checkbox"
                                     checked={!!a.approved}
-                                    disabled={c.shots.some((s) => !!s.job || s.pending)}
+                                    disabled={disabled || campaignAssetUsage(c).locked.has(a.id)}
                                     onChange={(e) =>
                                       patch(c.id, {
                                         assets: get(c.id).assets.map((x) =>
@@ -2131,7 +2205,17 @@ export function UgcV2Studio({
                       <ProfileLibraryPicker
                         kind="IMAGE"
                         selectedIds={[]}
-                        disabled={false}
+                        disabled={
+                          disabled ||
+                          campaignAssetUsage(c).locked.has(pick) ||
+                          c.assets.some(
+                            (a) =>
+                              a.id === pick &&
+                              isAnimationAsset(a) &&
+                              !!a.fileId &&
+                              campaignAssetUsage(c).used.has(a.id),
+                          )
+                        }
                         onAdded={(id) => {
                           asset(c.id, pick, id);
                           setPick('');
@@ -2139,6 +2223,17 @@ export function UgcV2Studio({
                       />
                     </div>
                   )}
+                  <details className="rounded border border-border p-3">
+                    <summary className="cursor-pointer text-sm font-semibold">
+                      Add animation images from Library
+                    </summary>
+                    <ProfileLibraryPicker
+                      kind="IMAGE"
+                      selectedIds={c.assets.map((a) => a.fileId).filter((v): v is string => !!v)}
+                      disabled={disabled || c.assets.length >= 200}
+                      onAdded={(id, name) => addAnimationAsset(c.id, id, name, 'animation_detail')}
+                    />
+                  </details>
                   <ExistingMatches campaign={c} onMatch={(a, id) => asset(c.id, a, id)} />
                   {!c.shots.some((s) => s.job || s.pending) && (
                     <div className="flex gap-2">
@@ -2767,7 +2862,7 @@ function ExistingMatches({
     keepPreviousData: false,
   });
   const matched = campaign.assets
-    .filter((a) => !a.fileId)
+    .filter((a) => !a.fileId && !campaignAssetUsage(campaign).locked.has(a.id))
     .map((a) => ({ a, id: matchAsset(a, library.data?.items ?? []) }))
     .filter((x) => !!x.id);
   if (campaign.shots.some((s) => s.job || s.pending)) return null;

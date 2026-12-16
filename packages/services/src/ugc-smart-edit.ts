@@ -233,11 +233,6 @@ export async function analyzeSmartParts(
     const samples = p.photo ? [] : await motion(p.path);
     const protect = p.protect || !p.spoken;
     const trim = proposeTrim(p.frames, activity, samples, protect, p.photo);
-    // Preserve opening disclosure for at least the first 3 seconds where possible.
-    if (i === 0) {
-      trim.startFrame = 0;
-      trim.endFrame = Math.max(trim.endFrame, Math.min(90, p.frames));
-    }
     const sheet = join(root, 'contact-' + i + '.jpg');
     await ff([
       ...input(p.path),
@@ -288,8 +283,6 @@ export function validateSmartParts(parts: SmartPart[], plan: SmartPlan) {
       s.endFrame - s.startFrame < 15
     )
       throw Error(p.id + ': invalid trim.');
-    if (i === 0 && (s.startFrame !== 0 || s.endFrame < Math.min(90, p.frames)))
-      throw Error('Keep opening disclosure.');
     if (s.protected && (s.startFrame !== 0 || s.endFrame !== p.frames))
       throw Error(p.id + ': protected shot cannot be trimmed.');
     if (s.narrationOffsetFrames && (!p.independentNarration || Math.abs(s.narrationOffsetFrames) > 15))

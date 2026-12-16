@@ -15,6 +15,7 @@ import {
   defaultBinding,
   dialogueVerified,
   audioRoute,
+  lockedH3Shot,
   needsVoice,
   smartPlanIssues,
   routingError,
@@ -35,6 +36,9 @@ import {
   type Shot,
 } from './ugc-v2-model';
 
+const CreativeEditor = dynamic(() => import('./ugc-creative-editor').then((m) => m.CreativeEditor), {
+  ssr: false,
+});
 const SmartEditor = dynamic(() => import('./ugc-smart-editor').then((m) => m.SmartEditor), { ssr: false });
 
 type SharedRun = {
@@ -44,6 +48,16 @@ type SharedRun = {
   detail: string;
   exportId?: string;
   startedAt?: string;
+  mode?: string;
+  processing?: {
+    label: string;
+    target: 'ubuntu' | 'windows';
+    stage: string;
+    phase: string;
+    transferredBytes: number;
+    reusedBytes: number;
+    encoder?: 'cpu' | 'nvenc';
+  };
 };
 type ExportRow = SmartExport;
 type SharedWorkspace = {
@@ -736,7 +750,7 @@ export function UgcV2Studio({ brandId, brandName }: { brandId: string; brandName
   ).length;
   async function startServer(
     id: string,
-    mode: 'complete' | 'assemble' | 'audio' | 'videos' | 'shot' | 'retake' | 'analyze' | 'smart',
+    mode: 'complete' | 'assemble' | 'audio' | 'videos' | 'shot' | 'retake' | 'analyze' | 'smart' | 'creative',
     shotId?: string,
   ) {
     await flush();
@@ -756,7 +770,8 @@ export function UgcV2Studio({ brandId, brandName }: { brandId: string; brandName
         : undefined,
     });
     adopt(data);
-    if (mode === 'analyze' || mode === 'smart' || mode === 'assemble') setTab('Final edit');
+    if (mode === 'analyze' || mode === 'smart' || mode === 'assemble' || mode === 'creative')
+      setTab('Final edit');
     else if (mode === 'audio' || mode === 'retake') setTab('Audio');
     else if (mode === 'shot') setTab('Storyboard');
     else setTab('Queue');
@@ -1432,20 +1447,34 @@ export function UgcV2Studio({ brandId, brandName }: { brandId: string; brandName
                                 });
                               }}
                             >
-                              <option value="native">H3 native audio (no input)</option>
+                              <option value="native" disabled>
+                                Legacy native audio (new renders require locked audio)
+                              </option>
                               <option value="voice">VoiceStudio recording</option>
                               <option value="library">Media Library / upload</option>
                             </Select>
                           </Field>
                           {audioRoute(s).source !== 'native' && (
                             <label className="flex items-center gap-2 text-sm">
-                              <input
-                                type="checkbox"
-                                checked={audioRoute(s).lock}
-                                onChange={(e) => changeRoute(c.id, s.id, { audioLock: e.target.checked })}
-                              />
-                              Audio Lock — preserve supplied recording
+                              <input type="checkbox" checked={audioRoute(s).lock} disabled />
+                              Audio Lock — required for new H3 renders
                             </label>
+                          )}
+                          {(!audioRoute(s).lock ||
+                            audioRoute(s).source !== audioRoute(lockedH3Shot(s)).source) && (
+                            <Button
+                              size="sm"
+                              onClick={() => {
+                                const next = lockedH3Shot(s);
+                                changeRoute(c.id, s.id, {
+                                  audioSource: next.audioSource,
+                                  audioLock: true,
+                                  editAudio: next.editAudio,
+                                });
+                              }}
+                            >
+                              Use locked audio for next render
+                            </Button>
                           )}
                           {needsVoice(s) && !s.voiceJob && (
                             <Field label="VoiceStudio script">
@@ -2063,6 +2092,7 @@ export function UgcV2Studio({ brandId, brandName }: { brandId: string; brandName
                   key={c.id}
                   campaign={c}
                   exports={shared?.exports ?? []}
+                  processingRun={shared?.run?.campaignId === c.id ? shared.run : null}
                   disabled={disabled}
                   blockers={assemblyBlockers}
                   onChange={(p) => patch(c.id, { smartPlan: p })}
@@ -2238,9 +2268,13 @@ export function UgcV2Studio({ brandId, brandName }: { brandId: string; brandName
                           .map((e) => (
                             <div key={e.id} className="my-2 flex flex-wrap items-center gap-2">
                               <span className="text-xs text-muted">
-                                {e.editKind === 'optimized' ? 'Smart optimized' : 'Original'} ·{' '}
-                                {new Date(e.createdAt).toLocaleString()} · {(e.byteSize / 1048576).toFixed(1)}{' '}
-                                MB · revision {e.sourceRevision} ·{' '}
+                                {e.editKind === 'creative'
+                                  ? 'Creative Remotion'
+                                  : e.editKind === 'optimized'
+                                    ? 'Smart optimized'
+                                    : 'Original'}{' '}
+                                · {new Date(e.createdAt).toLocaleString()} ·{' '}
+                                {(e.byteSize / 1048576).toFixed(1)} MB · revision {e.sourceRevision} ·{' '}
                                 {(c.exportReviews?.[e.id] ?? []).length === checks.length
                                   ? 'Reviewed'
                                   : 'Draft'}
@@ -2301,6 +2335,20 @@ export function UgcV2Studio({ brandId, brandName }: { brandId: string; brandName
                         )}
                       </Card>
                     </>
+                  }
+                />
+                <CreativeEditor
+                  key={c.id}
+                  campaign={c}
+                  brandId={brandId}
+                  exports={shared?.exports ?? []}
+                  disabled={disabled}
+                  onSave={(spec) => patch(c.id, { creative: spec })}
+                  onRender={(spec) =>
+                    void run('Queueing creative render', async () => {
+                      patch(c.id, { creative: spec });
+                      await startServer(c.id, 'creative');
+                    })
                   }
                 />
               </>

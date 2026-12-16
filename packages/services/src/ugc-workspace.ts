@@ -1,4 +1,12 @@
 import { randomUUID } from 'node:crypto';
+import {
+  creativeCompositionSchema,
+  creativeRecipeSchema,
+  type CreativeRecipe,
+  type CreativeComposition,
+} from '@creatoros/domain/ugc-creative';
+import { creativeSource, renderCreativeLocal } from './ugc-creative-media';
+import { readAgentFileBytes } from './agent-file';
 import { mkdir, rename, writeFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { sql } from '@creatoros/db';
@@ -8,6 +16,7 @@ import {
   type Shot,
   type VoiceSelection,
   audioRoute,
+  lockedH3Shot,
   needsVoice,
   routingError,
   defaultBinding,
@@ -28,6 +37,13 @@ import { h3Form } from './h3-form';
 import { openQwenAudio } from './qwen';
 import { uploadLtxInput } from './comfy';
 import { assembleUgc, inspectUgcAudio, ugcAssemblyInput, ugcProjectJobs } from './ugc-assembly';
+import {
+  beginVideoProcessing,
+  advanceVideoProcessing,
+  cancelVideoProcessing,
+  type ProcessingRun,
+} from './ugc-video-processing';
+import type { SmartAssemblyOptions } from './ugc-media-core';
 
 const uuid = z.uuid();
 const id = z.string().min(1).max(120);
@@ -132,6 +148,7 @@ const campaignsSchema = z
         videoWorker: uuid.optional(),
         rightsConfirmed: z.boolean().optional(),
         smartPlan: smartPlan.optional(),
+        creative: creativeCompositionSchema.optional(),
         music: uuid.optional(),
         roomtone: uuid.optional(),
         sfx: uuid.optional(),
@@ -146,7 +163,17 @@ export const ugcStartInput = z
   .object({
     revision: z.number().int().positive(),
     campaignId: id,
-    mode: z.enum(['complete', 'assemble', 'audio', 'videos', 'shot', 'retake', 'analyze', 'smart']),
+    mode: z.enum([
+      'complete',
+      'assemble',
+      'audio',
+      'videos',
+      'shot',
+      'retake',
+      'analyze',
+      'smart',
+      'creative',
+    ]),
     shotId: id.optional(),
     defaultVoice: z
       .object({
@@ -161,7 +188,7 @@ export const ugcStartInput = z
 type Run = {
   id: string;
   campaignId: string;
-  mode: 'complete' | 'assemble' | 'audio' | 'videos' | 'shot' | 'retake' | 'analyze' | 'smart';
+  mode: 'complete' | 'assemble' | 'audio' | 'videos' | 'shot' | 'retake' | 'analyze' | 'smart' | 'creative';
   originalExportId?: string;
   shotId?: string;
   submitted?: boolean;
@@ -171,6 +198,8 @@ type Run = {
   defaultVoice?: VoiceSelection & { speed: number };
   exportId?: string;
   startedAt: string;
+  processing?: ProcessingRun;
+  stopRequested?: boolean;
 };
 type Workspace = { revision: number; campaigns: Campaign[]; run: Run | null };
 const active = (r: Run | null) => r?.status === 'QUEUED' || r?.status === 'RUNNING';
@@ -248,7 +277,7 @@ async function workspace(ctx: Ctx, brandId: string, lock = false): Promise<Works
 }
 async function response(ctx: Ctx, brandId: string, w: Workspace) {
   const exports = await ctx.db.execute(
-    sql`select id,campaign_id as "campaignId",project_id as "projectId",byte_size as "byteSize",source_revision as "sourceRevision",created_at as "createdAt",edit_kind as "editKind",report from ugc_exports where org_id=${ctx.orgId} and brand_id=${brandId} and status='READY' order by created_at desc limit 100`,
+    sql`select id,campaign_id as "campaignId",project_id as "projectId",byte_size as "byteSize",source_revision as "sourceRevision",created_at as "createdAt",edit_kind as "editKind",report,composition from ugc_exports where org_id=${ctx.orgId} and brand_id=${brandId} and status='READY' order by created_at desc limit 100`,
   );
   // Return opaque JSON: the web API client recursively camelizes object keys, including imported source manifests.
   return {
@@ -298,19 +327,35 @@ export async function startUgcRun(ctx: Ctx, brandId: string, input: z.infer<type
       (!target || (input.mode === 'shot' && target.type !== 'h3'))
     )
       throw badRequest('Choose a valid shot.');
+    if (input.mode === 'creative') {
+      if (!c.projectId) throw badRequest('Create a production project before creative rendering.');
+      await creativeSource(scoped, brandId, c.id, recipeFor(c));
+    }
     const visual = ['complete', 'assemble', 'videos', 'shot', 'analyze', 'smart'].includes(input.mode);
     if (input.mode === 'smart' && (!c.smartPlan || smartPlanIssues(c.smartPlan, c).length))
       throw badRequest('Analyze current footage and resolve the edit plan before applying smart cuts.');
     if (
       (visual && c.assets.some((a) => !a.approved || !a.fileId)) ||
-      c.shots.some((s) => s.pending) ||
+      (input.mode !== 'creative' && c.shots.some((s) => s.pending)) ||
       c.projectPending
     )
       throw badRequest('Resolve missing assets or uncertain jobs first.');
-    if (input.mode !== 'retake' && c.shots.some((s) => routingError(s)))
+    if (['complete', 'videos', 'shot'].includes(input.mode)) {
+      c.shots = c.shots.map((s) =>
+        s.type === 'h3' && (input.mode === 'shot' ? s.id === input.shotId : !s.job || s.audioDirty)
+          ? lockedH3Shot(s)
+          : s,
+      );
+      for (const s of c.shots) {
+        const problem = routingError(s);
+        if (problem) throw badRequest(s.id + ': ' + problem);
+      }
+    }
+    if (input.mode !== 'retake' && input.mode !== 'creative' && c.shots.some((s) => routingError(s)))
       throw badRequest('Resolve audio routing errors before starting.');
     if (
       input.mode !== 'retake' &&
+      input.mode !== 'creative' &&
       c.shots.some(
         (s) =>
           (s.speechCandidate && !s.speechCandidate.jobId) ||
@@ -331,7 +376,7 @@ export async function startUgcRun(ctx: Ctx, brandId: string, input: z.infer<type
       startedAt: new Date().toISOString(),
     };
     await tx.execute(
-      sql`update ugc_workspaces set run=${JSON.stringify(run)}::jsonb,revision=revision+1,updated_at=now() where org_id=${ctx.orgId} and brand_id=${brandId}`,
+      sql`update ugc_workspaces set campaigns=${JSON.stringify(w.campaigns)}::jsonb,run=${JSON.stringify(run)}::jsonb,revision=revision+1,updated_at=now() where org_id=${ctx.orgId} and brand_id=${brandId}`,
     );
     return response(scoped, brandId, { ...w, revision: w.revision + 1, run });
   });
@@ -339,7 +384,7 @@ export async function startUgcRun(ctx: Ctx, brandId: string, input: z.infer<type
 export async function stopUgcRun(ctx: Ctx, brandId: string) {
   await brandCheck(ctx, brandId);
   await ctx.db.execute(
-    sql`update ugc_workspaces set run=run||'{"status":"STOPPED","detail":"Stopped scheduling further work; submitted GPU jobs remain in Queue."}'::jsonb,revision=revision+1,updated_at=now() where org_id=${ctx.orgId} and brand_id=${brandId} and run->>'status' in ('QUEUED','RUNNING')`,
+    sql`update ugc_workspaces set run=run||case when run->'processing'->>'target'='windows' and run->'processing'->>'phase' in ('dispatch','poll','retrieve') then '{"stopRequested":true,"detail":"Cancelling remote processing; waiting for worker acknowledgement."}'::jsonb else '{"status":"STOPPED","detail":"Stopped scheduling further work; submitted GPU jobs remain in Queue."}'::jsonb end,revision=revision+1,updated_at=now() where org_id=${ctx.orgId} and brand_id=${brandId} and run->>'status' in ('QUEUED','RUNNING')`,
   );
   return getUgcWorkspace(ctx, brandId);
 }
@@ -396,23 +441,49 @@ async function exportFile(
         (!!c.sfx && (c.sfxAt ?? 20.8) >= s.startSec && (c.sfxAt ?? 20.8) < s.endSec),
     )
     .map((s) => s.id);
-  const result: { report?: SmartReport } = {};
-  const bytes = await assembleUgc(ctx, body, {
+  const exportId =
+    kind === 'original' && run.mode === 'complete' ? (run.originalExportId ??= randomUUID()) : run.id;
+  const smart: Omit<SmartAssemblyOptions, 'onPlan' | 'onReport'> = {
     mode: kind === 'optimized' ? 'apply' : analyze ? 'analyze' : 'report',
     fingerprint,
     protectedIds,
     plan: c.smartPlan,
-    onPlan: (p) => {
-      c.smartPlan = p;
-    },
-    onReport: (r) => {
-      result.report = r;
-      c.smartReport = r;
-    },
-  });
-  const report = result.report;
-  const exportId =
-    kind === 'original' && run.mode === 'complete' ? (run.originalExportId ??= randomUUID()) : run.id;
+  };
+  if (!run.processing || run.processing.jobId !== exportId) {
+    run.processing = await beginVideoProcessing(ctx, exportId);
+    run.detail = run.processing.label + ': ' + run.processing.stage;
+    return false;
+  }
+  const processing = run.processing;
+  let bytes: Buffer;
+  let report: SmartReport | undefined;
+  if (processing.target === 'windows') {
+    const result = await advanceVideoProcessing(ctx, processing, body, smart);
+    run.detail = processing.label + ': ' + processing.stage;
+    if (!result) return false;
+    bytes = result.bytes;
+    report = result.report;
+    if (result.plan) c.smartPlan = result.plan;
+    if (report) c.smartReport = report;
+  } else {
+    if (processing.phase === 'prepare') {
+      processing.phase = 'stage';
+      processing.stage = 'Processing footage on Ubuntu (CPU)';
+      run.detail = processing.label + ': ' + processing.stage;
+      return false;
+    }
+    bytes = await assembleUgc(ctx, body, {
+      ...smart,
+      onPlan: (p) => {
+        c.smartPlan = p;
+      },
+      onReport: (r) => {
+        report = r;
+        c.smartReport = r;
+      },
+    });
+    processing.encoder = 'cpu';
+  }
   if (analyze && c.smartPlan) c.smartPlan.analysisExportId = exportId;
   if (report && kind === 'optimized' && c.smartPlan) {
     report.originalDurationSec = c.duration;
@@ -436,6 +507,9 @@ async function exportFile(
   );
   run.exportId = exportId;
   c.review = [];
+  processing.phase = 'done';
+  processing.stage = 'Export saved and ready to play';
+  return true;
 }
 export async function openUgcExport(ctx: Ctx, exportId: string) {
   const r = await ctx.db.execute(
@@ -447,11 +521,98 @@ export async function openUgcExport(ctx: Ctx, exportId: string) {
   if (!info?.isFile()) throw notFound('UGC export file');
   return { path, size: info.size };
 }
+function recipeFor(c: Campaign): CreativeRecipe {
+  if (!c.creative) throw badRequest('Create a composition from a completed source export first.');
+  const ids = [...new Set(c.creative.tracks.flatMap((t) => (t.kind === 'photo' ? [t.assetId] : [])))];
+  const photos = ids.map((assetId) => {
+    const a = c.assets.find((a) => a.id === assetId && a.approved && a.fileId);
+    if (!a?.fileId) throw badRequest('Approve the product photo before creative rendering: ' + assetId);
+    return { assetId, fileId: a.fileId };
+  });
+  return creativeRecipeSchema.parse({ composition: c.creative, photos });
+}
+export async function openCreativePhoto(ctx: Ctx, brandId: string, campaignId: string, assetId: string) {
+  await brandCheck(ctx, brandId);
+  const w = await workspace(ctx, brandId);
+  const c = w.campaigns.find((c) => c.id === campaignId && c.rightsConfirmed);
+  const a = c?.assets.find((a) => a.id === assetId && a.approved && a.fileId);
+  if (!a?.fileId) throw notFound('Approved product photo');
+  const media = await readAgentFileBytes(ctx.db, ctx.env, ctx.orgId, a.fileId, 20 * 1024 * 1024);
+  if (!['image/jpeg', 'image/png', 'image/webp'].includes(media.mime))
+    throw badRequest('Unsupported product photo.');
+  return media;
+}
+async function advanceCreative(ctx: Ctx, brandId: string, c: Campaign, run: Run, revision: number) {
+  if (!c.projectId) throw badRequest('Missing production project.');
+  const recipe = recipeFor(c);
+  await creativeSource(ctx, brandId, c.id, recipe);
+  if (!run.processing) {
+    run.processing = await beginVideoProcessing(ctx, run.id);
+    run.detail = run.processing.label + ': Selecting creative renderer';
+    return;
+  }
+  const p = run.processing;
+  let result: { bytes: Buffer; creative?: CreativeComposition; report?: SmartReport } | null;
+  if (p.target === 'windows') {
+    result = await advanceVideoProcessing(ctx, p, recipe, {
+      mode: 'report',
+      fingerprint: 'creative:' + recipe.composition.sourceExportId,
+      protectedIds: [],
+    });
+    run.detail = p.label + ': ' + p.stage;
+    if (!result) return;
+  } else {
+    if (p.phase === 'prepare') {
+      p.phase = 'stage';
+      p.stage = 'Rendering creative composition on Ubuntu';
+      run.detail = p.label + ': ' + p.stage;
+      return;
+    }
+    result = await renderCreativeLocal(ctx, recipe);
+    p.encoder = 'cpu';
+  }
+  if (!result.creative || !result.report)
+    throw badRequest('Creative renderer returned an incomplete receipt.');
+  const dir = join(ctx.env.attachmentsDir, 'ugc-exports', ctx.orgId);
+  await mkdir(dir, { recursive: true, mode: 0o700 });
+  const filename = join(dir, run.id + '.mp4');
+  await writeFile(filename + '.tmp', result.bytes, { mode: 0o600 });
+  await rename(filename + '.tmp', filename);
+  await ctx.db.execute(
+    sql`insert into ugc_exports(id,org_id,brand_id,campaign_id,project_id,status,byte_size,source_revision,edit_kind,report,composition) values(${run.id},${ctx.orgId},${brandId},${c.id},${c.projectId},'READY',${result.bytes.length},${revision},'creative',${JSON.stringify(result.report)}::jsonb,${JSON.stringify(result.creative)}::jsonb) on conflict(id) do nothing`,
+  );
+  c.creative = result.creative;
+  c.review = [];
+  run.exportId = run.id;
+  p.phase = 'done';
+  p.stage = 'Creative MP4 saved';
+  run.status = 'SUCCEEDED';
+  run.detail = 'Creative render ready. Review captions, timing, audio and product accuracy.';
+}
 async function advance(ctx: Ctx, brandId: string, w: Workspace) {
   const run = w.run!;
+  if (run.stopRequested && run.processing) {
+    try {
+      if (!(await cancelVideoProcessing(ctx, run.processing))) {
+        run.detail = 'Cancelling remote processing; waiting for worker acknowledgement.';
+        return;
+      }
+    } catch {
+      run.detail = 'Cancellation pending: waiting for processing worker connection.';
+      return;
+    }
+    run.status = 'STOPPED';
+    run.processing.stage = 'Stopped; no server export registered';
+    run.detail = 'Remote processing stopped.';
+    return;
+  }
   const c = w.campaigns.find((c) => c.id === run.campaignId);
   if (!c || !c.rightsConfirmed) throw badRequest('Campaign or rights confirmation missing.');
   run.status = 'RUNNING';
+  if (run.mode === 'creative') {
+    await advanceCreative(ctx, brandId, c, run, w.revision);
+    return;
+  }
   if (!c.projectId) {
     if (['assemble', 'analyze', 'smart'].includes(run.mode)) throw badRequest('No production project.');
     const p = await createDraftProject(ctx.db, ctx, {
@@ -515,7 +676,7 @@ async function advance(ctx: Ctx, brandId: string, w: Workspace) {
   }
   for (const s of c.shots.filter(needsVoice)) {
     if (!s.voiceJob) {
-      if (!['complete', 'audio'].includes(run.mode))
+      if (!['complete', 'audio', 'videos', 'shot'].includes(run.mode))
         throw badRequest(s.id + ' speech missing. Generate audio first.');
       const v = resolveVoiceSelection(c, s, run.defaultVoice);
       const a =
@@ -572,6 +733,7 @@ async function advance(ctx: Ctx, brandId: string, w: Workspace) {
       const binding = defaultBinding(s),
         refs = renderReferences(c, { ...s, binding }),
         route = audioRoute(s);
+      if (!route.lock) throw badRequest(s.id + ' requires locked audio before H3 generation.');
       const images = refs.map((r) => ({
         fileId: r.fileId,
         uploadName: null,
@@ -683,12 +845,8 @@ async function advance(ctx: Ctx, brandId: string, w: Workspace) {
     run.detail = 'Selected footage rendered and checked. Review playback before final assembly.';
     return;
   }
-  if (run.detail !== 'Assembling final MP4') {
-    run.detail = 'Assembling final MP4';
-    return;
-  }
-  if (run.mode === 'complete' && !run.originalExportId) {
-    await exportFile(ctx, brandId, c, run, w.revision, 'original', true);
+  if (run.mode === 'complete' && (!run.originalExportId || run.exportId !== run.originalExportId)) {
+    if (!(await exportFile(ctx, brandId, c, run, w.revision, 'original', true))) return;
     run.detail = 'Original preview and suggested smart edit saved.';
     return;
   }
@@ -696,8 +854,9 @@ async function advance(ctx: Ctx, brandId: string, w: Workspace) {
     if (!c.smartPlan) throw badRequest('Analyze source footage first.');
     const issues = smartPlanIssues(c.smartPlan, c);
     if (issues.length) throw badRequest(issues.join('; '));
-    await exportFile(ctx, brandId, c, run, w.revision, 'optimized');
-  } else await exportFile(ctx, brandId, c, run, w.revision, 'original', run.mode === 'analyze');
+    if (!(await exportFile(ctx, brandId, c, run, w.revision, 'optimized'))) return;
+  } else if (!(await exportFile(ctx, brandId, c, run, w.revision, 'original', run.mode === 'analyze')))
+    return;
   run.status = 'SUCCEEDED';
   run.detail =
     run.mode === 'analyze'

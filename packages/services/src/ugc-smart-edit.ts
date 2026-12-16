@@ -1,24 +1,30 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { readFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import type { SmartPlan, SmartRange, SmartReport, SmartShot } from '@creatoros/domain/ugc-model';
 
 const exec = promisify(execFile);
 const FPS = 30;
+export type UgcEncoder = 'cpu' | 'nvenc';
+export function ugcEncoderArgs(encoder: UgcEncoder): string[] {
+  return encoder === 'nvenc'
+    ? ['-c:v', 'h264_nvenc', '-preset', 'p4', '-rc', 'constqp', '-qp', '21', '-bf', '0']
+    : ['-c:v', 'libx264', '-preset', 'ultrafast', '-threads', '2'];
+}
 const f = (n: number) => String(n / FPS);
 const clamp = (n: number, min: number, max: number) => Math.max(min, Math.min(max, n));
 const input = (path: string) => ['-protocol_whitelist', 'file,pipe', '-i', path];
 async function ff(args: string[]) {
   await exec(
-    'ffmpeg',
+    process.env.UGC_FFMPEG || 'ffmpeg',
     ['-nostdin', '-v', 'error', '-y', '-filter_threads', '1', '-filter_complex_threads', '1', ...args],
     { timeout: 120000, maxBuffer: 512 * 1024 },
   );
 }
 async function log(path: string, filters: string[], audio = true) {
   const { stderr } = await exec(
-    'ffmpeg',
+    process.env.UGC_FFMPEG || 'ffmpeg',
     [
       '-nostdin',
       '-v',
@@ -92,7 +98,7 @@ async function loudness(path: string) {
 }
 async function motion(path: string) {
   const { stdout } = await exec(
-    'ffmpeg',
+    process.env.UGC_FFMPEG || 'ffmpeg',
     [
       '-nostdin',
       '-v',
@@ -308,7 +314,13 @@ export function validateSmartParts(parts: SmartPart[], plan: SmartPlan) {
     }
 }
 /** Trim the normalized 30fps clips; video cuts and audio trims use the same frame units. */
-export async function renderSmartParts(parts: SmartPart[], plan: SmartPlan, root: string, base: string) {
+export async function renderSmartParts(
+  parts: SmartPart[],
+  plan: SmartPlan,
+  root: string,
+  base: string,
+  encoder: UgcEncoder = 'cpu',
+) {
   validateSmartParts(parts, plan);
   const videos: string[] = [],
     audios: string[] = [];
@@ -320,7 +332,7 @@ export async function renderSmartParts(parts: SmartPart[], plan: SmartPlan, root
       duration = s.endFrame - s.startFrame;
     const video = join(root, 'smart-v-' + i + '.mp4'),
       audio = join(root, 'smart-a-' + i + '.wav');
-    if (s.startFrame === 0 && s.endFrame === p.frames)
+    if (encoder === 'cpu' && s.startFrame === 0 && s.endFrame === p.frames)
       await ff([...input(p.path), '-an', '-c:v', 'copy', video]);
     else
       await ff([
@@ -330,12 +342,7 @@ export async function renderSmartParts(parts: SmartPart[], plan: SmartPlan, root
         'trim=start_frame=' + s.startFrame + ':end_frame=' + s.endFrame + ',setpts=PTS-STARTPTS',
         '-frames:v',
         String(duration),
-        '-c:v',
-        'libx264',
-        '-preset',
-        'ultrafast',
-        '-threads',
-        '2',
+        ...ugcEncoderArgs(encoder),
         '-pix_fmt',
         'yuv420p',
         video,
@@ -370,7 +377,7 @@ export async function renderSmartParts(parts: SmartPart[], plan: SmartPlan, root
   const manifest = join(root, 'smart-concat.txt'),
     video = join(root, 'smart-video.mp4');
   const { writeFile } = await import('node:fs/promises');
-  await writeFile(manifest, videos.map((p) => "file '" + p + "'").join('\n'), { mode: 0o600 });
+  await writeFile(manifest, videos.map((p) => "file '" + basename(p) + "'").join('\n'), { mode: 0o600 });
   await ff([
     '-f',
     'concat',
@@ -487,7 +494,7 @@ export async function finalSmartReport(
     'Visual semantics, speech identity, lip sync and product handling require playback review. Audio activity is not word-level speech recognition.',
   );
   const { stdout } = await exec(
-    'ffprobe',
+    process.env.UGC_FFPROBE || 'ffprobe',
     ['-v', 'error', '-protocol_whitelist', 'file,pipe', '-show_format', '-show_streams', '-of', 'json', path],
     { timeout: 15000, maxBuffer: 256 * 1024 },
   );

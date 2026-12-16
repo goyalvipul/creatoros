@@ -27,7 +27,7 @@ var ErrUnreachable = errors.New("storage root is not reachable")
 var systemNames = map[string]bool{
 	"$recycle.bin": true, "system volume information": true, ".trashes": true, ".spotlight-v100": true,
 	".fseventsd": true, "lost+found": true, ".ds_store": true, "thumbs.db": true, "desktop.ini": true,
-	".temporaryitems": true,
+	".temporaryitems": true, ".kemokem-processing": true,
 }
 
 type Options struct {

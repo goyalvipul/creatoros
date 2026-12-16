@@ -1,0 +1,229 @@
+import React from 'react';
+import {
+  AbsoluteFill,
+  Html5Video,
+  OffthreadVideo,
+  Img,
+  interpolate,
+  useCurrentFrame,
+  useVideoConfig,
+  getRemotionEnvironment,
+  staticFile,
+} from 'remotion';
+import {
+  captionGroups,
+  type CreativeComposition as Spec,
+  type CreativeOverlay,
+} from '@creatoros/domain/ugc-creative';
+import '@fontsource/inter/700.css';
+import '@fontsource/montserrat/700.css';
+
+const media = (src: string) => (src.startsWith('asset:') ? staticFile(src.slice(6)) : src);
+export type CreativeProps = {
+  spec: Spec;
+  src: string;
+  photos: Record<string, string>;
+  guides?: boolean;
+  muted?: boolean;
+};
+function Track({
+  track: t,
+  spec,
+  photos,
+}: {
+  track: CreativeOverlay;
+  spec: Spec;
+  photos: Record<string, string>;
+}) {
+  const frame = useCurrentFrame(),
+    local = frame - t.startFrame,
+    remaining = t.endFrame - frame;
+  if (local < 0 || remaining <= 0) return null;
+  const style = spec.style;
+  const enter = interpolate(local, [0, 10], [0, 1], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' });
+  const exit = Math.min(1, remaining / 6);
+  const lastBeat = spec.beats.findLast((b) => b <= frame);
+  const pulse =
+    t.animation === 'beat' && lastBeat !== undefined ? Math.max(0, 1 - (frame - lastBeat) / 8) * 0.09 : 0;
+  const scale = t.animation === 'zoom' ? 1 + 0.06 * enter : t.animation === 'beat' ? 1 + pulse : 1;
+  const base: React.CSSProperties = {
+    position: 'absolute',
+    left: t.x + '%',
+    top: t.y + '%',
+    width: t.width + '%',
+    transform:
+      'translate(-50%, -50%) translateY(' +
+      (t.animation === 'slide' ? (1 - enter) * 70 : 0) +
+      'px) scale(' +
+      scale +
+      ')',
+    opacity: t.animation === 'none' ? 1 : Math.min(enter, exit),
+    fontFamily: style.font,
+    fontWeight: 700,
+    color: style.text,
+    textAlign: 'center',
+    overflowWrap: 'anywhere',
+  };
+  if (t.kind === 'endcard')
+    return (
+      <AbsoluteFill
+        style={{
+          background: style.primary,
+          opacity: base.opacity,
+          justifyContent: 'center',
+          alignItems: 'center',
+          padding: 90,
+          color: style.text,
+          fontFamily: style.font,
+          fontWeight: 700,
+          textAlign: 'center',
+        }}
+      >
+        <div style={{ fontSize: 70, marginBottom: 40 }}>{t.subtitle}</div>
+        <div
+          style={{
+            fontSize: 55,
+            background: style.accent,
+            color: style.primary,
+            padding: 28,
+            borderRadius: 20,
+          }}
+        >
+          {t.text}
+        </div>
+      </AbsoluteFill>
+    );
+  if (t.kind === 'photo')
+    return (
+      <div style={base}>
+        <Img
+          src={media(photos[t.assetId] ?? '')}
+          style={{ width: '100%', maxHeight: 850, objectFit: 'contain', borderRadius: 22 }}
+        />
+      </div>
+    );
+  if (t.kind === 'chart') {
+    const max = Math.max(1, ...t.bars.map((b) => b.value));
+    return (
+      <div style={{ ...base, background: style.primary, padding: 30, borderRadius: 30 }}>
+        <div style={{ fontSize: 42, marginBottom: 20 }}>{t.text}</div>
+        {t.bars.map((b, i) => (
+          <div key={i} style={{ marginBottom: 16, textAlign: 'left', fontSize: 29 }}>
+            <div>
+              {b.label} · {b.value}
+            </div>
+            <div
+              style={{
+                height: 28,
+                width: ((100 * b.value) / max) * enter + '%',
+                background: style.accent,
+                borderRadius: 12,
+              }}
+            />
+          </div>
+        ))}
+      </div>
+    );
+  }
+  return (
+    <div
+      style={{
+        ...base,
+        fontSize: t.kind === 'cta' ? 54 : 48,
+        background: t.kind === 'cta' ? style.accent : style.primary,
+        color: t.kind === 'cta' ? style.primary : style.text,
+        borderRadius: 22,
+        padding: 24,
+        boxSizing: 'border-box',
+      }}
+    >
+      {t.text}
+    </div>
+  );
+}
+export function CreativeComposition({ spec, src, photos, guides = false, muted = false }: CreativeProps) {
+  const frame = useCurrentFrame();
+  const { width, height } = useVideoConfig();
+  const style = spec.style;
+  const group = captionGroups(spec.words).find(
+    (g) => frame >= g[0]!.startFrame && frame < g.at(-1)!.endFrame,
+  );
+  const videoStyle: React.CSSProperties = { width: '100%', height: '100%', objectFit: 'contain' };
+  return (
+    <AbsoluteFill style={{ backgroundColor: '#000' }}>
+      {getRemotionEnvironment().isRendering ? (
+        <OffthreadVideo src={media(src)} muted={muted} style={videoStyle} />
+      ) : (
+        <Html5Video src={media(src)} muted={muted} pauseWhenBuffering style={videoStyle} />
+      )}
+      {spec.tracks.map((t) => (
+        <Track key={t.id} track={t} spec={spec} photos={photos} />
+      ))}
+      {style.captions !== 'none' && group && (
+        <div
+          style={{
+            position: 'absolute',
+            left: '9%',
+            width: '82%',
+            top: style.captionY + '%',
+            transform: 'translateY(-50%)',
+            fontFamily: style.font,
+            fontWeight: 700,
+            fontSize: style.captionSize,
+            textAlign: 'center',
+            lineHeight: 1.15,
+            color: style.text,
+            textShadow: style.captions === 'minimal' ? '0 2px 8px #000' : '0 2px 4px #000',
+            background: style.captions === 'classic' ? style.primary + 'E6' : 'transparent',
+            padding: 12,
+            borderRadius: 16,
+          }}
+        >
+          {group.map((w, i) => (
+            <span
+              key={i}
+              style={{
+                display: 'inline',
+                color:
+                  style.captions === 'karaoke' && frame >= w.startFrame && frame < w.endFrame
+                    ? style.accent
+                    : style.text,
+                textTransform: style.captions === 'bold' ? 'uppercase' : 'none',
+                background: style.captions === 'bold' ? style.primary + 'EE' : 'transparent',
+              }}
+            >
+              {w.text}{' '}
+            </span>
+          ))}
+        </div>
+      )}
+      {guides && (
+        <>
+          <div
+            style={{
+              position: 'absolute',
+              top: height * 0.12,
+              bottom: height * 0.22,
+              left: width * 0.08,
+              right: width * 0.18,
+              border: '3px dashed #F4C95D',
+              pointerEvents: 'none',
+            }}
+          />
+          <div
+            style={{
+              position: 'absolute',
+              top: height * 0.12,
+              left: width * 0.08,
+              color: '#F4C95D',
+              fontSize: 24,
+              background: '#000',
+            }}
+          >
+            Safe zone guide (preview only)
+          </div>
+        </>
+      )}
+    </AbsoluteFill>
+  );
+}

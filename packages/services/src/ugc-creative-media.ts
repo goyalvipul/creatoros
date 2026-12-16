@@ -1,0 +1,54 @@
+import { readFile, writeFile, stat, mkdtemp, rm } from 'node:fs/promises';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { sql } from '@creatoros/db';
+import type { CreativeRecipe } from '@creatoros/domain/ugc-creative';
+import { readAgentFileBytes } from './agent-file';
+import { badRequest, type Ctx } from './types';
+import { processCreativeMedia } from './ugc-creative-core';
+
+export async function creativeSource(ctx: Ctx, brandId: string, campaignId: string, recipe: CreativeRecipe) {
+  const r = await ctx.db.execute(
+    sql`select id,report,byte_size as size from ugc_exports where id=${recipe.composition.sourceExportId} and org_id=${ctx.orgId} and brand_id=${brandId} and campaign_id=${campaignId} and status='READY' and edit_kind in ('original','optimized')`,
+  );
+  const row = r.rows[0] as { report?: { durationSec?: number }; size: number } | undefined;
+  if (
+    !row ||
+    !row.report?.durationSec ||
+    Math.round(row.report.durationSec * 30) !== recipe.composition.durationFrames
+  )
+    throw badRequest('Choose a validated original or optimized source export with matching duration.');
+  if (Number(row.size) > 160 * 1024 * 1024)
+    throw badRequest('Creative source exceeds 160 MiB staging limit.');
+}
+export async function readCreativeMedia(ctx: Ctx, recipe: CreativeRecipe, name: string) {
+  if (name === 'source-0') {
+    const path = join(
+      ctx.env.attachmentsDir,
+      'ugc-exports',
+      ctx.orgId,
+      recipe.composition.sourceExportId + '.mp4',
+    );
+    const size = (await stat(path)).size;
+    if (!size || size > 160 * 1024 * 1024) throw badRequest('Creative source exceeds staging limit.');
+    return readFile(path);
+  }
+  const index = Number(name.slice('source-'.length)) - 1;
+  const photo = recipe.photos[index];
+  if (!photo) throw badRequest('Unknown creative photo.');
+  const media = await readAgentFileBytes(ctx.db, ctx.env, ctx.orgId, photo.fileId, 20 * 1024 * 1024);
+  if (!['image/jpeg', 'image/png', 'image/webp'].includes(media.mime))
+    throw badRequest('Product overlay requires an original image.');
+  return media.bytes;
+}
+export async function renderCreativeLocal(ctx: Ctx, recipe: CreativeRecipe) {
+  const root = await mkdtemp(join(tmpdir(), 'kk-creative-'));
+  try {
+    const out = await processCreativeMedia(root, recipe, async (name, dest) =>
+      writeFile(dest, await readCreativeMedia(ctx, recipe, name), { mode: 0o600 }),
+    );
+    return { bytes: await readFile(out.final), creative: out.spec, report: out.report };
+  } finally {
+    await rm(root, { recursive: true, force: true }).catch(() => {});
+  }
+}

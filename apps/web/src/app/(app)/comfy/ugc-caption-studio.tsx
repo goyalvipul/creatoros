@@ -6,6 +6,9 @@ import { Button, Card, Notice } from '@/components/ui';
 import { post, put, useApi } from '@/lib/api';
 import {
   captionFonts,
+  defaultCaptionDepth,
+  type CaptionSpeakerStyle,
+  type CaptionDepth,
   captionPresets,
   captionPhrases,
   defaultCaptionDesign,
@@ -127,7 +130,7 @@ export function CaptionStudio({
 }) {
   const [selected, setSelected] = useState(c.captionSourceId ?? '');
   const [draft, setDraft] = useState<CreativeComposition | null>(null);
-  const [tab, setTab] = useState<'styles' | 'type' | 'words' | 'language'>('styles');
+  const [tab, setTab] = useState<'styles' | 'type' | 'words' | 'language' | 'advanced'>('styles');
   const [sample, setSample] = useState('');
   const policy = useUgcPreviewPolicy();
   const [seek, setSeek] = useState<{ frame: number; serial: number }>();
@@ -174,6 +177,14 @@ export function CaptionStudio({
     : null;
   const design = spec?.style.captionDesign ?? creatorDefault;
   const groups = spec ? captionPhrases(spec.words, design.maxWords) : [];
+  const depth = spec?.captionDepth ?? defaultCaptionDepth;
+  const speakerIds = [
+    ...new Set([
+      ...(spec?.words.flatMap((w) => (w.speaker === undefined ? [] : [w.speaker])) ?? []),
+      ...(spec?.captionSpeakerStyles?.map((p) => p.speaker) ?? []),
+    ]),
+  ].sort((a, b) => a - b);
+  const unknownWords = spec?.words.filter((w) => !w.hidden && w.speaker === undefined).length ?? 0;
   const fillerCount = spec?.words.filter((w) => isCaptionFiller(w.text) && !w.hidden).length ?? 0;
   const activeTranslation = spec?.captionTranslation;
   const blocked = disabled || translating || fontLoading;
@@ -236,8 +247,9 @@ export function CaptionStudio({
     setError('');
   }
   function run(mode: 'caption-transcribe' | 'caption-render', download = false) {
-    const s = validated();
-    if (!s) return;
+    const checked = validated();
+    if (!checked) return;
+    const s = { ...checked, captionAnalyzeSpeakers: false };
     if (mode === 'caption-render' && !s.words.some((w) => !w.hidden)) {
       setError('Generate or import captions first.');
       return;
@@ -251,6 +263,33 @@ export function CaptionStudio({
     setDraft(null);
     setMessage('');
     onRun(s, mode, download);
+  }
+  function detectSpeakers() {
+    const s = validated();
+    if (!s?.words.length) return;
+    if (
+      !window.confirm(
+        'Analyze the existing soundtrack locally and replace speaker labels only? Your transcript, word timings, translations and audio remain unchanged. Requires the optional local diarization runtime.',
+      )
+    )
+      return;
+    setDraft(null);
+    setMessage('');
+    onRun({ ...s, captionAnalyzeSpeakers: true, autoTranscribe: false }, 'caption-transcribe');
+  }
+  function speakerStyle(speaker: number, patch: Partial<CaptionSpeakerStyle>) {
+    if (!spec) return;
+    const old = spec.captionSpeakerStyles?.find((p) => p.speaker === speaker);
+    const profile = { speaker, name: 'Speaker ' + (speaker + 1), ...old, ...patch };
+    update({
+      captionSpeakerStyles: [
+        ...(spec.captionSpeakerStyles ?? []).filter((p) => p.speaker !== speaker),
+        profile,
+      ].sort((a, b) => a.speaker - b.speaker),
+    });
+  }
+  function changeDepth(p: Partial<CaptionDepth>) {
+    update({ captionDepth: { ...depth, ...p } });
   }
   function word(i: number, p: Partial<CreativeWord>) {
     if (spec) update({ words: spec.words.map((w, j) => (j === i ? { ...w, ...p } : w)) });
@@ -594,11 +633,17 @@ export function CaptionStudio({
               <p className="text-xs text-muted">
                 Preview and final use the same animation component and bundled fonts. The original soundtrack
                 is retained.
+                {depth.enabled && (
+                  <span className="block mt-1 text-accent">
+                    Depth Layer is applied on the worker during export. Live preview shows placement without
+                    the foreground matte.
+                  </span>
+                )}
               </p>
             </div>
             <fieldset disabled={blocked} className="min-w-0 space-y-3">
-              <div className="flex gap-1 rounded-lg border border-border bg-panel2 p-1">
-                {(['styles', 'type', 'words', 'language'] as const).map((t) => (
+              <div className="flex flex-wrap gap-1 rounded-lg border border-border bg-panel2 p-1">
+                {(['styles', 'type', 'words', 'language', 'advanced'] as const).map((t) => (
                   <button
                     key={t}
                     type="button"
@@ -615,7 +660,9 @@ export function CaptionStudio({
                         ? 'Typography'
                         : t === 'language'
                           ? 'Language'
-                          : 'Transcript'}
+                          : t === 'advanced'
+                            ? 'Advanced'
+                            : 'Transcript'}
                   </button>
                 ))}
               </div>
@@ -1147,6 +1194,27 @@ export function CaptionStudio({
                           </div>
                           <div className="grid grid-cols-2 gap-2">
                             <label className={label}>
+                              Speaker
+                              <select
+                                aria-label={'Speaker for word ' + (j + 1)}
+                                className={field}
+                                value={w.speaker ?? ''}
+                                onChange={(e) =>
+                                  word(j, {
+                                    speaker: e.target.value === '' ? undefined : Number(e.target.value),
+                                  })
+                                }
+                              >
+                                <option value="">Unassigned</option>
+                                {Array.from({ length: 8 }, (_, n) => (
+                                  <option key={n} value={n}>
+                                    {spec.captionSpeakerStyles?.find((p) => p.speaker === n)?.name ??
+                                      'Speaker ' + (n + 1)}
+                                  </option>
+                                ))}
+                              </select>
+                            </label>
+                            <label className={label}>
                               Word animation
                               <select
                                 className={field}
@@ -1240,6 +1308,211 @@ export function CaptionStudio({
                     >
                       Add word
                     </Button>
+                  </div>
+                </>
+              )}
+              {tab === 'advanced' && (
+                <>
+                  <div className="rounded-xl border border-border p-3 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <h3 className="font-semibold">Depth Layer</h3>
+                        <p className="text-xs text-muted">Place animated text behind a moving person.</p>
+                      </div>
+                      <label className="flex items-center gap-2 text-sm">
+                        <input
+                          type="checkbox"
+                          checked={depth.enabled}
+                          onChange={(e) => changeDepth({ enabled: e.target.checked })}
+                        />
+                        Enable
+                      </label>
+                    </div>
+                    <div className="rounded-lg bg-panel2 p-3 text-xs text-muted">
+                      Runs on the processing worker with a local foreground segmentation model. This is an
+                      export effect, not a browser segmentation preview. Render the video to inspect edges,
+                      especially hair, hands and product shots. Use the existing X/Y placement and any caption
+                      template.
+                    </div>
+                    <Range
+                      name="Subject confidence threshold"
+                      value={depth.threshold}
+                      min={0.15}
+                      max={0.85}
+                      step={0.05}
+                      onChange={(threshold) => changeDepth({ threshold })}
+                    />
+                    <Range
+                      name="Edge feather"
+                      value={depth.feather}
+                      min={0.02}
+                      max={0.4}
+                      step={0.02}
+                      onChange={(feather) => changeDepth({ feather })}
+                    />
+                    <Button
+                      size="sm"
+                      onClick={() => update({ captionDepth: { ...defaultCaptionDepth, enabled: true } })}
+                    >
+                      Reset mask settings
+                    </Button>
+                    <p className="text-xs text-muted">
+                      Requires the optional depth model on the selected worker. All caption text, including
+                      translations, is behind detected people when enabled; disable for normal foreground
+                      captions.
+                    </p>
+                  </div>
+                  <div className="rounded-xl border border-border p-3 space-y-3">
+                    <h3 className="font-semibold">Speaker detection &amp; styles</h3>
+                    <p className="text-xs text-muted">
+                      Automatically label the existing transcript without transcribing it again. Labels are
+                      anonymous and editable. Up to eight speakers; uncertain words remain unassigned. No
+                      voice identity recognition.
+                    </p>
+                    <div className="flex flex-wrap gap-2">
+                      <Button size="sm" disabled={!spec.words.length} onClick={detectSpeakers}>
+                        Detect speakers
+                      </Button>
+                      <Button
+                        size="sm"
+                        disabled={!spec.words.length}
+                        onClick={() => {
+                          if (
+                            window.confirm(
+                              'Remove all speaker labels? Transcript text and timings remain unchanged.',
+                            )
+                          )
+                            update({
+                              words: spec.words.map((w) => ({ ...w, speaker: undefined })),
+                              captionSpeakerStyles: [],
+                            });
+                        }}
+                      >
+                        Clear labels &amp; styles
+                      </Button>
+                    </div>
+                    <p className="text-xs text-muted">
+                      {speakerIds.length} speaker profiles · {unknownWords} visible unassigned words. Assign
+                      speakers manually in Transcript, or detect with the local model.
+                    </p>
+                    <div className="flex flex-wrap gap-2">
+                      {speakerIds.length < 8 && (
+                        <Button
+                          size="sm"
+                          onClick={() => {
+                            const next = Array.from({ length: 8 }, (_, n) => n).find(
+                              (n) => !speakerIds.includes(n),
+                            );
+                            if (next !== undefined) speakerStyle(next, {});
+                          }}
+                        >
+                          Add speaker style
+                        </Button>
+                      )}
+                    </div>
+                    {speakerIds.map((id) => {
+                      const profile = spec.captionSpeakerStyles?.find((p) => p.speaker === id);
+                      const count = spec.words.filter((w) => w.speaker === id && !w.hidden).length;
+                      return (
+                        <div className="space-y-2 rounded-lg border border-border p-3" key={id}>
+                          <div className="flex items-center justify-between">
+                            <b className="text-sm">{profile?.name ?? 'Speaker ' + (id + 1)}</b>
+                            <span className="text-xs text-muted">{count} words</span>
+                          </div>
+                          <input
+                            aria-label={'Name speaker ' + (id + 1)}
+                            className={field}
+                            value={profile?.name ?? 'Speaker ' + (id + 1)}
+                            maxLength={40}
+                            onChange={(e) => speakerStyle(id, { name: e.target.value })}
+                          />
+                          <label className={label}>
+                            Template
+                            <select
+                              className={field}
+                              value={profile?.preset ?? ''}
+                              onChange={(e) =>
+                                speakerStyle(id, {
+                                  preset: (e.target.value || undefined) as CaptionSpeakerStyle['preset'],
+                                })
+                              }
+                            >
+                              <option value="">Use main caption template</option>
+                              {captionPresets.map((p) => (
+                                <option key={p.id} value={p.id}>
+                                  {p.name}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                          <label className={label}>
+                            Font
+                            <select
+                              className={field}
+                              value={profile?.font ?? ''}
+                              onChange={(e) =>
+                                speakerStyle(id, {
+                                  font: (e.target.value || undefined) as CaptionSpeakerStyle['font'],
+                                })
+                              }
+                            >
+                              <option value="">Inherit template font</option>
+                              {captionFonts.map((f) => (
+                                <option key={f}>{f}</option>
+                              ))}
+                            </select>
+                          </label>
+                          <div className="grid grid-cols-2 gap-2">
+                            <Color
+                              name="Text color"
+                              value={profile?.color ?? design.color}
+                              onChange={(color) => speakerStyle(id, { color })}
+                            />
+                            <Color
+                              name="Highlight"
+                              value={profile?.highlight ?? design.highlight}
+                              onChange={(highlight) => speakerStyle(id, { highlight })}
+                            />
+                          </div>
+                          <Range
+                            name="Vertical position"
+                            value={profile?.y ?? design.y}
+                            min={10}
+                            max={90}
+                            onChange={(y) => speakerStyle(id, { y })}
+                          />
+                          <div className="flex gap-2 flex-wrap">
+                            <Button
+                              size="sm"
+                              onClick={() =>
+                                update({
+                                  captionSpeakerStyles:
+                                    spec.captionSpeakerStyles?.filter((p) => p.speaker !== id) ?? [],
+                                })
+                              }
+                            >
+                              Reset style
+                            </Button>
+                            <Button
+                              size="sm"
+                              disabled={!count}
+                              onClick={() => {
+                                const first = spec.words.find((w) => w.speaker === id);
+                                if (first) {
+                                  player.current?.pause();
+                                  setSeek((old) => ({
+                                    frame: first.startFrame,
+                                    serial: (old?.serial ?? 0) + 1,
+                                  }));
+                                }
+                              }}
+                            >
+                              Preview speaker
+                            </Button>
+                          </div>
+                        </div>
+                      );
+                    })}
                   </div>
                 </>
               )}

@@ -224,3 +224,5 @@ UGC clean exports: the workspace no longer injects a default disclosure overlay 
 Caption Studio P0 candidate: see docs/kemokem-video-processing.md. Dedicated UGC Captions tab, 17 frame-driven styles/15 font families, persistent source-specific draft, separate transcript-only worker receipt, SRT and creator-scoped presets. Requires matching Windows agent and renderer checkout; no production changes yet.
 
 Caption Studio P1: motion-dependent blur, per-word animation/SVG icons, local vocabulary and reversible filler hiding, optional text-only Gemini translation or SRT bilingual tracks, bounded licensed custom fonts and exact-job Render & Download. See docs/kemokem-video-processing.md. No migration; matching Windows worker/renderer update needed.
+
+Caption Studio P2 candidate: optional local MediaPipe person matte + FFmpeg compositing; local sherpa-onnx speaker analysis without retranscription, manual labels and per-speaker styles. Advanced panel. No PWA model loading, migration or production changes. See docs/kemokem-video-processing.md; model provisioning and real footage acceptance are separate release gates.

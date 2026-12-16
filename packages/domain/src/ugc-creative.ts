@@ -1,5 +1,11 @@
 import { z } from 'zod';
-import { captionDesignSchema, captionWordFields, captionTranslationSchema } from './ugc-captions';
+import {
+  captionDesignSchema,
+  captionWordFields,
+  captionTranslationSchema,
+  captionSpeakerStylesSchema,
+  captionDepthSchema,
+} from './ugc-captions';
 
 const color = z.string().regex(/^#[0-9a-fA-F]{6}$/);
 const frame = z.number().int().min(0).max(3600);
@@ -72,12 +78,19 @@ export const creativeCompositionSchema = z
     tracks: z.array(creativeOverlaySchema).max(24),
     words: z.array(wordSchema).max(2000),
     captionTranslation: captionTranslationSchema.optional(),
+    captionSpeakerStyles: captionSpeakerStylesSchema.optional(),
+    captionDepth: captionDepthSchema.optional(),
+    captionAnalyzeSpeakers: z.boolean().optional(),
     beats: z.array(frame).max(1200),
     autoTranscribe: z.boolean(),
     autoBeats: z.boolean(),
   })
   .strict()
   .superRefine((v, c) => {
+    if (v.captionDepth?.enabled && (!v.style.captionDesign || v.tracks.length || v.style.captions === 'none'))
+      c.addIssue({ code: 'custom', message: 'Depth Layer requires a caption-only composition.' });
+    if (v.captionAnalyzeSpeakers && (!v.style.captionDesign || !v.words.length || v.autoTranscribe))
+      c.addIssue({ code: 'custom', message: 'Speaker analysis requires an existing transcript.' });
     if (new Set(v.tracks.map((t) => t.id)).size !== v.tracks.length)
       c.addIssue({ code: 'custom', message: 'Duplicate overlay ID' });
     if (
@@ -113,7 +126,7 @@ export const creativeRecipeSchema = z
   .superRefine((v, c) => {
     if (
       v.transcriptOnly &&
-      (!v.composition.autoTranscribe ||
+      ((!v.composition.autoTranscribe && !v.composition.captionAnalyzeSpeakers) ||
         v.photos.length ||
         v.composition.tracks.length ||
         v.composition.autoBeats)
@@ -122,6 +135,8 @@ export const creativeRecipeSchema = z
         code: 'custom',
         message: 'Transcript job must contain only source media and transcription',
       });
+    if (v.composition.captionAnalyzeSpeakers && !v.transcriptOnly)
+      c.addIssue({ code: 'custom', message: 'Speaker analysis must be a transcript-only job.' });
     if (
       new Set(v.photos.map((p) => p.assetId)).size !== v.photos.length ||
       v.composition.tracks.some((t) => t.kind === 'photo' && !v.photos.some((p) => p.assetId === t.assetId))

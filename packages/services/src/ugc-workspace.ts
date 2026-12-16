@@ -551,7 +551,13 @@ function recipeFor(c: Campaign, mode: Run['mode'] = 'creative'): CreativeRecipe 
     if (mode === 'caption-render' && !draft.words.some((w) => !w.hidden))
       throw badRequest('Generate or import captions before rendering.');
     return creativeRecipeSchema.parse({
-      composition: { ...draft, autoTranscribe: mode === 'caption-transcribe', autoBeats: false, tracks: [] },
+      composition: {
+        ...draft,
+        captionAnalyzeSpeakers: mode === 'caption-transcribe' && draft.captionAnalyzeSpeakers === true,
+        autoTranscribe: mode === 'caption-transcribe' && !draft.captionAnalyzeSpeakers,
+        autoBeats: false,
+        tracks: [],
+      },
       photos: [],
       transcriptOnly: mode === 'caption-transcribe',
     });
@@ -614,24 +620,37 @@ async function advanceCreative(ctx: Ctx, brandId: string, c: Campaign, run: Run,
     if (!result.creative || result.creative.autoTranscribe)
       throw badRequest('Transcript receipt incomplete.');
     const id = recipe.composition.sourceExportId;
+    const analysis = recipe.composition.captionAnalyzeSpeakers === true;
+    if (analysis) {
+      const withoutSpeaker = (words: CreativeComposition['words']) =>
+        words.map(({ speaker, ...rest }) => rest);
+      if (
+        result.creative.captionAnalyzeSpeakers ||
+        JSON.stringify(withoutSpeaker(result.creative.words)) !==
+          JSON.stringify(withoutSpeaker(recipe.composition.words))
+      )
+        throw badRequest('Speaker analysis changed the original transcript.');
+    }
     c.captionDrafts = {
       ...c.captionDrafts,
       [id]: {
         ...recipe.composition,
-        captionTranslation: undefined,
-        words: applyCaptionVocabulary(
-          result.creative.words,
-          recipe.composition.style.captionDesign?.vocabulary,
-        ),
+        captionAnalyzeSpeakers: false,
+        captionTranslation: analysis ? recipe.composition.captionTranslation : undefined,
+        words: analysis
+          ? result.creative.words
+          : applyCaptionVocabulary(result.creative.words, recipe.composition.style.captionDesign?.vocabulary),
         autoTranscribe: false,
       },
     };
     p.phase = 'done';
-    p.stage = 'Transcript saved';
+    p.stage = analysis ? 'Speaker labels saved' : 'Transcript saved';
     run.status = 'SUCCEEDED';
-    run.detail = result.creative.words.length
-      ? result.creative.words.length + ' timed words saved. Choose a caption style and preview.'
-      : 'No speech detected. Import SRT or add words manually.';
+    run.detail = analysis
+      ? 'Speaker analysis complete. Review unknown and assigned words; your transcript is unchanged.'
+      : result.creative.words.length
+        ? result.creative.words.length + ' timed words saved. Choose a caption style and preview.'
+        : 'No speech detected. Import SRT or add words manually.';
     return;
   }
   if (!result.creative || !result.report)

@@ -1,8 +1,10 @@
 /** Fixed recipe CLI: only local, checksum-staged assets. */
+import { compositeDepth } from './depth-composite.mjs';
+import { assignSpeakers } from './speaker-assignment.mjs';
 import { bundleForJob } from './bundle-cache.mjs';
 import { trackBeats } from './beat-grid.mjs';
 import { renderMedia, selectComposition } from '@remotion/renderer';
-import { readFile, writeFile, mkdir, copyFile } from 'node:fs/promises';
+import { readFile, writeFile, mkdir, copyFile, rename } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
@@ -15,7 +17,7 @@ const spec = recipe.composition;
 const status = (stage) => process.stdout.write(JSON.stringify({ stage }) + '\n');
 const source = join(dir, 'source-0');
 const ff = process.env.UGC_FFMPEG || 'ffmpeg';
-if (spec.autoTranscribe || spec.autoBeats) {
+if (spec.autoTranscribe || spec.autoBeats || spec.captionAnalyzeSpeakers) {
   status('Extracting final soundtrack for local analysis');
   await exec(
     ff,
@@ -68,6 +70,35 @@ if (spec.autoTranscribe) {
   spec.autoTranscribe = false;
   delete spec.captionTranslation;
 }
+if (spec.captionAnalyzeSpeakers) {
+  if (!recipe.transcriptOnly || !spec.words.length)
+    throw Error('Speaker analysis requires an existing transcript.');
+  if (
+    !process.env.UGC_DIARIZATION_PYTHON ||
+    !process.env.UGC_DIARIZATION_SEGMENTATION ||
+    !process.env.UGC_DIARIZATION_EMBEDDING
+  )
+    throw Error('Install the optional local speaker diarization runtime or assign speakers manually.');
+  status('Detecting speakers locally without changing the transcript');
+  await exec(
+    process.env.UGC_DIARIZATION_PYTHON,
+    [
+      join(here, 'diarize.py'),
+      join(dir, 'speech.wav'),
+      join(dir, 'speaker-segments.json'),
+      String(spec.durationFrames),
+      String(spec.captionExpectedSpeakers ?? 0),
+    ],
+    {
+      timeout: 5 * 60000,
+      maxBuffer: 512 * 1024,
+      env: { ...process.env, HF_HUB_OFFLINE: '1', TRANSFORMERS_OFFLINE: '1' },
+    },
+  );
+  const segments = JSON.parse(await readFile(join(dir, 'speaker-segments.json'), 'utf8'));
+  spec.words = assignSpeakers(spec.words, segments, spec.durationFrames);
+  spec.captionAnalyzeSpeakers = false;
+}
 if (spec.autoBeats) {
   status('Detecting rhythmic audio onsets');
   const { stdout } = await exec(
@@ -88,6 +119,25 @@ if (recipe.transcriptOnly) {
   status('Word-level transcript ready; no video encoded');
   await writeFile(join(dir, 'creative-result.json'), JSON.stringify(spec));
 } else {
+  if (spec.captionDepth?.enabled) {
+    if (spec.tracks.length || !spec.style.captionDesign)
+      throw Error('Depth Layer requires a caption-only composition.');
+    if (!process.env.UGC_DEPTH_PYTHON || !process.env.UGC_DEPTH_MODEL)
+      throw Error('Install the optional local depth runtime or turn off Depth Layer.');
+    status('Generating a frame-aligned foreground matte locally');
+    await exec(
+      process.env.UGC_DEPTH_PYTHON,
+      [
+        join(here, 'depth-mask.py'),
+        source,
+        join(dir, 'depth-mask.mkv'),
+        String(spec.durationFrames),
+        String(spec.captionDepth.threshold),
+        String(spec.captionDepth.feather),
+      ],
+      { timeout: 8 * 60000, maxBuffer: 512 * 1024 },
+    );
+  }
   const publicDir = join(dir, 'creative-public');
   await mkdir(publicDir, { recursive: true });
   await copyFile(source, join(publicDir, 'base.mp4'));
@@ -162,6 +212,19 @@ if (recipe.transcriptOnly) {
     actual = 'cpu';
     status('NVENC unavailable in Remotion; retrying CPU encoding');
     await render(actual);
+  }
+  if (spec.captionDepth?.enabled) {
+    status('Compositing the subject in front of the captions');
+    await compositeDepth({
+      ff,
+      source,
+      captioned: join(dir, 'creative.mp4'),
+      mask: join(dir, 'depth-mask.mkv'),
+      output: join(dir, 'depth-composited.mp4'),
+      frames: spec.durationFrames,
+      encoder: actual,
+    });
+    await rename(join(dir, 'depth-composited.mp4'), join(dir, 'creative.mp4'));
   }
   await writeFile(join(dir, 'creative-encoder.json'), JSON.stringify({ encoder: actual }));
   await writeFile(join(dir, 'creative-result.json'), JSON.stringify(spec));

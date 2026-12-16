@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import {
   AbsoluteFill,
   Html5Video,
@@ -16,6 +16,7 @@ import {
   type CreativeOverlay,
 } from '@creatoros/domain/ugc-creative';
 import { CaptionLayer } from './CaptionLayer';
+import { captionSpeakerTracks, speakerCaptionDesign } from '@creatoros/domain/ugc-captions';
 import { useCreativeBaseFont } from './font-loader';
 
 const media = (src: string) => (src.startsWith('asset:') ? staticFile(src.slice(6)) : src);
@@ -26,6 +27,40 @@ export type CreativeProps = {
   guides?: boolean;
   muted?: boolean;
 };
+function SpeakerCaptions({ spec }: { spec: Spec }) {
+  const base = spec.style.captionDesign!;
+  const tracks = useMemo(() => captionSpeakerTracks(spec.words), [spec.words]);
+  const translation = spec.captionTranslation;
+  const bilingual = translation?.mode === 'bilingual';
+  const translatedOnly = translation?.mode === 'translated';
+  return (
+    <>
+      {!translatedOnly &&
+        tracks.map((t) => {
+          const profile = spec.captionSpeakerStyles?.find((s) => s.speaker === t.speaker);
+          const design = speakerCaptionDesign(base, profile);
+          return (
+            <CaptionLayer
+              key={t.speaker ?? 'unknown'}
+              words={t.words}
+              design={bilingual ? { ...design, y: Math.min(73, design.y) } : design}
+            />
+          );
+        })}
+      {translation && translation.mode !== 'off' && (
+        <CaptionLayer
+          words={[]}
+          design={{
+            ...base,
+            y: bilingual ? Math.min(90, base.y + 12) : base.y,
+            size: bilingual ? Math.max(24, Math.round(base.size * 0.72)) : base.size,
+          }}
+          translation={{ ...translation, mode: 'translated' }}
+        />
+      )}
+    </>
+  );
+}
 function Track({
   track: t,
   spec,
@@ -161,9 +196,17 @@ export function CreativeComposition({ spec, src, photos, guides = false, muted =
         <Html5Video src={media(src)} muted={muted} pauseWhenBuffering style={videoStyle} />
       )}
       {fontReady && spec.tracks.map((t) => <Track key={t.id} track={t} spec={spec} photos={photos} />)}
-      {style.captionDesign && style.captions !== 'none' && (
-        <CaptionLayer words={spec.words} design={style.captionDesign} translation={spec.captionTranslation} />
-      )}
+      {style.captionDesign &&
+        style.captions !== 'none' &&
+        (spec.words.some((w) => w.speaker !== undefined) && spec.captionSpeakerStyles?.length ? (
+          <SpeakerCaptions spec={spec} />
+        ) : (
+          <CaptionLayer
+            words={spec.words}
+            design={style.captionDesign}
+            translation={spec.captionTranslation}
+          />
+        ))}
       {fontReady && !style.captionDesign && style.captions !== 'none' && group && (
         <div
           style={{

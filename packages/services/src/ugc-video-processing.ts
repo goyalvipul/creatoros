@@ -333,6 +333,7 @@ export async function advanceVideoProcessing(
       const creative = creativeCompositionSchema.parse(status.result.creative);
       if (
         creative.autoTranscribe ||
+        creative.captionAnalyzeSpeakers ||
         creative.sourceExportId !== body.composition.sourceExportId ||
         creative.durationFrames !== body.composition.durationFrames
       )

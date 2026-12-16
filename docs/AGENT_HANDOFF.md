@@ -557,3 +557,5 @@ Caption Studio P0 candidate: see docs/kemokem-video-processing.md. Separate UGC 
 Caption Studio P1: see docs/kemokem-video-processing.md. Preserve P0 and original audio. Translation requires configured Gemini and explicit consent; no live paid calls during validation. Render & Download is browser-session scoped and tied to the returned run ID. Update worker and renderer together; no new Go agent required.
 
 PR #75 lightweight PWA preview update: static caption thumbnails, on-demand players and shared lazy fonts; bounded private 360p playback proxy only, original media remains the export source. See docs/kemokem-video-processing.md. 38/38 frame parity and P1 smoke passed; installed-PWA acceptance pending.
+
+P2 caption candidate: see docs/kemokem-video-processing.md. Existing transcript-only protocol supports speaker analysis; optional local model env paths; depth render uses second pass and no live matte preview. Do not deploy until the selected worker has the models and real inference is validated. Preserve P1 production and existing agents.

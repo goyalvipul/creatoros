@@ -73,6 +73,7 @@ export async function processCaptionTranscript(
   const spec = await runCreativeRecipe(root, recipe, materialize, progress);
   if (
     spec.autoTranscribe ||
+    spec.captionAnalyzeSpeakers ||
     spec.sourceExportId !== recipe.composition.sourceExportId ||
     spec.durationFrames !== recipe.composition.durationFrames
   )

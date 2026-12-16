@@ -162,6 +162,7 @@ export const captionWordFields = {
   animation: z.enum(wordAnimations).optional(),
   icon: z.enum(captionIcons).optional(),
   hidden: z.boolean().optional(),
+  speaker: z.number().int().min(0).max(7).optional(),
 };
 export type CaptionWord = {
   text: string;
@@ -174,6 +175,7 @@ export type CaptionWord = {
   animation?: (typeof wordAnimations)[number];
   icon?: (typeof captionIcons)[number];
   hidden?: boolean;
+  speaker?: number;
 };
 const defaults: CaptionDesign = {
   preset: 'viral-pop',
@@ -458,6 +460,7 @@ export function captionPhrases<T extends CaptionWord>(words: T[], maxWords = 5):
       !last ||
       !prev ||
       w.breakBefore ||
+      w.speaker !== prev.speaker ||
       pause > 12 ||
       last.length >= 10 ||
       (!w.joinPrevious &&
@@ -698,4 +701,102 @@ export function captionDownloadDecision(
   )
     return { action: 'wait' };
   return { action: 'download', id: job.exportId };
+}
+
+export const captionSpeakerStyleSchema = z
+  .object({
+    speaker: z.number().int().min(0).max(7),
+    name: z.string().trim().min(1).max(40),
+    preset: z.enum(captionPresetIds).optional(),
+    font: z.enum(captionFonts).optional(),
+    color: color.optional(),
+    highlight: color.optional(),
+    y: z.number().min(10).max(90).optional(),
+  })
+  .strict();
+export const captionSpeakerStylesSchema = z
+  .array(captionSpeakerStyleSchema)
+  .max(8)
+  .refine((v) => new Set(v.map((s) => s.speaker)).size === v.length, 'Duplicate speaker style');
+export type CaptionSpeakerStyle = z.infer<typeof captionSpeakerStyleSchema>;
+export const captionDepthSchema = z
+  .object({
+    enabled: z.boolean(),
+    threshold: z.number().min(0.15).max(0.85),
+    feather: z.number().min(0.02).max(0.4),
+  })
+  .strict();
+export const defaultCaptionDepth = { enabled: false, threshold: 0.5, feather: 0.2 };
+export type CaptionDepth = z.infer<typeof captionDepthSchema>;
+export const captionSpeakerSegmentsSchema = z
+  .array(
+    z
+      .object({
+        speaker: z.number().int().min(0).max(7),
+        startFrame: z.number().int().min(0).max(3599),
+        endFrame: z.number().int().min(1).max(3600),
+      })
+      .strict()
+      .refine((s) => s.endFrame > s.startFrame),
+  )
+  .max(1200);
+export type CaptionSpeakerSegment = z.infer<typeof captionSpeakerSegmentsSchema>[number];
+/** Do not invent a speaker when the best two overlaps are too close or speech was not detected. */
+export function assignCaptionSpeakers<T extends CaptionWord>(
+  words: T[],
+  segments: CaptionSpeakerSegment[],
+): T[] {
+  return words.map((w) => {
+    const durations = new Map<number, number>();
+    for (const s of segments) {
+      const n = Math.max(0, Math.min(w.endFrame, s.endFrame) - Math.max(w.startFrame, s.startFrame));
+      if (n) durations.set(s.speaker, (durations.get(s.speaker) ?? 0) + n);
+    }
+    const scores = [...durations].sort((a, b) => b[1] - a[1]);
+    const best = scores[0],
+      second = scores[1];
+    const speaker =
+      best &&
+      best[1] >= (w.endFrame - w.startFrame) * 0.45 &&
+      (!second || best[1] - second[1] >= (w.endFrame - w.startFrame) * 0.2)
+        ? best[0]
+        : undefined;
+    return { ...w, speaker };
+  });
+}
+/** Split at every speaker boundary even if two speakers alternate rapidly. */
+export function captionSpeakerTracks<T extends CaptionWord>(words: T[]) {
+  const tracks = new Map<number | undefined, T[]>();
+  let previous: number | undefined;
+  for (const w of words) {
+    if (w.hidden) continue;
+    const list = tracks.get(w.speaker) ?? [];
+    const changed = list.length > 0 && previous !== w.speaker;
+    list.push(changed ? { ...w, breakBefore: true, joinPrevious: false } : w);
+    tracks.set(w.speaker, list);
+    previous = w.speaker;
+  }
+  return [...tracks].map(([speaker, words]) => ({ speaker, words }));
+}
+export function speakerCaptionDesign(base: CaptionDesign, profile?: CaptionSpeakerStyle): CaptionDesign {
+  if (!profile) return base;
+  const preset = captionPresets.find((p) => p.id === profile.preset)?.design;
+  // Speaker presets change animation/font, while retaining the main layout, dictionary and language.
+  return {
+    ...base,
+    ...(preset
+      ? {
+          ...preset,
+          x: base.x,
+          y: base.y,
+          width: base.width,
+          language: base.language,
+          vocabulary: base.vocabulary,
+        }
+      : {}),
+    ...(profile.font ? { font: profile.font, accentFont: profile.font } : {}),
+    ...(profile.color ? { color: profile.color } : {}),
+    ...(profile.highlight ? { highlight: profile.highlight } : {}),
+    ...(profile.y !== undefined ? { y: profile.y } : {}),
+  };
 }

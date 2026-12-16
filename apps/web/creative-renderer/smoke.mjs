@@ -130,6 +130,22 @@ try {
       cues: [{ startFrame: 0, endFrame: 30, text: 'अपनी खास खुशबू खोजें' }],
     };
   }
+  if (process.env.UGC_CAPTION_P2_SMOKE === '1') {
+    const { captionPresets } = await import('../../../packages/domain/src/ugc-captions.ts');
+    recipe.composition.style.captionDesign = captionPresets[0].design;
+    recipe.composition.words.forEach((w, i) => {
+      w.speaker = i % 2;
+    });
+    recipe.composition.captionSpeakerStyles = [
+      { speaker: 0, name: 'Host', preset: 'luxury-editorial', color: '#FFFFFF', y: 64 },
+      { speaker: 1, name: 'Guest', preset: 'moving-pill', highlight: '#67E8F9', y: 77 },
+    ];
+    recipe.composition.captionTranslation = {
+      language: 'hi',
+      mode: 'bilingual',
+      cues: [{ startFrame: 0, endFrame: 30, text: 'अपनी खास खुशबू खोजें' }],
+    };
+  }
   await writeFile(join(dir, 'creative-recipe.json'), JSON.stringify(recipe));
   execFileSync(process.execPath, [join(dirname(fileURLToPath(import.meta.url)), 'render.mjs'), dir], {
     stdio: 'inherit',

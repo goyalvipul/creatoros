@@ -54,6 +54,9 @@ test('caption controls remain under the video and the gallery adapts to narrow s
   await page.route('**/api/v1/comfy/ugc/templates/*', (route) =>
     route.fulfill({ json: { data: { builtin: [], saved: [] } } }),
   );
+  await page.route('**/api/v1/comfy/ugc/exports/*/depth/*/status', (route) =>
+    route.fulfill({ json: { data: { ready: true, revision: 'fixture' } } }),
+  );
   await page.goto('/comfy#ugc');
   await page
     .getByRole('navigation', { name: 'UGC workspace' })
@@ -71,6 +74,16 @@ test('caption controls remain under the video and the gallery adapts to narrow s
   const a = await video.boundingBox();
   const b = await controls.boundingBox();
   expect(b!.y).toBeGreaterThanOrEqual(a!.y + a!.height);
+  await controls.getByRole('button', { name: 'Advanced', exact: true }).click();
+  await controls.getByLabel('Enable', { exact: true }).check();
+  await expect(controls.getByRole('button', { name: 'Cached depth preview ready' })).toBeDisabled();
+  await controls.getByLabel('Depth quality').selectOption('refined');
+  await expect(controls.getByRole('button', { name: 'Cached depth preview ready' })).toBeDisabled();
+  await controls.getByLabel('Show mask').check();
+  await controls.getByLabel('Show mask').uncheck();
+  await controls.getByRole('button', { name: 'Templates', exact: true }).click();
+  await controls.getByLabel('Motion blur mode').selectOption('temporal');
+  await expect(controls.getByLabel('Motion blur mode')).toHaveValue('temporal');
   await page.setViewportSize({ width: 360, height: 740 });
   await controls.getByRole('button', { name: 'Templates', exact: true }).click();
   await expect(controls.getByRole('group', { name: 'Caption template gallery' })).toBeVisible();

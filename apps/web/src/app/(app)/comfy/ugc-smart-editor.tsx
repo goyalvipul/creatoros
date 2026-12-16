@@ -22,7 +22,8 @@ export type SmartExport = {
   createdAt: string;
   byteSize: number;
   sourceRevision: number;
-  editKind?: 'original' | 'optimized';
+  editKind?: 'original' | 'optimized' | 'creative';
+  composition?: import('@creatoros/domain/ugc-creative').CreativeComposition | null;
   report?: SmartReport | null;
 };
 type PreviewProps = {
@@ -123,7 +124,7 @@ export function SmartEditor({
   const processing = processingRun?.processing;
   const isProcessing =
     ['QUEUED', 'RUNNING'].includes(processingRun?.status ?? '') &&
-    ['analyze', 'smart', 'assemble', 'complete'].includes(processingRun?.mode ?? '');
+    ['analyze', 'smart', 'assemble', 'complete', 'creative'].includes(processingRun?.mode ?? '');
   const processingSettings = useApi<{
     settings: { worker: string; rootId: string | null };
     roots: { id: string; label: string; state: string }[];
@@ -139,7 +140,7 @@ export function SmartEditor({
   const [fallback, setFallback] = useState(false);
   const [originalChoice, setOriginalChoice] = useState('');
   const [optimizedChoice, setOptimizedChoice] = useState('');
-  const rows = exports.filter((e) => e.campaignId === c.id);
+  const rows = exports.filter((e) => e.campaignId === c.id && e.editKind !== 'creative');
   const originals = rows.filter((e) => e.editKind !== 'optimized'),
     optimized = rows.filter((e) => e.editKind === 'optimized');
   const original =

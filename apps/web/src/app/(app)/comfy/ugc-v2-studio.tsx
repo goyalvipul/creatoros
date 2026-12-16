@@ -36,6 +36,9 @@ import {
   type Shot,
 } from './ugc-v2-model';
 
+const CreativeEditor = dynamic(() => import('./ugc-creative-editor').then((m) => m.CreativeEditor), {
+  ssr: false,
+});
 const SmartEditor = dynamic(() => import('./ugc-smart-editor').then((m) => m.SmartEditor), { ssr: false });
 
 type SharedRun = {
@@ -747,7 +750,7 @@ export function UgcV2Studio({ brandId, brandName }: { brandId: string; brandName
   ).length;
   async function startServer(
     id: string,
-    mode: 'complete' | 'assemble' | 'audio' | 'videos' | 'shot' | 'retake' | 'analyze' | 'smart',
+    mode: 'complete' | 'assemble' | 'audio' | 'videos' | 'shot' | 'retake' | 'analyze' | 'smart' | 'creative',
     shotId?: string,
   ) {
     await flush();
@@ -767,7 +770,8 @@ export function UgcV2Studio({ brandId, brandName }: { brandId: string; brandName
         : undefined,
     });
     adopt(data);
-    if (mode === 'analyze' || mode === 'smart' || mode === 'assemble') setTab('Final edit');
+    if (mode === 'analyze' || mode === 'smart' || mode === 'assemble' || mode === 'creative')
+      setTab('Final edit');
     else if (mode === 'audio' || mode === 'retake') setTab('Audio');
     else if (mode === 'shot') setTab('Storyboard');
     else setTab('Queue');
@@ -2264,9 +2268,13 @@ export function UgcV2Studio({ brandId, brandName }: { brandId: string; brandName
                           .map((e) => (
                             <div key={e.id} className="my-2 flex flex-wrap items-center gap-2">
                               <span className="text-xs text-muted">
-                                {e.editKind === 'optimized' ? 'Smart optimized' : 'Original'} ·{' '}
-                                {new Date(e.createdAt).toLocaleString()} · {(e.byteSize / 1048576).toFixed(1)}{' '}
-                                MB · revision {e.sourceRevision} ·{' '}
+                                {e.editKind === 'creative'
+                                  ? 'Creative Remotion'
+                                  : e.editKind === 'optimized'
+                                    ? 'Smart optimized'
+                                    : 'Original'}{' '}
+                                · {new Date(e.createdAt).toLocaleString()} ·{' '}
+                                {(e.byteSize / 1048576).toFixed(1)} MB · revision {e.sourceRevision} ·{' '}
                                 {(c.exportReviews?.[e.id] ?? []).length === checks.length
                                   ? 'Reviewed'
                                   : 'Draft'}
@@ -2327,6 +2335,20 @@ export function UgcV2Studio({ brandId, brandName }: { brandId: string; brandName
                         )}
                       </Card>
                     </>
+                  }
+                />
+                <CreativeEditor
+                  key={c.id}
+                  campaign={c}
+                  brandId={brandId}
+                  exports={shared?.exports ?? []}
+                  disabled={disabled}
+                  onSave={(spec) => patch(c.id, { creative: spec })}
+                  onRender={(spec) =>
+                    void run('Queueing creative render', async () => {
+                      patch(c.id, { creative: spec });
+                      await startServer(c.id, 'creative');
+                    })
                   }
                 />
               </>

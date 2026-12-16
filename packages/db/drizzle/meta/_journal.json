@@ -589,6 +589,13 @@
       "when": 1797200000029,
       "tag": "0083_ugc_smart_edit",
       "breakpoints": true
+    },
+    {
+      "idx": 84,
+      "version": "7",
+      "when": 1797200000030,
+      "tag": "0084_ugc_creative",
+      "breakpoints": true
     }
   ]
 }

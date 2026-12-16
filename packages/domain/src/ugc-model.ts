@@ -1,3 +1,4 @@
+import type { CreativeComposition } from './ugc-creative';
 export type Asset = { id: string; kind: string; path: string; fileId?: string; approved?: boolean };
 export type Ref = { asset_id: string; role: string; target: string; order: number };
 export type AudioSignal = {
@@ -142,6 +143,7 @@ export type Campaign = {
   rightsConfirmed?: boolean;
   exportReviews?: Record<string, string[]>;
   smartPlan?: SmartPlan;
+  creative?: CreativeComposition;
   smartReport?: SmartReport;
   videoWorker?: string;
   voiceWorker?: string;

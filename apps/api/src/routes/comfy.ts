@@ -5,6 +5,7 @@ import { attachmentHeaders } from '../attachment';
 import multipart from '@fastify/multipart';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
+import { creativeTemplateSchema } from '@creatoros/domain/ugc-creative';
 import {
   productionRunBoard,
   controlProductionRun,
@@ -72,6 +73,10 @@ import {
 } from '@creatoros/services';
 import {
   getUgcWorkspace,
+  getCreativeTemplates,
+  saveCreativeTemplate,
+  deleteCreativeTemplate,
+  openCreativePhoto,
   saveUgcWorkspace,
   startUgcRun,
   stopUgcRun,
@@ -200,6 +205,53 @@ export async function comfyRoutes(app: FastifyInstance, deps: AppDeps): Promise<
     },
     ({ ctx, params }) => stopUgcRun(ctx, params.brandId),
   );
+  route(
+    {
+      method: 'GET',
+      url: '/comfy/ugc/templates/:brandId',
+      tag: 'ComfyUI',
+      summary: 'Creator creative template library',
+      role: 'OWNER',
+      params: ugcBrand,
+    },
+    ({ ctx, params }) => getCreativeTemplates(ctx, params.brandId),
+  );
+  route(
+    {
+      method: 'PUT',
+      url: '/comfy/ugc/templates/:brandId',
+      tag: 'ComfyUI',
+      summary: 'Save reusable creative template',
+      role: 'OWNER',
+      params: ugcBrand,
+      body: creativeTemplateSchema,
+    },
+    ({ ctx, params, body }) => saveCreativeTemplate(ctx, params.brandId, body),
+  );
+  route(
+    {
+      method: 'DELETE',
+      url: '/comfy/ugc/templates/:brandId/:id',
+      tag: 'ComfyUI',
+      summary: 'Delete saved creative template',
+      role: 'OWNER',
+      params: z.object({ brandId: uuid, id: uuid }),
+    },
+    ({ ctx, params }) => deleteCreativeTemplate(ctx, params.brandId, params.id),
+  );
+  app.get('/comfy/ugc/workspaces/:brandId/creative-photo/:campaignId/:assetId', async (req, reply) => {
+    if (!req.session) throw unauthorized();
+    if (req.session.role !== 'OWNER') throw forbidden();
+    const { brandId, campaignId, assetId } = z
+      .object({ brandId: uuid, campaignId: z.string().min(1).max(120), assetId: z.string().min(1).max(120) })
+      .parse(req.params);
+    const photo = await openCreativePhoto(ctxFor(deps, req), brandId, campaignId, assetId);
+    return reply
+      .header('content-type', photo.mime)
+      .header('cache-control', 'private, no-store')
+      .header('x-content-type-options', 'nosniff')
+      .send(photo.bytes);
+  });
   // Streaming replies must bypass the JSON-envelope router. Fastify does not
   // mark a streaming response sent until its headers are written.
   app.get('/comfy/ugc/exports/:id', async (req, reply) => {

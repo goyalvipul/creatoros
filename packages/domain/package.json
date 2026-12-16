@@ -7,7 +7,8 @@
   "types": "./src/index.ts",
   "exports": {
     ".": "./src/index.ts",
-    "./ugc-model": "./src/ugc-model.ts"
+    "./ugc-model": "./src/ugc-model.ts",
+    "./ugc-creative": "./src/ugc-creative.ts"
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",

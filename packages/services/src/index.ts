@@ -127,3 +127,5 @@ export * from './ugc-assembly';
 export * from './ugc-workspace';
 
 export * from './ugc-video-processing';
+
+export * from './ugc-creative-templates';

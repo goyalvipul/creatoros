@@ -2,7 +2,7 @@
 
 ## Topology
 
-Ubuntu retains campaign state, media authorization, the job lifecycle, and final playable MP4s. The selected Windows scanner agent runs the same Smart Edit media core as Ubuntu using Node.js and FFmpeg. The operator may select CPU, NVENC or automatic encoder detection. Only one remote render runs per agent. Browser Remotion preview is unchanged.
+Ubuntu retains campaign state, media authorization, the job lifecycle, and final playable MP4s. The selected Windows scanner agent runs the same Smart Edit media core as Ubuntu using Node.js and FFmpeg. The operator may select CPU, NVENC or automatic encoder detection. Only one remote render runs per agent. The separate creative pass shares one Remotion composition between browser preview and server rendering.
 
 ## Windows installation
 
@@ -24,5 +24,23 @@ Analyze Footage and Apply Smart Edit display the selected worker, actual stage, 
 
 ## Boundaries and rollout
 
-The cache limit is a target enforced during preparation, not a strict disk quota; job inputs can temporarily exceed it. Interrupted transfers retry whole files, not byte ranges. Failed job scratch/logs may require manual cleanup. Only managed cache entries are evicted. Shared scheduling with VoiceStudio or other GPU jobs is not implemented; avoid overlapping heavy workloads. Server-side Remotion export is not included.
+The cache limit is a target enforced during preparation, not a strict disk quota; job inputs can temporarily exceed it. Interrupted transfers retry whole files, not byte ranges. Failed job scratch/logs may require manual cleanup. Only managed cache entries are evicted. Shared scheduling with VoiceStudio or other GPU jobs is not implemented; avoid overlapping heavy workloads. Server-side Remotion is a separate creative pass over a validated original or optimized export.
 Before enabling Windows processing for production: merge the prerequisite UGC playback/audio fix, deploy the application and updated agent, verify Windows path handling and actual NVENC availability, run Analyze and Apply on a small real campaign, verify output duration/audio and indexing, then verify Ubuntu playback with Windows offline. Exercise cancellation and interruption recovery. The synthetic CPU test and cross-compiled binary are not a substitute for this live Windows test.
+
+## Creative post-production (Remotion)
+
+Final Edit → Creative post-production: select a completed original or optimized MP4, apply a preset or saved creator template, edit frame-timed overlay tracks, captions and beat markers, then render. The render produces a separate immutable creative export and stores the resolved composition with that export. Restoring a composition does not overwrite the source. The renderer receives only authorized local media through the existing checksum cache. Captions are transcribed against the completed source audio; background music may reduce accuracy. End cards occupy the tail of the existing video and do not extend its duration. Review every generated caption, CTA and statistical claim before publishing.
+
+Windows: install the matching repository checkout with Node 22 and run pnpm install --frozen-lockfile (including dev dependencies, which supply Remotion renderer and bundler). Set the existing scanner-agent process environment:
+
+    UGC_CREATIVE_RENDERER=<absolute path to checkout/apps/web/creative-renderer/render.mjs>
+    UGC_CHROME=<absolute path to local Chromium or Chrome headless shell executable>
+    UGC_WHISPER_PYTHON=<absolute path to Python 3.11/3.12 environment>
+    UGC_WHISPER_MODEL=<absolute path to local faster-whisper CTranslate2 model directory>
+    UGC_WHISPER_DEVICE=cpu
+
+Provision faster-whisper in that dedicated environment (for example faster-whisper==1.2.1) and download/verify the selected model separately, then point to its local directory. For CUDA transcription choose cuda only after confirming the CTranslate2 CUDA/cuDNN requirements and GPU availability. Models are never downloaded by a render job. Ubuntu worker image includes Chromium and the Remotion runner; for local transcription provision a compatible Python environment and model and expose the same variables to that worker. No speech model is bundled. Base Smart Edit can use NVENC; the creative Remotion render currently uses CPU H.264, regardless of the base encoder preference.
+
+Preflight: run node apps/web/creative-renderer/smoke.mjs with UGC_CHROME set. Test actual speech transcription with the chosen local model, then compare the browser preview (guides disabled) and downloaded MP4 at several frames. The browser and renderer share layout, font files, caption grouping and timing; browser video decode and final H.264 encoding may still differ. Beat markers are amplitude-onset estimates, not guaranteed musical beat tracking; review and edit them. Creator-specific templates omit campaign photo IDs; add approved images after applying a template. The visual editor supports bounded declarative tracks, not arbitrary JavaScript or imported Remotion projects. Review applicable Remotion licensing for your commercial usage.
+
+The creative worker stages the source MP4 (up to 160 MiB) and selected photos, runs local transcription/onset analysis when requested, renders and verifies the final file, and requests indexing using the same processing root and existing durable run. Each job builds a local Remotion bundle; this is resource-intensive on low-memory Ubuntu, so prefer the Windows machine and one concurrent job. Windows remote stages include actual Remotion rendering progress; Ubuntu fallback exposes the coarse creative-rendering stage. Do not enable production until the agent, migration, local model and Windows acceptance tests pass.

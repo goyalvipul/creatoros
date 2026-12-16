@@ -8,6 +8,13 @@ import { badRequest, AppError, type Ctx } from './types';
 import { readUgcMedia, ugcMediaNames, validateUgcMedia } from './ugc-assembly';
 import type { UgcAssembly, SmartAssemblyOptions } from './ugc-media-core';
 import type { SmartPlan, SmartReport } from '@creatoros/domain/ugc-model';
+import {
+  creativeCompositionSchema,
+  type CreativeComposition,
+  type CreativeRecipe,
+} from '@creatoros/domain/ugc-creative';
+import { creativeMediaNames } from './ugc-creative-core';
+import { readCreativeMedia } from './ugc-creative-media';
 import type { VideoManifest } from './ugc-video-worker';
 
 export const videoProcessingInput = z
@@ -50,7 +57,14 @@ type Receipt = {
   stage: string;
   name?: string;
   error?: string;
-  result?: { sha: string; size: number; encoder: 'cpu' | 'nvenc'; plan?: SmartPlan; report?: SmartReport };
+  result?: {
+    sha: string;
+    size: number;
+    encoder: 'cpu' | 'nvenc';
+    plan?: SmartPlan;
+    report?: SmartReport;
+    creative?: CreativeComposition;
+  };
 };
 export type ProcessingRun = {
   jobId: string;
@@ -190,8 +204,15 @@ export async function beginVideoProcessing(ctx: Ctx, jobId: string): Promise<Pro
     reusedBytes: 0,
   };
 }
-async function stageOne(ctx: Ctx, agent: Agent, p: ProcessingRun, body: UgcAssembly, name: string) {
-  const bytes = await readUgcMedia(ctx, body, name);
+async function stageOne(
+  ctx: Ctx,
+  agent: Agent,
+  p: ProcessingRun,
+  body: UgcAssembly | CreativeRecipe,
+  name: string,
+) {
+  const bytes =
+    'composition' in body ? await readCreativeMedia(ctx, body, name) : await readUgcMedia(ctx, body, name);
   if (!bytes.length) throw badRequest('Empty media: ' + name);
   const sha = createHash('sha256').update(bytes).digest('hex'),
     size = bytes.length;
@@ -230,15 +251,15 @@ async function stageOne(ctx: Ctx, agent: Agent, p: ProcessingRun, body: UgcAssem
 export async function advanceVideoProcessing(
   ctx: Ctx,
   p: ProcessingRun,
-  body: UgcAssembly,
+  body: UgcAssembly | CreativeRecipe,
   smart: Omit<SmartAssemblyOptions, 'onPlan' | 'onReport'>,
-): Promise<{ bytes: Buffer; plan?: SmartPlan; report?: SmartReport } | null> {
+): Promise<{ bytes: Buffer; plan?: SmartPlan; report?: SmartReport; creative?: CreativeComposition } | null> {
   if (p.target !== 'windows') throw badRequest('Remote processing not selected.');
   let agent: Agent;
   try {
     agent = await resolveAgent(ctx, p.config.rootId);
     if (p.phase === 'prepare') {
-      await validateUgcMedia(ctx, body);
+      if (!('composition' in body)) await validateUgcMedia(ctx, body);
       await call(agent, {
         action: 'prepare',
         cacheGB: p.config.cacheGB,
@@ -272,7 +293,7 @@ export async function advanceVideoProcessing(
   }
   try {
     if (p.phase === 'stage') {
-      const names = ugcMediaNames(body),
+      const names = 'composition' in body ? creativeMediaNames(body) : ugcMediaNames(body),
         next = names.find((n) => !p.files[n]);
       if (next) {
         p.stage = 'Staging media ' + (Object.keys(p.files).length + 1) + '/' + names.length;
@@ -346,13 +367,21 @@ export async function advanceVideoProcessing(
     if (smart.mode === 'analyze' && !result.plan)
       throw badRequest('Remote analysis did not produce a cut plan.');
     if (!result.report) throw badRequest('Remote output missing quality report.');
+    const creative = 'composition' in body ? creativeCompositionSchema.parse(result.creative) : undefined;
+    if (
+      creative &&
+      'composition' in body &&
+      (creative.sourceExportId !== body.composition.sourceExportId ||
+        creative.durationFrames !== body.composition.durationFrames)
+    )
+      throw badRequest('Creative receipt source mismatch.');
     await ctx.db.execute(
       sql`update storage_roots set scan_requested_at=now(),updated_at=now() where id=${agent.root.id} and org_id=${ctx.orgId} and state='ACTIVE' and retired_at is null`,
     );
     p.phase = 'done';
     p.stage = 'Verified MP4 returned to Ubuntu';
     p.encoder = result.encoder;
-    return { bytes: Buffer.concat(chunks), plan: result.plan, report: result.report };
+    return { bytes: Buffer.concat(chunks), plan: result.plan, report: result.report, creative };
   } catch (e) {
     if (
       e instanceof AppError &&

@@ -8,13 +8,15 @@ import { promisify } from 'node:util';
 import { z } from 'zod';
 import { processUgcMedia, ugcAssemblyInput, type SmartAssemblyOptions } from './ugc-media-core';
 import type { SmartPlan, SmartReport } from '@creatoros/domain/ugc-model';
+import { creativeRecipeSchema, type CreativeComposition } from '@creatoros/domain/ugc-creative';
+import { processCreativeMedia } from './ugc-creative-core';
 import type { UgcEncoder } from './ugc-smart-edit';
 
 const manifestSchema = z
   .object({
     version: z.literal(1),
     job: z.uuid(),
-    body: ugcAssemblyInput,
+    body: z.union([ugcAssemblyInput, creativeRecipeSchema]),
     files: z.record(
       z.string().regex(/^(source-\d+|voice-\d+|music|roomtone|sfx)$/),
       z
@@ -85,7 +87,7 @@ async function main() {
   await mkdir(work, { recursive: true });
   const status = (stage: string) => process.stdout.write(JSON.stringify({ stage }) + '\n');
   status('Checking encoder capabilities');
-  const encoder = await encoderFor(manifest.encoder);
+  const encoder = 'composition' in manifest.body ? 'cpu' : await encoderFor(manifest.encoder);
   let plan: SmartPlan | undefined, report: SmartReport | undefined;
   const smart: SmartAssemblyOptions = {
     ...manifest.smart,
@@ -96,24 +98,32 @@ async function main() {
       report = r;
     },
   };
-  const final = await processUgcMedia(
-    work,
-    manifest.body,
-    async (name, dest) => {
-      const entry = manifest.files[name];
-      if (!entry) throw Error('Missing input: ' + name);
-      const source = join(cache, entry.sha);
-      if ((await stat(source)).size !== entry.size || (await digest(source)) !== entry.sha)
-        throw Error('Cached input failed integrity check: ' + name);
-      await copyFile(source, dest);
-      // Check the materialized copy as well, in case the cache changed during copy.
-      if ((await digest(dest)) !== entry.sha) throw Error('Input changed during copy.');
-    },
-    smart,
+  const materialize = async (name: string, dest: string) => {
+    const entry = manifest.files[name];
+    if (!entry) throw Error('Missing input: ' + name);
+    const source = join(cache, entry.sha);
+    if ((await stat(source)).size !== entry.size || (await digest(source)) !== entry.sha)
+      throw Error('Cached input failed integrity check: ' + name);
+    await copyFile(source, dest);
+    if ((await digest(dest)) !== entry.sha) throw Error('Input changed during copy.');
+  };
+  let final: string, creative: CreativeComposition | undefined;
+  if ('composition' in manifest.body) {
+    const output = await processCreativeMedia(work, manifest.body, materialize, status);
+    final = output.final;
+    creative = output.spec;
+    report = output.report;
+  } else {
+    final = await processUgcMedia(work, manifest.body, materialize, smart, encoder, status);
+  }
+  const result = {
     encoder,
-    status,
-  );
-  const result = { encoder, plan, report, sha: await digest(final), size: (await stat(final)).size };
+    plan,
+    report,
+    creative,
+    sha: await digest(final),
+    size: (await stat(final)).size,
+  };
   await rename(final, join(jobDir, 'result.mp4'));
   await writeFile(join(jobDir, 'result.json'), JSON.stringify(result), { mode: 0o600 });
   status('Output validated');

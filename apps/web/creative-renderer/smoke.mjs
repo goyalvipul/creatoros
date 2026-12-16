@@ -1,0 +1,127 @@
+import { mkdtemp, writeFile, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { execFileSync } from 'node:child_process';
+import assert from 'node:assert/strict';
+const dir = await mkdtemp(join(tmpdir(), 'creative-smoke-'));
+const ff = process.env.UGC_FFMPEG || 'ffmpeg';
+try {
+  execFileSync(ff, [
+    '-nostdin',
+    '-v',
+    'error',
+    '-y',
+    '-f',
+    'lavfi',
+    '-i',
+    'testsrc2=size=270x480:rate=30',
+    '-f',
+    'lavfi',
+    '-i',
+    'sine=frequency=440:sample_rate=48000',
+    '-t',
+    '1.2',
+    '-c:v',
+    'libx264',
+    '-threads',
+    '1',
+    '-c:a',
+    'aac',
+    '-f',
+    'mp4',
+    join(dir, 'source-0'),
+  ]);
+  execFileSync(ff, [
+    '-nostdin',
+    '-v',
+    'error',
+    '-y',
+    '-f',
+    'lavfi',
+    '-i',
+    'color=c=red:s=200x300',
+    '-frames:v',
+    '1',
+    '-threads',
+    '1',
+    '-f',
+    'image2',
+    join(dir, 'product.png'),
+  ]);
+  await writeFile(join(dir, 'source-1'), await readFile(join(dir, 'product.png')));
+  const base = { startFrame: 0, endFrame: 36, x: 45, y: 40, width: 60, animation: 'fade' };
+  const recipe = {
+    composition: {
+      version: 1,
+      sourceExportId: '11111111-1111-4111-8111-111111111111',
+      durationFrames: 36,
+      style: {
+        primary: '#111111',
+        accent: '#FFDD11',
+        text: '#FFFFFF',
+        font: 'Inter',
+        captions: 'karaoke',
+        captionY: 76,
+        captionSize: 52,
+      },
+      tracks: [
+        {
+          ...base,
+          id: 'photo',
+          kind: 'photo',
+          assetId: 'product',
+          width: 25,
+          x: 30,
+          y: 30,
+          animation: 'zoom',
+        },
+        {
+          ...base,
+          id: 'chart',
+          kind: 'chart',
+          text: 'Fixture',
+          bars: [
+            { label: 'A', value: 2 },
+            { label: 'B', value: 3 },
+          ],
+          width: 55,
+          x: 58,
+          y: 45,
+        },
+        { ...base, id: 'cta', kind: 'cta', text: 'Test CTA', startFrame: 20, y: 65, animation: 'beat' },
+      ],
+      words: [
+        { text: 'Test', startFrame: 0, endFrame: 15 },
+        { text: 'caption', startFrame: 15, endFrame: 30 },
+      ],
+      beats: [0, 20],
+      autoTranscribe: false,
+      autoBeats: false,
+    },
+    photos: [{ assetId: 'product', fileId: '22222222-2222-4222-8222-222222222222' }],
+  };
+  await writeFile(join(dir, 'creative-recipe.json'), JSON.stringify(recipe));
+  execFileSync(process.execPath, [join(dirname(fileURLToPath(import.meta.url)), 'render.mjs'), dir], {
+    stdio: 'inherit',
+    timeout: 300000,
+  });
+  const output = JSON.parse(
+    execFileSync(
+      process.env.UGC_FFPROBE || 'ffprobe',
+      ['-v', 'error', '-show_streams', '-show_format', '-of', 'json', join(dir, 'creative.mp4')],
+      { encoding: 'utf8' },
+    ),
+  );
+  const video = output.streams.find((s) => s.codec_type === 'video');
+  assert.equal(video.width, 1080);
+  assert.equal(video.height, 1920);
+  assert.equal(video.codec_name, 'h264');
+  assert(output.streams.some((s) => s.codec_type === 'audio'));
+  assert(Math.abs(Number(output.format.duration) - 1.2) < 0.15);
+  const receipt = JSON.parse(await readFile(join(dir, 'creative-result.json'), 'utf8'));
+  assert.deepEqual(receipt, recipe.composition);
+  console.log('CREATIVE RENDER PASS: 1080x1920 H.264/AAC, duration, composition receipt');
+} finally {
+  await rm(dir, { recursive: true, force: true });
+}

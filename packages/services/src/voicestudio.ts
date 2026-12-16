@@ -56,10 +56,15 @@ export const voiceStudioInput = z
   })
   .strict()
   .superRefine((p, ctx) => {
-    const valid = p.mode === 'design'
-      ? !!p.voiceDescription && !p.profileId && !p.profileRevision && !p.brandId && !p.projectId
-      : !!p.profileId && !!p.profileRevision && p.voiceDescription === undefined;
-    if (!valid) ctx.addIssue({ code: 'custom', message: 'Choose a saved profile or standalone voice design, not both.' });
+    const valid =
+      p.mode === 'design'
+        ? !!p.voiceDescription && !p.profileId && !p.profileRevision && !p.brandId && !p.projectId
+        : !!p.profileId && !!p.profileRevision && p.voiceDescription === undefined;
+    if (!valid)
+      ctx.addIssue({
+        code: 'custom',
+        message: 'Choose a saved profile or standalone voice design, not both.',
+      });
   });
 type VoiceStudioInput = z.infer<typeof voiceStudioInput>;
 
@@ -73,7 +78,15 @@ export const voiceStudioPollInput = z
     profiles: z.array(voiceStudioProfileSchema).max(500),
     voiceDesign: z.boolean().optional(),
     designProtocol: z.number().int().nonnegative().optional(),
-    designStatus: z.enum(['compatible', 'schema_unavailable', 'speech_route_missing', 'description_missing', 'discovery_failed']).optional(),
+    designStatus: z
+      .enum([
+        'compatible',
+        'schema_unavailable',
+        'speech_route_missing',
+        'description_missing',
+        'discovery_failed',
+      ])
+      .optional(),
     voiceStudioVersion: z.string().max(100).optional(),
   })
   .strict();
@@ -94,7 +107,10 @@ export const voiceStudioResultInput = z
 
 type Poll = z.infer<typeof voiceStudioPollInput>;
 type Result = z.infer<typeof voiceStudioResultInput>;
-type Device = Parameters<typeof matchMachine>[1][number] & { voiceStudio: Record<string, unknown>; agentVersion: string | null };
+type Device = Parameters<typeof matchMachine>[1][number] & {
+  voiceStudio: Record<string, unknown>;
+  agentVersion: string | null;
+};
 type Worker = { id: string; baseUrl: string; enabled: boolean; label?: string };
 
 async function devicesForOrg(db: Db, orgId: string) {
@@ -115,11 +131,16 @@ export function voiceDesignReason(report: Pick<Poll, 'voiceDesign' | 'designProt
     return 'Scanner agent does not report the corrected voice-design protocol. Update the Windows scanner agent.';
   if (voiceDesignSupported(report)) return null;
   switch (report.designStatus) {
-    case 'schema_unavailable': return 'Cannot read local VoiceStudio OpenAPI schema. Check VoiceStudio is running and its local API is accessible.';
-    case 'speech_route_missing': return 'The local API does not expose the expected speech route. Check VoiceStudio version.';
-    case 'description_missing': return 'Installed VoiceStudio speech API lacks the VoxCPM2 description field. Check or update VoiceStudio.';
-    case 'discovery_failed': return 'VoxCPM2 or saved-profile API discovery failed. Check local VoiceStudio and installed model.';
-    default: return 'Voice design is not confirmed; inspect the scanner agent and VoiceStudio API.';
+    case 'schema_unavailable':
+      return 'Cannot read local VoiceStudio OpenAPI schema. Check VoiceStudio is running and its local API is accessible.';
+    case 'speech_route_missing':
+      return 'The local API does not expose the expected speech route. Check VoiceStudio version.';
+    case 'description_missing':
+      return 'Installed VoiceStudio speech API lacks the VoxCPM2 description field. Check or update VoiceStudio.';
+    case 'discovery_failed':
+      return 'VoxCPM2 or saved-profile API discovery failed. Check local VoiceStudio and installed model.';
+    default:
+      return 'Voice design is not confirmed; inspect the scanner agent and VoiceStudio API.';
   }
 }
 
@@ -201,7 +222,9 @@ export async function voiceStudioWorkers(ctx: Ctx) {
       agentVersion: device?.agentVersion ?? null,
       voiceStudioVersion: details?.voiceStudioVersion ?? null,
       designProtocol: details?.designProtocol ?? null,
-      designReason: details ? voiceDesignReason(details) : 'No valid capability report from the paired Windows agent.',
+      designReason: details
+        ? voiceDesignReason(details)
+        : 'No valid capability report from the paired Windows agent.',
     };
     try {
       if (!matched || !device) throw badRequest('No uniquely paired Windows agent.');
@@ -262,7 +285,8 @@ export async function verifyVoiceStudioSelection(
 
 export async function queueVoiceStudio(ctx: Ctx, raw: VoiceStudioInput, narrationRunId?: string) {
   const p = voiceStudioInput.parse(raw);
-  if (p.mode === 'design' && narrationRunId) throw badRequest('Voice design is available for manual standalone audio only.');
+  if (p.mode === 'design' && narrationRunId)
+    throw badRequest('Voice design is available for manual standalone audio only.');
   const fingerprint = createHash('sha256')
     .update(JSON.stringify([p, narrationRunId ?? null]))
     .digest('hex');
@@ -300,9 +324,20 @@ export async function queueVoiceStudio(ctx: Ctx, raw: VoiceStudioInput, narratio
     throw badRequest(voiceDesignReason(report) ?? 'Voice design compatibility is not confirmed.');
   if (p.mode !== 'design' && !profile)
     throw badRequest('The selected voice changed or was removed. Refresh voice profiles.');
-  const voiceSettings = p.mode === 'design'
-    ? { mode: 'design', voiceDescription: p.voiceDescription!, profileName: 'Designed voice', speed: p.speed }
-    : { profileId: profile!.id, profileName: profile!.name, profileRevision: profile!.revision, speed: p.speed };
+  const voiceSettings =
+    p.mode === 'design'
+      ? {
+          mode: 'design',
+          voiceDescription: p.voiceDescription!,
+          profileName: 'Designed voice',
+          speed: p.speed,
+        }
+      : {
+          profileId: profile!.id,
+          profileName: profile!.name,
+          profileRevision: profile!.revision,
+          speed: p.speed,
+        };
   const [inserted] = await ctx.db
     .insert(generationJobs)
     .values({
@@ -434,7 +469,10 @@ export async function pollVoiceStudioAgent(db: Db, agent: AuthedAgent, input: Po
     const voice = job.settings.voiceStudio;
     if (voice.mode === 'design' && !voiceDesignSupported(report))
       return wait(voiceDesignReason(report) ?? 'Waiting for verified voice design compatibility.');
-    if (voice.mode !== 'design' && !report.profiles.some((p) => p.id === voice.profileId && p.revision === voice.profileRevision)) {
+    if (
+      voice.mode !== 'design' &&
+      !report.profiles.some((p) => p.id === voice.profileId && p.revision === voice.profileRevision)
+    ) {
       await tx.execute(sql`update generation_jobs set status='FAILED',finished_at=now(),updated_at=now(),
         error='VoiceStudio voice changed before dispatch. Select the approved profile again.' where id=${job.id}`);
       return { job: null };

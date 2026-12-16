@@ -52,30 +52,58 @@ export function importUgc(raw: unknown): UgcCampaign[] {
     const segments: UgcSegment[] = c.segments.map((value, i) => {
       const s = object(value);
       const durationSec = s.durationSec;
-      if (typeof durationSec !== 'number' || !Number.isFinite(durationSec) || durationSec < 1 || durationSec > 10)
+      if (
+        typeof durationSec !== 'number' ||
+        !Number.isFinite(durationSec) ||
+        durationSec < 1 ||
+        durationSec > 10
+      )
         throw new Error(id + ': segment ' + (i + 1) + ' duration must be 1–10 seconds.');
       const mode = s.audio_mode ?? s.mode;
-      if (mode !== 'dialogue' && mode !== 'vo' && mode !== 'nat') throw new Error(id + ': unknown audio mode.');
+      if (mode !== 'dialogue' && mode !== 'vo' && mode !== 'nat')
+        throw new Error(id + ': unknown audio mode.');
       const continuity = i === 0 ? 'shot' : (s.continuity ?? 'context');
       if (continuity !== 'shot' && continuity !== 'context' && continuity !== 'context_swap')
         throw new Error(id + ': invalid continuity.');
-      return { durationSec, continuity, mode, prompt: str(s.h3_prompt ?? s.prompt, 30000, 'H3 prompt'),
-        script: mode === 'nat' ? '' : str(s.audio_script ?? s.script, 4000, 'speech script') };
+      return {
+        durationSec,
+        continuity,
+        mode,
+        prompt: str(s.h3_prompt ?? s.prompt, 30000, 'H3 prompt'),
+        script: mode === 'nat' ? '' : str(s.audio_script ?? s.script, 4000, 'speech script'),
+      };
     });
     const brand = str(c.brand, 200, 'brand');
     const product = str(c.product, 200, 'product');
-    const referenceNames = Array.isArray(c.reference_images) ? ['P2','P3','P4'].map(slot => {
-      const ref = c.reference_images as unknown[];
-      const item = ref.map(object).find(x => x.slot === slot);
-      return typeof item?.path === 'string' ? item.path.split('/').pop() || slot : slot;
-    }) : ['P2','P3','P4'];
-    return { id, brand, product, title: (brand + ' — ' + product).slice(0,200), projectId: '', refs: ['', '', ''], referenceNames, segments };
+    const referenceNames = Array.isArray(c.reference_images)
+      ? ['P2', 'P3', 'P4'].map((slot) => {
+          const ref = c.reference_images as unknown[];
+          const item = ref.map(object).find((x) => x.slot === slot);
+          return typeof item?.path === 'string' ? item.path.split('/').pop() || slot : slot;
+        })
+      : ['P2', 'P3', 'P4'];
+    return {
+      id,
+      brand,
+      product,
+      title: (brand + ' — ' + product).slice(0, 200),
+      projectId: '',
+      refs: ['', '', ''],
+      referenceNames,
+      segments,
+    };
   });
 }
 export function speechFits(segment: UgcSegment, durationMs: number | undefined) {
-  return segment.mode === 'nat' || (typeof durationMs === 'number' && Number.isFinite(durationMs) && durationMs > 0 && durationMs <= segment.durationSec * 1000);
+  return (
+    segment.mode === 'nat' ||
+    (typeof durationMs === 'number' &&
+      Number.isFinite(durationMs) &&
+      durationMs > 0 &&
+      durationMs <= segment.durationSec * 1000)
+  );
 }
 export function mergeUgc(existing: UgcCampaign[], incoming: UgcCampaign[]) {
-  const ids = new Set(existing.map(c => c.id));
-  return [...existing, ...incoming.filter(c => !ids.has(c.id))];
+  const ids = new Set(existing.map((c) => c.id));
+  return [...existing, ...incoming.filter((c) => !ids.has(c.id))];
 }

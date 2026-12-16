@@ -12,6 +12,8 @@ export async function bundleForJob(jobDir, publicDir, status = console.log) {
   for (const path of [
     'apps/web/creative-renderer/entry.tsx',
     'apps/web/creative-renderer/CreativeComposition.tsx',
+    'apps/web/creative-renderer/CaptionLayer.tsx',
+    'packages/domain/src/ugc-captions.ts',
     'packages/domain/src/ugc-creative.ts',
     'apps/web/package.json',
     'packages/domain/package.json',

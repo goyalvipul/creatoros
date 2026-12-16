@@ -3404,7 +3404,9 @@ function VoiceStudioTab() {
   const [checkingConnection, setCheckingConnection] = useState(false);
   const [connectionMessage, setConnectionMessage] = useState('');
   const [chosenWorker, setWorker] = useState('');
-  const capableWorkers = (workers.data ?? []).filter((w) => w.available && (mode === 'saved' || w.voiceDesign));
+  const capableWorkers = (workers.data ?? []).filter(
+    (w) => w.available && (mode === 'saved' || w.voiceDesign),
+  );
   const worker = chosenWorker
     ? capableWorkers.find((w) => w.id === chosenWorker)
     : capableWorkers.length === 1
@@ -3414,9 +3416,13 @@ function VoiceStudioTab() {
   // selected mode is not supported yet. Unconfigured workers are not listed.
   const connectedWorkers = (workers.data ?? []).filter((w) => w.available);
   const reportedWorkers = (workers.data ?? []).filter((w) => !!w.reportedAt);
-  const statusWorker = worker ?? (connectedWorkers.length === 1
-    ? connectedWorkers[0]
-    : reportedWorkers.length === 1 ? reportedWorkers[0] : undefined);
+  const statusWorker =
+    worker ??
+    (connectedWorkers.length === 1
+      ? connectedWorkers[0]
+      : reportedWorkers.length === 1
+        ? reportedWorkers[0]
+        : undefined);
   const modeConnected = !!statusWorker?.available && (mode === 'saved' || !!statusWorker.voiceDesign);
   const [projectId, setProjectId] = useState<string | null>(null);
   const [profileId, setProfileId] = useState('');
@@ -3448,17 +3454,21 @@ function VoiceStudioTab() {
     progress?: { phase: string; detail: string };
   };
   const jobs = useApi<VoiceJob[]>(
-    mode === 'design' ? '/comfy/voicestudio/standalone/jobs' : brandId ? '/comfy/voicestudio/creators/' + brandId + '/jobs' : null, {
-    keepPreviousData: false,
-    refreshInterval: 3000,
-  });
+    mode === 'design'
+      ? '/comfy/voicestudio/standalone/jobs'
+      : brandId
+        ? '/comfy/voicestudio/creators/' + brandId + '/jobs'
+        : null,
+    {
+      keepPreviousData: false,
+      refreshInterval: 3000,
+    },
+  );
   const current = jobs.data?.find((j) => j.id === selectedJob) ?? jobs.data?.[0];
   const voice = worker?.profiles.find((p) => p.id === profileId);
   const canGenerate =
     !!worker?.available &&
-    (mode === 'design'
-      ? !!worker.voiceDesign && !!voiceDescription.trim()
-      : !!brandId && !!voice) &&
+    (mode === 'design' ? !!worker.voiceDesign && !!voiceDescription.trim() : !!brandId && !!voice) &&
     !!script.trim() &&
     script.length <= 4000 &&
     rights &&
@@ -3534,7 +3544,10 @@ function VoiceStudioTab() {
   }
   const src = current?.status === 'SUCCEEDED' ? '/api/v1/comfy/jobs/' + current.id + '/audio' : null;
   return (
-    <div data-testid="voicestudio-panel" className="grid w-full min-w-0 grid-cols-1 gap-3 p-2 sm:gap-4 sm:p-4 lg:grid-cols-2">
+    <div
+      data-testid="voicestudio-panel"
+      className="grid w-full min-w-0 grid-cols-1 gap-3 p-2 sm:gap-4 sm:p-4 lg:grid-cols-2"
+    >
       <Card className="min-w-0 [overflow-wrap:anywhere] [&_select]:min-w-0 [&_select]:max-w-full [&_textarea]:min-w-0 [&_textarea]:max-w-full [&_input]:min-w-0 [&_input]:max-w-full">
         <CardTitle>VoiceStudio</CardTitle>
         <p className="mb-4 text-sm text-muted">
@@ -3547,25 +3560,38 @@ function VoiceStudioTab() {
         </Notice>
         <div className="space-y-4">
           <Field label="Voice generation mode">
-            <Select value={mode} disabled={busy} onChange={(e) => changeMode(e.target.value as 'saved' | 'design')}>
+            <Select
+              value={mode}
+              disabled={busy}
+              onChange={(e) => changeMode(e.target.value as 'saved' | 'design')}
+            >
               <option value="saved">Saved voice profile</option>
               <option value="design">Design a voice from a description</option>
             </Select>
           </Field>
-          {mode === 'saved' ? <>
-          <Field label="Creator">
-            <Select value={brandId ?? ''} onChange={(e) => workspace.select(e.target.value)} disabled={busy}>
-              <option value="">Choose a creator</option>
-              {workspace.brands.map((b) => (
-                <option key={b.id} value={b.id}>
-                  {b.name}
-                </option>
-              ))}
-            </Select>
-          </Field>
-          <ProjectPick key={brandId} value={projectId} onChange={setProjectId} />
-          </> : (
-            <Notice>Standalone audio — no creator, project or saved voice required. This does not change any locked voice or publishing record.</Notice>
+          {mode === 'saved' ? (
+            <>
+              <Field label="Creator">
+                <Select
+                  value={brandId ?? ''}
+                  onChange={(e) => workspace.select(e.target.value)}
+                  disabled={busy}
+                >
+                  <option value="">Choose a creator</option>
+                  {workspace.brands.map((b) => (
+                    <option key={b.id} value={b.id}>
+                      {b.name}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+              <ProjectPick key={brandId} value={projectId} onChange={setProjectId} />
+            </>
+          ) : (
+            <Notice>
+              Standalone audio — no creator, project or saved voice required. This does not change any locked
+              voice or publishing record.
+            </Notice>
           )}
           <Field label="VoiceStudio machine">
             <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
@@ -3580,26 +3606,43 @@ function VoiceStudioTab() {
                 >
                   <option value="">Choose a VoiceStudio machine</option>
                   {capableWorkers.map((w) => (
-                    <option key={w.id} value={w.id}>{w.label}</option>
+                    <option key={w.id} value={w.id}>
+                      {w.label}
+                    </option>
                   ))}
                 </Select>
               ) : null}
               <p className="flex min-w-0 flex-1 items-center gap-2 text-sm font-medium" role="status">
                 <span
                   aria-hidden="true"
-                  className={'h-2.5 w-2.5 shrink-0 rounded-full ' + (
-                    workers.isLoading ? 'bg-gray-400' :
-                    modeConnected && !workers.error ? 'bg-green-500' :
-                    statusWorker?.available && !workers.error ? 'bg-amber-500' : 'bg-red-500'
-                  )}
+                  className={
+                    'h-2.5 w-2.5 shrink-0 rounded-full ' +
+                    (workers.isLoading
+                      ? 'bg-gray-400'
+                      : modeConnected && !workers.error
+                        ? 'bg-green-500'
+                        : statusWorker?.available && !workers.error
+                          ? 'bg-amber-500'
+                          : 'bg-red-500')
+                  }
                 />
-                {statusWorker?.label ?? 'VoiceStudio'} — {workers.isLoading ? 'Checking' :
-                  workers.error ? 'Connection unavailable' :
-                  modeConnected ? 'Connected' :
-                  statusWorker?.available ? 'Voice design unavailable' : 'Not connected'}
+                {statusWorker?.label ?? 'VoiceStudio'} —{' '}
+                {workers.isLoading
+                  ? 'Checking'
+                  : workers.error
+                    ? 'Connection unavailable'
+                    : modeConnected
+                      ? 'Connected'
+                      : statusWorker?.available
+                        ? 'Voice design unavailable'
+                        : 'Not connected'}
               </p>
-              <button type="button" className="shrink-0 text-xs text-muted underline" disabled={checkingConnection}
-                onClick={() => void checkConnection()}>
+              <button
+                type="button"
+                className="shrink-0 text-xs text-muted underline"
+                disabled={checkingConnection}
+                onClick={() => void checkConnection()}
+              >
                 {checkingConnection ? 'Checking…' : 'Refresh'}
               </button>
             </div>
@@ -3607,49 +3650,69 @@ function VoiceStudioTab() {
               <p className="text-xs text-muted">GPU busy — new jobs will queue.</p>
             ) : null}
             {!modeConnected && statusWorker?.available && mode === 'design' ? (
-              <p className="text-xs text-muted">{statusWorker.designReason ?? 'Voice design compatibility is not confirmed.'}</p>
+              <p className="text-xs text-muted">
+                {statusWorker.designReason ?? 'Voice design compatibility is not confirmed.'}
+              </p>
             ) : null}
             {workers.error ? <p className="text-xs text-bad">{workers.error.message}</p> : null}
             {!worker && chosenWorker && capableWorkers.length === 1 ? (
-              <Button onClick={() => { setWorker(''); setProfileId(''); setRights(false); }}>
+              <Button
+                onClick={() => {
+                  setWorker('');
+                  setProfileId('');
+                  setRights(false);
+                }}
+              >
                 Use detected machine
               </Button>
             ) : null}
-            {connectionMessage ? <p role="status" className="text-xs text-muted">{connectionMessage}</p> : null}
+            {connectionMessage ? (
+              <p role="status" className="text-xs text-muted">
+                {connectionMessage}
+              </p>
+            ) : null}
           </Field>
-          {mode === 'saved' ? <>
-          <Field label="Saved voice profile">
-            <Select
-              value={profileId}
-              onChange={(e) => {
-                setProfileId(e.target.value);
-                setRights(false);
-              }}
-            >
-              <option value="">Select voice</option>
-              {(worker?.profiles ?? []).map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                  {p.locked ? ' (locked)' : ' (unlocked)'}
-                </option>
-              ))}
-            </Select>
-          </Field>
-          <Button onClick={() => void workers.mutate()}>Refresh voices</Button>
-          {voice && !voice.locked ? (
-            <Notice tone="warn">
-              This profile is unlocked. Confirm the generated voice matches your approved identity.
-            </Notice>
-          ) : null}
-          </> : (
+          {mode === 'saved' ? (
+            <>
+              <Field label="Saved voice profile">
+                <Select
+                  value={profileId}
+                  onChange={(e) => {
+                    setProfileId(e.target.value);
+                    setRights(false);
+                  }}
+                >
+                  <option value="">Select voice</option>
+                  {(worker?.profiles ?? []).map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                      {p.locked ? ' (locked)' : ' (unlocked)'}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+              <Button onClick={() => void workers.mutate()}>Refresh voices</Button>
+              {voice && !voice.locked ? (
+                <Notice tone="warn">
+                  This profile is unlocked. Confirm the generated voice matches your approved identity.
+                </Notice>
+              ) : null}
+            </>
+          ) : (
             <Field label="Describe the voice" hint={voiceDescription.length + ' characters'}>
               <Textarea
                 rows={5}
                 value={voiceDescription}
-                onChange={(e) => { setVoiceDescription(e.target.value); setRights(false); }}
+                onChange={(e) => {
+                  setVoiceDescription(e.target.value);
+                  setRights(false);
+                }}
                 placeholder="Deep, warm adult male narrator, natural North American accent, measured pace, cinematic suspense, subtle emotion."
               />
-              <p className="text-xs text-muted">Describe age, pitch, accent, tone and delivery. A new generation may sound different; this is not a locked voice.</p>
+              <p className="text-xs text-muted">
+                Describe age, pitch, accent, tone and delivery. A new generation may sound different; this is
+                not a locked voice.
+              </p>
             </Field>
           )}
           <Field label="Script" hint={script.length + ' / 4000 characters'}>
@@ -3672,8 +3735,15 @@ function VoiceStudioTab() {
             />
           </Field>
           <label className="flex min-w-0 items-start gap-2 text-sm">
-            <input className="mt-1 shrink-0" type="checkbox" checked={rights} onChange={(e) => setRights(e.target.checked)} />
-            {mode === 'design' ? 'I confirm this is authorized original speech and voice design.' : 'I approve this voice for this creator and have permission to generate this speech.'}
+            <input
+              className="mt-1 shrink-0"
+              type="checkbox"
+              checked={rights}
+              onChange={(e) => setRights(e.target.checked)}
+            />
+            {mode === 'design'
+              ? 'I confirm this is authorized original speech and voice design.'
+              : 'I approve this voice for this creator and have permission to generate this speech.'}
           </label>
           <Button
             variant="primary"
@@ -3770,13 +3840,19 @@ function VoiceStudioTab() {
                 </span>
                 <span className="min-w-0">{jobLabel(job.status, job.progress)}</span>
               </div>
-              {job.voiceDescription ? <p className="truncate text-xs text-muted">{job.voiceDescription}</p> : null}
+              {job.voiceDescription ? (
+                <p className="truncate text-xs text-muted">{job.voiceDescription}</p>
+              ) : null}
               <p className="truncate text-xs text-muted">{job.text}</p>
               <p className="text-xs text-muted">{ago(job.createdAt)}</p>
             </button>
           ))}
           {!jobs.isLoading && !jobs.data?.length ? (
-            <p className="text-sm text-muted">{mode === 'design' ? 'No standalone designed audio yet.' : 'No audio generated for this creator yet.'}</p>
+            <p className="text-sm text-muted">
+              {mode === 'design'
+                ? 'No standalone designed audio yet.'
+                : 'No audio generated for this creator yet.'}
+            </p>
           ) : null}
         </Card>
       </div>

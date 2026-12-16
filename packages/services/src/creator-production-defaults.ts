@@ -37,11 +37,18 @@ export const creatorProductionDefaultsSchema = z
       .optional(),
     // Cast entries refer to independent creator profiles; they never join the primary identity list.
     castBrandIds: z.array(z.string().uuid()).max(16).optional(),
-    assetNames: z.array(z.object({
-      fileId: z.string().uuid(),
-      role: z.enum(creatorAssetRoles),
-      name: z.string().trim().min(1).max(120),
-    }).strict()).max(80).optional(),
+    assetNames: z
+      .array(
+        z
+          .object({
+            fileId: z.string().uuid(),
+            role: z.enum(creatorAssetRoles),
+            name: z.string().trim().min(1).max(120),
+          })
+          .strict(),
+      )
+      .max(80)
+      .optional(),
     assets: z
       .array(
         z
@@ -64,7 +71,10 @@ export const creatorProductionDefaultsSchema = z
       ctx.addIssue({ code: 'custom', message: 'Duplicate reference in the same category.' });
     if (v.castBrandIds && new Set(v.castBrandIds).size !== v.castBrandIds.length)
       ctx.addIssue({ code: 'custom', message: 'Duplicate character in cast.' });
-    if (v.assetNames && new Set(v.assetNames.map((a) => a.role + ':' + a.fileId)).size !== v.assetNames.length)
+    if (
+      v.assetNames &&
+      new Set(v.assetNames.map((a) => a.role + ':' + a.fileId)).size !== v.assetNames.length
+    )
       ctx.addIssue({ code: 'custom', message: 'Duplicate asset display name entry.' });
     if (v.assets.filter((a) => a.role === 'AVATAR').length > 1)
       ctx.addIssue({ code: 'custom', message: 'Select only one profile avatar.' });

@@ -380,6 +380,26 @@ func (s *Server) runVideo(ctx context.Context, cancel context.CancelFunc, node, 
 		return
 	}
 	result, err := os.ReadFile(filepath.Join(dir, "result.json"))
+	// Transcript jobs return only bounded JSON, never publish a duplicate MP4.
+	var manifest struct {
+		Body struct {
+			TranscriptOnly bool `json:"transcriptOnly"`
+		} `json:"body"`
+	}
+	manifestRaw, manifestErr := os.ReadFile(filepath.Join(dir, "manifest.json"))
+	if manifestErr == nil && json.Unmarshal(manifestRaw, &manifest) == nil && manifest.Body.TranscriptOnly {
+		var receipt struct {
+			TranscriptOnly bool            `json:"transcriptOnly"`
+			Creative       json.RawMessage `json:"creative"`
+		}
+		if err != nil || len(result) > 2<<20 || json.Unmarshal(result, &receipt) != nil || !receipt.TranscriptOnly || len(receipt.Creative) == 0 || receipt.Creative[0] != '{' {
+			write(videoStatus{State: "FAILED", Stage: "Invalid transcript receipt"})
+			return
+		}
+		write(videoStatus{State: "SUCCEEDED", Stage: "Transcript ready; no MP4 published", Result: result})
+		_ = os.RemoveAll(filepath.Join(dir, "work"))
+		return
+	}
 	var receipt struct {
 		SHA  string `json:"sha"`
 		Size int64  `json:"size"`

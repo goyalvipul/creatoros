@@ -13,7 +13,10 @@ with wave.open(sys.argv[1], "rb") as wav:
     if (wav.getnchannels(), wav.getsampwidth(), wav.getframerate()) != (1, 2, 16000):
         raise ValueError("Expected mono 16-bit PCM at 16 kHz")
     audio = np.frombuffer(wav.readframes(wav.getnframes()), dtype="<i2").astype(np.float32) / 32768.0
-segments, _ = model.transcribe(audio, word_timestamps=True, vad_filter=True, condition_on_previous_text=False)
+language = sys.argv[4] if len(sys.argv) > 4 else 'auto'
+if language not in ('auto', 'en', 'hi', 'pa'):
+    raise ValueError('Unsupported transcription language')
+segments, _ = model.transcribe(audio, language=None if language=='auto' else language, word_timestamps=True, vad_filter=True, condition_on_previous_text=False)
 limit = int(sys.argv[3])
 words=[]
 for seg in segments:

@@ -66,7 +66,6 @@ The profile screen uses one creator navigator, a compact summary and Overview, w
 
 Before merge, visually inspect the actual rendered page at 1440px, 1024px and 390px widths, including light/dark mode, keyboard navigation, a creator without references, valid and unavailable thumbnails, Library pagination, file selection/upload, image/audio categories, dirty-state switching, JSON, shared identities, voice generation and readiness. Confirm all P0/P1 actions remain reachable and that controls do not cover content. The UX is not accepted solely because source changes were committed.
 
-
 ## PR 49 — consolidated Creator Profile (P0/P1/P2)
 
 This section supersedes the older tab layout above. Creator Profile now has four primary tabs:

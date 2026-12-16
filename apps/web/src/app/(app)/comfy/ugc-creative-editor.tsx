@@ -296,11 +296,13 @@ export function CreativeEditor({
                         {t.name}
                       </option>
                     ))}
-                    {library.data?.saved.map((t) => (
-                      <option key={t.id} value={t.id}>
-                        {t.template.name}
-                      </option>
-                    ))}
+                    {library.data?.saved
+                      .filter((t) => !t.template.name.startsWith('Caption · '))
+                      .map((t) => (
+                        <option key={t.id} value={t.id}>
+                          {t.template.name}
+                        </option>
+                      ))}
                   </select>
                 </label>
                 <label className="text-xs">

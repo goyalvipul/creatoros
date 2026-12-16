@@ -220,3 +220,5 @@ V2 video workflows can select an approved saved VoiceStudio profile and speed fo
 > Backlog reference preview security: both Backlog and Production use the shared `style-reference-preview` raster decoder and browser-owned Blob URLs. Restrict MIME, validate size and signatures, revoke URLs when replaced/unmounted, and never assemble arbitrary `data:` URLs from API fields. The stored reference and MCP transfer contracts are unchanged.
 
 UGC clean exports: the workspace no longer injects a default disclosure overlay or reserves opening frames for it. Explicit assembly API text remains optional; users can add their own creative text overlays. Existing baked-in exports require reassembly from source shots. Publication disclosure controls remain separate and unchanged. Deploy the matching Windows worker bundle with the server.
+
+Caption Studio P0 candidate: see docs/kemokem-video-processing.md. Dedicated UGC Captions tab, 17 frame-driven styles/15 font families, persistent source-specific draft, separate transcript-only worker receipt, SRT and creator-scoped presets. Requires matching Windows agent and renderer checkout; no production changes yet.

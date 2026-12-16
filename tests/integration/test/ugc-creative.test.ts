@@ -11,6 +11,7 @@ import {
 } from '@creatoros/services';
 import { builtinCreativeTemplates, newCreativeComposition } from '@creatoros/domain/ugc-creative';
 import { freshDb, makeOrg } from '../src/helpers';
+import { defaultCaptionDesign } from '@creatoros/domain/ugc-captions';
 import { randomUUID } from 'node:crypto';
 let fresh: Awaited<ReturnType<typeof freshDb>>;
 beforeAll(async () => {
@@ -81,6 +82,13 @@ describe('creative template and source isolation', () => {
       source: {},
       rightsConfirmed: true,
       creative: newCreativeComposition(id, 150),
+      captionSourceId: id,
+      captionDrafts: {
+        [id]: {
+          ...newCreativeComposition(id, 150),
+          style: { ...newCreativeComposition(id, 150).style, captionDesign: defaultCaptionDesign },
+        },
+      },
     };
     let saved = await saveUgcWorkspace(ctx, brand!.id, { revision: 0, campaignsJson: JSON.stringify([c]) });
     await expect(

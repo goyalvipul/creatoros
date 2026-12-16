@@ -1,11 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import {
   creativeCompositionSchema,
+  captionDraftsSchema,
   creativeRecipeSchema,
   type CreativeRecipe,
   type CreativeComposition,
 } from '@creatoros/domain/ugc-creative';
-import { creativeSource, renderCreativeLocal } from './ugc-creative-media';
+import { creativeSource, renderCreativeLocal, transcribeCreativeLocal } from './ugc-creative-media';
 import { readAgentFileBytes } from './agent-file';
 import { mkdir, rename, writeFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -149,6 +150,8 @@ const campaignsSchema = z
         rightsConfirmed: z.boolean().optional(),
         smartPlan: smartPlan.optional(),
         creative: creativeCompositionSchema.optional(),
+        captionDrafts: captionDraftsSchema.optional(),
+        captionSourceId: uuid.optional(),
         music: uuid.optional(),
         roomtone: uuid.optional(),
         sfx: uuid.optional(),
@@ -173,6 +176,8 @@ export const ugcStartInput = z
       'analyze',
       'smart',
       'creative',
+      'caption-transcribe',
+      'caption-render',
     ]),
     shotId: id.optional(),
     defaultVoice: z
@@ -188,7 +193,18 @@ export const ugcStartInput = z
 type Run = {
   id: string;
   campaignId: string;
-  mode: 'complete' | 'assemble' | 'audio' | 'videos' | 'shot' | 'retake' | 'analyze' | 'smart' | 'creative';
+  mode:
+    | 'complete'
+    | 'assemble'
+    | 'audio'
+    | 'videos'
+    | 'shot'
+    | 'retake'
+    | 'analyze'
+    | 'smart'
+    | 'creative'
+    | 'caption-transcribe'
+    | 'caption-render';
   originalExportId?: string;
   shotId?: string;
   submitted?: boolean;
@@ -327,16 +343,17 @@ export async function startUgcRun(ctx: Ctx, brandId: string, input: z.infer<type
       (!target || (input.mode === 'shot' && target.type !== 'h3'))
     )
       throw badRequest('Choose a valid shot.');
-    if (input.mode === 'creative') {
+    const captionMode = input.mode === 'caption-transcribe' || input.mode === 'caption-render';
+    if (input.mode === 'creative' || captionMode) {
       if (!c.projectId) throw badRequest('Create a production project before creative rendering.');
-      await creativeSource(scoped, brandId, c.id, recipeFor(c));
+      await creativeSource(scoped, brandId, c.id, recipeFor(c, input.mode));
     }
     const visual = ['complete', 'assemble', 'videos', 'shot', 'analyze', 'smart'].includes(input.mode);
     if (input.mode === 'smart' && (!c.smartPlan || smartPlanIssues(c.smartPlan, c).length))
       throw badRequest('Analyze current footage and resolve the edit plan before applying smart cuts.');
     if (
       (visual && c.assets.some((a) => !a.approved || !a.fileId)) ||
-      (input.mode !== 'creative' && c.shots.some((s) => s.pending)) ||
+      (input.mode !== 'creative' && !captionMode && c.shots.some((s) => s.pending)) ||
       c.projectPending
     )
       throw badRequest('Resolve missing assets or uncertain jobs first.');
@@ -351,11 +368,17 @@ export async function startUgcRun(ctx: Ctx, brandId: string, input: z.infer<type
         if (problem) throw badRequest(s.id + ': ' + problem);
       }
     }
-    if (input.mode !== 'retake' && input.mode !== 'creative' && c.shots.some((s) => routingError(s)))
+    if (
+      input.mode !== 'retake' &&
+      input.mode !== 'creative' &&
+      !captionMode &&
+      c.shots.some((s) => routingError(s))
+    )
       throw badRequest('Resolve audio routing errors before starting.');
     if (
       input.mode !== 'retake' &&
       input.mode !== 'creative' &&
+      !captionMode &&
       c.shots.some(
         (s) =>
           (s.speechCandidate && !s.speechCandidate.jobId) ||
@@ -520,7 +543,19 @@ export async function openUgcExport(ctx: Ctx, exportId: string) {
   if (!info?.isFile()) throw notFound('UGC export file');
   return { path, size: info.size };
 }
-function recipeFor(c: Campaign): CreativeRecipe {
+function recipeFor(c: Campaign, mode: Run['mode'] = 'creative'): CreativeRecipe {
+  if (mode === 'caption-transcribe' || mode === 'caption-render') {
+    const draft = c.captionSourceId ? c.captionDrafts?.[c.captionSourceId] : undefined;
+    if (!draft?.style.captionDesign) throw badRequest('Select a caption source and save its design first.');
+    if (mode === 'caption-render' && !draft.words.length)
+      throw badRequest('Generate or import captions before rendering.');
+    return creativeRecipeSchema.parse({
+      composition: { ...draft, autoTranscribe: mode === 'caption-transcribe', autoBeats: false, tracks: [] },
+      photos: [],
+      transcriptOnly: mode === 'caption-transcribe',
+    });
+  }
+
   if (!c.creative) throw badRequest('Create a composition from a completed source export first.');
   const ids = [...new Set(c.creative.tracks.flatMap((t) => (t.kind === 'photo' ? [t.assetId] : [])))];
   const photos = ids.map((assetId) => {
@@ -543,7 +578,7 @@ export async function openCreativePhoto(ctx: Ctx, brandId: string, campaignId: s
 }
 async function advanceCreative(ctx: Ctx, brandId: string, c: Campaign, run: Run, revision: number) {
   if (!c.projectId) throw badRequest('Missing production project.');
-  const recipe = recipeFor(c);
+  const recipe = recipeFor(c, run.mode);
   await creativeSource(ctx, brandId, c.id, recipe);
   if (!run.processing) {
     run.processing = await beginVideoProcessing(ctx, run.id);
@@ -563,12 +598,32 @@ async function advanceCreative(ctx: Ctx, brandId: string, c: Campaign, run: Run,
   } else {
     if (p.phase === 'prepare') {
       p.phase = 'stage';
-      p.stage = 'Rendering creative composition on Ubuntu';
+      p.stage = recipe.transcriptOnly
+        ? 'Transcribing captions on Ubuntu'
+        : 'Rendering creative composition on Ubuntu';
       run.detail = p.label + ': ' + p.stage;
       return;
     }
-    result = await renderCreativeLocal(ctx, recipe);
+    result = recipe.transcriptOnly
+      ? await transcribeCreativeLocal(ctx, recipe)
+      : await renderCreativeLocal(ctx, recipe);
     p.encoder = 'cpu';
+  }
+  if (recipe.transcriptOnly) {
+    if (!result.creative || result.creative.autoTranscribe)
+      throw badRequest('Transcript receipt incomplete.');
+    const id = recipe.composition.sourceExportId;
+    c.captionDrafts = {
+      ...c.captionDrafts,
+      [id]: { ...recipe.composition, words: result.creative.words, autoTranscribe: false },
+    };
+    p.phase = 'done';
+    p.stage = 'Transcript saved';
+    run.status = 'SUCCEEDED';
+    run.detail = result.creative.words.length
+      ? result.creative.words.length + ' timed words saved. Choose a caption style and preview.'
+      : 'No speech detected. Import SRT or add words manually.';
+    return;
   }
   if (!result.creative || !result.report)
     throw badRequest('Creative renderer returned an incomplete receipt.');
@@ -580,7 +635,9 @@ async function advanceCreative(ctx: Ctx, brandId: string, c: Campaign, run: Run,
   await ctx.db.execute(
     sql`insert into ugc_exports(id,org_id,brand_id,campaign_id,project_id,status,byte_size,source_revision,edit_kind,report,composition) values(${run.id},${ctx.orgId},${brandId},${c.id},${c.projectId},'READY',${result.bytes.length},${revision},'creative',${JSON.stringify(result.report)}::jsonb,${JSON.stringify(result.creative)}::jsonb) on conflict(id) do nothing`,
   );
-  c.creative = result.creative;
+  if (run.mode === 'caption-render')
+    c.captionDrafts = { ...c.captionDrafts, [result.creative.sourceExportId]: result.creative };
+  else c.creative = result.creative;
   c.review = [];
   run.exportId = run.id;
   p.phase = 'done';
@@ -608,7 +665,7 @@ async function advance(ctx: Ctx, brandId: string, w: Workspace) {
   const c = w.campaigns.find((c) => c.id === run.campaignId);
   if (!c || !c.rightsConfirmed) throw badRequest('Campaign or rights confirmation missing.');
   run.status = 'RUNNING';
-  if (run.mode === 'creative') {
+  if (['creative', 'caption-transcribe', 'caption-render'].includes(run.mode)) {
     await advanceCreative(ctx, brandId, c, run, w.revision);
     return;
   }

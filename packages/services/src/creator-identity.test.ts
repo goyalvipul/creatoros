@@ -84,10 +84,16 @@ describe('Shared creator identity', () => {
 
   it('validates cast links without merging them into the primary identity', async () => {
     const defaults = creatorProductionDefaultsSchema.parse({ castBrandIds: [source] });
-    await expect(validateIdentityLink(fixture(row('Cast member', [file], {})), child, defaults)).resolves.toBeUndefined();
+    await expect(
+      validateIdentityLink(fixture(row('Cast member', [file], {})), child, defaults),
+    ).resolves.toBeUndefined();
     await expect(validateIdentityLink(fixture(null), child, defaults)).rejects.toThrow();
     await expect(
-      validateIdentityLink(fixture(), child, creatorProductionDefaultsSchema.parse({ castBrandIds: [child] })),
+      validateIdentityLink(
+        fixture(),
+        child,
+        creatorProductionDefaultsSchema.parse({ castBrandIds: [child] }),
+      ),
     ).rejects.toThrow();
     const resolved = await effectiveCreatorProduction(fixture(row('Series', [file], defaults)), child);
     expect(resolved.referenceFileIds).toEqual([file]);

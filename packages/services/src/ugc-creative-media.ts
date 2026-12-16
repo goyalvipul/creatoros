@@ -5,11 +5,11 @@ import { sql } from '@creatoros/db';
 import type { CreativeRecipe } from '@creatoros/domain/ugc-creative';
 import { readAgentFileBytes } from './agent-file';
 import { badRequest, type Ctx } from './types';
-import { processCreativeMedia } from './ugc-creative-core';
+import { processCreativeMedia, processCaptionTranscript } from './ugc-creative-core';
 
 export async function creativeSource(ctx: Ctx, brandId: string, campaignId: string, recipe: CreativeRecipe) {
   const r = await ctx.db.execute(
-    sql`select id,report,byte_size as size from ugc_exports where id=${recipe.composition.sourceExportId} and org_id=${ctx.orgId} and brand_id=${brandId} and campaign_id=${campaignId} and status='READY' and edit_kind in ('original','optimized')`,
+    sql`select id,report,byte_size as size from ugc_exports where id=${recipe.composition.sourceExportId} and org_id=${ctx.orgId} and brand_id=${brandId} and campaign_id=${campaignId} and status='READY' and (edit_kind in ('original','optimized') or (edit_kind='creative' and ${!!recipe.composition.style.captionDesign}))`,
   );
   const row = r.rows[0] as { report?: { durationSec?: number }; size: number } | undefined;
   if (
@@ -48,6 +48,18 @@ export async function renderCreativeLocal(ctx: Ctx, recipe: CreativeRecipe) {
       writeFile(dest, await readCreativeMedia(ctx, recipe, name), { mode: 0o600 }),
     );
     return { bytes: await readFile(out.final), creative: out.spec, report: out.report };
+  } finally {
+    await rm(root, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
+export async function transcribeCreativeLocal(ctx: Ctx, recipe: CreativeRecipe) {
+  const root = await mkdtemp(join(tmpdir(), 'kk-captions-'));
+  try {
+    const creative = await processCaptionTranscript(root, recipe, async (name, dest) =>
+      writeFile(dest, await readCreativeMedia(ctx, recipe, name), { mode: 0o600 }),
+    );
+    return { bytes: Buffer.alloc(0), creative };
   } finally {
     await rm(root, { recursive: true, force: true }).catch(() => {});
   }

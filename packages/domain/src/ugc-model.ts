@@ -144,6 +144,8 @@ export type Campaign = {
   exportReviews?: Record<string, string[]>;
   smartPlan?: SmartPlan;
   creative?: CreativeComposition;
+  captionDrafts?: Record<string, CreativeComposition>;
+  captionSourceId?: string;
   smartReport?: SmartReport;
   videoWorker?: string;
   voiceWorker?: string;

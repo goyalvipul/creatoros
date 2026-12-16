@@ -1332,26 +1332,53 @@ export async function submitH3Job(db: Db, env: ServiceEnv, jobId: string) {
       });
     // Inspect the exact timeline that will be sent to ComfyUI, not just the requested UI flags.
     // This receipt demonstrates submitted conditioning, not the model's internal execution or waveform identity.
-    let h3AudioDispatch: { segments: { expectedName: string | null; expectedLock: boolean; inputs: { name: string | null; locked: boolean; startFrame: number; endFrame: number }[]; matches: boolean }[] } | undefined;
+    let h3AudioDispatch:
+      | {
+          segments: {
+            expectedName: string | null;
+            expectedLock: boolean;
+            inputs: { name: string | null; locked: boolean; startFrame: number; endFrame: number }[];
+            matches: boolean;
+          }[];
+        }
+      | undefined;
     if (!facePrompt) {
       const timeline = JSON.parse(String(prompt['29']?.inputs?.track_data ?? '{}')) as {
-        tracks?: { type?: string; audio_locked?: boolean; segments?: { start_frame: number; end_frame: number; content?: { file_name?: string; file_path?: string } }[] }[];
+        tracks?: {
+          type?: string;
+          audio_locked?: boolean;
+          segments?: {
+            start_frame: number;
+            end_frame: number;
+            content?: { file_name?: string; file_path?: string };
+          }[];
+        }[];
       };
       let start = 0;
-      h3AudioDispatch = { segments: built.map(segment => {
-        const end = start + Math.max(1, Math.round(segment.durationSec * FPS));
-        const inputs = (timeline.tracks ?? []).filter(t => t.type === 'audio').flatMap(t =>
-          (t.segments ?? []).filter(c => c.start_frame < end && c.end_frame > start).map(c => ({
-            name: c.content?.file_name ?? c.content?.file_path ?? null,
-            locked: t.audio_locked === true, startFrame: c.start_frame, endFrame: c.end_frame,
-          })),
-        );
-        start = end;
-        const expectedName = segment.audioName;
-        const expectedLock = !!expectedName && segment.audioLocked === true;
-        const matches = expectedName ? inputs.length === 1 && inputs[0]?.name === expectedName && inputs[0]?.locked === expectedLock : inputs.length === 0;
-        return { expectedName, expectedLock, inputs, matches };
-      }) };
+      h3AudioDispatch = {
+        segments: built.map((segment) => {
+          const end = start + Math.max(1, Math.round(segment.durationSec * FPS));
+          const inputs = (timeline.tracks ?? [])
+            .filter((t) => t.type === 'audio')
+            .flatMap((t) =>
+              (t.segments ?? [])
+                .filter((c) => c.start_frame < end && c.end_frame > start)
+                .map((c) => ({
+                  name: c.content?.file_name ?? c.content?.file_path ?? null,
+                  locked: t.audio_locked === true,
+                  startFrame: c.start_frame,
+                  endFrame: c.end_frame,
+                })),
+            );
+          start = end;
+          const expectedName = segment.audioName;
+          const expectedLock = !!expectedName && segment.audioLocked === true;
+          const matches = expectedName
+            ? inputs.length === 1 && inputs[0]?.name === expectedName && inputs[0]?.locked === expectedLock
+            : inputs.length === 0;
+          return { expectedName, expectedLock, inputs, matches };
+        }),
+      };
     }
     // Serialize submission with cancellation. If Stop wins, no prompt is posted; otherwise its exact ID is stored before Stop proceeds.
     const submitted = await db.transaction(async (tx) => {

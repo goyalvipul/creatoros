@@ -36,6 +36,9 @@ import {
   type Shot,
 } from './ugc-v2-model';
 
+const CaptionStudio = dynamic(() => import('./ugc-caption-studio').then((m) => m.CaptionStudio), {
+  ssr: false,
+});
 const CreativeEditor = dynamic(() => import('./ugc-creative-editor').then((m) => m.CreativeEditor), {
   ssr: false,
 });
@@ -97,7 +100,9 @@ export function UgcV2Studio({ brandId, brandName }: { brandId: string; brandName
   const [activeId, setActiveId] = useState('');
   const [shotId, setShotId] = useState('');
   const [busy, setBusy] = useState('');
-  const [tab, setTab] = useState<'Storyboard' | 'Assets' | 'Audio' | 'Queue' | 'Final edit'>('Assets');
+  const [tab, setTab] = useState<'Storyboard' | 'Assets' | 'Audio' | 'Queue' | 'Final edit' | 'Captions'>(
+    'Assets',
+  );
   const [assetFilter, setAssetFilter] = useState('All');
   const [queueFilter, setQueueFilter] = useState('All');
   const [inspectorTab, setInspectorTab] = useState('Audio Mixer');
@@ -750,7 +755,18 @@ export function UgcV2Studio({ brandId, brandName }: { brandId: string; brandName
   ).length;
   async function startServer(
     id: string,
-    mode: 'complete' | 'assemble' | 'audio' | 'videos' | 'shot' | 'retake' | 'analyze' | 'smart' | 'creative',
+    mode:
+      | 'complete'
+      | 'assemble'
+      | 'audio'
+      | 'videos'
+      | 'shot'
+      | 'retake'
+      | 'analyze'
+      | 'smart'
+      | 'creative'
+      | 'caption-transcribe'
+      | 'caption-render',
     shotId?: string,
   ) {
     await flush();
@@ -770,7 +786,8 @@ export function UgcV2Studio({ brandId, brandName }: { brandId: string; brandName
         : undefined,
     });
     adopt(data);
-    if (mode === 'analyze' || mode === 'smart' || mode === 'assemble' || mode === 'creative')
+    if (mode === 'caption-transcribe' || mode === 'caption-render') setTab('Captions');
+    else if (mode === 'analyze' || mode === 'smart' || mode === 'assemble' || mode === 'creative')
       setTab('Final edit');
     else if (mode === 'audio' || mode === 'retake') setTab('Audio');
     else if (mode === 'shot') setTab('Storyboard');
@@ -1229,7 +1246,7 @@ export function UgcV2Studio({ brandId, brandName }: { brandId: string; brandName
               </label>
             )}
             <nav aria-label="UGC workspace" className="flex flex-wrap gap-1 border-t border-border pt-2">
-              {(['Assets', 'Audio', 'Storyboard', 'Queue', 'Final edit'] as const).map((t, i) => (
+              {(['Assets', 'Audio', 'Storyboard', 'Queue', 'Final edit', 'Captions'] as const).map((t, i) => (
                 <Button
                   key={t}
                   size="sm"
@@ -1255,11 +1272,12 @@ export function UgcV2Studio({ brandId, brandName }: { brandId: string; brandName
             <p className="text-xs text-muted">
               {
                 {
-                  Assets: 'Step 1 of 5 · Verify creator, product and shot references.',
-                  Audio: 'Step 2 of 5 · Record and compare dialogue and narration.',
-                  Storyboard: 'Step 3 of 5 · Route audio, review footage and approve takes.',
-                  Queue: 'Step 4 of 5 · Verify render receipts and resolve failed checks.',
-                  'Final edit': 'Step 5 of 5 · Analyze, refine and export your advertisement.',
+                  Assets: 'Step 1 of 6 · Verify creator, product and shot references.',
+                  Audio: 'Step 2 of 6 · Record and compare dialogue and narration.',
+                  Storyboard: 'Step 3 of 6 · Route audio, review footage and approve takes.',
+                  Queue: 'Step 4 of 6 · Verify render receipts and resolve failed checks.',
+                  'Final edit': 'Step 5 of 6 · Analyze, refine and export your advertisement.',
+                  Captions: 'Step 6 of 6 · Transcribe once, style and export professional captions.',
                 }[tab]
               }
             </p>
@@ -2354,6 +2372,43 @@ export function UgcV2Studio({ brandId, brandName }: { brandId: string; brandName
               </>
             )}
           </fieldset>
+          {tab === 'Captions' && (
+            <CaptionStudio
+              key={c.id}
+              campaign={c}
+              brandId={brandId}
+              exports={shared?.exports ?? []}
+              disabled={disabled || !rights}
+              running={
+                !!running &&
+                shared?.run?.campaignId === c.id &&
+                ['caption-render', 'caption-transcribe'].includes(shared.run.mode ?? '')
+              }
+              onSave={(spec) => {
+                const latest = get(c.id);
+                patch(c.id, {
+                  captionSourceId: spec.sourceExportId,
+                  captionDrafts: { ...latest.captionDrafts, [spec.sourceExportId]: spec },
+                });
+              }}
+              onRun={(spec, mode) =>
+                void run(
+                  mode === 'caption-transcribe'
+                    ? 'Queueing caption transcription'
+                    : 'Queueing caption render',
+                  async () => {
+                    const latest = get(c.id);
+                    patch(c.id, {
+                      captionSourceId: spec.sourceExportId,
+                      captionDrafts: { ...latest.captionDrafts, [spec.sourceExportId]: spec },
+                    });
+                    await startServer(c.id, mode);
+                  },
+                )
+              }
+              onStop={() => void stopServer()}
+            />
+          )}
           {settingsOpen && (
             <Dialog open onClose={() => setSettingsOpen(false)} title="Campaign settings">
               <fieldset disabled={disabled}>

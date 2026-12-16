@@ -77,6 +77,23 @@ describe('P2 caption workflow', () => {
         .success,
     ).toBe(false);
   });
+  it('validates matte-only recipes independently of caption text and styling', () => {
+    const c = newCreativeComposition(id, 90);
+    c.style.captionDesign = { ...defaultCaptionDesign, motionBlur: 0.8, motionBlurMode: 'temporal' };
+    for (const mode of ['person', 'refined', 'foreground'] as const) {
+      c.captionDepth = { ...defaultCaptionDepth, enabled: true, mode };
+      expect(creativeRecipeSchema.safeParse({ composition: c, photos: [], depthPreviewOnly: true }).success).toBe(true);
+      expect(
+        creativeRecipeSchema.safeParse({
+          composition: { ...c, autoTranscribe: true },
+          photos: [],
+          depthPreviewOnly: true,
+        }).success,
+      ).toBe(false);
+    }
+    c.captionDepth = { ...defaultCaptionDepth, enabled: false };
+    expect(creativeRecipeSchema.safeParse({ composition: c, photos: [], depthPreviewOnly: true }).success).toBe(false);
+  });
   it('restricts depth to caption-only compositions and leaves old designs valid', () => {
     const c = newCreativeComposition(id, 90);
     expect(creativeCompositionSchema.safeParse(c).success).toBe(true);

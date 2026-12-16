@@ -238,7 +238,15 @@ if (recipe.depthPreviewOnly) {
     audioSources[track.id] = 'asset:' + file;
   }
   const serveUrl = await bundleForJob(dir, publicDir, status);
-  const inputProps = { spec, src: 'asset:base.mp4', photos, audioSources, guides: false, muted: false };
+  const inputProps = {
+    spec,
+    src: 'asset:base.mp4',
+    photos,
+    audioSources,
+    guides: false,
+    muted: false,
+    ...(recipe.standaloneAspect ? { outputAspect: recipe.standaloneAspect } : {}),
+  };
   const browserExecutable = process.env.UGC_CHROME;
   if (!browserExecutable) throw Error('Configure UGC_CHROME with a local Chromium executable.');
   const composition = await selectComposition({

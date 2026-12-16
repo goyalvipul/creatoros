@@ -10,6 +10,11 @@ import { creativeTemplateSchema } from '@creatoros/domain/ugc-creative';
 import { captionDepthModeSchema } from '@creatoros/domain/ugc-captions';
 import {
   productionRunBoard,
+  animationJobInput,
+  listAnimationJobs,
+  queueAnimationJob,
+  stopAnimationJob,
+  openAnimationExport,
   controlProductionRun,
   recoverProductionPlan,
   productionPlanStatus,
@@ -138,6 +143,50 @@ export async function comfyRoutes(app: FastifyInstance, deps: AppDeps): Promise<
   const route = makeRouter(app, deps);
   const idParam = z.object({ id: uuid });
   const ugcBrand = z.object({ brandId: uuid });
+  route(
+    {
+      method: 'GET',
+      url: '/comfy/animations/:brandId/jobs',
+      tag: 'ComfyUI',
+      summary: 'Animation render history',
+      role: 'OWNER',
+      params: ugcBrand,
+    },
+    ({ ctx, params }) => listAnimationJobs(ctx, params.brandId),
+  );
+  route(
+    {
+      method: 'POST',
+      url: '/comfy/animations/:brandId/jobs',
+      tag: 'ComfyUI',
+      summary: 'Queue standalone animation MP4',
+      role: 'OWNER',
+      params: ugcBrand,
+      body: animationJobInput,
+    },
+    ({ ctx, params, body }) => queueAnimationJob(ctx, params.brandId, body),
+  );
+  route(
+    {
+      method: 'POST',
+      url: '/comfy/animations/:brandId/jobs/:id/stop',
+      tag: 'ComfyUI',
+      summary: 'Cancel animation render',
+      role: 'OWNER',
+      params: z.object({ brandId: uuid, id: uuid }),
+    },
+    ({ ctx, params }) => stopAnimationJob(ctx, params.brandId, params.id),
+  );
+  app.get('/comfy/animations/exports/:id', async (req, reply) => {
+    if (!req.session) throw unauthorized();
+    if (req.session.role !== 'OWNER') throw forbidden();
+    const { id } = idParam.parse(req.params);
+    const file = await openAnimationExport(ctxFor(deps, req), id);
+    if ((req.query as { download?: string })?.download === '1')
+      reply.header('content-disposition', 'attachment; filename="animation-' + id + '.mp4"');
+    return sendUgcVideo(reply, req.headers.range, file);
+  });
+
   route(
     {
       method: 'GET',

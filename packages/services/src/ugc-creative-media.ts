@@ -1,6 +1,8 @@
 import { readFile, writeFile, stat, mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { sql } from '@creatoros/db';
 import type { CreativeRecipe } from '@creatoros/domain/ugc-creative';
 import { readAgentFileBytes } from './agent-file';
@@ -23,6 +25,50 @@ export async function creativeSource(ctx: Ctx, brandId: string, campaignId: stri
 }
 export async function readCreativeMedia(ctx: Ctx, recipe: CreativeRecipe, name: string) {
   if (name === 'source-0') {
+    if (recipe.standaloneAspect) {
+      const root = await mkdtemp(join(tmpdir(), 'kk-animation-source-'));
+      try {
+        const dest = join(root, 'base.mp4');
+        const size =
+          recipe.standaloneAspect === '16:9'
+            ? '480x270'
+            : recipe.standaloneAspect === '1:1'
+              ? '270x270'
+              : '270x480';
+        await promisify(execFile)(
+          process.env.UGC_FFMPEG || 'ffmpeg',
+          [
+            '-nostdin',
+            '-v',
+            'error',
+            '-y',
+            '-f',
+            'lavfi',
+            '-i',
+            'color=c=black:s=' + size + ':r=30',
+            '-f',
+            'lavfi',
+            '-i',
+            'anullsrc=r=48000:cl=stereo',
+            '-t',
+            String(recipe.composition.durationFrames / 30),
+            '-c:v',
+            'libx264',
+            '-threads',
+            '1',
+            '-c:a',
+            'aac',
+            '-pix_fmt',
+            'yuv420p',
+            dest,
+          ],
+          { timeout: 60000, maxBuffer: 256 * 1024 },
+        );
+        return await readFile(dest);
+      } finally {
+        await rm(root, { recursive: true, force: true }).catch(() => {});
+      }
+    }
     const path = join(
       ctx.env.attachmentsDir,
       'ugc-exports',

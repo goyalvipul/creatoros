@@ -34,7 +34,11 @@ function Root() {
       fps={30}
       durationInFrames={30}
       defaultProps={defaults}
-      calculateMetadata={({ props }) => ({ durationInFrames: props.spec.durationFrames })}
+      calculateMetadata={({ props }) => ({
+        durationInFrames: props.spec.durationFrames,
+        width: props.outputAspect === '16:9' ? 1920 : 1080,
+        height: props.outputAspect === '16:9' || props.outputAspect === '1:1' ? 1080 : 1920,
+      })}
     />
   );
 }

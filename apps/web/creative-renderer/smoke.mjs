@@ -101,6 +101,25 @@ try {
     },
     photos: [{ assetId: 'product', fileId: '22222222-2222-4222-8222-222222222222' }],
   };
+  if (process.env.UGC_ANIMATION_SMOKE === '1') {
+    const { animationPresets } = await import('../../../packages/domain/src/animation.ts');
+    const aspect = process.env.UGC_ANIMATION_ASPECT || '9:16';
+    assert(['9:16', '16:9', '1:1'].includes(aspect));
+    if (process.env.UGC_ANIMATION_ASPECT) recipe.standaloneAspect = aspect;
+    recipe.composition.animations = [
+      {
+        id: 'animation-fixture',
+        startFrame: 0,
+        endFrame: 36,
+        mode: 'replace',
+        assets: ['product'],
+        config: { ...animationPresets[0].config, aspect },
+      },
+    ];
+    recipe.composition.style.captions = 'none';
+    recipe.composition.tracks = [];
+    recipe.composition.words = [];
+  }
   if (process.env.UGC_CAPTION_SMOKE === '1') {
     const { captionPresets } = await import('../../../packages/domain/src/ugc-captions.ts');
     recipe.composition.style.captionDesign = captionPresets[2].design;
@@ -159,14 +178,16 @@ try {
     ),
   );
   const video = output.streams.find((s) => s.codec_type === 'video');
-  assert.equal(video.width, 1080);
-  assert.equal(video.height, 1920);
+  const width = recipe.standaloneAspect === '16:9' ? 1920 : 1080;
+  const height = recipe.standaloneAspect === '9:16' || !recipe.standaloneAspect ? 1920 : 1080;
+  assert.equal(video.width, width);
+  assert.equal(video.height, height);
   assert.equal(video.codec_name, 'h264');
   assert(output.streams.some((s) => s.codec_type === 'audio'));
   assert(Math.abs(Number(output.format.duration) - 1.2) < 0.15);
   const receipt = JSON.parse(await readFile(join(dir, 'creative-result.json'), 'utf8'));
   assert.deepEqual(receipt, recipe.composition);
-  console.log('CREATIVE RENDER PASS: 1080x1920 H.264/AAC, duration, composition receipt');
+  console.log('CREATIVE RENDER PASS: ' + width + 'x' + height + ' H.264/AAC, duration, composition receipt');
 } finally {
   await rm(dir, { recursive: true, force: true });
 }

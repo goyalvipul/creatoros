@@ -1,6 +1,8 @@
 'use client';
 import { useState, useRef, useEffect } from 'react';
 import type { PlayerRef } from '@remotion/player';
+import { UgcAnimationTrack } from './ugc-animation-track';
+import { requiredAnimationSlots } from '@creatoros/domain/animation';
 import { DeferredUgcPreview } from './ugc-preview';
 import { Button, Card, CardTitle, Notice } from '@/components/ui';
 import { useApi, put, del } from '@/lib/api';
@@ -126,6 +128,7 @@ export function CreativeEditor({
     try {
       if (templateJson.length > 100000) throw Error('Template JSON exceeds size limit.');
       const t = creativeTemplateSchema.parse(JSON.parse(templateJson));
+      if (t.animationConfig) throw Error('Import animation configurations in Animation Studio.');
       if (t.tracks.some((t) => t.kind === 'photo'))
         throw Error('Add campaign photos after importing a reusable template.');
       const next = creativeCompositionSchema.parse(applyCreativeTemplate(spec, t));
@@ -171,7 +174,12 @@ export function CreativeEditor({
       setError('Choose a current source export.');
       return;
     }
-    if (parsed.data.tracks.some((t) => t.kind === 'photo' && !photoUrls[t.assetId])) {
+    if (
+      parsed.data.tracks.some((t) => t.kind === 'photo' && !photoUrls[t.assetId]) ||
+      (parsed.data.animations ?? []).some((a) =>
+        requiredAnimationSlots(a.config).some((i) => !photoUrls[a.assets[i] ?? '']),
+      )
+    ) {
       setError('A product photo is missing or not approved.');
       return;
     }
@@ -207,7 +215,7 @@ export function CreativeEditor({
     const t = value.startsWith('builtin:')
       ? builtinCreativeTemplates[Number(value.slice(8))]
       : library.data?.saved.find((t) => t.id === value)?.template;
-    if (t) setDraft(applyCreativeTemplate(spec, t));
+    if (t && !t.animationConfig) setDraft(applyCreativeTemplate(spec, t));
   }
   async function removeTemplate() {
     if (!templateId || templateId.startsWith('builtin:')) return;
@@ -285,7 +293,7 @@ export function CreativeEditor({
                       </option>
                     ))}
                     {library.data?.saved
-                      .filter((t) => !t.template.name.startsWith('Caption · '))
+                      .filter((t) => !t.template.animationConfig && !t.template.name.startsWith('Caption · '))
                       .map((t) => (
                         <option key={t.id} value={t.id}>
                           {t.template.name}
@@ -427,6 +435,61 @@ export function CreativeEditor({
                   + Animated chart
                 </Button>
               </div>
+              {!!c.animationPlan?.length && (
+                <div className="rounded border border-border p-3 space-y-2">
+                  <b className="text-xs">Campaign research animation plan · {c.animationPlan.length} clips</b>
+                  <p className="text-xs text-muted">
+                    Apply only to the uncut original export. Verify all assigned assets and claims before
+                    rendering.
+                  </p>
+                  <Button
+                    size="sm"
+                    disabled={disabled}
+                    onClick={() => {
+                      const source = ready.find((e) => e.id === spec.sourceExportId);
+                      if (
+                        source?.editKind !== 'original' ||
+                        spec.durationFrames !== Math.round(c.duration * 30)
+                      ) {
+                        setError(
+                          'Select the original export with the same timing as the campaign research plan.',
+                        );
+                        return;
+                      }
+                      const plan = c.animationPlan!;
+                      if (
+                        plan.some((a) =>
+                          requiredAnimationSlots(a.config).some((i) => !photoUrls[a.assets[i] ?? '']),
+                        )
+                      ) {
+                        setError('Approve the planned product assets first.');
+                        return;
+                      }
+                      if (
+                        spec.animations?.length &&
+                        !window.confirm('Replace existing animation clips with this research plan?')
+                      )
+                        return;
+                      set({ animations: structuredClone(plan) });
+                      setError('');
+                    }}
+                  >
+                    Apply researched animation plan
+                  </Button>
+                </div>
+              )}
+              <UgcAnimationTrack
+                spec={spec}
+                assets={photos.map((a) => ({ id: a.id, name: a.path, url: photoUrls[a.id]! }))}
+                saved={(library.data?.saved ?? []).map((t) => t.template)}
+                disabled={disabled}
+                seek={(n) => {
+                  mainPreview.current?.pause();
+                  mainPreview.current?.seekTo(n);
+                }}
+                frame={() => mainPreview.current?.getCurrentFrame() ?? 0}
+                change={(animations) => set({ animations })}
+              />
               <div className="space-y-2" aria-label="Visual overlay tracks">
                 {spec.tracks.map((t) => (
                   <div key={t.id} className="space-y-2 rounded border border-border p-2">

@@ -575,7 +575,7 @@ export default function ComfyPage() {
         }
       />
       {v5 ? (
-        <div className="studio-wrap studio-page">
+        <div className={`studio-wrap studio-page${tab === 'ugc' ? ' studio-ugc' : ''}`}>
           <div className="studio-top">
             <div className="studio-tabs" role="tablist">
               {studioTabs.map((item) => (

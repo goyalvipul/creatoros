@@ -246,6 +246,15 @@
   color: var(--text);
 }
 
+/* Clipping must not establish a scroll container above the sticky UGC preview. */
+[data-ux='v5'] .studio-wrap.studio-ugc {
+  overflow: clip;
+}
+
+[data-ux='v5'] .studio-wrap.studio-ugc [data-testid='caption-preview-panel'] {
+  background: var(--panel);
+}
+
 [data-ux='v5'] .studio-top {
   display: flex;
   flex-wrap: wrap;

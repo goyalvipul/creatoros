@@ -81,7 +81,7 @@ export function LiveDepthMatte({
             image.data[i + 2] = alpha;
             image.data[i + 3] = 255;
           } else {
-            image.data[i + 3] = Math.round(image.data[i + 3]! * alpha / 255);
+            image.data[i + 3] = Math.round((image.data[i + 3]! * alpha) / 255);
           }
         }
         ctx.putImageData(image, 0, 0);

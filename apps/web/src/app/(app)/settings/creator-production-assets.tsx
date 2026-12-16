@@ -139,7 +139,7 @@ export function ProfileLibraryPicker({
   kind: 'IMAGE' | 'AUDIO' | 'VIDEO';
   selectedIds: string[];
   disabled: boolean;
-  onAdded: (id: string) => void;
+  onAdded: (id: string, name: string) => void;
 }) {
   const roots = useRoots();
   const [rootId, setRootId] = useState('');
@@ -160,7 +160,7 @@ export function ProfileLibraryPicker({
   return (
     <div className="space-y-3 rounded-xl border border-border p-3">
       <form
-        className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,180px)_auto]"
+        className="grid min-w-0 gap-2 grid-cols-[repeat(auto-fit,minmax(min(100%,145px),1fr))]"
         onSubmit={(e) => {
           e.preventDefault();
           setSearch(query.trim());
@@ -230,7 +230,7 @@ export function ProfileLibraryPicker({
               size="sm"
               className="mt-2 w-full"
               disabled={disabled || selectedIds.includes(file.id)}
-              onClick={() => onAdded(file.id)}
+              onClick={() => onAdded(file.id, file.fileName)}
             >
               {selectedIds.includes(file.id) ? 'Selected' : 'Add reference'}
             </Button>

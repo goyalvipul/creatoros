@@ -42,6 +42,9 @@ import {
   remapAnimationPlan,
   canonicalAnimationJson,
   promotePhotoAnimations,
+  campaignAssetsReady,
+  isAnimationAsset,
+  animationAssetEditIssues,
   smartPlanIssues,
   type SmartPlan,
   type SmartReport,
@@ -396,6 +399,64 @@ export async function saveUgcWorkspace(ctx: Ctx, brandId: string, input: z.infer
   await brandCheck(ctx, brandId);
   const cs = parseCampaigns(input.campaignsJson);
   await validateLinks(ctx, brandId, cs);
+  // The existing revision compare-and-swap prevents a concurrent save from bypassing this check.
+  const previous = input.revision !== 0 ? await workspace(ctx, brandId) : undefined;
+  if (previous) {
+    if (previous.revision !== input.revision) throw conflict('Campaign changed on another device.');
+    for (const c of cs) {
+      const old = previous.campaigns.find((x) => x.id === c.id);
+      if (old) {
+        const errors = animationAssetEditIssues(old, c);
+        if (errors.length) throw badRequest(errors[0]!);
+      }
+    }
+  }
+  for (const c of cs) {
+    const existing = new Set(c.assets.map((a) => a.id));
+    // Drafts and animation bindings must never point to a removed asset. H3 historical
+    // references are checked above rather than changing legacy import semantics.
+    for (const draft of [
+      c.creative,
+      ...Object.values(c.creativeDrafts ?? {}),
+      ...Object.values(c.captionDrafts ?? {}),
+    ]) {
+      if (
+        draft?.tracks.some((t) => t.kind === 'photo' && !existing.has(t.assetId)) ||
+        draft?.animations?.some((a) =>
+          requiredAnimationSlots(a.config).some((i) => !existing.has(a.assets[i]!)),
+        )
+      )
+        throw badRequest('A saved edit references a missing campaign image.');
+    }
+  }
+  // Validate the indexed ownership and image type for newly added animation assets
+  // without fetching the entire image or changing legacy imported media.
+  const animationFiles = [
+    ...new Set(
+      cs.flatMap((c) =>
+        c.assets
+          .filter(
+            (a) =>
+              isAnimationAsset(a) &&
+              a.fileId &&
+              !previous?.campaigns
+                .find((x) => x.id === c.id)
+                ?.assets.some((old) => old.id === a.id && old.kind === a.kind && old.fileId === a.fileId),
+          )
+          .map((a) => a.fileId!),
+      ),
+    ),
+  ];
+  if (animationFiles.length) {
+    const r = await ctx.db.execute(
+      sql`select id from file_instances where org_id=${ctx.orgId} and archived_at is null and file_type='IMAGE' and id in (${sql.join(
+        animationFiles.map((id) => sql`${id}::uuid`),
+        sql`, `,
+      )})`,
+    );
+    if (r.rows.length !== animationFiles.length)
+      throw badRequest('Animation assets must be indexed images owned by this organization.');
+  }
   const data = JSON.stringify(cs);
   const r =
     input.revision === 0
@@ -443,7 +504,7 @@ export async function startUgcRun(ctx: Ctx, brandId: string, input: z.infer<type
     if (input.mode === 'smart' && (!c.smartPlan || smartPlanIssues(c.smartPlan, c).length))
       throw badRequest('Analyze current footage and resolve the edit plan before applying smart cuts.');
     if (
-      (visual && c.assets.some((a) => !a.approved || !a.fileId)) ||
+      (visual && !campaignAssetsReady(c)) ||
       (input.mode !== 'creative' && !captionMode && c.shots.some((s) => s.pending)) ||
       c.projectPending
     )

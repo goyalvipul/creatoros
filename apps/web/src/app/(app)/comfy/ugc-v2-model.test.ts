@@ -395,3 +395,69 @@ describe('research-driven native Remotion scenes', () => {
     ).toThrow('removed planned animation frames');
   });
 });
+
+import { campaignAssetUsage, campaignAssetsReady, animationAssetEditIssues } from './ugc-v2-model';
+describe('animation-only campaign image edits', () => {
+  it('adds pending optional images without changing footage or narration and blocks only when bound', () => {
+    const c = parseV2(fixture())[0]!;
+    c.assets = c.assets.map((a) => ({ ...a, fileId: a.id, approved: true }));
+    c.shots[0]!.job = 'original-h3';
+    c.shots[0]!.voiceJob = 'voice';
+    const old = structuredClone(c);
+    c.assets.push({
+      id: 'new-bg',
+      kind: 'animation_background',
+      path: 'bedroom.png',
+      fileId: 'bg-file',
+      approved: false,
+    });
+    expect(campaignAssetsReady(c)).toBe(true);
+    expect(animationAssetEditIssues(old, c)).toEqual([]);
+    expect(c.shots).toEqual(old.shots);
+    const photo = c.shots.find((s) => s.type === 'photo')!;
+    photo.type = 'remotion';
+    const config = structuredClone(animationPresets[0]!.config);
+    config.background = { ...config.background, kind: 'image', slot: 1 };
+    photo.animation = {
+      id: 'anim',
+      startFrame: 210,
+      endFrame: 360,
+      mode: 'replace',
+      config,
+      assets: ['A02', 'new-bg'],
+    };
+    expect(campaignAssetsReady(c)).toBe(false);
+    expect(campaignAssetUsage(c).used.has('new-bg')).toBe(true);
+    c.assets.at(-1)!.approved = true;
+    expect(campaignAssetsReady(c)).toBe(true);
+    const bound = structuredClone(c);
+    const key = animationRenderKey(c, photo);
+    c.assets.push({ id: 'unused', kind: 'animation_detail', path: 'extra.png', fileId: 'extra' });
+    expect(animationRenderKey(c, photo)).toBe(key);
+    expect(campaignAssetsReady(c)).toBe(true);
+    c.assets = c.assets.filter((a) => a.id !== 'new-bg');
+    expect(animationAssetEditIssues(bound, c)).toContain(
+      'Asset bedroom.png is used by a scene or saved edit.',
+    );
+  });
+  it('protects original inputs and allows new animation slot bindings without touching another scene', () => {
+    const c = parseV2(fixture())[0]!;
+    c.shots[0]!.job = 'old-job';
+    c.assets = c.assets.map((a) => ({ ...a, fileId: a.id, approved: true }));
+    const next = structuredClone(c);
+    next.assets[0]!.fileId = 'replaced';
+    expect(animationAssetEditIssues(c, next)).toEqual([
+      expect.stringContaining('locked by generated footage'),
+    ]);
+    const safe = structuredClone(c);
+    safe.assets.push({
+      id: 'a',
+      kind: 'animation_product',
+      path: 'product.png',
+      fileId: 'new',
+      approved: true,
+    });
+    expect(animationAssetEditIssues(c, safe)).toEqual([]);
+    expect(safe.shots).toEqual(c.shots);
+  });
+});

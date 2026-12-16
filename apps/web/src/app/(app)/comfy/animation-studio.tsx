@@ -60,7 +60,7 @@ function Num({
       <div className="flex items-center gap-2">
         <input
           aria-label={name}
-          className="min-w-0 flex-1"
+          className="w-0 min-w-0 flex-1"
           type="range"
           min={min}
           max={max}
@@ -68,7 +68,7 @@ function Num({
           value={value}
           onChange={(e) => change(Number(e.target.value))}
         />
-        <span className="w-14 text-right tabular-nums">{Number(value.toFixed(2))}</span>
+        <span className="w-10 shrink-0 text-right tabular-nums">{Number(value.toFixed(2))}</span>
       </div>
     </label>
   );
@@ -87,7 +87,7 @@ function Choice({
   return (
     <label className={field}>
       {name}
-      <select className={input} value={value} onChange={(e) => change(e.target.value)}>
+      <select aria-label={name} className={input} value={value} onChange={(e) => change(e.target.value)}>
         {options.map((o) => (
           <option key={o}>{o}</option>
         ))}
@@ -191,12 +191,15 @@ export function AnimationEditor({
     }
   }
   return (
-    <div className="grid min-w-0 gap-4 xl:grid-cols-[minmax(280px,1fr)_minmax(360px,1fr)]">
+    <div
+      data-testid="animation-editor"
+      className="grid w-full min-w-0 max-w-full gap-4 grid-cols-[repeat(auto-fit,minmax(min(100%,340px),1fr))]"
+    >
       <div className="min-w-0 space-y-3">
         <div
           ref={stage}
           className="relative mx-auto max-w-[520px] overflow-hidden rounded-xl bg-black"
-          style={{ aspectRatio: w + '/' + h }}
+          style={{ aspectRatio: w + '/' + h, width: 'min(100%, 520px, calc(65dvh * ' + w / h + '))' }}
         >
           <Player
             ref={player}
@@ -239,13 +242,13 @@ export function AnimationEditor({
           <p className="text-xs text-muted">
             Drag clips or either edge. Select a layer to edit its properties. Timing is frame-accurate.
           </p>
-          <div className="overflow-x-auto">
-            <div className="min-w-[420px] space-y-2 px-4">
+          <div className="min-w-0 max-w-full overflow-x-auto">
+            <div className="min-w-0 space-y-2 px-3">
               {config.layers.map((a) => (
                 <div key={a.id} className={'rounded p-1 ' + (a.id === l.id ? 'ring-1 ring-accent' : '')}>
                   <button
                     type="button"
-                    className="text-xs font-medium"
+                    className="max-w-full break-all text-left text-xs font-medium"
                     onClick={() => {
                       setSelected(a.id);
                       seekTo(a.startFrame);
@@ -282,6 +285,11 @@ export function AnimationEditor({
         {requiredAnimationSlots(config).map((i) => (
           <label key={i} className={field}>
             Image slot {i + 1}
+            {config.background.kind === 'image' && config.background.slot === i ? ' · Background' : ''}
+            {config.layers
+              .filter((l) => l.kind === 'image' && l.slot === i)
+              .map((l) => ' · ' + l.id)
+              .join('')}
             <select
               className={input}
               value={bindings[i] ?? ''}
@@ -297,7 +305,7 @@ export function AnimationEditor({
           </label>
         ))}
       </div>
-      <fieldset disabled={disabled} className="min-w-0 space-y-4">
+      <fieldset disabled={disabled} className="w-full min-w-0 max-w-full space-y-4">
         <label className={field}>
           Configuration name
           <input
@@ -307,7 +315,7 @@ export function AnimationEditor({
             onChange={(e) => patch({ name: e.target.value })}
           />
         </label>
-        <div className="grid grid-cols-2 gap-2">
+        <div className="grid min-w-0 grid-cols-[repeat(auto-fit,minmax(min(100%,145px),1fr))] gap-2">
           <Choice
             name="Aspect ratio"
             value={config.aspect}
@@ -390,7 +398,7 @@ export function AnimationEditor({
         </details>
         <details open className="rounded border border-border p-3">
           <summary className="font-semibold text-sm">Background & camera</summary>
-          <div className="mt-3 grid grid-cols-2 gap-3">
+          <div className="mt-3 grid min-w-0 grid-cols-[repeat(auto-fit,minmax(min(100%,145px),1fr))] gap-3">
             <Choice
               name="Background"
               value={config.background.kind}
@@ -581,7 +589,7 @@ export function AnimationEditor({
               ))}
             </div>
           )}
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid min-w-0 grid-cols-[repeat(auto-fit,minmax(min(100%,145px),1fr))] gap-3">
             {l.kind === 'image' && (
               <Num
                 name="Image slot"

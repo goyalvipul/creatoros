@@ -585,8 +585,13 @@ function recipeFor(c: Campaign, mode: Run['mode'] = 'creative'): CreativeRecipe 
   if (mode === 'caption-transcribe' || mode === 'caption-render' || mode === 'caption-depth-preview') {
     const draft = c.captionSourceId ? c.captionDrafts?.[c.captionSourceId] : undefined;
     if (!draft?.style.captionDesign) throw badRequest('Select a caption source and save its design first.');
-    if (mode === 'caption-render' && !draft.words.some((w) => !w.hidden))
-      throw badRequest('Generate or import captions before rendering.');
+    if (
+      mode === 'caption-render' &&
+      !draft.words.some((w) => !w.hidden) &&
+      !draft.textOverlays?.length &&
+      !draft.audioTracks?.length
+    )
+      throw badRequest('Add captions, text or audio before rendering.');
     return creativeRecipeSchema.parse({
       composition: {
         ...draft,
@@ -594,6 +599,7 @@ function recipeFor(c: Campaign, mode: Run['mode'] = 'creative'): CreativeRecipe 
         autoTranscribe: mode === 'caption-transcribe' && !draft.captionAnalyzeSpeakers,
         autoBeats: false,
         tracks: [],
+        ...(mode === 'caption-render' ? {} : { textOverlays: undefined, audioTracks: undefined }),
       },
       photos: [],
       transcriptOnly: mode === 'caption-transcribe',
@@ -685,6 +691,8 @@ async function advanceCreative(ctx: Ctx, brandId: string, c: Campaign, run: Run,
       ...c.captionDrafts,
       [id]: {
         ...recipe.composition,
+        textOverlays: c.captionDrafts?.[id]?.textOverlays,
+        audioTracks: c.captionDrafts?.[id]?.audioTracks,
         captionAnalyzeSpeakers: false,
         captionTranslation: analysis ? recipe.composition.captionTranslation : undefined,
         words: analysis

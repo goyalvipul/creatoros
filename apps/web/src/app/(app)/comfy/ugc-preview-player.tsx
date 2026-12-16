@@ -37,6 +37,12 @@ export function LivePreview({
       photos: Object.fromEntries(
         Object.entries(photos).map(([k, v]) => [k, new URL(v, window.location.origin).href]),
       ),
+      audioSources: Object.fromEntries(
+        (spec.audioTracks ?? []).map((t) => [
+          t.id,
+          new URL('/api/v1/files/' + encodeURIComponent(t.fileId) + '/stream', window.location.origin).href,
+        ]),
+      ),
       guides,
       muted,
       matteSrc: matteSrc ? new URL(matteSrc, window.location.origin).href : undefined,

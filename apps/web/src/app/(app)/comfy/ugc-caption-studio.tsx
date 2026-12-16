@@ -2,6 +2,7 @@
 import { useRef, useState, useEffect, type PointerEvent } from 'react';
 import type { PlayerRef } from '@remotion/player';
 import { DeferredUgcPreview, SamplePreview, useUgcPreviewPolicy } from './ugc-preview';
+import { CaptionTimeline } from './ugc-caption-timeline';
 import { Button, Card, Notice } from '@/components/ui';
 import { post, put, useApi } from '@/lib/api';
 import {
@@ -42,8 +43,13 @@ const field = 'w-full min-w-0 rounded-md border border-border bg-panel2 px-2 py-
 const label = 'block space-y-1 text-xs text-muted';
 const defaultName = 'Caption · Creator default';
 const stamp = (f: number) => (f / 30).toFixed(2) + 's';
+const hasEdits = (s?: CreativeComposition | null) =>
+  !!(s?.words.some((w) => !w.hidden) || s?.textOverlays?.length || s?.audioTracks?.length);
 const captioned = (e: SmartExport) =>
-  !!e.composition?.words.length && e.composition.style.captions !== 'none';
+  !!e.composition &&
+  ((e.composition.words.length > 0 && e.composition.style.captions !== 'none') ||
+    !!e.composition.textOverlays?.length ||
+    !!e.composition.audioTracks?.length);
 const withDesign = (s: CreativeComposition, d: CaptionDesign): CreativeComposition => ({
   ...s,
   style: { ...s.style, captions: 'karaoke', captionDesign: d },
@@ -131,7 +137,9 @@ export function CaptionStudio({
 }) {
   const [selected, setSelected] = useState(c.captionSourceId ?? '');
   const [draft, setDraft] = useState<CreativeComposition | null>(null);
-  const [tab, setTab] = useState<'styles' | 'type' | 'words' | 'language' | 'advanced'>('styles');
+  const [tab, setTab] = useState<'styles' | 'type' | 'words' | 'language' | 'advanced' | 'timeline'>(
+    'styles',
+  );
   const [sample, setSample] = useState('');
   const policy = useUgcPreviewPolicy();
   const [pinned, setPinned] = useState(true);
@@ -141,7 +149,16 @@ export function CaptionStudio({
     if (!policy.visible || tab !== 'styles') setSample('');
   }, [policy.visible, tab]);
   const [guides, setGuides] = useState(true);
-  const [positioning, setPositioning] = useState(false);
+  const dragState = useRef<{
+    pointer: number;
+    id?: string;
+    clientX: number;
+    clientY: number;
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+  } | null>(null);
   const [name, setName] = useState('');
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
@@ -166,7 +183,7 @@ export function CaptionStudio({
     saved.find((t) => t.template.name === defaultName)?.template.style.captionDesign ?? defaultCaptionDesign;
   const available = exports.filter((e) => e.campaignId === c.id && e.report?.durationSec && !captioned(e));
   const results = exports.filter(
-    (e) => e.campaignId === c.id && e.composition?.style.captionDesign && e.composition.words.length > 0,
+    (e) => e.campaignId === c.id && e.composition?.style.captionDesign && captioned(e),
   );
   const source =
     available.find((e) => e.id === selected) ??
@@ -210,7 +227,7 @@ export function CaptionStudio({
     const instance = player.current;
     if (!spec || (!instance && !explicit)) return;
     const first = spec.words.find((w) => !w.hidden);
-    if (!first) return;
+    if (!first && frame === undefined) return;
     if (!explicit && instance?.isPlaying()) return;
     const current = instance?.getCurrentFrame() ?? -1;
     const active = spec.words.some((w) => !w.hidden && current >= w.startFrame && current < w.endFrame);
@@ -222,7 +239,9 @@ export function CaptionStudio({
         frame ??
           (active
             ? current
-            : first.startFrame + Math.min(2, Math.max(0, first.endFrame - first.startFrame - 1))),
+            : first
+              ? first.startFrame + Math.min(2, Math.max(0, first.endFrame - first.startFrame - 1))
+              : 0),
       ),
     );
     instance?.pause();
@@ -239,11 +258,11 @@ export function CaptionStudio({
       setMessage('Unsaved changes');
     }
   }
-  function style(p: Partial<CaptionDesign>) {
+  function style(p: Partial<CaptionDesign>, seekCaption = true) {
     if (disabled) return;
     if (spec) {
       setDraft(withDesign(spec, { ...design, ...p }));
-      previewCaption();
+      if (seekCaption) previewCaption();
       setMessage('Unsaved changes');
     }
   }
@@ -292,8 +311,8 @@ export function CaptionStudio({
     const checked = validated();
     if (!checked) return;
     const s = { ...checked, captionAnalyzeSpeakers: false };
-    if (mode === 'caption-render' && !s.words.some((w) => !w.hidden)) {
-      setError('Generate or import captions first.');
+    if (mode === 'caption-render' && !hasEdits(s)) {
+      setError('Add captions, text or audio first.');
       return;
     }
     if (
@@ -336,15 +355,68 @@ export function CaptionStudio({
   function word(i: number, p: Partial<CreativeWord>) {
     if (spec) update({ words: spec.words.map((w, j) => (j === i ? { ...w, ...p } : w)) });
   }
-  function drag(e: PointerEvent<HTMLButtonElement>) {
-    if (disabled || !positioning || !stage.current) return;
-    const bounds = (
-      stage.current.querySelector('[data-preview-frame]') ?? stage.current
-    ).getBoundingClientRect();
-    style({
-      x: Math.round(Math.max(10, Math.min(90, ((e.clientX - bounds.left) / bounds.width) * 100))),
-      y: Math.round(Math.max(10, Math.min(90, ((e.clientY - bounds.top) / bounds.height) * 100))),
-    });
+  function beginDrag(e: PointerEvent<HTMLDivElement>) {
+    if (blocked || !spec || e.button !== 0 || !stage.current) return;
+    if (
+      e.target instanceof Element &&
+      e.target.closest('button,input,select,a,[role="slider"],[role="button"]')
+    )
+      return;
+    const frame = stage.current.querySelector('[data-preview-frame]');
+    if (!frame) return;
+    const hit = Array.from(
+      frame.querySelectorAll<HTMLElement>('[data-caption-drag-region],[data-timed-text-id]'),
+    )
+      .reverse()
+      .find((el) => {
+        const r = el.getBoundingClientRect();
+        return (
+          getComputedStyle(el).visibility !== 'hidden' &&
+          r.width > 0 &&
+          r.height > 0 &&
+          e.clientX >= r.left &&
+          e.clientX <= r.right &&
+          e.clientY >= r.top &&
+          e.clientY <= r.bottom
+        );
+      });
+    if (!hit) return;
+    const id = hit.dataset.timedTextId;
+    const target = id ? spec.textOverlays?.find((t) => t.id === id) : design;
+    const bounds = frame.getBoundingClientRect();
+    if (!target || !bounds.width || !bounds.height) return;
+    e.preventDefault();
+    e.stopPropagation();
+    player.current?.pause();
+    dragState.current = {
+      pointer: e.pointerId,
+      id,
+      clientX: e.clientX,
+      clientY: e.clientY,
+      x: target.x,
+      y: target.y,
+      width: bounds.width,
+      height: bounds.height,
+    };
+    e.currentTarget.setPointerCapture(e.pointerId);
+    e.currentTarget.style.cursor = 'grabbing';
+  }
+  function moveDrag(e: PointerEvent<HTMLDivElement>) {
+    const d = dragState.current;
+    if (!d || d.pointer !== e.pointerId || !spec) return;
+    e.preventDefault();
+    const clamp = (v: number) => Math.round(Math.max(10, Math.min(90, v)));
+    const x = clamp(d.x + ((e.clientX - d.clientX) * 100) / d.width);
+    const y = clamp(d.y + ((e.clientY - d.clientY) * 100) / d.height);
+    if (d.id)
+      update({ textOverlays: (spec.textOverlays ?? []).map((t) => (t.id === d.id ? { ...t, x, y } : t)) });
+    else style({ x, y }, false);
+  }
+  function endDrag(e: PointerEvent<HTMLDivElement>) {
+    if (dragState.current?.pointer !== e.pointerId) return;
+    dragState.current = null;
+    e.currentTarget.style.cursor = '';
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
   }
   async function savePreset(asDefault: boolean) {
     if (!spec) return;
@@ -589,14 +661,14 @@ export function CaptionStudio({
           </Button>
           <Button
             variant="primary"
-            disabled={blocked || !spec?.words.some((w) => !w.hidden)}
+            disabled={blocked || !hasEdits(spec)}
             onClick={() => run('caption-render')}
           >
             Render captioned video
           </Button>
           <Button
             variant="primary"
-            disabled={blocked || !spec?.words.some((w) => !w.hidden)}
+            disabled={blocked || !hasEdits(spec)}
             onClick={() => run('caption-render', true)}
           >
             Render &amp; Download
@@ -651,63 +723,23 @@ export function CaptionStudio({
               <div className="shrink-0 overflow-hidden rounded-xl border border-border bg-black p-2">
                 <div
                   ref={stage}
+                  onPointerDownCapture={beginDrag}
+                  onPointerMove={moveDrag}
+                  onPointerUp={endDrag}
+                  onPointerCancel={endDrag}
+                  onLostPointerCapture={endDrag}
                   className="relative mx-auto w-full max-w-[min(340px,75vw)] xl:max-w-[clamp(120px,calc(56.25dvh_-_12rem),340px)]"
                 >
                   <DeferredUgcPreview
                     key={source.id}
                     spec={spec}
                     guides={guides}
-                    controls={!positioning}
+                    controls
                     playerRef={player}
                     seek={seek}
                     matteSrc={matteSrc}
                     maskOnly={maskOnly}
                   />
-                  {positioning && (
-                    <div className="pointer-events-none absolute inset-x-0 top-0 aspect-[9/16]">
-                      <button
-                        type="button"
-                        aria-label="Drag caption position; arrow keys also move it"
-                        className="pointer-events-auto absolute z-10 h-9 w-9 -translate-x-1/2 -translate-y-1/2 touch-none cursor-move rounded-full border-2 border-white bg-black/70 text-white shadow-lg"
-                        style={{ left: design.x + '%', top: design.y + '%' }}
-                        disabled={blocked}
-                        onPointerDown={(e) => {
-                          e.currentTarget.setPointerCapture(e.pointerId);
-                          drag(e);
-                        }}
-                        onPointerMove={(e) => {
-                          if (e.currentTarget.hasPointerCapture(e.pointerId)) drag(e);
-                        }}
-                        onPointerUp={(e) => e.currentTarget.releasePointerCapture(e.pointerId)}
-                        onKeyDown={(e) => {
-                          const delta = e.shiftKey ? 5 : 1;
-                          if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) {
-                            e.preventDefault();
-                            style({
-                              x: Math.max(
-                                10,
-                                Math.min(
-                                  90,
-                                  design.x +
-                                    (e.key === 'ArrowLeft' ? -delta : e.key === 'ArrowRight' ? delta : 0),
-                                ),
-                              ),
-                              y: Math.max(
-                                10,
-                                Math.min(
-                                  90,
-                                  design.y +
-                                    (e.key === 'ArrowUp' ? -delta : e.key === 'ArrowDown' ? delta : 0),
-                                ),
-                              ),
-                            });
-                          }
-                        }}
-                      >
-                        ✥
-                      </button>
-                    </div>
-                  )}
                 </div>
               </div>
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -715,16 +747,7 @@ export function CaptionStudio({
                   <input type="checkbox" checked={guides} onChange={(e) => setGuides(e.target.checked)} />
                   Safe-zone guides
                 </label>
-                <Button
-                  size="sm"
-                  disabled={blocked}
-                  onClick={() => {
-                    player.current?.pause();
-                    setPositioning((x) => !x);
-                  }}
-                >
-                  {positioning ? 'Done positioning' : 'Drag position'}
-                </Button>
+                <span className="text-muted">Drag visible text directly · sliders for precision</span>
               </div>
               <div className="grid grid-cols-2 gap-2">
                 <Range name="Horizontal" value={design.x} min={10} max={90} onChange={(x) => style({ x })} />
@@ -790,7 +813,7 @@ export function CaptionStudio({
                 className="min-w-0 space-y-3 rounded-xl border border-border p-3"
               >
                 <div className="flex shrink-0 flex-wrap gap-1 rounded-lg border border-border bg-panel2 p-1">
-                  {(['styles', 'type', 'words', 'language', 'advanced'] as const).map((t) => (
+                  {(['styles', 'type', 'words', 'language', 'advanced', 'timeline'] as const).map((t) => (
                     <button
                       key={t}
                       type="button"
@@ -809,11 +832,22 @@ export function CaptionStudio({
                             ? 'Language'
                             : t === 'advanced'
                               ? 'Advanced'
-                              : 'Transcript'}
+                              : t === 'timeline'
+                                ? 'Timeline'
+                                : 'Transcript'}
                     </button>
                   ))}
                 </div>
                 <div className="min-w-0 space-y-3">
+                  {tab === 'timeline' && (
+                    <CaptionTimeline
+                      spec={spec}
+                      disabled={blocked}
+                      currentFrame={() => player.current?.getCurrentFrame() ?? 0}
+                      seek={(frame) => previewCaption(frame, true)}
+                      onChange={update}
+                    />
+                  )}
                   {tab === 'styles' && (
                     <>
                       {gallery}

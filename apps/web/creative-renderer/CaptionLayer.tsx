@@ -320,6 +320,7 @@ function CaptionLayerSample({
   const secondary =
     tl && translated ? (
       <div
+        data-caption-drag-region
         style={{
           position: 'absolute',
           left: d.x + '%',
@@ -382,6 +383,7 @@ function CaptionLayerSample({
   return (
     <>
       <div
+        data-caption-drag-region
         style={{
           position: 'absolute',
           left: d.x + '%',

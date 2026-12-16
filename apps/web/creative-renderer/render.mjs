@@ -202,8 +202,43 @@ if (recipe.depthPreviewOnly) {
     await writeFile(join(publicDir, file), b);
     photos[p.assetId] = 'asset:' + file;
   }
+  const audioSources = Object.create(null);
+  for (const [i, track] of (spec.audioTracks ?? []).entries()) {
+    status('Preparing timeline audio ' + (i + 1));
+    const file = 'audio-' + i + '.wav';
+    // Only checksum-staged local audio. Bound the decoded duration to the usable portion.
+    await exec(
+      ff,
+      [
+        '-nostdin',
+        '-v',
+        'error',
+        '-y',
+        '-protocol_whitelist',
+        'file,pipe',
+        '-format_whitelist',
+        'wav,mp3,mov,ogg,flac,aac,matroska,webm,asf',
+        '-i',
+        join(dir, 'source-' + (recipe.photos.length + i + 1)),
+        '-map',
+        '0:a:0',
+        '-vn',
+        '-t',
+        String((track.trimBefore + track.endFrame - track.startFrame) / 30),
+        '-ar',
+        '48000',
+        '-ac',
+        '2',
+        '-c:a',
+        'pcm_s16le',
+        join(publicDir, file),
+      ],
+      { timeout: 120000, maxBuffer: 256 * 1024 },
+    );
+    audioSources[track.id] = 'asset:' + file;
+  }
   const serveUrl = await bundleForJob(dir, publicDir, status);
-  const inputProps = { spec, src: 'asset:base.mp4', photos, guides: false, muted: false };
+  const inputProps = { spec, src: 'asset:base.mp4', photos, audioSources, guides: false, muted: false };
   const browserExecutable = process.env.UGC_CHROME;
   if (!browserExecutable) throw Error('Configure UGC_CHROME with a local Chromium executable.');
   const composition = await selectComposition({

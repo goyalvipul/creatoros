@@ -69,6 +69,35 @@ export const creativeTemplateSchema = z
     tracks: z.array(creativeOverlaySchema).max(24),
   })
   .strict();
+export const timedTextSchema = z
+  .object({
+    id,
+    text: z.string().min(1).max(300),
+    startFrame: frame,
+    endFrame: frame,
+    x: z.number().min(0).max(100),
+    y: z.number().min(0).max(100),
+    width: z.number().min(10).max(100),
+    size: z.number().int().min(24).max(160),
+    color,
+    background: color,
+    backgroundOpacity: z.number().min(0).max(1),
+  })
+  .strict()
+  .refine((t) => t.endFrame > t.startFrame, 'Text must have positive duration');
+export const timedAudioSchema = z
+  .object({
+    id,
+    fileId: z.uuid(),
+    startFrame: frame,
+    endFrame: frame,
+    trimBefore: frame,
+    volume: z.number().min(0).max(1),
+  })
+  .strict()
+  .refine((t) => t.endFrame > t.startFrame, 'Audio must have positive duration');
+export type TimedText = z.infer<typeof timedTextSchema>;
+export type TimedAudio = z.infer<typeof timedAudioSchema>;
 export const creativeCompositionSchema = z
   .object({
     version: z.literal(1),
@@ -77,6 +106,8 @@ export const creativeCompositionSchema = z
     style: creativeStyleSchema,
     tracks: z.array(creativeOverlaySchema).max(24),
     words: z.array(wordSchema).max(2000),
+    textOverlays: z.array(timedTextSchema).max(16).optional(),
+    audioTracks: z.array(timedAudioSchema).max(6).optional(),
     captionTranslation: captionTranslationSchema.optional(),
     captionSpeakerStyles: captionSpeakerStylesSchema.optional(),
     captionDepth: captionDepthSchema.optional(),
@@ -92,6 +123,12 @@ export const creativeCompositionSchema = z
       c.addIssue({ code: 'custom', message: 'Depth Layer requires a caption-only composition.' });
     if (v.captionAnalyzeSpeakers && (!v.style.captionDesign || !v.words.length || v.autoTranscribe))
       c.addIssue({ code: 'custom', message: 'Speaker analysis requires an existing transcript.' });
+    const timed = [...(v.textOverlays ?? []), ...(v.audioTracks ?? [])];
+    if (
+      new Set(timed.map((t) => t.id)).size !== timed.length ||
+      timed.some((t) => t.endFrame > v.durationFrames)
+    )
+      c.addIssue({ code: 'custom', message: 'Duplicate timeline clip or clip exceeds source duration' });
     if (new Set(v.tracks.map((t) => t.id)).size !== v.tracks.length)
       c.addIssue({ code: 'custom', message: 'Duplicate overlay ID' });
     if (
@@ -131,6 +168,8 @@ export const creativeRecipeSchema = z
       ((!v.composition.autoTranscribe && !v.composition.captionAnalyzeSpeakers) ||
         v.photos.length ||
         v.composition.tracks.length ||
+        v.composition.textOverlays?.length ||
+        v.composition.audioTracks?.length ||
         v.composition.autoBeats)
     )
       c.addIssue({
@@ -145,7 +184,9 @@ export const creativeRecipeSchema = z
         v.composition.autoBeats ||
         v.composition.captionAnalyzeSpeakers ||
         v.photos.length ||
-        v.composition.tracks.length)
+        v.composition.tracks.length ||
+        v.composition.textOverlays?.length ||
+        v.composition.audioTracks?.length)
     )
       c.addIssue({ code: 'custom', message: 'Depth preview requires an enabled caption-only composition.' });
     if (v.composition.captionAnalyzeSpeakers && !v.transcriptOnly)

@@ -33,7 +33,15 @@ export async function readCreativeMedia(ctx: Ctx, recipe: CreativeRecipe, name: 
     if (!size || size > 160 * 1024 * 1024) throw badRequest('Creative source exceeds staging limit.');
     return readFile(path);
   }
-  const index = Number(name.slice('source-'.length)) - 1;
+  const match = /^source-(\d+)$/.exec(name);
+  if (!match) throw badRequest('Unknown creative media.');
+  const index = Number(match[1]) - 1;
+  const audio = recipe.composition.audioTracks?.[index - recipe.photos.length];
+  if (audio && index >= recipe.photos.length) {
+    const media = await readAgentFileBytes(ctx.db, ctx.env, ctx.orgId, audio.fileId, 40 * 1024 * 1024);
+    if (!media.mime.startsWith('audio/')) throw badRequest('Choose an indexed audio file.');
+    return media.bytes;
+  }
   const photo = recipe.photos[index];
   if (!photo) throw badRequest('Unknown creative photo.');
   const media = await readAgentFileBytes(ctx.db, ctx.env, ctx.orgId, photo.fileId, 20 * 1024 * 1024);

@@ -137,6 +137,7 @@ async function main() {
     final = await processUgcMedia(work, manifest.body, materialize, smart, encoder, status);
   }
   const result = {
+    ...(matteOnly ? { depthPreviewOnly: true } : {}),
     encoder,
     plan,
     report,

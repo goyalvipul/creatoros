@@ -179,7 +179,15 @@ function Track({
     </div>
   );
 }
-export function CreativeComposition({ spec, src, photos, guides = false, muted = false, matteSrc, maskOnly }: CreativeProps) {
+export function CreativeComposition({
+  spec,
+  src,
+  photos,
+  guides = false,
+  muted = false,
+  matteSrc,
+  maskOnly,
+}: CreativeProps) {
   const source = useRef<HTMLDivElement>(null);
   const frame = useCurrentFrame();
   const { width, height } = useVideoConfig();
@@ -252,7 +260,12 @@ export function CreativeComposition({ spec, src, photos, guides = false, muted =
         </div>
       )}
       {!getRemotionEnvironment().isRendering && spec.captionDepth?.enabled && matteSrc && (
-        <LiveDepthMatte source={source} matteSrc={media(matteSrc)} depth={spec.captionDepth} maskOnly={maskOnly} />
+        <LiveDepthMatte
+          source={source}
+          matteSrc={media(matteSrc)}
+          depth={spec.captionDepth}
+          maskOnly={maskOnly}
+        />
       )}
       {guides && (
         <>

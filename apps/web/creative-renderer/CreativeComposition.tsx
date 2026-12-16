@@ -189,6 +189,8 @@ export function CreativeComposition({
   maskOnly,
 }: CreativeProps) {
   const source = useRef<HTMLDivElement>(null);
+  const captions = useRef<HTMLDivElement>(null);
+  const liveDepth = !getRemotionEnvironment().isRendering && !!spec.captionDepth?.enabled && !!matteSrc;
   const frame = useCurrentFrame();
   const { width, height } = useVideoConfig();
   const style = spec.style;
@@ -210,58 +212,61 @@ export function CreativeComposition({
         </div>
       )}
       {fontReady && spec.tracks.map((t) => <Track key={t.id} track={t} spec={spec} photos={photos} />)}
-      {style.captionDesign &&
-        style.captions !== 'none' &&
-        (spec.words.some((w) => w.speaker !== undefined) && spec.captionSpeakerStyles?.length ? (
-          <SpeakerCaptions spec={spec} />
-        ) : (
-          <CaptionLayer
-            words={spec.words}
-            design={style.captionDesign}
-            translation={spec.captionTranslation}
-          />
-        ))}
-      {fontReady && !style.captionDesign && style.captions !== 'none' && group && (
-        <div
-          style={{
-            position: 'absolute',
-            left: '9%',
-            width: '82%',
-            top: style.captionY + '%',
-            transform: 'translateY(-50%)',
-            fontFamily: style.font,
-            fontWeight: 700,
-            fontSize: style.captionSize,
-            textAlign: 'center',
-            lineHeight: 1.15,
-            color: style.text,
-            textShadow: style.captions === 'minimal' ? '0 2px 8px #000' : '0 2px 4px #000',
-            background: style.captions === 'classic' ? style.primary + 'E6' : 'transparent',
-            padding: 12,
-            borderRadius: 16,
-          }}
-        >
-          {group.map((w, i) => (
-            <span
-              key={i}
-              style={{
-                display: 'inline',
-                color:
-                  style.captions === 'karaoke' && frame >= w.startFrame && frame < w.endFrame
-                    ? style.accent
-                    : style.text,
-                textTransform: style.captions === 'bold' ? 'uppercase' : 'none',
-                background: style.captions === 'bold' ? style.primary + 'EE' : 'transparent',
-              }}
-            >
-              {w.text}{' '}
-            </span>
+      <div ref={captions} style={{ position: 'absolute', inset: 0, pointerEvents: 'none', visibility: liveDepth ? 'hidden' : 'visible' }}>
+        {style.captionDesign &&
+          style.captions !== 'none' &&
+          (spec.words.some((w) => w.speaker !== undefined) && spec.captionSpeakerStyles?.length ? (
+            <SpeakerCaptions spec={spec} />
+          ) : (
+            <CaptionLayer
+              words={spec.words}
+              design={style.captionDesign}
+              translation={spec.captionTranslation}
+            />
           ))}
-        </div>
-      )}
-      {!getRemotionEnvironment().isRendering && spec.captionDepth?.enabled && matteSrc && (
+        {fontReady && !style.captionDesign && style.captions !== 'none' && group && (
+          <div
+            style={{
+              position: 'absolute',
+              left: '9%',
+              width: '82%',
+              top: style.captionY + '%',
+              transform: 'translateY(-50%)',
+              fontFamily: style.font,
+              fontWeight: 700,
+              fontSize: style.captionSize,
+              textAlign: 'center',
+              lineHeight: 1.15,
+              color: style.text,
+              textShadow: style.captions === 'minimal' ? '0 2px 8px #000' : '0 2px 4px #000',
+              background: style.captions === 'classic' ? style.primary + 'E6' : 'transparent',
+              padding: 12,
+              borderRadius: 16,
+            }}
+          >
+            {group.map((w, i) => (
+              <span
+                key={i}
+                style={{
+                  display: 'inline',
+                  color:
+                    style.captions === 'karaoke' && frame >= w.startFrame && frame < w.endFrame
+                      ? style.accent
+                      : style.text,
+                  textTransform: style.captions === 'bold' ? 'uppercase' : 'none',
+                  background: style.captions === 'bold' ? style.primary + 'EE' : 'transparent',
+                }}
+              >
+                {w.text}{' '}
+              </span>
+            ))}
+          </div>
+        )}
+      </div>
+      {liveDepth && spec.captionDepth && matteSrc && (
         <LiveDepthMatte
           source={source}
+          captions={captions}
           matteSrc={media(matteSrc)}
           depth={spec.captionDepth}
           maskOnly={maskOnly}

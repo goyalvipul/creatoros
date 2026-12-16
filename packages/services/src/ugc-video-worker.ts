@@ -88,7 +88,8 @@ async function main() {
   const status = (stage: string) => process.stdout.write(JSON.stringify({ stage }) + '\n');
   status('Checking encoder capabilities');
   const transcriptOnly = 'composition' in manifest.body && manifest.body.transcriptOnly === true;
-  let encoder: UgcEncoder = transcriptOnly ? 'cpu' : await encoderFor(manifest.encoder);
+  const matteOnly = 'composition' in manifest.body && manifest.body.depthPreviewOnly === true;
+  let encoder: UgcEncoder = transcriptOnly || matteOnly ? 'cpu' : await encoderFor(manifest.encoder);
   let plan: SmartPlan | undefined, report: SmartReport | undefined;
   const smart: SmartAssemblyOptions = {
     ...manifest.smart,

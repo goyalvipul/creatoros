@@ -134,14 +134,7 @@ export function CaptionStudio({
   const [tab, setTab] = useState<'styles' | 'type' | 'words' | 'language' | 'advanced'>('styles');
   const [sample, setSample] = useState('');
   const policy = useUgcPreviewPolicy();
-  const [wideEditor, setWideEditor] = useState(false);
-  useEffect(() => {
-    const media = window.matchMedia('(min-width: 1280px)');
-    const sync = () => setWideEditor(media.matches);
-    sync();
-    media.addEventListener('change', sync);
-    return () => media.removeEventListener('change', sync);
-  }, []);
+  const [pinned, setPinned] = useState(true);
 
   const [seek, setSeek] = useState<{ frame: number; serial: number }>();
   useEffect(() => {
@@ -525,7 +518,7 @@ export function CaptionStudio({
         </div>
         <span className="text-xs text-muted">17 presets</span>
       </div>
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4">
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
         {captionPresets.map((p) => {
           const play = policy.visible && sample === p.id;
           return (
@@ -542,7 +535,7 @@ export function CaptionStudio({
                 aria-pressed={design.preset === p.id}
                 onClick={() => setPreset(p.design)}
               >
-                <div className="pointer-events-none aspect-[4/3] overflow-hidden bg-[#25232b]">
+                <div className="pointer-events-none aspect-video overflow-hidden bg-[#25232b]">
                   {play ? (
                     <SamplePreview design={p.design} />
                   ) : (
@@ -553,7 +546,7 @@ export function CaptionStudio({
                       height={270}
                       loading="lazy"
                       decoding="async"
-                      className="w-full h-full object-cover"
+                      className="w-full h-full object-contain"
                     />
                   )}
                 </div>
@@ -618,47 +611,6 @@ export function CaptionStudio({
         </Notice>
       ) : (
         <>
-          <div className="flex flex-wrap items-end justify-between gap-3">
-            <label className={label + ' flex-1 min-w-[200px]'}>
-              Source video
-              <select
-                className={field}
-                disabled={blocked}
-                value={source.id}
-                onChange={(e) => selectSource(e.target.value)}
-              >
-                {available.map((e) => (
-                  <option key={e.id} value={e.id}>
-                    {e.editKind === 'optimized'
-                      ? 'Smart optimized'
-                      : e.editKind === 'creative'
-                        ? 'Creative export'
-                        : 'Original'}{' '}
-                    · {new Date(e.createdAt).toLocaleString()} · {e.report?.durationSec.toFixed(2)}s
-                  </option>
-                ))}
-              </select>
-            </label>
-            <div className="flex gap-2 items-end">
-              <label className={label}>
-                Speech language
-                <select
-                  className={field}
-                  disabled={blocked}
-                  value={design.language}
-                  onChange={(e) => style({ language: e.target.value as CaptionDesign['language'] })}
-                >
-                  <option value="auto">Auto detect</option>
-                  <option value="en">English</option>
-                  <option value="hi">Hindi</option>
-                  <option value="pa">Punjabi</option>
-                </select>
-              </label>
-              <Button disabled={blocked} onClick={() => run('caption-transcribe')}>
-                {spec.words.length ? 'Regenerate captions' : 'Generate captions'}
-              </Button>
-            </div>
-          </div>
           <div className="flex flex-wrap items-center gap-3 rounded-lg border border-border bg-panel2 p-2 text-xs">
             <b>{spec.words.length} timed words</b>
             <span className="text-muted">
@@ -667,12 +619,39 @@ export function CaptionStudio({
             <span className="ml-auto text-muted">{message || 'Source-specific draft'}</span>
           </div>
           {error && <Notice tone="warn">{error}</Notice>}
-          <div className="grid min-w-0 items-start gap-4 xl:grid-cols-[minmax(360px,1fr)_minmax(0,1.35fr)]">
-            <div className="flex min-w-0 max-h-[calc(100dvh-3rem)] flex-col gap-2 xl:sticky xl:top-3">
+          <div className="grid min-w-0 items-start gap-4 xl:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+            <section
+              aria-label="Live preview"
+              data-testid="caption-preview-panel"
+              className={
+                'min-w-0 space-y-3 rounded-xl border border-border bg-panel p-3 ' +
+                (pinned ? 'xl:sticky xl:top-[5.5rem] xl:z-10' : '')
+              }
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-sm font-semibold">Live preview</h3>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    aria-pressed={pinned}
+                    className="hidden rounded-md border border-border px-2 py-1.5 text-xs xl:inline-flex"
+                    onClick={() => setPinned((v) => !v)}
+                  >
+                    {pinned ? 'Unpin preview' : 'Pin preview'}
+                  </button>
+                  <Button
+                    size="sm"
+                    disabled={!spec.words.some((w) => !w.hidden)}
+                    onClick={() => previewCaption(undefined, true)}
+                  >
+                    Preview captions
+                  </Button>
+                </div>
+              </div>
               <div className="shrink-0 overflow-hidden rounded-xl border border-border bg-black p-2">
                 <div
                   ref={stage}
-                  className="relative mx-auto max-w-[min(340px,20dvh)] xl:max-w-[min(340px,25dvh)]"
+                  className="relative mx-auto w-full max-w-[min(340px,calc((100dvh-24rem)*0.5625))] max-xl:max-w-[min(340px,50vw)]"
                 >
                   <DeferredUgcPreview
                     key={source.id}
@@ -762,10 +741,53 @@ export function CaptionStudio({
                   </span>
                 )}
               </p>
+            </section>
+            <div className="min-w-0 space-y-3">
+              <div className="flex flex-wrap items-end justify-between gap-3">
+                <label className={label + ' flex-1 min-w-[200px]'}>
+                  Source video
+                  <select
+                    className={field}
+                    disabled={blocked}
+                    value={source.id}
+                    onChange={(e) => selectSource(e.target.value)}
+                  >
+                    {available.map((e) => (
+                      <option key={e.id} value={e.id}>
+                        {e.editKind === 'optimized'
+                          ? 'Smart optimized'
+                          : e.editKind === 'creative'
+                            ? 'Creative export'
+                            : 'Original'}{' '}
+                        · {new Date(e.createdAt).toLocaleString()} · {e.report?.durationSec.toFixed(2)}s
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <div className="flex gap-2 items-end">
+                  <label className={label}>
+                    Speech language
+                    <select
+                      className={field}
+                      disabled={blocked}
+                      value={design.language}
+                      onChange={(e) => style({ language: e.target.value as CaptionDesign['language'] })}
+                    >
+                      <option value="auto">Auto detect</option>
+                      <option value="en">English</option>
+                      <option value="hi">Hindi</option>
+                      <option value="pa">Punjabi</option>
+                    </select>
+                  </label>
+                  <Button disabled={blocked} onClick={() => run('caption-transcribe')}>
+                    {spec.words.length ? 'Regenerate captions' : 'Generate captions'}
+                  </Button>
+                </div>
+              </div>
               <fieldset
                 disabled={blocked}
                 aria-label="Caption editing controls"
-                className="flex min-h-0 min-w-0 flex-1 flex-col gap-2 rounded-xl border border-border p-2"
+                className="min-w-0 space-y-3 rounded-xl border border-border p-3"
               >
                 <div className="flex shrink-0 flex-wrap gap-1 rounded-lg border border-border bg-panel2 p-1">
                   {(['styles', 'type', 'words', 'language', 'advanced'] as const).map((t) => (
@@ -791,20 +813,10 @@ export function CaptionStudio({
                     </button>
                   ))}
                 </div>
-                <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 text-xs">
-                  <span className="text-muted">Edit while viewing the video above.</span>
-                  <Button
-                    size="sm"
-                    disabled={!spec.words.some((w) => !w.hidden)}
-                    onClick={() => previewCaption(undefined, true)}
-                  >
-                    Preview captions
-                  </Button>
-                </div>
-                <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain pr-1">
+                <div className="min-w-0 space-y-3">
                   {tab === 'styles' && (
                     <>
-                      {!wideEditor && gallery}
+                      {gallery}
                       <div className="grid grid-cols-2 gap-3">
                         <Range
                           name="Animation speed"
@@ -1854,35 +1866,30 @@ export function CaptionStudio({
                   )}
                 </div>
               </fieldset>
-            </div>
-            {wideEditor && (
-              <fieldset disabled={blocked} className="min-w-0">
-                {gallery}
-              </fieldset>
-            )}
-          </div>
-          {results.length > 0 && (
-            <div className="border-t border-border pt-3">
-              <h3 className="font-semibold">Captioned exports</h3>
-              {results.map((e) => (
-                <div
-                  className="flex flex-wrap items-center gap-3 py-2 border-b border-border text-xs"
-                  key={e.id}
-                >
-                  <span>
-                    {new Date(e.createdAt).toLocaleString()} · {e.composition?.style.captionDesign?.preset} ·{' '}
-                    {(e.byteSize / 1048576).toFixed(1)} MB
-                  </span>
-                  <a className="text-accent" href={url(e.id)} target="_blank" rel="noreferrer">
-                    Play
-                  </a>
-                  <a className="text-accent" href={url(e.id) + '?download=1'} download>
-                    Download MP4
-                  </a>
+              {results.length > 0 && (
+                <div className="border-t border-border pt-3">
+                  <h3 className="font-semibold">Captioned exports</h3>
+                  {results.map((e) => (
+                    <div
+                      className="flex flex-wrap items-center gap-3 py-2 border-b border-border text-xs"
+                      key={e.id}
+                    >
+                      <span>
+                        {new Date(e.createdAt).toLocaleString()} · {e.composition?.style.captionDesign?.preset} ·{' '}
+                        {(e.byteSize / 1048576).toFixed(1)} MB
+                      </span>
+                      <a className="text-accent" href={url(e.id)} target="_blank" rel="noreferrer">
+                        Play
+                      </a>
+                      <a className="text-accent" href={url(e.id) + '?download=1'} download>
+                        Download MP4
+                      </a>
+                    </div>
+                  ))}
                 </div>
-              ))}
+              )}
             </div>
-          )}
+          </div>
         </>
       )}
     </Card>

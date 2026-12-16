@@ -1,4 +1,8 @@
-import { applyCaptionVocabulary, captionDepthModeSchema, type CaptionDepthMode } from '@creatoros/domain/ugc-captions';
+import {
+  applyCaptionVocabulary,
+  captionDepthModeSchema,
+  type CaptionDepthMode,
+} from '@creatoros/domain/ugc-captions';
 import { randomUUID } from 'node:crypto';
 import {
   creativeCompositionSchema,
@@ -346,7 +350,9 @@ export async function startUgcRun(ctx: Ctx, brandId: string, input: z.infer<type
       (!target || (input.mode === 'shot' && target.type !== 'h3'))
     )
       throw badRequest('Choose a valid shot.');
-    const captionMode = ['caption-transcribe', 'caption-render', 'caption-depth-preview'].includes(input.mode);
+    const captionMode = ['caption-transcribe', 'caption-render', 'caption-depth-preview'].includes(
+      input.mode,
+    );
     if (input.mode === 'creative' || captionMode) {
       if (!c.projectId) throw badRequest('Create a production project before creative rendering.');
       await creativeSource(scoped, brandId, c.id, recipeFor(c, input.mode));
@@ -604,7 +610,14 @@ async function advanceCreative(ctx: Ctx, brandId: string, c: Campaign, run: Run,
   const recipe = recipeFor(c, run.mode);
   await creativeSource(ctx, brandId, c.id, recipe);
   if (!run.processing) {
-    if (recipe.depthPreviewOnly && await openUgcMatte(ctx, recipe.composition.sourceExportId, recipe.composition.captionDepth?.mode ?? 'person')) {
+    if (
+      recipe.depthPreviewOnly &&
+      (await openUgcMatte(
+        ctx,
+        recipe.composition.sourceExportId,
+        recipe.composition.captionDepth?.mode ?? 'person',
+      ))
+    ) {
       run.status = 'SUCCEEDED';
       run.detail = 'Reused cached foreground confidence matte.';
       return;
@@ -679,11 +692,17 @@ async function advanceCreative(ctx: Ctx, brandId: string, c: Campaign, run: Run,
       !result.creative ||
       result.creative.sourceExportId !== recipe.composition.sourceExportId ||
       result.creative.durationFrames !== recipe.composition.durationFrames ||
-      (result.creative.captionDepth?.mode ?? 'person') !== (recipe.composition.captionDepth?.mode ?? 'person') ||
-      result.bytes.length <= 0 || result.bytes.length > 64 * 1024 * 1024
+      (result.creative.captionDepth?.mode ?? 'person') !==
+        (recipe.composition.captionDepth?.mode ?? 'person') ||
+      result.bytes.length <= 0 ||
+      result.bytes.length > 64 * 1024 * 1024
     )
       throw badRequest('Invalid depth preview receipt.');
-    const path = mattePath(ctx, recipe.composition.sourceExportId, recipe.composition.captionDepth?.mode ?? 'person');
+    const path = mattePath(
+      ctx,
+      recipe.composition.sourceExportId,
+      recipe.composition.captionDepth?.mode ?? 'person',
+    );
     await mkdir(join(ctx.env.attachmentsDir, 'ugc-depth', ctx.orgId), { recursive: true, mode: 0o700 });
     await writeFile(path + '.' + run.id + '.tmp', result.bytes, { mode: 0o600 });
     await rename(path + '.' + run.id + '.tmp', path);

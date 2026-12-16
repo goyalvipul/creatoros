@@ -23,6 +23,11 @@ import { api, useApi, put, del, post } from '@/lib/api';
 import { useWorkspace } from '@/lib/workspace';
 import { ProfileLibraryPicker } from '../settings/creator-production-assets';
 import { TimelineClip } from './ugc-timeline-clip';
+import dynamic from 'next/dynamic';
+const VideoAnimationStudio = dynamic(
+  () => import('./animation-video-studio').then((m) => m.AnimationVideoStudio),
+  { ssr: false },
+);
 
 const input = 'w-full min-w-0 rounded border border-border bg-panel2 p-2 text-sm';
 const field = 'block min-w-0 space-y-1 text-xs text-muted';
@@ -95,6 +100,7 @@ export function AnimationEditor({
   setBinding,
   disabled = false,
   lockedAspect = false,
+  fixedAspect,
   soundtrack,
 }: {
   config: AnimationConfig;
@@ -104,6 +110,7 @@ export function AnimationEditor({
   setBinding: (i: number, id: string) => void;
   disabled?: boolean;
   lockedAspect?: boolean;
+  fixedAspect?: AnimationConfig['aspect'];
   soundtrack?: { src: string; volume: number };
 }) {
   const [selected, setSelected] = useState(config.layers[0]?.id ?? '');
@@ -301,7 +308,7 @@ export function AnimationEditor({
           <Choice
             name="Aspect ratio"
             value={config.aspect}
-            options={lockedAspect ? ['9:16'] : ['9:16', '16:9', '1:1']}
+            options={fixedAspect ? [fixedAspect] : lockedAspect ? ['9:16'] : ['9:16', '16:9', '1:1']}
             change={(v) => patch({ aspect: v as AnimationConfig['aspect'] })}
           />
           <Num
@@ -704,7 +711,7 @@ function WorkspaceAnimationStudio({ brandId }: { brandId: string }) {
   const [config, setConfig] = useState<AnimationConfig>(demo);
   const [assets, setAssets] = useState<Asset[]>([]);
   const [bindings, setBindings] = useState<string[]>([]);
-  const [tab, setTab] = useState('Explore');
+  const [tab, setTab] = useState('Video Editor');
   const [category, setCategory] = useState('All');
   const [query, setQuery] = useState('');
   const [playing, setPlaying] = useState('');
@@ -907,7 +914,7 @@ function WorkspaceAnimationStudio({ brandId }: { brandId: string }) {
         </p>
       </div>
       <div className="flex flex-wrap gap-2">
-        {['Explore', 'Editor', 'My Configurations', 'Render History', 'Usage'].map((t) => (
+        {['Video Editor', 'Explore', 'Editor', 'My Configurations', 'Render History', 'Usage'].map((t) => (
           <Button key={t} size="sm" onClick={() => setTab(t)} disabled={tab === t}>
             {t}
           </Button>
@@ -937,6 +944,18 @@ function WorkspaceAnimationStudio({ brandId }: { brandId: string }) {
           </a>
         </div>
       )}
+      <div hidden={tab !== 'Video Editor'}>
+        <VideoAnimationStudio
+          brandId={brandId}
+          projectId={projectId || undefined}
+          active={tab === 'Video Editor'}
+          saved={saved.map((s) => s.template)}
+          onRender={() => {
+            void jobs.mutate();
+            setTab('Render History');
+          }}
+        />
+      </div>
       {tab === 'Usage' && (
         <div className="space-y-3">
           <p className="text-xs text-muted">

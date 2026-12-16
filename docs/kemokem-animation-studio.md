@@ -27,3 +27,15 @@ Deploy only after database backup, migration validation and coordinated API/work
 - Live provider validation, production migration, Windows worker end-to-end validation, real campaign and installed PWA interaction testing.
 - General AI product segmentation for complex backgrounds, arbitrary 3D asset/model import, advanced multitrack standalone audio editing, and ad conversion attribution.
 - Independent OpenArt research runs upstream; the imported brief/configurations and campaign plan integrate with the editor. Smart Edit cut remapping remains unsupported.
+
+## Editing existing video
+
+Animation Studio opens to **Video Editor** by default. Upload video, select an indexed Library video, import a ready UGC/Animation/H3/LTX production output, or start a blank composition. Previously imported videos are reusable. Upload/import prepares a private H.264 MP4 copy with a 30 FPS timeline and metadata, real filmstrip images and decoded audio peaks. The source on the original device is not modified. Source preparation currently runs on the API host (FFmpeg CPU); final rendering uses the selected Kemokem Processing worker. Source and project storage are creator-scoped, and saved projects use a revision check.
+
+Limits: 160 MiB per source (the ingress proxy can impose a smaller limit), 0.5–120 seconds, eight video layers, 12 animation clips, 12 image bindings and six additional audio tracks. Output is 1080×1920, 1920×1080 or 1080×1080; nonstandard source ratios are fit or cropped into the chosen canvas. Original upload bytes are discarded after a private normalized working copy is created.
+
+Video layers support frame-based source trim, split at playhead, drag/resize timing, direct positioning, layer order, fit, rotation, opacity, volume and keyframed transforms. Entry/exit transitions: fade, slide left/right, zoom and wipe, combinable by overlapping layers. The same Remotion composition, animation track and text/audio editor power preview and render. Add original images as timed overlays or animation bindings. Source waveforms are decoded during import; additional audio waveforms can be decoded on request. These are sampled peak previews, not a sample-accurate DAW.
+
+Save and reopen the entire timeline in Saved video projects. Export the full edited video or one animation alone. Render History is shared with standalone animation jobs. Use the existing Insert mode at a clean cut (split a video first if needed); in Video Editor inserted segments are normal clips and deletion does not ripple-close the gap automatically. Source audio is preserved by default, can be independently muted/adjusted, and is re-encoded with the output. Migration 0087 adds video-source and editable-project records.
+
+Local acceptance: source preparation fixture, schema/staging and split/insertion tests; `UGC_VIDEO_STUDIO_SMOKE=1` renders two video layers and an animation with pixel and source-audio checks. Production upload limits, authenticated PWA interactions, database migrations and RTX 3060 render acceptance still require testing.

@@ -17,6 +17,8 @@ import {
   sourceVideoSegments,
   type CreativeComposition as Spec,
   type CreativeOverlay,
+  type VideoLayer,
+  videoPoseAt,
 } from '@creatoros/domain/ugc-creative';
 import { AnimationScene } from './AnimationScene';
 import { CaptionLayer } from './CaptionLayer';
@@ -30,6 +32,7 @@ export type CreativeProps = {
   src: string;
   photos: Record<string, string>;
   audioSources?: Record<string, string>;
+  videoSources?: Record<string, string>;
   guides?: boolean;
   muted?: boolean;
   matteSrc?: string;
@@ -185,11 +188,77 @@ function Track({
     </div>
   );
 }
+function VideoTrack({ clip, src, muted }: { clip: VideoLayer; src: string; muted: boolean }) {
+  const frame = useCurrentFrame(),
+    { width, height } = useVideoConfig();
+  const duration = clip.endFrame - clip.startFrame,
+    n = Math.max(1, Math.min(clip.transitionFrames, Math.floor(duration / 2)));
+  const enter = Math.min(1, frame / n),
+    exit = Math.min(1, (duration - 1 - frame) / n);
+  const pose = videoPoseAt(clip, frame);
+  let opacity = pose.opacity,
+    dx = 0,
+    scale = 1,
+    mask = 'none';
+  for (const [effect, progress, direction] of [
+    [clip.enter, enter, -1],
+    [clip.exit, exit, 1],
+  ] as const) {
+    if (effect === 'fade') opacity *= progress;
+    if (effect === 'slide-left') dx += direction * (1 - progress) * width;
+    if (effect === 'slide-right') dx -= direction * (1 - progress) * width;
+    if (effect === 'zoom') scale *= 0.7 + 0.3 * progress;
+    if (effect === 'wipe') mask = 'inset(0 ' + (1 - progress) * 100 + '% 0 0)';
+  }
+  const style: React.CSSProperties = { width: '100%', height: '100%', objectFit: clip.fit };
+  return (
+    <div
+      style={{
+        position: 'absolute',
+        left: pose.x + '%',
+        top: pose.y + '%',
+        width: (pose.width * width) / 100,
+        height: (pose.height * height) / 100,
+        transform:
+          'translate(-50%,-50%) translateX(' +
+          dx +
+          'px) rotate(' +
+          pose.rotation +
+          'deg) scale(' +
+          scale +
+          ')',
+        opacity,
+        clipPath: mask,
+        overflow: 'hidden',
+      }}
+    >
+      {getRemotionEnvironment().isRendering ? (
+        <OffthreadVideo
+          src={media(src)}
+          trimBefore={clip.trimBefore}
+          volume={clip.volume}
+          muted={muted || clip.volume === 0}
+          style={style}
+        />
+      ) : (
+        <Html5Video
+          src={media(src)}
+          trimBefore={clip.trimBefore}
+          volume={clip.volume}
+          muted={muted || clip.volume === 0}
+          pauseWhenBuffering
+          style={style}
+        />
+      )}
+    </div>
+  );
+}
 export function CreativeComposition({
   spec,
   src,
   photos,
   audioSources = {},
+  videoSources = {},
   guides = false,
   muted = false,
   matteSrc,
@@ -213,7 +282,21 @@ export function CreativeComposition({
   const videoStyle: React.CSSProperties = { width: '100%', height: '100%', objectFit: 'contain' };
   return (
     <AbsoluteFill style={{ backgroundColor: '#000' }}>
-      {spec.sourceGaps?.length ? (
+      {spec.videoLayers ? (
+        spec.videoLayers.map(
+          (v) =>
+            videoSources[v.assetId] && (
+              <Sequence
+                key={v.id}
+                from={v.startFrame}
+                durationInFrames={v.endFrame - v.startFrame}
+                layout="none"
+              >
+                <VideoTrack clip={v} src={videoSources[v.assetId]!} muted={muted} />
+              </Sequence>
+            ),
+        )
+      ) : spec.sourceGaps?.length ? (
         sourceVideoSegments(spec).map((segment) => (
           <Sequence
             key={segment.from}

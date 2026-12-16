@@ -16,6 +16,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
@@ -24,8 +25,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Report formatting corrections
         run: |
-          git fetch --no-tags origin main
-          git diff --name-only -z origin/main HEAD -- '*.ts' '*.tsx' '*.mjs' '*.md' | xargs -0 -r pnpm exec prettier --write
+          git diff --name-only -z 17cda78b9267de5495d0601a6847f91ee04be3db HEAD -- '*.ts' '*.tsx' '*.mjs' '*.md' | xargs -0 -r pnpm exec prettier --write
           git diff
       - run: pnpm --filter @creatoros/domain test:unit
       - run: pnpm --filter @creatoros/domain typecheck

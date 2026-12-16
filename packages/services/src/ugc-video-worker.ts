@@ -87,7 +87,7 @@ async function main() {
   await mkdir(work, { recursive: true });
   const status = (stage: string) => process.stdout.write(JSON.stringify({ stage }) + '\n');
   status('Checking encoder capabilities');
-  const encoder = 'composition' in manifest.body ? 'cpu' : await encoderFor(manifest.encoder);
+  let encoder = await encoderFor(manifest.encoder);
   let plan: SmartPlan | undefined, report: SmartReport | undefined;
   const smart: SmartAssemblyOptions = {
     ...manifest.smart,
@@ -109,7 +109,15 @@ async function main() {
   };
   let final: string, creative: CreativeComposition | undefined;
   if ('composition' in manifest.body) {
-    const output = await processCreativeMedia(work, manifest.body, materialize, status);
+    const output = await processCreativeMedia(
+      work,
+      manifest.body,
+      materialize,
+      status,
+      encoder,
+      manifest.encoder === 'auto',
+    );
+    encoder = output.encoder;
     final = output.final;
     creative = output.spec;
     report = output.report;

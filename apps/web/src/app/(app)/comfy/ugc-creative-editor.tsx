@@ -1,6 +1,6 @@
 'use client';
-import { useState } from 'react';
-import { Player } from '@remotion/player';
+import { useState, useRef, useEffect } from 'react';
+import { Player, type PlayerRef } from '@remotion/player';
 import { Button, Card, CardTitle, Notice } from '@/components/ui';
 import { useApi, put, del } from '@/lib/api';
 import { CreativeComposition as Composition } from '../../../../creative-renderer/CreativeComposition';
@@ -8,6 +8,7 @@ import {
   applyCreativeTemplate,
   builtinCreativeTemplates,
   creativeCompositionSchema,
+  creativeTemplateSchema,
   newCreativeComposition,
   type CreativeComposition,
   type CreativeOverlay,
@@ -42,6 +43,8 @@ export function CreativeEditor({
   const [templateName, setTemplateName] = useState('');
   const [templateId, setTemplateId] = useState('');
   const [wordPage, setWordPage] = useState(0);
+  const [templateJson, setTemplateJson] = useState('');
+  const [compareId, setCompareId] = useState('');
   const path = '/comfy/ugc/templates/' + brandId;
   const library = useApi<Templates>(path);
   const ready = exports.filter(
@@ -111,6 +114,45 @@ export function CreativeEditor({
       };
     else t = { ...base, kind, text: kind === 'cta' ? 'Discover ' + c.product : 'Your message' };
     set({ tracks: [...spec.tracks, t] });
+  }
+  function moveTrack(id: string, delta: number) {
+    if (!spec) return;
+    const next = [...spec.tracks],
+      i = next.findIndex((t) => t.id === id),
+      j = i + delta;
+    if (i < 0 || j < 0 || j >= next.length) return;
+    [next[i], next[j]] = [next[j]!, next[i]!];
+    set({ tracks: next });
+  }
+  function importTemplate() {
+    if (!spec) return;
+    try {
+      if (templateJson.length > 100000) throw Error('Template JSON exceeds size limit.');
+      const t = creativeTemplateSchema.parse(JSON.parse(templateJson));
+      if (t.tracks.some((t) => t.kind === 'photo'))
+        throw Error('Add campaign photos after importing a reusable template.');
+      const next = creativeCompositionSchema.parse(applyCreativeTemplate(spec, t));
+      setDraft(next);
+      setTemplateName(t.name);
+      setError('');
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Invalid template');
+    }
+  }
+  function exportTemplate() {
+    if (!spec) return;
+    setTemplateJson(
+      JSON.stringify(
+        {
+          name: templateName.trim() || 'Custom template',
+          style: spec.style,
+          durationFrames: spec.durationFrames,
+          tracks: spec.tracks.filter((t) => t.kind !== 'photo'),
+        },
+        null,
+        2,
+      ),
+    );
   }
   function selectSource(id: string) {
     const e = ready.find((e) => e.id === id);
@@ -356,6 +398,28 @@ export function CreativeEditor({
                   Delete saved template
                 </Button>
               </div>
+              <details className="rounded border border-border p-2">
+                <summary className="cursor-pointer text-sm">Portable custom template JSON</summary>
+                <textarea
+                  aria-label="Template JSON"
+                  className={control + ' mt-2 font-mono'}
+                  rows={7}
+                  maxLength={100000}
+                  value={templateJson}
+                  onChange={(e) => setTemplateJson(e.target.value)}
+                />
+                <div className="flex gap-2">
+                  <Button size="sm" onClick={exportTemplate}>
+                    Export current template
+                  </Button>
+                  <Button size="sm" onClick={importTemplate}>
+                    Validate and import
+                  </Button>
+                </div>
+                <p className="text-xs text-muted">
+                  Only validated data is accepted; no executable JavaScript or remote URLs.
+                </p>
+              </details>
               <p className="text-xs text-muted">
                 Templates save colors, fonts, captions and reusable tracks per creator. Campaign-specific
                 photo IDs are intentionally excluded.
@@ -384,6 +448,20 @@ export function CreativeEditor({
                       <b className="text-xs">
                         {label(t.kind)} · {time(t.startFrame)}–{time(t.endFrame)}
                       </b>
+                      <Button
+                        size="sm"
+                        onClick={() => moveTrack(t.id, -1)}
+                        disabled={spec.tracks[0]?.id === t.id}
+                      >
+                        Layer down
+                      </Button>
+                      <Button
+                        size="sm"
+                        onClick={() => moveTrack(t.id, 1)}
+                        disabled={spec.tracks.at(-1)?.id === t.id}
+                      >
+                        Layer up
+                      </Button>
                       <Button
                         size="sm"
                         onClick={() => set({ tracks: spec.tracks.filter((x) => x.id !== t.id) })}
@@ -587,8 +665,8 @@ export function CreativeEditor({
               <details className="rounded border border-border p-2">
                 <summary className="cursor-pointer text-sm">Beat markers ({spec.beats.length})</summary>
                 <p className="text-xs text-muted">
-                  Detect onsets from the finished soundtrack, then refine the frame markers. Beat animation
-                  pulses on those markers.
+                  Track tempo and beat phase from the finished soundtrack, then refine the frame markers. Beat
+                  animation pulses on those markers.
                 </p>
                 <input
                   aria-label="Beat frames"
@@ -614,11 +692,40 @@ export function CreativeEditor({
                 </Button>
               </div>
               <p className="text-xs text-muted">
-                Automatic transcription requires a local Whisper model on the selected worker. The creative
-                render uses CPU H.264; NVENC selection applies to base assembly.
+                Automatic transcription requires a local Whisper model on the selected worker. The selected
+                worker encoder applies to both assembly and creative rendering.
               </p>
             </fieldset>
           </div>
+          {finished.some(
+            (e) => e.composition && ready.some((r) => r.id === e.composition?.sourceExportId),
+          ) && (
+            <div className="space-y-2 rounded border border-border p-3">
+              <b className="text-sm">Preview / final frame comparison</b>
+              <select
+                aria-label="Compare creative export"
+                className={control}
+                value={compareId}
+                onChange={(e) => setCompareId(e.target.value)}
+              >
+                <option value="">Select completed creative export</option>
+                {finished
+                  .filter((e) => e.composition && ready.some((r) => r.id === e.composition?.sourceExportId))
+                  .map((e) => (
+                    <option key={e.id} value={e.id}>
+                      {new Date(e.createdAt).toLocaleString()}
+                    </option>
+                  ))}
+              </select>
+              {finished.find((e) => e.id === compareId)?.composition && (
+                <FrameCompare
+                  key={compareId}
+                  item={finished.find((e) => e.id === compareId)!}
+                  photos={photoUrls}
+                />
+              )}
+            </div>
+          )}
           {finished.length > 0 && (
             <div className="space-y-2">
               <b className="text-sm">Creative exports</b>
@@ -645,5 +752,90 @@ export function CreativeEditor({
         </>
       )}
     </Card>
+  );
+}
+
+function FrameCompare({ item, photos }: { item: SmartExport; photos: Record<string, string> }) {
+  const spec = item.composition!;
+  const preview = useRef<PlayerRef>(null),
+    video = useRef<HTMLVideoElement>(null);
+  const [frame, setFrame] = useState(0),
+    [ready, setReady] = useState(false);
+  useEffect(() => {
+    preview.current?.pause();
+    preview.current?.seekTo(frame);
+    const v = video.current;
+    if (v && v.readyState >= 1) {
+      v.pause();
+      v.currentTime = frame / 30;
+    }
+  }, [frame, ready]);
+  return (
+    <div className="space-y-2">
+      <div className="grid grid-cols-2 gap-2">
+        <div>
+          <p className="text-xs text-muted">Saved composition preview</p>
+          <Player
+            ref={preview}
+            component={Composition}
+            inputProps={{
+              spec,
+              src: new URL(source(spec.sourceExportId), window.location.origin).href,
+              photos: Object.fromEntries(
+                Object.entries(photos).map(([k, v]) => [k, new URL(v, window.location.origin).href]),
+              ),
+              guides: false,
+              muted: true,
+            }}
+            fps={30}
+            durationInFrames={spec.durationFrames}
+            compositionWidth={1080}
+            compositionHeight={1920}
+            controls={false}
+            style={{ width: '100%' }}
+          />
+        </div>
+        <div>
+          <p className="text-xs text-muted">Encoded MP4</p>
+          <video
+            ref={video}
+            src={source(item.id)}
+            muted
+            playsInline
+            preload="metadata"
+            onLoadedMetadata={() => setReady(true)}
+            className="w-full aspect-[9/16] object-contain bg-black"
+          />
+        </div>
+      </div>
+      <label className="block text-xs">
+        Frame {frame} · {time(frame)}
+        <input
+          aria-label="Comparison frame"
+          type="range"
+          min={0}
+          max={spec.durationFrames - 1}
+          value={frame}
+          className="w-full"
+          onChange={(e) => setFrame(Number(e.target.value))}
+        />
+      </label>
+      <div className="flex gap-2">
+        <Button size="sm" disabled={frame === 0} onClick={() => setFrame((f) => Math.max(0, f - 1))}>
+          Previous frame
+        </Button>
+        <Button
+          size="sm"
+          disabled={frame >= spec.durationFrames - 1}
+          onClick={() => setFrame((f) => Math.min(spec.durationFrames - 1, f + 1))}
+        >
+          Next frame
+        </Button>
+      </div>
+      <p className="text-xs text-muted">
+        Inspect the same frame in both versions. Browser video seeking and compression may introduce small
+        differences. This is a review tool, not an automatic parity certification.
+      </p>
+    </div>
   );
 }

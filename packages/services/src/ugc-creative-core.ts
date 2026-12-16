@@ -13,6 +13,8 @@ export async function processCreativeMedia(
   recipe: CreativeRecipe,
   materialize: (name: string, dest: string) => Promise<void>,
   progress?: (s: string) => void,
+  encoder: 'cpu' | 'nvenc' = 'cpu',
+  allowCpu = false,
 ) {
   const runner = process.env.UGC_CREATIVE_RENDERER;
   if (!runner || !isAbsolute(runner))
@@ -30,6 +32,7 @@ export async function processCreativeMedia(
       shell: false,
       stdio: ['ignore', 'pipe', 'pipe'],
       timeout: 25 * 60000,
+      env: { ...process.env, UGC_CREATIVE_ENCODER: encoder, UGC_CREATIVE_ALLOW_CPU: allowCpu ? '1' : '0' },
     });
     let tail = '',
       pending = '';
@@ -73,5 +76,8 @@ export async function processCreativeMedia(
     throw Error('Creative export failed stream/duration validation.');
   progress?.('Validating creative output');
   const report = await finalSmartReport(final, spec.durationFrames / 30, recipe.photos.length > 0);
-  return { final, spec, report };
+  const actual = JSON.parse(await readFile(join(root, 'creative-encoder.json'), 'utf8')).encoder;
+  if (actual !== 'cpu' && actual !== 'nvenc') throw Error('Invalid creative encoder receipt');
+  if (encoder === 'nvenc' && !allowCpu && actual !== 'nvenc') throw Error('Required NVENC was not used');
+  return { final, spec, report, encoder: actual as 'cpu' | 'nvenc' };
 }

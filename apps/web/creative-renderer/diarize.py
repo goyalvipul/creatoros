@@ -15,7 +15,7 @@ if not segmentation.is_file() or not embedding.is_file():
 config = sherpa_onnx.OfflineSpeakerDiarizationConfig(
     segmentation=sherpa_onnx.OfflineSpeakerSegmentationModelConfig(
         pyannote=sherpa_onnx.OfflineSpeakerSegmentationPyannoteModelConfig(
-            model=str(segmentation), window_shift_ratio=0.1
+            model=str(segmentation)
         )
     ),
     embedding=sherpa_onnx.SpeakerEmbeddingExtractorConfig(model=str(embedding)),

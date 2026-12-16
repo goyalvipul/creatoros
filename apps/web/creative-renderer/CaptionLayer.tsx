@@ -16,7 +16,9 @@ import {
   emphasized,
   type CaptionDesign,
   type CaptionWord,
+  type CaptionTranslation,
 } from '@creatoros/domain/ugc-captions';
+import { CaptionIcon } from './CaptionIcon';
 import '@fontsource/inter/400.css';
 import '@fontsource/inter/700.css';
 import '@fontsource/inter/900.css';
@@ -69,6 +71,12 @@ const units = (s: string) =>
   Array.from(new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(s), (v) => v.segment);
 const capital = (s: string, c: CaptionDesign['capitalization']) =>
   c === 'uppercase' ? s.toLocaleUpperCase() : c === 'lowercase' ? s.toLocaleLowerCase() : s;
+function uploadedFamily(data: string | undefined) {
+  if (!data) return '';
+  let h = 2166136261;
+  for (let i = 0; i < data.length; i++) h = Math.imul(h ^ data.charCodeAt(i), 16777619);
+  return 'KemokemCustom' + (h >>> 0).toString(16);
+}
 type LayoutWord = {
   word: CaptionWord;
   text: string;
@@ -95,8 +103,11 @@ function layoutGroup(
   const input = group.map((word) => {
     const strong = emphasized(word, group, d.autoEmphasis),
       preferred = strong ? d.accentFont : d.font;
-    const font = captionFont(word.text, preferred),
-      weight = weightFor(font, strong ? d.accentWeight : d.weight);
+    const useUpload =
+      d.customFont && (d.customFont.use === 'both' || d.customFont.use === (strong ? 'accent' : 'main'));
+    const base = captionFont(word.text, preferred);
+    const font = useUpload && base === preferred ? uploadedFamily(d.customFont?.data) : base,
+      weight = useUpload && font !== base ? '400' : weightFor(font, strong ? d.accentWeight : d.weight);
     return {
       word,
       strong,
@@ -137,7 +148,8 @@ function layoutGroup(
         1,
         (ctx?.measureText(item.text).width ?? units(item.text).length * sz * 0.68) +
           units(item.text).length * d.letterSpacing * scale +
-          pill,
+          pill +
+          (item.word.icon ? sz * 1.05 : 0),
       );
       const h = sz * Math.max(1.15, d.lineHeight);
       if (row.length && (used + gap + w > lineMax || d.preset === 'kinetic-stack')) {
@@ -171,10 +183,20 @@ function layoutGroup(
   }
   return { words: placed, height };
 }
-export function CaptionLayer({ words, design: d }: { words: CaptionWord[]; design: CaptionDesign }) {
+export function CaptionLayer({
+  words,
+  design: d,
+  translation,
+}: {
+  words: CaptionWord[];
+  design: CaptionDesign;
+  translation?: CaptionTranslation;
+}) {
   const frame = useCurrentFrame(),
     { fps, width, height } = useVideoConfig();
   const [loaded, setLoaded] = useState(false);
+  const fontData = d.customFont?.data;
+  const family = useMemo(() => uploadedFamily(fontData), [fontData]);
   const [handle] = useState(() =>
     getRemotionEnvironment().isRendering ? delayRender('Loading bundled caption fonts') : null,
   );
@@ -184,13 +206,23 @@ export function CaptionLayer({ words, design: d }: { words: CaptionWord[]; desig
   );
   useEffect(() => {
     let dead = false;
+    let uploaded: FontFace | undefined;
+    setLoaded(false);
     const faces = new Set<string>();
-    for (const f of [d.font, d.accentFont, 'Noto Sans Devanagari', 'Noto Sans Gurmukhi'] as const) {
+    for (const f of [d.font, d.accentFont, 'Inter', 'Noto Sans Devanagari', 'Noto Sans Gurmukhi'] as const) {
       for (const w of [d.weight, d.accentWeight]) faces.add(weightFor(f, w) + ' 60px "' + f + '"');
     }
     for (const f of [d.font, d.accentFont])
       if (['Playfair Display', 'Cormorant Garamond'].includes(f)) faces.add('italic 400 60px "' + f + '"');
-    Promise.all([...faces].map((f) => document.fonts.load(f, 'Caption हिन्दी ਪੰਜਾਬੀ')))
+    const custom = d.customFont;
+    const loadCustom = async () => {
+      if (!custom) return;
+      const bytes = Uint8Array.from(atob(custom.data), (v) => v.charCodeAt(0));
+      uploaded = new FontFace(family, bytes.buffer, { weight: '400', style: 'normal' });
+      await uploaded.load();
+      if (!dead) document.fonts.add(uploaded);
+    };
+    Promise.all([...Array.from(faces, (f) => document.fonts.load(f, 'Caption हिन्दी ਪੰਜਾਬੀ')), loadCustom()])
       .then(() => {
         if (!dead) setLoaded(true);
         if (handle !== null) continueRender(handle);
@@ -201,20 +233,122 @@ export function CaptionLayer({ words, design: d }: { words: CaptionWord[]; desig
       });
     return () => {
       dead = true;
+      if (uploaded) document.fonts.delete(uploaded);
     };
-  }, [d.font, d.accentFont, d.weight, d.accentWeight, handle]);
+  }, [d.font, d.accentFont, d.weight, d.accentWeight, d.customFont, family, handle]);
   const scale = width / 1080;
   const maxWidth = (Math.min(d.width, 2 * Math.min(d.x, 100 - d.x) - 3) * width) / 100;
   const boxWidth = Math.max(width * 0.12, maxWidth);
+  const bilingual = translation?.mode === 'bilingual';
   const maxHeight = Math.max(
     height * 0.12,
-    Math.min(height * 0.46, (2 * Math.min(d.y, 100 - d.y) * height) / 100 - 30 * scale),
+    Math.min(height * (bilingual ? 0.24 : 0.46), (2 * Math.min(d.y, 100 - d.y) * height) / 100 - 30 * scale),
   );
   const layout = useMemo(
     () => (current && loaded ? layoutGroup(current, d, boxWidth, maxHeight, scale) : null),
     [current, loaded, d, boxWidth, maxHeight, scale],
   );
-  if (!current || !layout) return null;
+  const translated =
+    translation?.mode !== 'off'
+      ? translation?.cues.find((c) => frame >= c.startFrame && frame < c.endFrame)
+      : undefined;
+  const translationDesign = useMemo<CaptionDesign>(
+    () => ({
+      ...d,
+      preset: 'minimal-premium',
+      font: 'Inter',
+      accentFont: 'Inter',
+      customFont: undefined,
+      capitalization: 'original',
+      size: Math.max(24, Math.round(d.size * (bilingual ? 0.58 : 0.85))),
+      autoEmphasis: false,
+      strokeWidth: 0,
+      letterSpacing: 0,
+      intensity: 0,
+      backgroundOpacity: 0.72,
+      align: 'center',
+      weight: '400',
+      accentWeight: '400',
+    }),
+    [d, bilingual],
+  );
+  const tl = useMemo(
+    () =>
+      translated && loaded
+        ? layoutGroup(
+            translated.text
+              .split(/\s+/u)
+              .map((text) => ({ text, startFrame: translated.startFrame, endFrame: translated.endFrame })),
+            translationDesign,
+            boxWidth,
+            height * 0.16,
+            scale,
+          )
+        : null,
+    [translated, loaded, boxWidth, height, scale, translationDesign],
+  );
+  const mainHeight = layout?.height ?? 0,
+    translatedHeight = tl?.height ?? 0;
+  const mainCenter = bilingual
+    ? Math.max(
+        mainHeight / 2 + 12 * scale,
+        Math.min(
+          height - translatedHeight - mainHeight / 2 - 40 * scale,
+          (d.y * height) / 100 - mainHeight * 0.15,
+        ),
+      )
+    : (d.y * height) / 100;
+  const translationCenter = bilingual
+    ? Math.min(
+        height - translatedHeight / 2 - 12 * scale,
+        mainCenter + mainHeight / 2 + translatedHeight / 2 + 24 * scale,
+      )
+    : (d.y * height) / 100;
+  const secondary =
+    tl && translated ? (
+      <div
+        style={{
+          position: 'absolute',
+          left: d.x + '%',
+          top: translationCenter,
+          width: boxWidth,
+          height: tl.height,
+          transform: 'translate(-50%,-50%)',
+          pointerEvents: 'none',
+        }}
+      >
+        <div
+          style={{
+            position: 'absolute',
+            inset: -8 * scale,
+            background: '#101010b8',
+            borderRadius: 12 * scale,
+          }}
+        />
+        {tl.words.map((w, i) => (
+          <div
+            key={i}
+            style={{
+              position: 'absolute',
+              left: w.x,
+              top: w.y,
+              width: w.w,
+              height: w.h,
+              fontFamily: '"' + w.font + '"',
+              fontSize: w.size,
+              fontWeight: 400,
+              color: d.color,
+              textAlign: 'center',
+              whiteSpace: 'nowrap',
+              lineHeight: 1.15,
+            }}
+          >
+            {w.text}
+          </div>
+        ))}
+      </div>
+    ) : null;
+  if (translation?.mode === 'translated' || !current || !layout) return secondary;
   const active = layout.words.findIndex((w) => frame >= w.word.startFrame && frame < w.word.endFrame);
   const local = frame - current[0]!.startFrame,
     remaining = Math.max(...current.map((w) => w.endFrame)) - frame;
@@ -233,204 +367,243 @@ export function CaptionLayer({ words, design: d }: { words: CaptionWord[]; desig
   const pillH = pill && prior ? interpolate(pillT, [0, 1], [prior.h, pill.h]) : 0;
   const isMinimal = d.preset === 'minimal-premium' || d.preset === 'typewriter';
   return (
-    <div
-      style={{
-        position: 'absolute',
-        left: d.x + '%',
-        top: d.y + '%',
-        width: boxWidth,
-        height: layout.height,
-        transform: 'translate(-50%,-50%) translateY(' + (1 - enter) * intro * d.intensity * scale + 'px)',
-        opacity: groupOpacity,
-        pointerEvents: 'none',
-      }}
-    >
-      {d.backgroundOpacity > 0 && (
-        <div
-          style={{
-            position: 'absolute',
-            inset: -d.padding * scale,
-            borderRadius: d.radius * scale,
-            background: d.background,
-            opacity: d.backgroundOpacity,
-          }}
-        />
-      )}
-      {d.preset === 'moving-pill' && pill && (
-        <div
-          style={{
-            position: 'absolute',
-            left: pillX,
-            top: pillY,
-            width: pillW,
-            height: pillH,
-            background: d.highlight,
-            borderRadius: d.radius * scale,
-            boxShadow: '0 2px 10px #0003',
-          }}
-        />
-      )}
-      {layout.words.map((v, i) => {
-        const w = v.word,
-          isActive = i === active,
-          spoken = frame >= w.startFrame,
-          elapsed = Math.max(0, frame - w.startFrame);
-        const t = clamp(elapsed / (animFrames || 1), 0, 1);
-        const bounce = spring({
-          frame: Math.round(elapsed * d.speed),
-          fps,
-          config: { damping: 12, stiffness: 200, mass: 0.55 },
-          durationInFrames: 14,
-        });
-        let transform = 'none',
-          opacity = 1;
-        let color = w.color ?? ((isActive || v.strong) && !isMinimal ? d.highlight : d.color);
-        if (d.preset === 'moving-pill') color = w.color ?? (isActive ? d.background : d.color);
-        if (d.preset === 'viral-pop' || d.preset === 'gradient-pop')
-          transform = isActive
-            ? 'scale(' + (1 + (Math.max(0, 1 - t) * 0.22 + Math.max(0, bounce - 1) * 0.3) * d.intensity) + ')'
-            : 'none';
-        if (d.preset === 'bold-impact')
-          transform = isActive ? 'scale(' + (1 + (1 - t) * 0.2 * d.intensity) + ')' : 'none';
-        if (d.preset === 'bold-outline')
-          transform = isActive
-            ? 'translateY(' +
-              -5 * Math.sin(t * Math.PI) * scale * d.intensity +
-              'px) scale(' +
-              (1 + 0.08 * Math.sin(t * Math.PI) * d.intensity) +
-              ')'
-            : 'none';
-        if (d.preset === 'kinetic-stack') {
-          transform =
-            'translateX(' +
-            (!spoken ? 0 : (1 - t) * (i % 2 === 0 ? -42 : 42) * d.intensity * scale) +
-            'px) rotate(' +
-            (isActive ? (1 - t) * (i % 2 === 0 ? -5 : 5) : 0) * d.intensity +
-            'deg)';
-          opacity = spoken ? 1 : 0;
-        }
-        if (d.preset === 'progressive') {
-          opacity = spoken ? 1 : 0;
-          transform = 'translateY(' + (1 - t) * 14 * d.intensity * scale + 'px)';
-        }
-        if (d.preset === 'luxury-editorial') {
-          opacity = spoken ? clamp(0.25 + t, 0, 1) : 0.25;
-          transform = 'translateY(' + (spoken ? (1 - t) * 14 : 0) * d.intensity * scale + 'px)';
-        }
-        if (d.preset === 'mixed-type') {
-          opacity = spoken ? 1 : 0.35;
-          transform =
-            v.strong && isActive
-              ? 'rotate(' +
-                -4 * (1 - t) * d.intensity +
-                'deg) scale(' +
-                (1 + 0.13 * Math.sin(t * Math.PI) * d.intensity) +
-                ')'
-              : 'none';
-        }
-        if (d.preset === 'cinematic-title') {
-          opacity = spoken ? clamp(0.25 + t, 0, 1) : 0.2;
-          transform = 'scaleX(' + (1 + (spoken ? (1 - t) * 0.11 : 0) * d.intensity) + ')';
-        }
-        if (d.preset === 'neon-glow')
-          transform = isActive ? 'scale(' + (1 + 0.09 * Math.sin(t * Math.PI) * d.intensity) + ')' : 'none';
-        if (d.preset === 'word-spotlight') opacity = isActive ? 1 : 0.28;
-        if (d.preset === 'minimal-premium') opacity = isActive ? 1 : spoken ? 0.94 : 0.72;
-        if (d.preset === 'typewriter') opacity = spoken ? 1 : 0;
-        if (d.preset === 'handwritten')
-          transform = isActive ? 'rotate(' + -3 * (1 - t) * d.intensity + 'deg)' : 'none';
-        if (d.preset === 'glitch-impact' && isActive && elapsed < 5)
-          transform = 'translateX(' + Math.sin(elapsed * 5) * 6 * d.intensity * scale + 'px)';
-        const glyphs = units(v.text),
-          text =
-            d.preset === 'typewriter' && isActive
-              ? glyphs
-                  .slice(
-                    0,
-                    Math.max(
-                      1,
-                      Math.ceil(
-                        glyphs.length * clamp((elapsed + 1) / Math.max(1, w.endFrame - w.startFrame), 0, 1),
-                      ),
-                    ),
-                  )
-                  .join('')
-              : v.text;
-        const glitch =
-          d.preset === 'glitch-impact' && isActive && elapsed < 5 ? '3px 0 #ff397a,-3px 0 #4ef5ff,' : '';
-        const glow =
-          d.glow * scale * (d.preset === 'neon-glow' && isActive ? 0.6 + 0.4 * Math.sin(t * Math.PI) : 1);
-        const shadows =
-          glitch +
-          '0 ' +
-          2 * scale +
-          'px ' +
-          d.shadowBlur * scale +
-          'px ' +
-          d.shadow +
-          (glow > 0 && isActive ? ',0 0 ' + glow + 'px ' + d.highlight : '');
-        const gradient = d.gradient && (isActive || v.strong);
-        return (
+    <>
+      <div
+        style={{
+          position: 'absolute',
+          left: d.x + '%',
+          top: mainCenter,
+          width: boxWidth,
+          height: layout.height,
+          transform: 'translate(-50%,-50%) translateY(' + (1 - enter) * intro * d.intensity * scale + 'px)',
+          opacity: groupOpacity,
+          pointerEvents: 'none',
+        }}
+      >
+        {d.backgroundOpacity > 0 && (
           <div
-            key={i}
             style={{
               position: 'absolute',
-              left: v.x,
-              top: v.y,
-              width: v.w,
-              height: v.h,
-              display: 'flex',
-              justifyContent: 'center',
-              alignItems: 'center',
-              transform,
-              opacity,
-              fontFamily: '"' + v.font + '"',
-              fontWeight: v.weight,
-              fontStyle: v.italic ? 'italic' : 'normal',
-              fontSize: v.size,
-              lineHeight: d.lineHeight,
-              letterSpacing: d.letterSpacing * scale,
-              whiteSpace: 'nowrap',
-              color,
-              WebkitTextStroke: d.strokeWidth * scale + 'px ' + d.stroke,
-              paintOrder: 'stroke fill',
-              textShadow: shadows,
-              transformOrigin: 'center',
-              ...(gradient
-                ? {
-                    backgroundImage: 'linear-gradient(100deg,' + d.highlight + ',' + d.gradientEnd + ')',
-                    WebkitBackgroundClip: 'text',
-                    WebkitTextFillColor: 'transparent',
-                    WebkitTextStroke: '0',
-                    textShadow: 'none',
-                  }
-                : {}),
+              inset: -d.padding * scale,
+              borderRadius: d.radius * scale,
+              background: d.background,
+              opacity: d.backgroundOpacity,
             }}
-          >
-            {text}
-            {d.preset === 'typewriter' && isActive && Math.floor(elapsed / 3) % 2 === 0 ? (
-              <span style={{ color: d.highlight, position: 'absolute', right: -4 }}>▏</span>
-            ) : null}
-            {(d.preset === 'animated-underline' ||
-              d.preset === 'handwritten' ||
-              d.preset === 'luxury-editorial') &&
-              (isActive || v.strong) && (
-                <div
-                  style={{
-                    position: 'absolute',
-                    height: Math.max(2, 4 * scale),
-                    background: d.highlight,
-                    left: '4%',
-                    bottom: 0,
-                    width: 92 * (spoken ? Math.min(1, t * 1.6) : 0) + '%',
-                    borderRadius: 10,
-                  }}
-                />
+          />
+        )}
+        {d.preset === 'moving-pill' && pill && (
+          <div
+            style={{
+              position: 'absolute',
+              left: pillX,
+              top: pillY,
+              width: pillW,
+              height: pillH,
+              background: d.highlight,
+              borderRadius: d.radius * scale,
+              boxShadow: '0 2px 10px #0003',
+            }}
+          />
+        )}
+        {layout.words.map((v, i) => {
+          const w = v.word,
+            isActive = i === active,
+            spoken = frame >= w.startFrame,
+            elapsed = Math.max(0, frame - w.startFrame);
+          const t = clamp(elapsed / (animFrames || 1), 0, 1);
+          const bounce = spring({
+            frame: Math.round(elapsed * d.speed),
+            fps,
+            config: { damping: 12, stiffness: 200, mass: 0.55 },
+            durationInFrames: 14,
+          });
+          let transform = 'none',
+            opacity = 1;
+          let color = w.color ?? ((isActive || v.strong) && !isMinimal ? d.highlight : d.color);
+          if (d.preset === 'moving-pill') color = w.color ?? (isActive ? d.background : d.color);
+          if (d.preset === 'viral-pop' || d.preset === 'gradient-pop')
+            transform = isActive
+              ? 'scale(' +
+                (1 + (Math.max(0, 1 - t) * 0.22 + Math.max(0, bounce - 1) * 0.3) * d.intensity) +
+                ')'
+              : 'none';
+          if (d.preset === 'bold-impact')
+            transform = isActive ? 'scale(' + (1 + (1 - t) * 0.2 * d.intensity) + ')' : 'none';
+          if (d.preset === 'bold-outline')
+            transform = isActive
+              ? 'translateY(' +
+                -5 * Math.sin(t * Math.PI) * scale * d.intensity +
+                'px) scale(' +
+                (1 + 0.08 * Math.sin(t * Math.PI) * d.intensity) +
+                ')'
+              : 'none';
+          if (d.preset === 'kinetic-stack') {
+            transform =
+              'translateX(' +
+              (!spoken ? 0 : (1 - t) * (i % 2 === 0 ? -42 : 42) * d.intensity * scale) +
+              'px) rotate(' +
+              (isActive ? (1 - t) * (i % 2 === 0 ? -5 : 5) : 0) * d.intensity +
+              'deg)';
+            opacity = spoken ? 1 : 0;
+          }
+          if (d.preset === 'progressive') {
+            opacity = spoken ? 1 : 0;
+            transform = 'translateY(' + (1 - t) * 14 * d.intensity * scale + 'px)';
+          }
+          if (d.preset === 'luxury-editorial') {
+            opacity = spoken ? clamp(0.25 + t, 0, 1) : 0.25;
+            transform = 'translateY(' + (spoken ? (1 - t) * 14 : 0) * d.intensity * scale + 'px)';
+          }
+          if (d.preset === 'mixed-type') {
+            opacity = spoken ? 1 : 0.35;
+            transform =
+              v.strong && isActive
+                ? 'rotate(' +
+                  -4 * (1 - t) * d.intensity +
+                  'deg) scale(' +
+                  (1 + 0.13 * Math.sin(t * Math.PI) * d.intensity) +
+                  ')'
+                : 'none';
+          }
+          if (d.preset === 'cinematic-title') {
+            opacity = spoken ? clamp(0.25 + t, 0, 1) : 0.2;
+            transform = 'scaleX(' + (1 + (spoken ? (1 - t) * 0.11 : 0) * d.intensity) + ')';
+          }
+          if (d.preset === 'neon-glow')
+            transform = isActive ? 'scale(' + (1 + 0.09 * Math.sin(t * Math.PI) * d.intensity) + ')' : 'none';
+          if (d.preset === 'word-spotlight') opacity = isActive ? 1 : 0.28;
+          if (d.preset === 'minimal-premium') opacity = isActive ? 1 : spoken ? 0.94 : 0.72;
+          if (d.preset === 'typewriter') opacity = spoken ? 1 : 0;
+          if (d.preset === 'handwritten')
+            transform = isActive ? 'rotate(' + -3 * (1 - t) * d.intensity + 'deg)' : 'none';
+          if (d.preset === 'glitch-impact' && isActive && elapsed < 5)
+            transform = 'translateX(' + Math.sin(elapsed * 5) * 6 * d.intensity * scale + 'px)';
+          if (w.animation && w.animation !== 'inherit') {
+            transform = 'none';
+            opacity = spoken ? 1 : 0;
+            if (w.animation === 'pop' && isActive)
+              transform = 'scale(' + (1 + 0.22 * (1 - t) * d.intensity) + ')';
+            if (w.animation === 'slide' && isActive)
+              transform = 'translateX(' + -30 * (1 - t) * scale * d.intensity + 'px)';
+            if (w.animation === 'bounce' && isActive)
+              transform = 'translateY(' + -16 * Math.sin(t * Math.PI) * scale * d.intensity + 'px)';
+            if (w.animation === 'shake' && isActive)
+              transform = 'translateX(' + Math.sin(elapsed * 2.4) * 8 * (1 - t) * scale * d.intensity + 'px)';
+            if (w.animation === 'spin' && isActive)
+              transform = 'rotate(' + -22 * (1 - t) * d.intensity + 'deg)';
+            if (w.animation === 'fade' && isActive) opacity = t;
+          }
+          // A short exposure blur only during moving frames, not the entire caption.
+          const blur =
+            (d.motionBlur ?? 0) *
+            scale *
+            d.intensity *
+            (transform === 'none' || !isActive ? 0 : Math.max(0, 1 - t) * 7);
+          const glyphs = units(v.text),
+            text =
+              d.preset === 'typewriter' && isActive && (!w.animation || w.animation === 'inherit')
+                ? glyphs
+                    .slice(
+                      0,
+                      Math.max(
+                        1,
+                        Math.ceil(
+                          glyphs.length * clamp((elapsed + 1) / Math.max(1, w.endFrame - w.startFrame), 0, 1),
+                        ),
+                      ),
+                    )
+                    .join('')
+                : v.text;
+          const glitch =
+            d.preset === 'glitch-impact' &&
+            isActive &&
+            elapsed < 5 &&
+            (!w.animation || w.animation === 'inherit')
+              ? '3px 0 #ff397a,-3px 0 #4ef5ff,'
+              : '';
+          const glow =
+            d.glow * scale * (d.preset === 'neon-glow' && isActive ? 0.6 + 0.4 * Math.sin(t * Math.PI) : 1);
+          const shadows =
+            glitch +
+            '0 ' +
+            2 * scale +
+            'px ' +
+            d.shadowBlur * scale +
+            'px ' +
+            d.shadow +
+            (glow > 0 && isActive ? ',0 0 ' + glow + 'px ' + d.highlight : '');
+          const gradient = d.gradient && (isActive || v.strong);
+          return (
+            <div
+              key={i}
+              style={{
+                position: 'absolute',
+                left: v.x,
+                top: v.y,
+                width: v.w,
+                height: v.h,
+                display: 'flex',
+                justifyContent: 'center',
+                alignItems: 'center',
+                transform,
+                filter: blur > 0.05 ? 'blur(' + blur + 'px)' : undefined,
+                gap: v.word.icon ? 4 * scale : 0,
+                opacity,
+                fontFamily: '"' + v.font + '"',
+                fontWeight: v.weight,
+                fontStyle: v.italic ? 'italic' : 'normal',
+                fontSize: v.size,
+                lineHeight: d.lineHeight,
+                letterSpacing: d.letterSpacing * scale,
+                whiteSpace: 'nowrap',
+                color,
+                WebkitTextStroke: d.strokeWidth * scale + 'px ' + d.stroke,
+                paintOrder: 'stroke fill',
+                textShadow: shadows,
+                transformOrigin: 'center',
+                ...(gradient
+                  ? {
+                      backgroundImage: 'linear-gradient(100deg,' + d.highlight + ',' + d.gradientEnd + ')',
+                      WebkitBackgroundClip: 'text',
+                      WebkitTextFillColor: 'transparent',
+                      WebkitTextStroke: '0',
+                      textShadow: 'none',
+                    }
+                  : {}),
+              }}
+            >
+              {text}
+              {w.icon && (
+                <CaptionIcon icon={w.icon} size={v.size * 0.85} progress={spoken ? Math.min(1, bounce) : 0} />
               )}
-          </div>
-        );
-      })}
-    </div>
+              {d.preset === 'typewriter' &&
+              isActive &&
+              (!w.animation || w.animation === 'inherit') &&
+              Math.floor(elapsed / 3) % 2 === 0 ? (
+                <span style={{ color: d.highlight, position: 'absolute', right: -4 }}>▏</span>
+              ) : null}
+              {(d.preset === 'animated-underline' ||
+                d.preset === 'handwritten' ||
+                d.preset === 'luxury-editorial') &&
+                (isActive || v.strong) && (
+                  <div
+                    style={{
+                      position: 'absolute',
+                      height: Math.max(2, 4 * scale),
+                      background: d.highlight,
+                      left: '4%',
+                      bottom: 0,
+                      width: 92 * (spoken ? Math.min(1, t * 1.6) : 0) + '%',
+                      borderRadius: 10,
+                    }}
+                  />
+                )}
+            </div>
+          );
+        })}
+      </div>
+      {secondary}
+    </>
   );
 }
 export function CaptionSample({ design }: { design: CaptionDesign }) {

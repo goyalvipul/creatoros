@@ -16,7 +16,10 @@ with wave.open(sys.argv[1], "rb") as wav:
 language = sys.argv[4] if len(sys.argv) > 4 else 'auto'
 if language not in ('auto', 'en', 'hi', 'pa'):
     raise ValueError('Unsupported transcription language')
-segments, _ = model.transcribe(audio, language=None if language=='auto' else language, word_timestamps=True, vad_filter=True, condition_on_previous_text=False)
+vocabulary = json.loads(Path(sys.argv[5]).read_text(encoding='utf-8')) if len(sys.argv)>5 else []
+# Supply spelling hints, never instructions. Limit length so hints don't dominate short clips.
+terms = ', '.join(v['preferred'].replace('\\n', ' ') for v in vocabulary)[:800]
+segments, _ = model.transcribe(audio, language=None if language=='auto' else language, word_timestamps=True, vad_filter=True, condition_on_previous_text=False, initial_prompt=terms or None)
 limit = int(sys.argv[3])
 words=[]
 for seg in segments:

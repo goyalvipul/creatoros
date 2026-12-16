@@ -44,6 +44,10 @@ if (spec.autoTranscribe) {
   status('Whisper — transcribing word timestamps locally');
   if (!process.env.UGC_WHISPER_PYTHON || !process.env.UGC_WHISPER_MODEL)
     throw Error('Configure local Whisper Python and model directory on the selected worker.');
+  await writeFile(
+    join(dir, 'caption-vocabulary.json'),
+    JSON.stringify(spec.style.captionDesign?.vocabulary ?? []),
+  );
   await exec(
     process.env.UGC_WHISPER_PYTHON,
     [
@@ -52,6 +56,7 @@ if (spec.autoTranscribe) {
       join(dir, 'words.json'),
       String(spec.durationFrames),
       spec.style.captionDesign?.language || 'auto',
+      join(dir, 'caption-vocabulary.json'),
     ],
     {
       timeout: 15 * 60000,
@@ -61,6 +66,7 @@ if (spec.autoTranscribe) {
   );
   spec.words = JSON.parse(await readFile(join(dir, 'words.json'), 'utf8'));
   spec.autoTranscribe = false;
+  delete spec.captionTranslation;
 }
 if (spec.autoBeats) {
   status('Detecting rhythmic audio onsets');

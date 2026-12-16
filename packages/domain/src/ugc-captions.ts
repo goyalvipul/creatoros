@@ -37,6 +37,83 @@ export const captionPresetIds = [
   'animated-underline',
 ] as const;
 const color = z.string().regex(/^#[0-9a-fA-F]{6}$/);
+export const wordAnimations = ['inherit', 'none', 'pop', 'slide', 'bounce', 'shake', 'spin', 'fade'] as const;
+export const captionIcons = [
+  'sparkles',
+  'star',
+  'heart',
+  'fire',
+  'bolt',
+  'check',
+  'arrow',
+  'emoji-smile',
+  'emoji-love',
+  'emoji-fire',
+  'emoji-clap',
+  'emoji-wow',
+] as const;
+export const captionVocabularySchema = z
+  .array(
+    z
+      .object({ heard: z.string().trim().min(1).max(80), preferred: z.string().trim().min(1).max(80) })
+      .strict(),
+  )
+  .max(60);
+export const captionFontUploadSchema = z
+  .object({
+    name: z.string().trim().min(1).max(80),
+    format: z.enum(['woff2', 'ttf', 'otf']),
+    data: z
+      .string()
+      .min(20)
+      .max(349528)
+      .regex(/^[A-Za-z0-9+/]+={0,2}$/)
+      .refine((v) => v.length % 4 === 0),
+    use: z.enum(['main', 'accent', 'both']),
+  })
+  .strict()
+  .superRefine((f, c) => {
+    try {
+      const b = atob(f.data),
+        v = (i: number) => b.charCodeAt(i);
+      const magic = b.slice(0, 4);
+      const length = v(8) * 16777216 + v(9) * 65536 + v(10) * 256 + v(11);
+      if (
+        b.length > 262144 ||
+        b.length < 48 ||
+        (f.format === 'woff2'
+          ? magic !== 'wOF2' || length !== b.length
+          : f.format === 'otf'
+            ? magic !== 'OTTO'
+            : magic !== String.fromCharCode(0, 1, 0, 0))
+      )
+        c.addIssue({
+          code: 'custom',
+          message: 'Invalid or oversized font; use a licensed WOFF2, TTF or OTF up to 256 KiB.',
+        });
+    } catch {
+      c.addIssue({ code: 'custom', message: 'Invalid font encoding.' });
+    }
+  });
+export const translationCueSchema = z
+  .object({
+    startFrame: z.number().int().min(0).max(3600),
+    endFrame: z.number().int().min(1).max(3600),
+    text: z.string().trim().min(1).max(300),
+  })
+  .strict()
+  .refine((c) => c.endFrame > c.startFrame);
+export const captionTranslationSchema = z
+  .object({
+    language: z.enum(['en', 'hi', 'pa', 'es', 'fr', 'de']),
+    mode: z.enum(['off', 'bilingual', 'translated']),
+    cues: z.array(translationCueSchema).max(400),
+  })
+  .strict();
+export type CaptionTranslation = z.infer<typeof captionTranslationSchema>;
+export type CaptionFontUpload = z.infer<typeof captionFontUploadSchema>;
+export type CaptionVocabulary = z.infer<typeof captionVocabularySchema>;
+
 export const captionDesignSchema = z
   .object({
     preset: z.enum(captionPresetIds),
@@ -70,6 +147,9 @@ export const captionDesignSchema = z
     maxWords: z.number().int().min(1).max(10),
     autoEmphasis: z.boolean(),
     language: z.enum(['auto', 'en', 'hi', 'pa']),
+    motionBlur: z.number().min(0).max(1).optional(),
+    vocabulary: captionVocabularySchema.optional(),
+    customFont: captionFontUploadSchema.optional(),
   })
   .strict();
 export type CaptionDesign = z.infer<typeof captionDesignSchema>;
@@ -79,6 +159,9 @@ export const captionWordFields = {
   color: color.optional(),
   breakBefore: z.boolean().optional(),
   joinPrevious: z.boolean().optional(),
+  animation: z.enum(wordAnimations).optional(),
+  icon: z.enum(captionIcons).optional(),
+  hidden: z.boolean().optional(),
 };
 export type CaptionWord = {
   text: string;
@@ -88,6 +171,9 @@ export type CaptionWord = {
   color?: string;
   breakBefore?: boolean;
   joinPrevious?: boolean;
+  animation?: (typeof wordAnimations)[number];
+  icon?: (typeof captionIcons)[number];
+  hidden?: boolean;
 };
 const defaults: CaptionDesign = {
   preset: 'viral-pop',
@@ -363,6 +449,7 @@ export const defaultCaptionDesign = captionPresets[0]!.design;
 export function captionPhrases<T extends CaptionWord>(words: T[], maxWords = 5): T[][] {
   const groups: T[][] = [];
   for (const w of words) {
+    if (w.hidden) continue;
     const last = groups.at(-1),
       prev = last?.at(-1);
     const pause = prev ? w.startFrame - prev.endFrame : 0;
@@ -501,4 +588,114 @@ export function exportCaptionSrt(words: CaptionWord[], maxWords = 5) {
       )
       .join('\n\n') + '\n'
   );
+}
+
+const fillerTokens = new Set([
+  'um',
+  'umm',
+  'uh',
+  'uhh',
+  'erm',
+  'hmm',
+  'ah',
+  'अं',
+  'उम्',
+  'हम्म',
+  'ਉਮ',
+  'ਅੰ',
+  'ਹੰਮ',
+]);
+export function isCaptionFiller(text: string) {
+  return fillerTokens.has(
+    text
+      .normalize('NFKC')
+      .toLocaleLowerCase()
+      .replace(/^[\p{P}\s]+|[\p{P}\s]+$/gu, ''),
+  );
+}
+export function applyCaptionVocabulary<T extends CaptionWord>(
+  words: T[],
+  vocabulary: CaptionVocabulary = [],
+): T[] {
+  // Correct exact, whole token matches, not substrings. Whisper uses all preferred terms as hints.
+  const key = (s: string) => s.normalize('NFKC').toLocaleLowerCase();
+  const map = new Map(vocabulary.map((v) => [key(v.heard), v.preferred]));
+  return words.map((w) => {
+    const m = /^([\p{P}]*)(.*?)([\p{P}]*)$/u.exec(w.text);
+    const preferred = m ? map.get(key(m[2]!)) : undefined;
+    if (!preferred || !m || m[1]!.length + preferred.length + m[3]!.length > 100) return w;
+    return { ...w, text: m[1] + preferred + m[3] };
+  });
+}
+export function captionTranslationCues(words: CaptionWord[], maxWords: number) {
+  const groups = captionPhrases(words, maxWords);
+  // Translation cues may not overlap even when Whisper's individual words do.
+  return groups
+    .map((g, i) => ({
+      startFrame: g[0]!.startFrame,
+      endFrame: Math.min(Math.max(...g.map((w) => w.endFrame)), groups[i + 1]?.[0]?.startFrame ?? 3600),
+      text: g.map((w) => w.text).join(' '),
+    }))
+    .filter((g) => g.endFrame > g.startFrame);
+}
+export function importTranslationSrt(text: string, duration: number) {
+  if (!text.trim() || text.length > 500000) throw Error('SRT is empty or too large.');
+  const cues: CaptionTranslation['cues'] = [];
+  for (const block of text
+    .replace(/^\uFEFF/, '')
+    .trim()
+    .split(/\r?\n\s*\r?\n/)) {
+    const lines = block.split(/\r?\n/),
+      idx = lines.findIndex((l) => l.includes('-->'));
+    if (idx < 0) throw Error('Missing SRT timing line.');
+    const [a, b] = lines[idx]!.split('-->'),
+      startFrame = parseTime(a ?? ''),
+      endFrame = parseTime(b ?? '');
+    if (startFrame < (cues.at(-1)?.endFrame ?? 0) || endFrame <= startFrame || endFrame > duration)
+      throw Error('SRT cues overlap or exceed the source duration.');
+    cues.push(
+      translationCueSchema.parse({
+        startFrame,
+        endFrame,
+        text: lines
+          .slice(idx + 1)
+          .join(' ')
+          .replace(/<\/?(?:b|i|u)>/gi, '')
+          .trim(),
+      }),
+    );
+    if (cues.length > 400) throw Error('SRT exceeds the 400 cue limit.');
+  }
+  return cues;
+}
+export function exportTranslationSrt(cues: CaptionTranslation['cues']) {
+  return (
+    cues
+      .map((c, i) => String(i + 1) + '\n' + stamp(c.startFrame) + ' --> ' + stamp(c.endFrame) + '\n' + c.text)
+      .join('\n\n') + '\n'
+  );
+}
+
+export function captionDownloadDecision(
+  intent: { runId: string; campaignId: string } | null,
+  job:
+    { id: string; campaignId: string; status: string; exportId?: string; mode?: string } | null | undefined,
+  exports: { id: string; campaignId: string }[],
+): { action: 'wait' } | { action: 'clear' } | { action: 'download'; id: string } {
+  if (
+    !intent ||
+    !job ||
+    job.id !== intent.runId ||
+    job.campaignId !== intent.campaignId ||
+    job.mode !== 'caption-render'
+  )
+    return { action: 'wait' };
+  if (['FAILED', 'STOPPED', 'CANCELLED'].includes(job.status)) return { action: 'clear' };
+  if (
+    job.status !== 'SUCCEEDED' ||
+    !job.exportId ||
+    !exports.some((e) => e.id === job.exportId && e.campaignId === intent.campaignId)
+  )
+    return { action: 'wait' };
+  return { action: 'download', id: job.exportId };
 }

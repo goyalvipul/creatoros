@@ -1,4 +1,5 @@
 'use client';
+import { captionDownloadDecision } from '@creatoros/domain/ugc-captions';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import type { SmartExport } from './ugc-smart-editor';
@@ -129,6 +130,27 @@ export function UgcV2Studio({ brandId, brandName }: { brandId: string; brandName
   const [saving, setSaving] = useState(false);
   const serverPath = '/comfy/ugc/workspaces/' + brandId;
   const running = shared?.run?.status === 'QUEUED' || shared?.run?.status === 'RUNNING';
+  const [captionDownload, setCaptionDownload] = useState<{ runId: string; campaignId: string } | null>(null);
+  const downloadedCaptionRun = useRef('');
+  useEffect(() => {
+    const decision = captionDownloadDecision(captionDownload, shared?.run, shared?.exports ?? []);
+    if (decision.action === 'wait') return;
+    setCaptionDownload(null);
+    if (
+      decision.action === 'clear' ||
+      !captionDownload ||
+      downloadedCaptionRun.current === captionDownload.runId
+    )
+      return;
+    downloadedCaptionRun.current = captionDownload.runId;
+    const a = document.createElement('a');
+    a.href = '/api/v1/comfy/ugc/exports/' + encodeURIComponent(decision.id) + '?download=1';
+    a.download = 'kemokem-' + decision.id + '.mp4';
+    document.body.append(a);
+    a.click();
+    a.remove();
+  }, [captionDownload, shared]);
+
   const pollPaused = useRef(false);
   const [pick, setPick] = useState('');
   const [newAsset, setNewAsset] = useState('');
@@ -768,6 +790,7 @@ export function UgcV2Studio({ brandId, brandName }: { brandId: string; brandName
       | 'caption-transcribe'
       | 'caption-render',
     shotId?: string,
+    downloadCaption = false,
   ) {
     await flush();
     const d = profile.data?.productionDefaults?.voiceStudio;
@@ -786,6 +809,8 @@ export function UgcV2Studio({ brandId, brandName }: { brandId: string; brandName
         : undefined,
     });
     adopt(data);
+    if (downloadCaption && mode === 'caption-render' && data.run?.id && data.run.campaignId === id)
+      setCaptionDownload({ runId: data.run.id, campaignId: id });
     if (mode === 'caption-transcribe' || mode === 'caption-render') setTab('Captions');
     else if (mode === 'analyze' || mode === 'smart' || mode === 'assemble' || mode === 'creative')
       setTab('Final edit');
@@ -2391,7 +2416,8 @@ export function UgcV2Studio({ brandId, brandName }: { brandId: string; brandName
                   captionDrafts: { ...latest.captionDrafts, [spec.sourceExportId]: spec },
                 });
               }}
-              onRun={(spec, mode) =>
+              progress={shared?.run?.processing?.stage || shared?.run?.detail}
+              onRun={(spec, mode, download) =>
                 void run(
                   mode === 'caption-transcribe'
                     ? 'Queueing caption transcription'
@@ -2402,7 +2428,7 @@ export function UgcV2Studio({ brandId, brandName }: { brandId: string; brandName
                       captionSourceId: spec.sourceExportId,
                       captionDrafts: { ...latest.captionDrafts, [spec.sourceExportId]: spec },
                     });
-                    await startServer(c.id, mode);
+                    await startServer(c.id, mode, undefined, download);
                   },
                 )
               }

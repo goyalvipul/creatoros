@@ -73,6 +73,7 @@ import {
 } from '@creatoros/services';
 import {
   getUgcWorkspace,
+  translateCaptionPhrases,
   getCreativeTemplates,
   saveCreativeTemplate,
   deleteCreativeTemplate,
@@ -239,6 +240,24 @@ export async function comfyRoutes(app: FastifyInstance, deps: AppDeps): Promise<
     },
     ({ ctx, params }) => deleteCreativeTemplate(ctx, params.brandId, params.id),
   );
+  route(
+    {
+      method: 'POST',
+      url: '/comfy/ugc/captions/translate',
+      tag: 'ComfyUI',
+      summary: 'Translate caption text with explicit Gemini consent',
+      role: 'OWNER',
+      body: z
+        .object({
+          language: z.enum(['en', 'hi', 'pa', 'es', 'fr', 'de']),
+          phrases: z.array(z.string().trim().min(1).max(300)).min(1).max(400),
+          acceptBillable: z.literal(true),
+        })
+        .strict(),
+      bodyLimit: 128 * 1024,
+    },
+    ({ ctx, body }) => translateCaptionPhrases(ctx, body),
+  );
   app.get('/comfy/ugc/workspaces/:brandId/creative-photo/:campaignId/:assetId', async (req, reply) => {
     if (!req.session) throw unauthorized();
     if (req.session.role !== 'OWNER') throw forbidden();
@@ -259,6 +278,13 @@ export async function comfyRoutes(app: FastifyInstance, deps: AppDeps): Promise<
     if (req.session.role !== 'OWNER') throw forbidden();
     const { id } = idParam.parse(req.params);
     const file = await openUgcExport(ctxFor(deps, req), id);
+    if (
+      z
+        .object({ download: z.literal('1').optional() })
+        .passthrough()
+        .parse(req.query).download === '1'
+    )
+      reply.header('content-disposition', 'attachment; filename="kemokem-' + id + '.mp4"');
     return sendUgcVideo(reply, req.headers.range, file);
   });
 

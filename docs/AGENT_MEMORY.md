@@ -222,3 +222,5 @@ V2 video workflows can select an approved saved VoiceStudio profile and speed fo
 UGC clean exports: the workspace no longer injects a default disclosure overlay or reserves opening frames for it. Explicit assembly API text remains optional; users can add their own creative text overlays. Existing baked-in exports require reassembly from source shots. Publication disclosure controls remain separate and unchanged. Deploy the matching Windows worker bundle with the server.
 
 Caption Studio P0 candidate: see docs/kemokem-video-processing.md. Dedicated UGC Captions tab, 17 frame-driven styles/15 font families, persistent source-specific draft, separate transcript-only worker receipt, SRT and creator-scoped presets. Requires matching Windows agent and renderer checkout; no production changes yet.
+
+Caption Studio P1: motion-dependent blur, per-word animation/SVG icons, local vocabulary and reversible filler hiding, optional text-only Gemini translation or SRT bilingual tracks, bounded licensed custom fonts and exact-job Render & Download. See docs/kemokem-video-processing.md. No migration; matching Windows worker/renderer update needed.

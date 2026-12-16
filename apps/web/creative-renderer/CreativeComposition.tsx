@@ -161,7 +161,7 @@ export function CreativeComposition({ spec, src, photos, guides = false, muted =
         <Track key={t.id} track={t} spec={spec} photos={photos} />
       ))}
       {style.captionDesign && style.captions !== 'none' && (
-        <CaptionLayer words={spec.words} design={style.captionDesign} />
+        <CaptionLayer words={spec.words} design={style.captionDesign} translation={spec.captionTranslation} />
       )}
       {!style.captionDesign && style.captions !== 'none' && group && (
         <div

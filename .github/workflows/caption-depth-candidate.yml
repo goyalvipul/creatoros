@@ -1,0 +1,35 @@
+name: Caption depth candidate diagnostics
+on:
+  push:
+    branches:
+      - quality-preview/caption-depth-live
+permissions:
+  contents: read
+concurrency:
+  group: caption-depth-candidate
+  cancel-in-progress: true
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Report formatting corrections
+        run: |
+          git fetch --no-tags origin main
+          git diff --name-only -z origin/main HEAD -- '*.ts' '*.tsx' '*.mjs' '*.md' | xargs -0 -r pnpm exec prettier --write
+          git diff
+      - run: pnpm --filter @creatoros/domain test:unit
+      - run: pnpm --filter @creatoros/domain typecheck
+      - run: pnpm --filter @creatoros/services typecheck
+      - run: pnpm --filter @creatoros/api typecheck
+      - run: pnpm --filter @creatoros/web typecheck
+      - run: python3 -m py_compile apps/web/creative-renderer/depth-mask.py

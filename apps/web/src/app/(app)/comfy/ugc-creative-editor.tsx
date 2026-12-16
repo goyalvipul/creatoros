@@ -448,6 +448,7 @@ export function CreativeEditor({
                     onClick={() => {
                       const source = ready.find((e) => e.id === spec.sourceExportId);
                       if (
+                        !!spec.sourceGaps?.length ||
                         source?.editKind !== 'original' ||
                         spec.durationFrames !== Math.round(c.duration * 30)
                       ) {
@@ -488,7 +489,7 @@ export function CreativeEditor({
                   mainPreview.current?.seekTo(n);
                 }}
                 frame={() => mainPreview.current?.getCurrentFrame() ?? 0}
-                change={(animations) => set({ animations })}
+                change={set}
               />
               <div className="space-y-2" aria-label="Visual overlay tracks">
                 {spec.tracks.map((t) => (

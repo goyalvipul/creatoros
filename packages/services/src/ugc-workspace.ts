@@ -4,7 +4,7 @@ import {
   type CaptionDepthMode,
 } from '@creatoros/domain/ugc-captions';
 import { randomUUID } from 'node:crypto';
-import { animationPlanSchema } from '@creatoros/domain/animation';
+import { animationPlanSchema, requiredAnimationSlots } from '@creatoros/domain/animation';
 import {
   creativeCompositionSchema,
   captionDraftsSchema,
@@ -250,6 +250,16 @@ function parseCampaigns(raw: string): Campaign[] {
       c.shots.at(-1)?.endSec !== c.duration
     )
       throw badRequest('Invalid campaign timeline.');
+    if (
+      c.animationPlan?.some(
+        (a) =>
+          a.endFrame > Math.round(c.duration * 30) ||
+          requiredAnimationSlots(a.config).some((i) => !c.assets.some((x) => x.id === a.assets[i])),
+      )
+    )
+      throw badRequest(
+        'Animation plan references unavailable campaign asset IDs or exceeds campaign duration.',
+      );
   }
   return parsed;
 }
@@ -613,7 +623,9 @@ function recipeFor(c: Campaign, mode: Run['mode'] = 'creative'): CreativeRecipe 
   const ids = [
     ...new Set([
       ...c.creative.tracks.flatMap((t) => (t.kind === 'photo' ? [t.assetId] : [])),
-      ...(c.creative.animations ?? []).flatMap((a) => a.assets.filter(Boolean)),
+      ...(c.creative.animations ?? []).flatMap((a) =>
+        requiredAnimationSlots(a.config).map((i) => a.assets[i]!),
+      ),
     ]),
   ];
   const photos = ids.map((assetId) => {

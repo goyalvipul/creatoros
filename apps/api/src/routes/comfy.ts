@@ -6,11 +6,18 @@ import { attachmentHeaders } from '../attachment';
 import multipart from '@fastify/multipart';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
+import { animationResearchBriefSchema } from '@creatoros/domain/animation';
 import { creativeTemplateSchema } from '@creatoros/domain/ugc-creative';
 import { captionDepthModeSchema } from '@creatoros/domain/ugc-captions';
 import {
   productionRunBoard,
   animationJobInput,
+  animationUsage,
+  projectAnimationRenders,
+  animationDesignInput,
+  getAnimationCatalog,
+  matchAnimationCatalog,
+  generateAnimationDraft,
   listAnimationJobs,
   queueAnimationJob,
   stopAnimationJob,
@@ -143,6 +150,65 @@ export async function comfyRoutes(app: FastifyInstance, deps: AppDeps): Promise<
   const route = makeRouter(app, deps);
   const idParam = z.object({ id: uuid });
   const ugcBrand = z.object({ brandId: uuid });
+  route(
+    {
+      method: 'GET',
+      url: '/comfy/animations/:brandId/usage',
+      tag: 'ComfyUI',
+      summary: 'Animation usage and render reliability',
+      role: 'OWNER',
+      params: ugcBrand,
+    },
+    ({ ctx, params }) => animationUsage(ctx, params.brandId),
+  );
+  route(
+    {
+      method: 'GET',
+      url: '/comfy/animations/projects/:id/renders',
+      tag: 'ComfyUI',
+      summary: 'Production project animation assets',
+      role: 'OWNER',
+      params: idParam,
+    },
+    ({ ctx, params }) => projectAnimationRenders(ctx, params.id),
+  );
+
+  route(
+    {
+      method: 'GET',
+      url: '/comfy/animations/:brandId/catalog',
+      tag: 'ComfyUI',
+      summary: 'AI-readable animation capabilities and creator configuration catalog',
+      role: 'OWNER',
+      params: ugcBrand,
+    },
+    ({ ctx, params }) => getAnimationCatalog(ctx, params.brandId),
+  );
+  route(
+    {
+      method: 'POST',
+      url: '/comfy/animations/:brandId/match',
+      tag: 'ComfyUI',
+      summary: 'Rank animations against independent research',
+      role: 'OWNER',
+      params: ugcBrand,
+      body: animationResearchBriefSchema,
+    },
+    ({ ctx, params, body }) => matchAnimationCatalog(ctx, params.brandId, body),
+  );
+  route(
+    {
+      method: 'POST',
+      url: '/comfy/animations/:brandId/design',
+      tag: 'ComfyUI',
+      summary: 'Generate or adapt a validated animation draft from supplied research (billable)',
+      role: 'OWNER',
+      params: ugcBrand,
+      body: animationDesignInput,
+    },
+    ({ ctx, params, body }) => generateAnimationDraft(ctx, params.brandId, body),
+  );
+
   route(
     {
       method: 'GET',

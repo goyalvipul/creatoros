@@ -5,6 +5,8 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import {
   addLongVideoFromLibrary,
+  listLongVideoAnimationRenders,
+  useLongVideoAnimation,
   addLongVideoRef,
   cancelLongVideoScene,
   resetLongVideoGpuAssignments,
@@ -49,6 +51,28 @@ function editor(req: FastifyRequest, deps: AppDeps) {
 }
 
 export function longVideoRoutes(app: FastifyInstance, deps: AppDeps) {
+  app.get('/long-videos/:id/animations', async (req) => {
+    if (!req.session) throw unauthorized();
+    if (req.session.role !== 'OWNER') throw forbidden();
+    const { id } = idParam.parse(req.params);
+    return {
+      data: await listLongVideoAnimationRenders(ctxFor(deps, req), id),
+      meta: { requestId: req.correlationId },
+      error: null,
+    };
+  });
+  app.post('/long-videos/:id/scenes/:sceneId/animation', async (req) => {
+    editor(req, deps);
+    if (req.session?.role !== 'OWNER') throw forbidden();
+    const { id, sceneId } = sceneParam.parse(req.params);
+    const { animationId } = z.object({ animationId: z.uuid() }).strict().parse(req.body);
+    return {
+      data: await useLongVideoAnimation(ctxFor(deps, req), id, sceneId, animationId),
+      meta: { requestId: req.correlationId },
+      error: null,
+    };
+  });
+
   app.get('/long-videos', async (req) => {
     if (!req.session) throw unauthorized();
     const rows = await listLongVideos(ctxFor(deps, req));

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { sql } from '@creatoros/db';
-import type { CreativeRecipe } from '@creatoros/domain/ugc-creative';
+import { sourceDurationFrames, type CreativeRecipe } from '@creatoros/domain/ugc-creative';
 import { readAgentFileBytes } from './agent-file';
 import { badRequest, type Ctx } from './types';
 import { processCreativeMedia, processCaptionTranscript } from './ugc-creative-core';
@@ -17,7 +17,7 @@ export async function creativeSource(ctx: Ctx, brandId: string, campaignId: stri
   if (
     !row ||
     !row.report?.durationSec ||
-    Math.round(row.report.durationSec * 30) !== recipe.composition.durationFrames
+    Math.round(row.report.durationSec * 30) !== sourceDurationFrames(recipe.composition)
   )
     throw badRequest('Choose a validated original or optimized source export with matching duration.');
   if (Number(row.size) > 160 * 1024 * 1024)

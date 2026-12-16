@@ -36,6 +36,7 @@ import { title as titleCase, when } from '@/lib/format';
 import { PROJECT_STAGES, projectStageLabel } from '@/lib/options';
 import { uxV5 } from '@/components/ux-v5-flag';
 import { ProjectWorkspace } from '@/components/project-workspace';
+import { ProjectAnimations } from '@/components/project-animations';
 import { BacklogSource } from '@/components/backlog-source';
 
 const SCENE_STATUSES = ['PLANNED', 'QUEUED', 'RUNNING', 'SUCCEEDED', 'FAILED', 'SELECTED', 'REJECTED'];
@@ -79,6 +80,7 @@ export default function ProjectPage() {
           return (
             <>
               <ProjectWorkspace project={p} id={id} tz={tz} />
+              <ProjectAnimations projectId={id} />
               {p.backlogSource && <BacklogSource source={p.backlogSource} />}
             </>
           );
@@ -147,6 +149,7 @@ export default function ProjectPage() {
               </div>
             )}
 
+            <ProjectAnimations projectId={id} />
             <div className="grid gap-4 lg:grid-cols-3">
               <div className="space-y-4 lg:col-span-2">
                 <Card>

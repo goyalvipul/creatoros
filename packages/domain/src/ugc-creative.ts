@@ -1,5 +1,10 @@
 import { z } from 'zod';
-import { animationClipSchema, animationConfigSchema, requiredAnimationSlots } from './animation';
+import {
+  animationClipSchema,
+  animationConfigSchema,
+  requiredAnimationSlots,
+  type AnimationClip,
+} from './animation';
 import {
   captionDesignSchema,
   captionWordFields,
@@ -111,6 +116,10 @@ export const creativeCompositionSchema = z
     textOverlays: z.array(timedTextSchema).max(16).optional(),
     audioTracks: z.array(timedAudioSchema).max(6).optional(),
     animations: z.array(animationClipSchema).max(12).optional(),
+    sourceGaps: z
+      .array(z.object({ id, startFrame: frame, endFrame: frame }).strict())
+      .max(12)
+      .optional(),
     captionTranslation: captionTranslationSchema.optional(),
     captionSpeakerStyles: captionSpeakerStylesSchema.optional(),
     captionDepth: captionDepthSchema.optional(),
@@ -129,6 +138,34 @@ export const creativeCompositionSchema = z
       c.addIssue({ code: 'custom', message: 'Depth Layer requires a caption-only composition.' });
     if (v.captionAnalyzeSpeakers && (!v.style.captionDesign || !v.words.length || v.autoTranscribe))
       c.addIssue({ code: 'custom', message: 'Speaker analysis requires an existing transcript.' });
+    const gaps = v.sourceGaps ?? [];
+    if (
+      gaps.length &&
+      (v.captionDepth?.enabled ||
+        v.autoTranscribe ||
+        v.autoBeats ||
+        v.captionAnalyzeSpeakers ||
+        sourceDurationFrames(v) < 1 ||
+        new Set(gaps.map((g) => g.id)).size !== gaps.length ||
+        gaps.some(
+          (g, i) =>
+            g.endFrame <= g.startFrame ||
+            g.endFrame > v.durationFrames ||
+            (i > 0 && g.startFrame < gaps[i - 1]!.endFrame) ||
+            !v.animations?.some(
+              (a) =>
+                a.id === g.id &&
+                a.mode === 'replace' &&
+                a.startFrame === g.startFrame &&
+                a.endFrame === g.endFrame,
+            ),
+        ))
+    )
+      c.addIssue({
+        code: 'custom',
+        message:
+          'Inserted clips must match ordered source gaps; analysis and depth are not supported after timeline insertion.',
+      });
     const timed = [...(v.textOverlays ?? []), ...(v.audioTracks ?? []), ...(v.animations ?? [])];
     if (
       new Set(timed.map((t) => t.id)).size !== timed.length ||
@@ -173,6 +210,8 @@ export const creativeRecipeSchema = z
     if (!v.standaloneAspect && v.composition.animations?.some((a) => a.config.aspect !== '9:16'))
       c.addIssue({ code: 'custom', message: 'Campaign animations must use 9:16' });
     if (v.standaloneAspect) {
+      if (v.composition.sourceGaps?.length)
+        c.addIssue({ code: 'custom', message: 'Standalone animations cannot have source gaps' });
       const a = v.composition.animations?.[0];
       if (
         v.transcriptOnly ||
@@ -355,7 +394,88 @@ export const captionDraftsSchema = z
           !!c.style.captionDesign &&
           c.tracks.length === 0 &&
           !c.animations?.length &&
+          !c.sourceGaps?.length &&
           !c.autoBeats,
       ),
     'Invalid source-specific caption drafts',
   );
+
+type Gap = { id: string; startFrame: number; endFrame: number };
+export function sourceDurationFrames(s: { durationFrames: number; sourceGaps?: Gap[] }) {
+  return s.durationFrames - (s.sourceGaps ?? []).reduce((n, g) => n + g.endFrame - g.startFrame, 0);
+}
+/** Map the immutable source to output segments, omitting inserted silent intervals. */
+export function sourceVideoSegments(s: CreativeComposition) {
+  const result: { from: number; durationInFrames: number; trimBefore: number }[] = [];
+  let cursor = 0,
+    source = 0;
+  for (const g of s.sourceGaps ?? []) {
+    const n = g.startFrame - cursor;
+    if (n > 0) result.push({ from: cursor, durationInFrames: n, trimBefore: source });
+    source += n;
+    cursor = g.endFrame;
+  }
+  if (cursor < s.durationFrames)
+    result.push({ from: cursor, durationInFrames: s.durationFrames - cursor, trimBefore: source });
+  return result;
+}
+type Range = { startFrame: number; endFrame: number };
+function shiftForInsert<T extends Range>(t: T, at: number, n: number): T {
+  if (t.startFrame < at && t.endFrame > at)
+    throw Error(
+      'Choose a cut between existing text, audio, caption or animation clips. Split a spanning clip first.',
+    );
+  return t.startFrame >= at ? { ...t, startFrame: t.startFrame + n, endFrame: t.endFrame + n } : t;
+}
+export function insertAnimationSegment(s: CreativeComposition, clip: AnimationClip, at: number) {
+  const n = clip.config.durationFrames;
+  if (!Number.isInteger(at) || at < 0 || at > s.durationFrames || s.durationFrames + n > 3600)
+    throw Error('Insertion would exceed the timeline bounds (120 seconds).');
+  if (s.captionDepth?.enabled || s.autoTranscribe || s.autoBeats || s.captionAnalyzeSpeakers)
+    throw Error('Complete analysis and turn off Depth Layer before inserting.');
+  const shift = <T extends Range>(t: T) => shiftForInsert(t, at, n);
+  const a = { ...clip, mode: 'replace' as const, startFrame: at, endFrame: at + n };
+  return creativeCompositionSchema.parse({
+    ...s,
+    durationFrames: s.durationFrames + n,
+    tracks: s.tracks.map(shift),
+    words: s.words.map(shift),
+    textOverlays: s.textOverlays?.map(shift),
+    audioTracks: s.audioTracks?.map(shift),
+    animations: [...(s.animations ?? []).map(shift), a],
+    sourceGaps: [...(s.sourceGaps ?? []).map(shift), { id: a.id, startFrame: at, endFrame: at + n }].sort(
+      (x, y) => x.startFrame - y.startFrame,
+    ),
+    beats: s.beats.map((b) => (b >= at ? b + n : b)),
+    captionTranslation: s.captionTranslation
+      ? { ...s.captionTranslation, cues: s.captionTranslation.cues.map(shift) }
+      : undefined,
+  });
+}
+export function removeAnimationSegment(s: CreativeComposition, id: string) {
+  const g = s.sourceGaps?.find((g) => g.id === id);
+  if (!g)
+    return creativeCompositionSchema.parse({ ...s, animations: s.animations?.filter((a) => a.id !== id) });
+  const n = g.endFrame - g.startFrame;
+  const shift = <T extends Range>(t: T): T => {
+    if (t.startFrame < g.endFrame && t.endFrame > g.startFrame)
+      throw Error('Remove any other clips, audio or captions overlapping this inserted interval first.');
+    return t.startFrame >= g.endFrame ? { ...t, startFrame: t.startFrame - n, endFrame: t.endFrame - n } : t;
+  };
+  return creativeCompositionSchema.parse({
+    ...s,
+    durationFrames: s.durationFrames - n,
+    tracks: s.tracks.map(shift),
+    words: s.words.map(shift),
+    textOverlays: s.textOverlays?.map(shift),
+    audioTracks: s.audioTracks?.map(shift),
+    animations: s.animations?.filter((a) => a.id !== id).map(shift),
+    sourceGaps: s.sourceGaps?.filter((a) => a.id !== id).map(shift),
+    beats: s.beats
+      .filter((b) => b < g.startFrame || b >= g.endFrame)
+      .map((b) => (b >= g.endFrame ? b - n : b)),
+    captionTranslation: s.captionTranslation
+      ? { ...s.captionTranslation, cues: s.captionTranslation.cues.map(shift) }
+      : undefined,
+  });
+}

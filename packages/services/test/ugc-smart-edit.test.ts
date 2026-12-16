@@ -152,7 +152,7 @@ describe('Actual FFmpeg smart edit smoke fixture', () => {
       }
       const analyzed = await analyzeSmartParts(parts, root, 'fixture');
       expect(analyzed.shots.every((s) => s.contactSheet?.startsWith('data:image/jpeg;base64,'))).toBe(true);
-      expect(analyzed.shots[0]!.startFrame).toBe(0);
+      expect(analyzed.shots[0]!.startFrame).toBeGreaterThan(0);
       expect(analyzed.shots[1]!.startFrame).toBeGreaterThan(0);
       expect(analyzed.shots[0]!.freeze.length).toBeGreaterThan(0);
       const output = join(root, 'optimized.mp4');

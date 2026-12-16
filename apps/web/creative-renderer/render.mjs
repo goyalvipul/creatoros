@@ -115,7 +115,36 @@ if (spec.autoBeats) {
   );
   spec.autoBeats = false;
 }
-if (recipe.transcriptOnly) {
+if (recipe.depthPreviewOnly) {
+  if (!spec.captionDepth?.enabled || !process.env.UGC_DEPTH_PYTHON || !process.env.UGC_DEPTH_MODEL)
+    throw Error('Install the local depth runtime on the selected worker.');
+  status('Generating reusable foreground confidence matte');
+  await exec(
+    process.env.UGC_DEPTH_PYTHON,
+    [
+      join(here, 'depth-mask.py'),
+      source,
+      join(dir, 'depth-confidence.mkv'),
+      String(spec.durationFrames),
+      String(spec.captionDepth.threshold),
+      String(spec.captionDepth.feather),
+      spec.captionDepth.mode ?? 'person',
+      'confidence',
+    ],
+    { timeout: 20 * 60000, maxBuffer: 512 * 1024 },
+  );
+  await exec(
+    ff,
+    [
+      '-nostdin', '-v', 'error', '-y', '-i', join(dir, 'depth-confidence.mkv'), '-an',
+      '-c:v', 'libx264', '-crf', '10', '-preset', 'fast', '-pix_fmt', 'yuv420p',
+      '-movflags', '+faststart', join(dir, 'creative.mp4'),
+    ],
+    { timeout: 120000, maxBuffer: 256 * 1024 },
+  );
+  await writeFile(join(dir, 'creative-encoder.json'), JSON.stringify({ encoder: 'cpu' }));
+  await writeFile(join(dir, 'creative-result.json'), JSON.stringify(spec));
+} else if (recipe.transcriptOnly) {
   status('Word-level transcript ready; no video encoded');
   await writeFile(join(dir, 'creative-result.json'), JSON.stringify(spec));
 } else {
@@ -134,8 +163,9 @@ if (recipe.transcriptOnly) {
         String(spec.durationFrames),
         String(spec.captionDepth.threshold),
         String(spec.captionDepth.feather),
+        spec.captionDepth.mode ?? 'person',
       ],
-      { timeout: 8 * 60000, maxBuffer: 512 * 1024 },
+      { timeout: 20 * 60000, maxBuffer: 512 * 1024 },
     );
   }
   const publicDir = join(dir, 'creative-public');

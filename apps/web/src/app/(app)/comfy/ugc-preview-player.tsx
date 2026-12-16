@@ -16,6 +16,8 @@ export function LivePreview({
   playerRef,
   seek,
   muted = false,
+  matteSrc,
+  maskOnly,
 }: {
   spec: Spec;
   src: string;
@@ -25,6 +27,8 @@ export function LivePreview({
   playerRef: RefObject<PlayerRef | null>;
   seek?: { frame: number; serial: number };
   muted?: boolean;
+  matteSrc?: string;
+  maskOnly?: boolean;
 }) {
   const inputProps = useMemo(
     () => ({
@@ -35,8 +39,10 @@ export function LivePreview({
       ),
       guides,
       muted,
+      matteSrc: matteSrc ? new URL(matteSrc, window.location.origin).href : undefined,
+      maskOnly,
     }),
-    [spec, src, photos, guides, muted],
+    [spec, src, photos, guides, muted, matteSrc, maskOnly],
   );
   useEffect(() => {
     const pause = () => {

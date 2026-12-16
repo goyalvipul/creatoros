@@ -156,9 +156,15 @@ export function UgcV2Studio({ brandId, brandName }: { brandId: string; brandName
   // voice/H3 refreshes when post-production has no generation job to monitor.
   const captionOrAssemblyRun =
     running &&
-    ['assemble', 'analyze', 'smart', 'creative', 'caption-transcribe', 'caption-render'].includes(
-      shared?.run?.mode ?? '',
-    );
+    [
+      'assemble',
+      'analyze',
+      'smart',
+      'creative',
+      'caption-transcribe',
+      'caption-render',
+      'caption-depth-preview',
+    ].includes(shared?.run?.mode ?? '');
   const slowProviderPolling = postProduction && !settingsOpen && (!running || captionOrAssemblyRun);
   const workspacePollPolicy = useRef({ running: false, postProduction: false });
   workspacePollPolicy.current = { running: !!running, postProduction };
@@ -820,7 +826,8 @@ export function UgcV2Studio({ brandId, brandName }: { brandId: string; brandName
       | 'smart'
       | 'creative'
       | 'caption-transcribe'
-      | 'caption-render',
+      | 'caption-render'
+      | 'caption-depth-preview',
     shotId?: string,
     downloadCaption = false,
   ) {
@@ -843,7 +850,7 @@ export function UgcV2Studio({ brandId, brandName }: { brandId: string; brandName
     adopt(data);
     if (downloadCaption && mode === 'caption-render' && data.run?.id && data.run.campaignId === id)
       setCaptionDownload({ runId: data.run.id, campaignId: id });
-    if (mode === 'caption-transcribe' || mode === 'caption-render') setTab('Captions');
+    if (['caption-transcribe', 'caption-render', 'caption-depth-preview'].includes(mode)) setTab('Captions');
     else if (mode === 'analyze' || mode === 'smart' || mode === 'assemble' || mode === 'creative')
       setTab('Final edit');
     else if (mode === 'audio' || mode === 'retake') setTab('Audio');
@@ -2439,7 +2446,9 @@ export function UgcV2Studio({ brandId, brandName }: { brandId: string; brandName
               running={
                 !!running &&
                 shared?.run?.campaignId === c.id &&
-                ['caption-render', 'caption-transcribe'].includes(shared.run.mode ?? '')
+                ['caption-render', 'caption-transcribe', 'caption-depth-preview'].includes(
+                  shared.run.mode ?? '',
+                )
               }
               onSave={(spec) => {
                 const latest = get(c.id);
@@ -2453,7 +2462,9 @@ export function UgcV2Studio({ brandId, brandName }: { brandId: string; brandName
                 void run(
                   mode === 'caption-transcribe'
                     ? 'Queueing caption transcription'
-                    : 'Queueing caption render',
+                    : mode === 'caption-depth-preview'
+                      ? 'Queueing foreground matte'
+                      : 'Queueing caption render',
                   async () => {
                     const latest = get(c.id);
                     patch(c.id, {

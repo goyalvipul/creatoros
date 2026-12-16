@@ -383,11 +383,16 @@ func (s *Server) runVideo(ctx context.Context, cancel context.CancelFunc, node, 
 	// Transcript jobs return only bounded JSON, never publish a duplicate MP4.
 	var manifest struct {
 		Body struct {
-			TranscriptOnly bool `json:"transcriptOnly"`
+			TranscriptOnly   bool `json:"transcriptOnly"`
+			DepthPreviewOnly bool `json:"depthPreviewOnly"`
 		} `json:"body"`
 	}
 	manifestRaw, manifestErr := os.ReadFile(filepath.Join(dir, "manifest.json"))
-	if manifestErr == nil && json.Unmarshal(manifestRaw, &manifest) == nil && manifest.Body.TranscriptOnly {
+	if manifestErr != nil || json.Unmarshal(manifestRaw, &manifest) != nil {
+		write(videoStatus{State: "FAILED", Stage: "Invalid processing manifest"})
+		return
+	}
+	if manifest.Body.TranscriptOnly {
 		var receipt struct {
 			TranscriptOnly bool            `json:"transcriptOnly"`
 			Creative       json.RawMessage `json:"creative"`
@@ -401,8 +406,9 @@ func (s *Server) runVideo(ctx context.Context, cancel context.CancelFunc, node, 
 		return
 	}
 	var receipt struct {
-		SHA  string `json:"sha"`
-		Size int64  `json:"size"`
+		SHA              string `json:"sha"`
+		Size             int64  `json:"size"`
+		DepthPreviewOnly bool   `json:"depthPreviewOnly"`
 	}
 	if err != nil || len(result) > 2<<20 || json.Unmarshal(result, &receipt) != nil || !faceSHA.MatchString(receipt.SHA) || receipt.Size <= 0 || receipt.Size > 200<<20 {
 		write(videoStatus{State: "FAILED", Stage: "Invalid output receipt"})
@@ -412,6 +418,21 @@ func (s *Server) runVideo(ctx context.Context, cancel context.CancelFunc, node, 
 	hash, size, err := videoHash(src)
 	if err != nil || hash != receipt.SHA || size != receipt.Size {
 		write(videoStatus{State: "FAILED", Stage: "Output integrity check failed"})
+		return
+	}
+	if manifest.Body.DepthPreviewOnly != receipt.DepthPreviewOnly {
+		write(videoStatus{State: "FAILED", Stage: "Unexpected depth preview receipt"})
+		return
+	}
+	if receipt.DepthPreviewOnly {
+		if size > 64<<20 {
+			write(videoStatus{State: "FAILED", Stage: "Depth preview exceeds size limit"})
+			return
+		}
+		// Return the private job artifact via the signed stream path; never index a mask as a finished video.
+		name := videoPrivate + "/jobs/" + job + "/result.mp4"
+		write(videoStatus{State: "SUCCEEDED", Stage: "Validated private matte ready for transfer", Result: result, Name: name})
+		_ = os.RemoveAll(filepath.Join(dir, "work"))
 		return
 	}
 	name := "ugc-" + job + ".mp4"

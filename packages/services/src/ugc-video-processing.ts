@@ -65,6 +65,7 @@ type Receipt = {
     report?: SmartReport;
     creative?: CreativeComposition;
     transcriptOnly?: boolean;
+    depthPreviewOnly?: boolean;
   };
 };
 export type ProcessingRun = {
@@ -343,8 +344,17 @@ export async function advanceVideoProcessing(
       p.encoder = 'cpu';
       return { bytes: Buffer.alloc(0), creative };
     }
-    if (status.state !== 'SUCCEEDED' || !status.result || status.name !== 'ugc-' + p.jobId + '.mp4')
-      throw badRequest('Invalid processing receipt.');
+    const matteOnly = 'composition' in body && body.depthPreviewOnly === true;
+    const expectedName = matteOnly
+      ? '.kemokem-processing/jobs/' + p.jobId + '/result.mp4'
+      : 'ugc-' + p.jobId + '.mp4';
+    if (
+      status.state !== 'SUCCEEDED' ||
+      !status.result ||
+      status.name !== expectedName ||
+      !!status.result.depthPreviewOnly !== matteOnly
+    )
+      throw badRequest('Invalid processing receipt; verify the selected agent and worker versions.');
     if (p.phase !== 'retrieve') {
       p.phase = 'retrieve';
       p.stage = 'Retrieving verified MP4 from ' + p.label;
@@ -355,7 +365,7 @@ export async function advanceVideoProcessing(
       !/^[a-f0-9]{64}$/.test(result.sha) ||
       !Number.isSafeInteger(result.size) ||
       result.size <= 0 ||
-      result.size > 200 * 1024 * 1024
+      result.size > (matteOnly ? 64 : 200) * 1024 * 1024
     )
       throw badRequest('Invalid remote output size or checksum.');
     const response = await transfer(signedFile(agent, 'stream', status.name), {
@@ -383,7 +393,8 @@ export async function advanceVideoProcessing(
       throw badRequest('Remote output checksum mismatch.');
     if (smart.mode === 'analyze' && !result.plan)
       throw badRequest('Remote analysis did not produce a cut plan.');
-    if (!result.report) throw badRequest('Remote output missing quality report.');
+    if (!result.report && !('composition' in body && body.depthPreviewOnly))
+      throw badRequest('Remote output missing quality report.');
     const creative = 'composition' in body ? creativeCompositionSchema.parse(result.creative) : undefined;
     if (
       creative &&
@@ -392,9 +403,10 @@ export async function advanceVideoProcessing(
         creative.durationFrames !== body.composition.durationFrames)
     )
       throw badRequest('Creative receipt source mismatch.');
-    await ctx.db.execute(
-      sql`update storage_roots set scan_requested_at=now(),updated_at=now() where id=${agent.root.id} and org_id=${ctx.orgId} and state='ACTIVE' and retired_at is null`,
-    );
+    if (!matteOnly)
+      await ctx.db.execute(
+        sql`update storage_roots set scan_requested_at=now(),updated_at=now() where id=${agent.root.id} and org_id=${ctx.orgId} and state='ACTIVE' and retired_at is null`,
+      );
     p.phase = 'done';
     p.stage = 'Verified MP4 returned to Ubuntu';
     p.encoder = result.encoder;

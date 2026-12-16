@@ -57,6 +57,8 @@ export function DeferredUgcPreview({
   seek,
   forceOriginal = false,
   muted = false,
+  matteSrc,
+  maskOnly,
 }: {
   spec: CreativeComposition;
   photos?: Record<string, string>;
@@ -66,6 +68,8 @@ export function DeferredUgcPreview({
   seek?: { frame: number; serial: number };
   forceOriginal?: boolean;
   muted?: boolean;
+  matteSrc?: string;
+  maskOnly?: boolean;
 }) {
   const policy = useUgcPreviewPolicy();
   const [suspended, setSuspended] = useState(false);
@@ -131,6 +135,8 @@ export function DeferredUgcPreview({
             playerRef={playerRef}
             seek={seek}
             muted={muted}
+            matteSrc={matteSrc}
+            maskOnly={maskOnly}
           />
         ) : (
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 p-4 text-center text-white">

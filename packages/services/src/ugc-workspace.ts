@@ -1,4 +1,8 @@
-import { applyCaptionVocabulary } from '@creatoros/domain/ugc-captions';
+import {
+  applyCaptionVocabulary,
+  captionDepthModeSchema,
+  type CaptionDepthMode,
+} from '@creatoros/domain/ugc-captions';
 import { randomUUID } from 'node:crypto';
 import {
   creativeCompositionSchema,
@@ -9,8 +13,8 @@ import {
 } from '@creatoros/domain/ugc-creative';
 import { creativeSource, renderCreativeLocal, transcribeCreativeLocal } from './ugc-creative-media';
 import { readAgentFileBytes } from './agent-file';
-import { mkdir, rename, writeFile, stat } from 'node:fs/promises';
-import { join } from 'node:path';
+import { mkdir, rename, writeFile, lstat } from 'node:fs/promises';
+import { basename, dirname, join, resolve, sep } from 'node:path';
 import { sql } from '@creatoros/db';
 import { z } from 'zod';
 import {
@@ -179,6 +183,7 @@ export const ugcStartInput = z
       'creative',
       'caption-transcribe',
       'caption-render',
+      'caption-depth-preview',
     ]),
     shotId: id.optional(),
     defaultVoice: z
@@ -205,7 +210,8 @@ type Run = {
     | 'smart'
     | 'creative'
     | 'caption-transcribe'
-    | 'caption-render';
+    | 'caption-render'
+    | 'caption-depth-preview';
   originalExportId?: string;
   shotId?: string;
   submitted?: boolean;
@@ -344,7 +350,9 @@ export async function startUgcRun(ctx: Ctx, brandId: string, input: z.infer<type
       (!target || (input.mode === 'shot' && target.type !== 'h3'))
     )
       throw badRequest('Choose a valid shot.');
-    const captionMode = input.mode === 'caption-transcribe' || input.mode === 'caption-render';
+    const captionMode = ['caption-transcribe', 'caption-render', 'caption-depth-preview'].includes(
+      input.mode,
+    );
     if (input.mode === 'creative' || captionMode) {
       if (!c.projectId) throw badRequest('Create a production project before creative rendering.');
       await creativeSource(scoped, brandId, c.id, recipeFor(c, input.mode));
@@ -538,14 +546,43 @@ export async function openUgcExport(ctx: Ctx, exportId: string) {
   const r = await ctx.db.execute(
     sql`select id from ugc_exports where id=${exportId} and org_id=${ctx.orgId} and status='READY'`,
   );
-  if (!r.rows.length) throw notFound('UGC export');
-  const path = join(ctx.env.attachmentsDir, 'ugc-exports', ctx.orgId, exportId + '.mp4');
-  const info = await stat(path).catch(() => null);
+  const row = r.rows[0] as { id: string } | undefined;
+  if (!row) throw notFound('UGC export');
+  const id = uuid.parse(row.id);
+  const path = storedVideoPath(ctx, 'ugc-exports', id + '.mp4');
+  const info = await lstat(path).catch(() => null);
   if (!info?.isFile()) throw notFound('UGC export file');
-  return { path, size: info.size };
+  return { id, path, size: info.size };
+}
+
+// Generated media lives under a server-owned, organization-scoped directory.
+// Reject path components rather than silently translating them to other filenames.
+function storedVideoPath(ctx: Ctx, area: 'ugc-exports' | 'ugc-depth', filename: string) {
+  const orgId = uuid.parse(ctx.orgId);
+  const dir = resolve(ctx.env.attachmentsDir, area, orgId);
+  if (filename !== basename(filename) || !/^[a-zA-Z0-9.-]+\.mp4$/.test(filename))
+    throw badRequest('Invalid generated media filename.');
+  const path = resolve(dir, basename(filename));
+  if (!path.startsWith(dir + sep)) throw badRequest('Invalid generated media path.');
+  return path;
+}
+function mattePath(ctx: Ctx, sourceId: string, mode: CaptionDepthMode) {
+  const id = uuid.parse(sourceId);
+  const quality = captionDepthModeSchema.parse(mode);
+  return storedVideoPath(ctx, 'ugc-depth', id + '-' + quality + '-v1.mp4');
+}
+export async function openUgcMatte(ctx: Ctx, sourceId: string, mode: CaptionDepthMode) {
+  const id = uuid.parse(sourceId);
+  const validatedMode = captionDepthModeSchema.parse(mode);
+  const source = await openUgcExport(ctx, id);
+  const path = mattePath(ctx, source.id, validatedMode);
+  const info = await lstat(path).catch(() => null);
+  return info?.isFile() && info.size > 0 && info.size <= 64 * 1024 * 1024
+    ? { path, size: info.size, revision: String(info.mtimeMs) }
+    : null;
 }
 function recipeFor(c: Campaign, mode: Run['mode'] = 'creative'): CreativeRecipe {
-  if (mode === 'caption-transcribe' || mode === 'caption-render') {
+  if (mode === 'caption-transcribe' || mode === 'caption-render' || mode === 'caption-depth-preview') {
     const draft = c.captionSourceId ? c.captionDrafts?.[c.captionSourceId] : undefined;
     if (!draft?.style.captionDesign) throw badRequest('Select a caption source and save its design first.');
     if (mode === 'caption-render' && !draft.words.some((w) => !w.hidden))
@@ -560,6 +597,7 @@ function recipeFor(c: Campaign, mode: Run['mode'] = 'creative'): CreativeRecipe 
       },
       photos: [],
       transcriptOnly: mode === 'caption-transcribe',
+      ...(mode === 'caption-depth-preview' ? { depthPreviewOnly: true } : {}),
     });
   }
 
@@ -588,6 +626,18 @@ async function advanceCreative(ctx: Ctx, brandId: string, c: Campaign, run: Run,
   const recipe = recipeFor(c, run.mode);
   await creativeSource(ctx, brandId, c.id, recipe);
   if (!run.processing) {
+    if (
+      recipe.depthPreviewOnly &&
+      (await openUgcMatte(
+        ctx,
+        recipe.composition.sourceExportId,
+        recipe.composition.captionDepth?.mode ?? 'person',
+      ))
+    ) {
+      run.status = 'SUCCEEDED';
+      run.detail = 'Reused cached foreground confidence matte.';
+      return;
+    }
     run.processing = await beginVideoProcessing(ctx, run.id);
     run.detail = run.processing.label + ': Selecting creative renderer';
     return;
@@ -653,6 +703,32 @@ async function advanceCreative(ctx: Ctx, brandId: string, c: Campaign, run: Run,
         : 'No speech detected. Import SRT or add words manually.';
     return;
   }
+  if (recipe.depthPreviewOnly) {
+    if (
+      !result.creative ||
+      result.creative.sourceExportId !== recipe.composition.sourceExportId ||
+      result.creative.durationFrames !== recipe.composition.durationFrames ||
+      (result.creative.captionDepth?.mode ?? 'person') !==
+        (recipe.composition.captionDepth?.mode ?? 'person') ||
+      result.bytes.length <= 0 ||
+      result.bytes.length > 64 * 1024 * 1024
+    )
+      throw badRequest('Invalid depth preview receipt.');
+    const path = mattePath(
+      ctx,
+      recipe.composition.sourceExportId,
+      recipe.composition.captionDepth?.mode ?? 'person',
+    );
+    await mkdir(dirname(path), { recursive: true, mode: 0o700 });
+    const temporary = path + '.' + randomUUID() + '.tmp';
+    await writeFile(temporary, result.bytes, { mode: 0o600, flag: 'wx' });
+    await rename(temporary, path);
+    p.phase = 'done';
+    p.stage = 'Foreground matte cached';
+    run.status = 'SUCCEEDED';
+    run.detail = 'Depth preview ready. Caption edits and threshold/feather changes reuse the matte.';
+    return;
+  }
   if (!result.creative || !result.report)
     throw badRequest('Creative renderer returned an incomplete receipt.');
   const dir = join(ctx.env.attachmentsDir, 'ugc-exports', ctx.orgId);
@@ -693,7 +769,7 @@ async function advance(ctx: Ctx, brandId: string, w: Workspace) {
   const c = w.campaigns.find((c) => c.id === run.campaignId);
   if (!c || !c.rightsConfirmed) throw badRequest('Campaign or rights confirmation missing.');
   run.status = 'RUNNING';
-  if (['creative', 'caption-transcribe', 'caption-render'].includes(run.mode)) {
+  if (['creative', 'caption-transcribe', 'caption-render', 'caption-depth-preview'].includes(run.mode)) {
     await advanceCreative(ctx, brandId, c, run, w.revision);
     return;
   }

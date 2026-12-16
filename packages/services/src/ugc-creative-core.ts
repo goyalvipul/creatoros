@@ -93,6 +93,19 @@ export async function processCreativeMedia(
   const final = join(root, 'creative.mp4'),
     result = await probe(final),
     size = (await stat(final)).size;
+  if (recipe.depthPreviewOnly) {
+    if (
+      size <= 0 ||
+      size > 64 * 1024 * 1024 ||
+      !result.streams.some(
+        (s) => s.codec_type === 'video' && s.codec_name === 'h264' && s.width === 360 && s.height === 640,
+      ) ||
+      result.streams.some((s) => s.codec_type === 'audio') ||
+      Math.abs(Number(result.format.duration) - spec.durationFrames / 30) > 0.15
+    )
+      throw Error('Depth preview failed stream/duration validation.');
+    return { final, spec, report: undefined, encoder: 'cpu' as const };
+  }
   if (
     size <= 0 ||
     size > 200 * 1024 * 1024 ||

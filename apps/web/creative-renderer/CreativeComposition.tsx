@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useRef } from 'react';
 import {
   AbsoluteFill,
   Html5Video,
@@ -16,6 +16,7 @@ import {
   type CreativeOverlay,
 } from '@creatoros/domain/ugc-creative';
 import { CaptionLayer } from './CaptionLayer';
+import { LiveDepthMatte } from './LiveDepthMatte';
 import { captionSpeakerTracks, speakerCaptionDesign } from '@creatoros/domain/ugc-captions';
 import { useCreativeBaseFont } from './font-loader';
 
@@ -26,6 +27,8 @@ export type CreativeProps = {
   photos: Record<string, string>;
   guides?: boolean;
   muted?: boolean;
+  matteSrc?: string;
+  maskOnly?: boolean;
 };
 function SpeakerCaptions({ spec }: { spec: Spec }) {
   const base = spec.style.captionDesign!;
@@ -176,7 +179,16 @@ function Track({
     </div>
   );
 }
-export function CreativeComposition({ spec, src, photos, guides = false, muted = false }: CreativeProps) {
+export function CreativeComposition({
+  spec,
+  src,
+  photos,
+  guides = false,
+  muted = false,
+  matteSrc,
+  maskOnly,
+}: CreativeProps) {
+  const source = useRef<HTMLDivElement>(null);
   const frame = useCurrentFrame();
   const { width, height } = useVideoConfig();
   const style = spec.style;
@@ -193,7 +205,9 @@ export function CreativeComposition({ spec, src, photos, guides = false, muted =
       {getRemotionEnvironment().isRendering ? (
         <OffthreadVideo src={media(src)} muted={muted} style={videoStyle} />
       ) : (
-        <Html5Video src={media(src)} muted={muted} pauseWhenBuffering style={videoStyle} />
+        <div ref={source} style={{ position: 'absolute', inset: 0 }}>
+          <Html5Video src={media(src)} muted={muted} pauseWhenBuffering style={videoStyle} />
+        </div>
       )}
       {fontReady && spec.tracks.map((t) => <Track key={t.id} track={t} spec={spec} photos={photos} />)}
       {style.captionDesign &&
@@ -244,6 +258,14 @@ export function CreativeComposition({ spec, src, photos, guides = false, muted =
             </span>
           ))}
         </div>
+      )}
+      {!getRemotionEnvironment().isRendering && spec.captionDepth?.enabled && matteSrc && (
+        <LiveDepthMatte
+          source={source}
+          matteSrc={media(matteSrc)}
+          depth={spec.captionDepth}
+          maskOnly={maskOnly}
+        />
       )}
       {guides && (
         <>

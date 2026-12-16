@@ -9,6 +9,7 @@ import {
   defaultCaptionDepth,
   type CaptionSpeakerStyle,
   type CaptionDepth,
+  type CaptionDepthMode,
   captionPresets,
   captionPhrases,
   defaultCaptionDesign,
@@ -121,7 +122,7 @@ export function CaptionStudio({
   onSave: (spec: CreativeComposition) => void;
   onRun: (
     spec: CreativeComposition,
-    mode: 'caption-transcribe' | 'caption-render',
+    mode: 'caption-transcribe' | 'caption-render' | 'caption-depth-preview',
     download?: boolean,
   ) => void;
   onStop: () => void;
@@ -133,14 +134,7 @@ export function CaptionStudio({
   const [tab, setTab] = useState<'styles' | 'type' | 'words' | 'language' | 'advanced'>('styles');
   const [sample, setSample] = useState('');
   const policy = useUgcPreviewPolicy();
-  const [wideEditor, setWideEditor] = useState(false);
-  useEffect(() => {
-    const media = window.matchMedia('(min-width: 1280px)');
-    const sync = () => setWideEditor(media.matches);
-    sync();
-    media.addEventListener('change', sync);
-    return () => media.removeEventListener('change', sync);
-  }, []);
+  const [pinned, setPinned] = useState(true);
 
   const [seek, setSeek] = useState<{ frame: number; serial: number }>();
   useEffect(() => {
@@ -187,6 +181,21 @@ export function CaptionStudio({
   const design = spec?.style.captionDesign ?? creatorDefault;
   const groups = spec ? captionPhrases(spec.words, design.maxWords) : [];
   const depth = spec?.captionDepth ?? defaultCaptionDepth;
+  const depthMode = depth.mode ?? 'person';
+  const [maskOnly, setMaskOnly] = useState(false);
+  const mattePath =
+    spec && depth.enabled ? '/comfy/ugc/exports/' + spec.sourceExportId + '/depth/' + depthMode : null;
+  const matte = useApi<{ ready: boolean; revision?: string }>(mattePath ? mattePath + '/status' : null, {
+    refreshInterval: running ? 3000 : 0,
+    keepPreviousData: false,
+  });
+  const matteSrc =
+    mattePath && matte.data?.ready
+      ? '/api/v1' + mattePath + '?v=' + encodeURIComponent(matte.data.revision ?? '')
+      : undefined;
+  useEffect(() => {
+    if (!running && mattePath) void matte.mutate();
+  }, [running, mattePath, matte.mutate]);
   const speakerIds = [
     ...new Set([
       ...(spec?.words.flatMap((w) => (w.speaker === undefined ? [] : [w.speaker])) ?? []),
@@ -279,7 +288,7 @@ export function CaptionStudio({
     setMessage('');
     setError('');
   }
-  function run(mode: 'caption-transcribe' | 'caption-render', download = false) {
+  function run(mode: 'caption-transcribe' | 'caption-render' | 'caption-depth-preview', download = false) {
     const checked = validated();
     if (!checked) return;
     const s = { ...checked, captionAnalyzeSpeakers: false };
@@ -509,7 +518,7 @@ export function CaptionStudio({
         </div>
         <span className="text-xs text-muted">17 presets</span>
       </div>
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4">
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
         {captionPresets.map((p) => {
           const play = policy.visible && sample === p.id;
           return (
@@ -526,7 +535,7 @@ export function CaptionStudio({
                 aria-pressed={design.preset === p.id}
                 onClick={() => setPreset(p.design)}
               >
-                <div className="pointer-events-none aspect-[4/3] overflow-hidden bg-[#25232b]">
+                <div className="pointer-events-none aspect-video overflow-hidden bg-[#25232b]">
                   {play ? (
                     <SamplePreview design={p.design} />
                   ) : (
@@ -537,7 +546,7 @@ export function CaptionStudio({
                       height={270}
                       loading="lazy"
                       decoding="async"
-                      className="w-full h-full object-cover"
+                      className="w-full h-full object-contain"
                     />
                   )}
                 </div>
@@ -602,47 +611,6 @@ export function CaptionStudio({
         </Notice>
       ) : (
         <>
-          <div className="flex flex-wrap items-end justify-between gap-3">
-            <label className={label + ' flex-1 min-w-[200px]'}>
-              Source video
-              <select
-                className={field}
-                disabled={blocked}
-                value={source.id}
-                onChange={(e) => selectSource(e.target.value)}
-              >
-                {available.map((e) => (
-                  <option key={e.id} value={e.id}>
-                    {e.editKind === 'optimized'
-                      ? 'Smart optimized'
-                      : e.editKind === 'creative'
-                        ? 'Creative export'
-                        : 'Original'}{' '}
-                    · {new Date(e.createdAt).toLocaleString()} · {e.report?.durationSec.toFixed(2)}s
-                  </option>
-                ))}
-              </select>
-            </label>
-            <div className="flex gap-2 items-end">
-              <label className={label}>
-                Speech language
-                <select
-                  className={field}
-                  disabled={blocked}
-                  value={design.language}
-                  onChange={(e) => style({ language: e.target.value as CaptionDesign['language'] })}
-                >
-                  <option value="auto">Auto detect</option>
-                  <option value="en">English</option>
-                  <option value="hi">Hindi</option>
-                  <option value="pa">Punjabi</option>
-                </select>
-              </label>
-              <Button disabled={blocked} onClick={() => run('caption-transcribe')}>
-                {spec.words.length ? 'Regenerate captions' : 'Generate captions'}
-              </Button>
-            </div>
-          </div>
           <div className="flex flex-wrap items-center gap-3 rounded-lg border border-border bg-panel2 p-2 text-xs">
             <b>{spec.words.length} timed words</b>
             <span className="text-muted">
@@ -651,12 +619,39 @@ export function CaptionStudio({
             <span className="ml-auto text-muted">{message || 'Source-specific draft'}</span>
           </div>
           {error && <Notice tone="warn">{error}</Notice>}
-          <div className="grid min-w-0 items-start gap-4 xl:grid-cols-[minmax(360px,1fr)_minmax(0,1.35fr)]">
-            <div className="flex min-w-0 max-h-[calc(100dvh-3rem)] flex-col gap-2 xl:sticky xl:top-3">
+          <div className="grid min-w-0 items-start gap-4 xl:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+            <section
+              aria-label="Live preview"
+              data-testid="caption-preview-panel"
+              className={
+                'min-w-0 space-y-3 rounded-xl border border-border bg-panel p-3 ' +
+                (pinned ? 'xl:sticky xl:top-[5.5rem] xl:z-10' : '')
+              }
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-sm font-semibold">Live preview</h3>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    aria-pressed={pinned}
+                    className="hidden rounded-md border border-border px-2 py-1.5 text-xs xl:inline-flex"
+                    onClick={() => setPinned((v) => !v)}
+                  >
+                    {pinned ? 'Unpin preview' : 'Pin preview'}
+                  </button>
+                  <Button
+                    size="sm"
+                    disabled={!spec.words.some((w) => !w.hidden)}
+                    onClick={() => previewCaption(undefined, true)}
+                  >
+                    Preview captions
+                  </Button>
+                </div>
+              </div>
               <div className="shrink-0 overflow-hidden rounded-xl border border-border bg-black p-2">
                 <div
                   ref={stage}
-                  className="relative mx-auto max-w-[min(340px,20dvh)] xl:max-w-[min(340px,25dvh)]"
+                  className="relative mx-auto w-full max-w-[min(340px,75vw)] xl:max-w-[clamp(120px,calc(56.25dvh_-_12rem),340px)]"
                 >
                   <DeferredUgcPreview
                     key={source.id}
@@ -665,6 +660,8 @@ export function CaptionStudio({
                     controls={!positioning}
                     playerRef={player}
                     seek={seek}
+                    matteSrc={matteSrc}
+                    maskOnly={maskOnly}
                   />
                   {positioning && (
                     <div className="pointer-events-none absolute inset-x-0 top-0 aspect-[9/16]">
@@ -738,15 +735,59 @@ export function CaptionStudio({
                 is retained.
                 {depth.enabled && (
                   <span className="block mt-1 text-accent">
-                    Depth Layer is applied on the worker during export. Live preview shows placement without
-                    the foreground matte.
+                    {matteSrc
+                      ? 'Live depth preview uses the cached foreground matte.'
+                      : 'Generate a depth preview in Advanced to see captions behind the subject.'}
                   </span>
                 )}
               </p>
+            </section>
+            <div className="min-w-0 space-y-3">
+              <div className="flex flex-wrap items-end justify-between gap-3 rounded-xl border border-border p-3">
+                <label className={label + ' min-w-0 flex-[1_1_200px]'}>
+                  Source video
+                  <select
+                    className={field}
+                    disabled={blocked}
+                    value={source.id}
+                    onChange={(e) => selectSource(e.target.value)}
+                  >
+                    {available.map((e) => (
+                      <option key={e.id} value={e.id}>
+                        {e.editKind === 'optimized'
+                          ? 'Smart optimized'
+                          : e.editKind === 'creative'
+                            ? 'Creative export'
+                            : 'Original'}{' '}
+                        · {new Date(e.createdAt).toLocaleString()} · {e.report?.durationSec.toFixed(2)}s
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <div className="flex min-w-0 flex-wrap items-end gap-2">
+                  <label className={label}>
+                    Speech language
+                    <select
+                      className={field}
+                      disabled={blocked}
+                      value={design.language}
+                      onChange={(e) => style({ language: e.target.value as CaptionDesign['language'] })}
+                    >
+                      <option value="auto">Auto detect</option>
+                      <option value="en">English</option>
+                      <option value="hi">Hindi</option>
+                      <option value="pa">Punjabi</option>
+                    </select>
+                  </label>
+                  <Button disabled={blocked} onClick={() => run('caption-transcribe')}>
+                    {spec.words.length ? 'Regenerate captions' : 'Generate captions'}
+                  </Button>
+                </div>
+              </div>
               <fieldset
                 disabled={blocked}
                 aria-label="Caption editing controls"
-                className="flex min-h-0 min-w-0 flex-1 flex-col gap-2 rounded-xl border border-border p-2"
+                className="min-w-0 space-y-3 rounded-xl border border-border p-3"
               >
                 <div className="flex shrink-0 flex-wrap gap-1 rounded-lg border border-border bg-panel2 p-1">
                   {(['styles', 'type', 'words', 'language', 'advanced'] as const).map((t) => (
@@ -755,7 +796,7 @@ export function CaptionStudio({
                       type="button"
                       className={
                         'flex-1 whitespace-nowrap rounded-md px-2 py-2 text-xs font-medium ' +
-                        (t === tab ? 'bg-panel text-fg shadow-sm' : 'text-muted')
+                        (t === tab ? 'bg-accent text-white shadow-sm' : 'text-muted')
                       }
                       aria-pressed={t === tab}
                       onClick={() => setTab(t)}
@@ -772,20 +813,10 @@ export function CaptionStudio({
                     </button>
                   ))}
                 </div>
-                <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 text-xs">
-                  <span className="text-muted">Edit while viewing the video above.</span>
-                  <Button
-                    size="sm"
-                    disabled={!spec.words.some((w) => !w.hidden)}
-                    onClick={() => previewCaption(undefined, true)}
-                  >
-                    Preview captions
-                  </Button>
-                </div>
-                <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain pr-1">
+                <div className="min-w-0 space-y-3">
                   {tab === 'styles' && (
                     <>
-                      {!wideEditor && gallery}
+                      {gallery}
                       <div className="grid grid-cols-2 gap-3">
                         <Range
                           name="Animation speed"
@@ -795,6 +826,19 @@ export function CaptionStudio({
                           step={0.1}
                           onChange={(speed) => style({ speed })}
                         />
+                        <label className={label}>
+                          Motion blur mode
+                          <select
+                            className={field}
+                            value={design.motionBlurMode ?? 'soft'}
+                            onChange={(e) =>
+                              style({ motionBlurMode: e.target.value === 'temporal' ? 'temporal' : 'soft' })
+                            }
+                          >
+                            <option value="soft">Soft blur</option>
+                            <option value="temporal">Temporal (5 exposure samples)</option>
+                          </select>
+                        </label>
                         <Range
                           name="Motion blur"
                           value={design.motionBlur ?? 0}
@@ -1397,11 +1441,42 @@ export function CaptionStudio({
                           </label>
                         </div>
                         <div className="rounded-lg bg-panel2 p-3 text-xs text-muted">
-                          Runs on the processing worker with a local foreground segmentation model. This is an
-                          export effect, not a browser segmentation preview. Render the video to inspect
-                          edges, especially hair, hands and product shots. Use the existing X/Y placement and
-                          any caption template.
+                          Generate a confidence matte once for this source and mode. Edit position, text,
+                          typography, threshold and feather live without regenerating the matte.
                         </div>
+                        <label className={label}>
+                          Depth quality
+                          <select
+                            className={field}
+                            value={depthMode}
+                            onChange={(e) => changeDepth({ mode: e.target.value as CaptionDepthMode })}
+                          >
+                            <option value="person">Person</option>
+                            <option value="refined">Refined person / hair edges</option>
+                            <option value="foreground">General foreground / products</option>
+                          </select>
+                        </label>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Button
+                            size="sm"
+                            disabled={!depth.enabled || blocked || !!matteSrc}
+                            onClick={() => run('caption-depth-preview')}
+                          >
+                            {matteSrc ? 'Cached depth preview ready' : 'Generate depth preview'}
+                          </Button>
+                          <label className="flex items-center gap-2 text-xs">
+                            <input
+                              type="checkbox"
+                              disabled={!matteSrc}
+                              checked={maskOnly && !!matteSrc}
+                              onChange={(e) => setMaskOnly(e.target.checked)}
+                            />
+                            Show mask
+                          </label>
+                        </div>
+                        {matte.error && (
+                          <p className="text-xs text-bad">Unable to check cached depth preview.</p>
+                        )}
                         <Range
                           name="Subject confidence threshold"
                           value={depth.threshold}
@@ -1425,9 +1500,9 @@ export function CaptionStudio({
                           Reset mask settings
                         </Button>
                         <p className="text-xs text-muted">
-                          Requires the optional depth model on the selected worker. All caption text,
-                          including translations, is behind detected people when enabled; disable for normal
-                          foreground captions.
+                          Person mode uses the existing local segmenter. Refined mode improves uncertain
+                          edges. General foreground requires a compatible local ONNX model. Review the matte
+                          on product shots before rendering.
                         </p>
                       </div>
                       <div className="rounded-xl border border-border p-3 space-y-3">
@@ -1791,35 +1866,30 @@ export function CaptionStudio({
                   )}
                 </div>
               </fieldset>
-            </div>
-            {wideEditor && (
-              <fieldset disabled={blocked} className="min-w-0">
-                {gallery}
-              </fieldset>
-            )}
-          </div>
-          {results.length > 0 && (
-            <div className="border-t border-border pt-3">
-              <h3 className="font-semibold">Captioned exports</h3>
-              {results.map((e) => (
-                <div
-                  className="flex flex-wrap items-center gap-3 py-2 border-b border-border text-xs"
-                  key={e.id}
-                >
-                  <span>
-                    {new Date(e.createdAt).toLocaleString()} · {e.composition?.style.captionDesign?.preset} ·{' '}
-                    {(e.byteSize / 1048576).toFixed(1)} MB
-                  </span>
-                  <a className="text-accent" href={url(e.id)} target="_blank" rel="noreferrer">
-                    Play
-                  </a>
-                  <a className="text-accent" href={url(e.id) + '?download=1'} download>
-                    Download MP4
-                  </a>
+              {results.length > 0 && (
+                <div className="border-t border-border pt-3">
+                  <h3 className="font-semibold">Captioned exports</h3>
+                  {results.map((e) => (
+                    <div
+                      className="flex flex-wrap items-center gap-3 py-2 border-b border-border text-xs"
+                      key={e.id}
+                    >
+                      <span>
+                        {new Date(e.createdAt).toLocaleString()} ·{' '}
+                        {e.composition?.style.captionDesign?.preset} · {(e.byteSize / 1048576).toFixed(1)} MB
+                      </span>
+                      <a className="text-accent" href={url(e.id)} target="_blank" rel="noreferrer">
+                        Play
+                      </a>
+                      <a className="text-accent" href={url(e.id) + '?download=1'} download>
+                        Download MP4
+                      </a>
+                    </div>
+                  ))}
                 </div>
-              ))}
+              )}
             </div>
-          )}
+          </div>
         </>
       )}
     </Card>

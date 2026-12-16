@@ -12,6 +12,7 @@ export async function bundleForJob(jobDir, publicDir, status = console.log) {
   for (const path of [
     'apps/web/creative-renderer/entry.tsx',
     'apps/web/creative-renderer/CreativeComposition.tsx',
+    'apps/web/creative-renderer/LiveDepthMatte.tsx',
     'apps/web/creative-renderer/CaptionLayer.tsx',
     'apps/web/creative-renderer/CaptionIcon.tsx',
     'apps/web/creative-renderer/font-loader.ts',

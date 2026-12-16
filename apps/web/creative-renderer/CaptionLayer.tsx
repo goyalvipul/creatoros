@@ -149,16 +149,36 @@ function layoutGroup(
   }
   return { words: placed, height };
 }
-export function CaptionLayer({
-  words,
-  design: d,
-  translation,
-}: {
+type CaptionLayerProps = {
   words: CaptionWord[];
   design: CaptionDesign;
   translation?: CaptionTranslation;
-}) {
-  const frame = useCurrentFrame(),
+};
+
+/** Sample only the caption layer, never the source video or soundtrack. */
+export function CaptionLayer(props: CaptionLayerProps) {
+  const strength = props.design.motionBlur ?? 0;
+  if (props.design.motionBlurMode !== 'temporal' || strength === 0 || props.design.intensity === 0)
+    return <CaptionLayerSample {...props} />;
+  return (
+    <AbsoluteFill style={{ isolation: 'isolate', pointerEvents: 'none' }}>
+      {[-0.4, -0.2, 0, 0.2, 0.4].map((offset) => (
+        <AbsoluteFill key={offset} style={{ opacity: 0.2, mixBlendMode: 'plus-lighter' }}>
+          <CaptionLayerSample {...props} frameOffset={offset * strength} />
+        </AbsoluteFill>
+      ))}
+    </AbsoluteFill>
+  );
+}
+
+function CaptionLayerSample({
+  words,
+  design: d,
+  translation,
+  frameOffset = 0,
+}: CaptionLayerProps & { frameOffset?: number }) {
+  const currentFrame = useCurrentFrame(),
+    frame = Math.max(0, currentFrame + frameOffset),
     { fps, width, height } = useVideoConfig();
   const [loaded, setLoaded] = useState(false);
   const fontData = d.customFont?.data;
@@ -405,7 +425,7 @@ export function CaptionLayer({
             elapsed = Math.max(0, frame - w.startFrame);
           const t = clamp(elapsed / (animFrames || 1), 0, 1);
           const bounce = spring({
-            frame: Math.round(elapsed * d.speed),
+            frame: d.motionBlurMode === 'temporal' ? elapsed * d.speed : Math.round(elapsed * d.speed),
             fps,
             config: { damping: 12, stiffness: 200, mass: 0.55 },
             durationInFrames: 14,
@@ -488,7 +508,7 @@ export function CaptionLayer({
           }
           // A short exposure blur only during moving frames, not the entire caption.
           const blur =
-            (d.motionBlur ?? 0) *
+            (d.motionBlurMode === 'temporal' ? 0 : (d.motionBlur ?? 0)) *
             scale *
             d.intensity *
             (transform === 'none' || !isActive ? 0 : Math.max(0, 1 - t) * 7);

@@ -139,8 +139,12 @@ export const creativeRecipeSchema = z
       });
     if (
       v.depthPreviewOnly &&
-      (v.transcriptOnly || !v.composition.captionDepth?.enabled || v.composition.autoTranscribe ||
-        v.composition.autoBeats || v.composition.captionAnalyzeSpeakers || v.photos.length ||
+      (v.transcriptOnly ||
+        !v.composition.captionDepth?.enabled ||
+        v.composition.autoTranscribe ||
+        v.composition.autoBeats ||
+        v.composition.captionAnalyzeSpeakers ||
+        v.photos.length ||
         v.composition.tracks.length)
     )
       c.addIssue({ code: 'custom', message: 'Depth preview requires an enabled caption-only composition.' });

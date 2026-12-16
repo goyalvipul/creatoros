@@ -7,6 +7,7 @@ import multipart from '@fastify/multipart';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { creativeTemplateSchema } from '@creatoros/domain/ugc-creative';
+import { captionDepthModeSchema } from '@creatoros/domain/ugc-captions';
 import {
   productionRunBoard,
   controlProductionRun,
@@ -83,6 +84,8 @@ import {
   startUgcRun,
   stopUgcRun,
   openUgcExport,
+  openUgcMatte,
+  notFound,
   ugcSaveInput,
   ugcStartInput,
   getVideoProcessingSettings,
@@ -287,6 +290,29 @@ export async function comfyRoutes(app: FastifyInstance, deps: AppDeps): Promise<
       return { ready: true };
     },
   );
+  const matteParams = z.object({ id: uuid, mode: captionDepthModeSchema });
+  route(
+    {
+      method: 'GET',
+      url: '/comfy/ugc/exports/:id/depth/:mode/status',
+      tag: 'ComfyUI',
+      summary: 'Check private cached foreground confidence matte',
+      role: 'OWNER',
+      params: matteParams,
+    },
+    async ({ ctx, params }) => {
+      const matte = await openUgcMatte(ctx, params.id, params.mode);
+      return { ready: !!matte, revision: matte?.revision };
+    },
+  );
+  app.get('/comfy/ugc/exports/:id/depth/:mode', async (req, reply) => {
+    if (!req.session) throw unauthorized();
+    if (req.session.role !== 'OWNER') throw forbidden();
+    const { id, mode } = matteParams.parse(req.params);
+    const matte = await openUgcMatte(ctxFor(deps, req), id, mode);
+    if (!matte) throw notFound('Cached foreground matte');
+    return sendUgcVideo(reply, req.headers.range, matte);
+  });
   // Streaming replies must bypass the JSON-envelope router. Fastify does not
   // mark a streaming response sent until its headers are written.
   app.get('/comfy/ugc/exports/:id', async (req, reply) => {

@@ -197,9 +197,9 @@ export function CreativeComposition({ spec, src, photos, guides = false, muted =
       {getRemotionEnvironment().isRendering ? (
         <OffthreadVideo src={media(src)} muted={muted} style={videoStyle} />
       ) : (
-        <AbsoluteFill ref={source}>
+        <div ref={source} style={{ position: 'absolute', inset: 0 }}>
           <Html5Video src={media(src)} muted={muted} pauseWhenBuffering style={videoStyle} />
-        </AbsoluteFill>
+        </div>
       )}
       {fontReady && spec.tracks.map((t) => <Track key={t.id} track={t} spec={spec} photos={photos} />)}
       {style.captionDesign &&

@@ -1,4 +1,5 @@
 import type { CreativeComposition } from './ugc-creative';
+import { animationPlanSchema, requiredAnimationSlots, type AnimationClip } from './animation';
 export type Asset = { id: string; kind: string; path: string; fileId?: string; approved?: boolean };
 export type Ref = { asset_id: string; role: string; target: string; order: number };
 export type AudioSignal = {
@@ -144,6 +145,7 @@ export type Campaign = {
   exportReviews?: Record<string, string[]>;
   smartPlan?: SmartPlan;
   creative?: CreativeComposition;
+  animationPlan?: AnimationClip[];
   captionDrafts?: Record<string, CreativeComposition>;
   captionSourceId?: string;
   smartReport?: SmartReport;
@@ -297,7 +299,18 @@ export function parseV2(raw: unknown): Campaign[] {
       shots.at(-1)?.endSec !== duration
     )
       throw Error('Timeline has gaps, overlaps, duplicate IDs or incorrect runtime');
+    const animationPlan =
+      c.animation_plan === undefined ? undefined : animationPlanSchema.parse(c.animation_plan);
+    if (
+      animationPlan?.some(
+        (a) =>
+          a.endFrame > Math.round(duration * 30) ||
+          requiredAnimationSlots(a.config).some((i) => !assetIds.has(a.assets[i]!)),
+      )
+    )
+      throw Error('Animation plan has invalid timing or unknown asset IDs');
     return {
+      ...(animationPlan ? { animationPlan } : {}),
       id,
       brand: str(c.brand, 'brand', 200),
       product: str(c.product, 'product', 200),

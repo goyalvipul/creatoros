@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { animationClipSchema, animationConfigSchema, requiredAnimationSlots } from './animation';
 import {
   captionDesignSchema,
   captionWordFields,
@@ -67,6 +68,7 @@ export const creativeTemplateSchema = z
     style: creativeStyleSchema,
     durationFrames: z.number().int().min(1).max(3600).optional(),
     tracks: z.array(creativeOverlaySchema).max(24),
+    animationConfig: animationConfigSchema.optional(),
   })
   .strict();
 export const timedTextSchema = z
@@ -108,6 +110,7 @@ export const creativeCompositionSchema = z
     words: z.array(wordSchema).max(2000),
     textOverlays: z.array(timedTextSchema).max(16).optional(),
     audioTracks: z.array(timedAudioSchema).max(6).optional(),
+    animations: z.array(animationClipSchema).max(12).optional(),
     captionTranslation: captionTranslationSchema.optional(),
     captionSpeakerStyles: captionSpeakerStylesSchema.optional(),
     captionDepth: captionDepthSchema.optional(),
@@ -119,11 +122,14 @@ export const creativeCompositionSchema = z
   })
   .strict()
   .superRefine((v, c) => {
-    if (v.captionDepth?.enabled && (!v.style.captionDesign || v.tracks.length || v.style.captions === 'none'))
+    if (
+      v.captionDepth?.enabled &&
+      (!v.style.captionDesign || v.tracks.length || v.animations?.length || v.style.captions === 'none')
+    )
       c.addIssue({ code: 'custom', message: 'Depth Layer requires a caption-only composition.' });
     if (v.captionAnalyzeSpeakers && (!v.style.captionDesign || !v.words.length || v.autoTranscribe))
       c.addIssue({ code: 'custom', message: 'Speaker analysis requires an existing transcript.' });
-    const timed = [...(v.textOverlays ?? []), ...(v.audioTracks ?? [])];
+    const timed = [...(v.textOverlays ?? []), ...(v.audioTracks ?? []), ...(v.animations ?? [])];
     if (
       new Set(timed.map((t) => t.id)).size !== timed.length ||
       timed.some((t) => t.endFrame > v.durationFrames)
@@ -157,12 +163,36 @@ export type CreativeWord = z.infer<typeof wordSchema>;
 export const creativeRecipeSchema = z
   .object({
     composition: creativeCompositionSchema,
+    standaloneAspect: z.enum(['9:16', '16:9', '1:1']).optional(),
     transcriptOnly: z.boolean().optional(),
     depthPreviewOnly: z.boolean().optional(),
     photos: z.array(z.object({ assetId: id, fileId: z.uuid() }).strict()).max(12),
   })
   .strict()
   .superRefine((v, c) => {
+    if (!v.standaloneAspect && v.composition.animations?.some((a) => a.config.aspect !== '9:16'))
+      c.addIssue({ code: 'custom', message: 'Campaign animations must use 9:16' });
+    if (v.standaloneAspect) {
+      const a = v.composition.animations?.[0];
+      if (
+        v.transcriptOnly ||
+        v.depthPreviewOnly ||
+        v.composition.captionDepth?.enabled ||
+        v.composition.autoTranscribe ||
+        v.composition.autoBeats ||
+        v.composition.captionAnalyzeSpeakers ||
+        v.composition.words.length ||
+        v.composition.tracks.length ||
+        v.composition.animations?.length !== 1 ||
+        !a ||
+        a.startFrame !== 0 ||
+        a.endFrame !== v.composition.durationFrames ||
+        a.config.aspect !== v.standaloneAspect ||
+        a.mode !== 'replace' ||
+        v.composition.style.captions !== 'none'
+      )
+        c.addIssue({ code: 'custom', message: 'Invalid standalone animation recipe' });
+    }
     if (
       v.transcriptOnly &&
       ((!v.composition.autoTranscribe && !v.composition.captionAnalyzeSpeakers) ||
@@ -170,6 +200,7 @@ export const creativeRecipeSchema = z
         v.composition.tracks.length ||
         v.composition.textOverlays?.length ||
         v.composition.audioTracks?.length ||
+        v.composition.animations?.length ||
         v.composition.autoBeats)
     )
       c.addIssue({
@@ -186,14 +217,20 @@ export const creativeRecipeSchema = z
         v.photos.length ||
         v.composition.tracks.length ||
         v.composition.textOverlays?.length ||
-        v.composition.audioTracks?.length)
+        v.composition.audioTracks?.length ||
+        v.composition.animations?.length)
     )
       c.addIssue({ code: 'custom', message: 'Depth preview requires an enabled caption-only composition.' });
     if (v.composition.captionAnalyzeSpeakers && !v.transcriptOnly)
       c.addIssue({ code: 'custom', message: 'Speaker analysis must be a transcript-only job.' });
     if (
       new Set(v.photos.map((p) => p.assetId)).size !== v.photos.length ||
-      v.composition.tracks.some((t) => t.kind === 'photo' && !v.photos.some((p) => p.assetId === t.assetId))
+      v.composition.tracks.some(
+        (t) => t.kind === 'photo' && !v.photos.some((p) => p.assetId === t.assetId),
+      ) ||
+      (v.composition.animations ?? []).some((a) =>
+        requiredAnimationSlots(a.config).some((i) => !v.photos.some((p) => p.assetId === a.assets[i])),
+      )
     )
       c.addIssue({ code: 'custom', message: 'Missing or duplicate approved photo' });
   });
@@ -314,7 +351,11 @@ export const captionDraftsSchema = z
       Object.keys(v).length <= 30 &&
       Object.entries(v).every(
         ([id, c]) =>
-          id === c.sourceExportId && !!c.style.captionDesign && c.tracks.length === 0 && !c.autoBeats,
+          id === c.sourceExportId &&
+          !!c.style.captionDesign &&
+          c.tracks.length === 0 &&
+          !c.animations?.length &&
+          !c.autoBeats,
       ),
     'Invalid source-specific caption drafts',
   );

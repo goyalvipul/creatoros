@@ -463,6 +463,7 @@ export async function finalSmartReport(
   path: string,
   duration: number,
   hasExpectedPhoto: boolean,
+  geometry = { width: 1080, height: 1920 },
 ): Promise<SmartReport> {
   const frames = Math.round(duration * FPS);
   const visual = await log(path, ['blackdetect=d=0.12:pix_th=0.10', 'freezedetect=n=-50dB:d=0.6'], false);
@@ -499,7 +500,8 @@ export async function finalSmartReport(
     video = meta.streams.find((s) => s.codec_type === 'video');
   if (!Number.isFinite(actual) || Math.abs(actual - duration) > 0.15)
     warnings.push('Export duration differs from edit plan.');
-  if (!video || video.width !== 1080 || video.height !== 1920) warnings.push('Unexpected video geometry.');
+  if (!video || video.width !== geometry.width || video.height !== geometry.height)
+    warnings.push('Unexpected video geometry.');
   if (!meta.streams.some((s) => s.codec_type === 'audio')) warnings.push('Final audio stream missing.');
   return { durationSec: Number.isFinite(actual) ? actual : duration, black, freeze, quiet, ...l, warnings };
 }

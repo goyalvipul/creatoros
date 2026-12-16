@@ -110,18 +110,23 @@ export async function processCreativeMedia(
       throw Error('Depth preview failed stream/duration validation.');
     return { final, spec, report: undefined, encoder: 'cpu' as const };
   }
+  const width = recipe.standaloneAspect === '16:9' ? 1920 : 1080;
+  const height = recipe.standaloneAspect === '16:9' || recipe.standaloneAspect === '1:1' ? 1080 : 1920;
   if (
     size <= 0 ||
     size > 200 * 1024 * 1024 ||
     !result.streams.some(
-      (s) => s.codec_type === 'video' && s.codec_name === 'h264' && s.width === 1080 && s.height === 1920,
+      (s) => s.codec_type === 'video' && s.codec_name === 'h264' && s.width === width && s.height === height,
     ) ||
     !result.streams.some((s) => s.codec_type === 'audio') ||
     Math.abs(Number(result.format.duration) - spec.durationFrames / 30) > 0.15
   )
     throw Error('Creative export failed stream/duration validation.');
   progress?.('Validating creative output');
-  const report = await finalSmartReport(final, spec.durationFrames / 30, recipe.photos.length > 0);
+  const report = await finalSmartReport(final, spec.durationFrames / 30, recipe.photos.length > 0, {
+    width,
+    height,
+  });
   const actual = JSON.parse(await readFile(join(root, 'creative-encoder.json'), 'utf8')).encoder;
   if (actual !== 'cpu' && actual !== 'nvenc') throw Error('Invalid creative encoder receipt');
   if (encoder === 'nvenc' && !allowCpu && actual !== 'nvenc') throw Error('Required NVENC was not used');

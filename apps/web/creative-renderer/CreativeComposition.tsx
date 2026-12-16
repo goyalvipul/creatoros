@@ -17,6 +17,7 @@ import {
   type CreativeComposition as Spec,
   type CreativeOverlay,
 } from '@creatoros/domain/ugc-creative';
+import { AnimationScene } from './AnimationScene';
 import { CaptionLayer } from './CaptionLayer';
 import { LiveDepthMatte } from './LiveDepthMatte';
 import { captionSpeakerTracks, speakerCaptionDesign } from '@creatoros/domain/ugc-captions';
@@ -32,6 +33,7 @@ export type CreativeProps = {
   muted?: boolean;
   matteSrc?: string;
   maskOnly?: boolean;
+  outputAspect?: '9:16' | '16:9' | '1:1';
 };
 function SpeakerCaptions({ spec }: { spec: Spec }) {
   const base = spec.style.captionDesign!;
@@ -234,6 +236,20 @@ export function CreativeComposition({
                 pauseWhenBuffering
               />
             </Sequence>
+          ),
+      )}
+      {(spec.animations ?? []).map(
+        (a) =>
+          frame >= a.startFrame &&
+          frame < a.endFrame && (
+            <AnimationScene
+              key={a.id}
+              config={a.config}
+              images={Object.fromEntries(a.assets.map((id, i) => [String(i), photos[id] ?? '']))}
+              frame={frame - a.startFrame}
+              clipFrames={a.endFrame - a.startFrame}
+              forceOpaque={a.mode === 'replace'}
+            />
           ),
       )}
       {fontReady && spec.tracks.map((t) => <Track key={t.id} track={t} spec={spec} photos={photos} />)}

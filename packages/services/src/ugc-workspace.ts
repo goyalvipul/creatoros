@@ -4,6 +4,7 @@ import {
   type CaptionDepthMode,
 } from '@creatoros/domain/ugc-captions';
 import { randomUUID } from 'node:crypto';
+import { animationPlanSchema } from '@creatoros/domain/animation';
 import {
   creativeCompositionSchema,
   captionDraftsSchema,
@@ -155,6 +156,7 @@ const campaignsSchema = z
         rightsConfirmed: z.boolean().optional(),
         smartPlan: smartPlan.optional(),
         creative: creativeCompositionSchema.optional(),
+        animationPlan: animationPlanSchema.optional(),
         captionDrafts: captionDraftsSchema.optional(),
         captionSourceId: uuid.optional(),
         music: uuid.optional(),
@@ -608,7 +610,12 @@ function recipeFor(c: Campaign, mode: Run['mode'] = 'creative'): CreativeRecipe 
   }
 
   if (!c.creative) throw badRequest('Create a composition from a completed source export first.');
-  const ids = [...new Set(c.creative.tracks.flatMap((t) => (t.kind === 'photo' ? [t.assetId] : [])))];
+  const ids = [
+    ...new Set([
+      ...c.creative.tracks.flatMap((t) => (t.kind === 'photo' ? [t.assetId] : [])),
+      ...(c.creative.animations ?? []).flatMap((a) => a.assets.filter(Boolean)),
+    ]),
+  ];
   const photos = ids.map((assetId) => {
     const a = c.assets.find((a) => a.id === assetId && a.approved && a.fileId);
     if (!a?.fileId) throw badRequest('Approve the product photo before creative rendering: ' + assetId);

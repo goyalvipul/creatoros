@@ -1,4 +1,5 @@
 'use client';
+import { animationPresets, animationClipSchema, requiredAnimationSlots } from '@creatoros/domain/animation';
 import { captionDownloadDecision } from '@creatoros/domain/ugc-captions';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
@@ -12,6 +13,8 @@ import {
   filename,
   matchAsset,
   parseV2,
+  animationRenderKey,
+  promotePhotoAnimations,
   renderReferences,
   defaultBinding,
   dialogueVerified,
@@ -43,6 +46,10 @@ const CaptionStudio = dynamic(() => import('./ugc-caption-studio').then((m) => m
 const CreativeEditor = dynamic(() => import('./ugc-creative-editor').then((m) => m.CreativeEditor), {
   ssr: false,
 });
+const SceneAnimationEditor = dynamic(
+  () => import('./ugc-scene-animation').then((m) => m.SceneAnimationEditor),
+  { ssr: false },
+);
 const SmartEditor = dynamic(() => import('./ugc-smart-editor').then((m) => m.SmartEditor), { ssr: false });
 
 type SharedRun = {
@@ -69,6 +76,7 @@ type SharedWorkspace = {
   campaignsJson: string;
   run: SharedRun | null;
   exports: ExportRow[];
+  animationJobs?: { id: string; status: string; detail: string }[];
 };
 type Job = {
   id: string;
@@ -93,7 +101,15 @@ const checks = [
   'No unexplained silence or incorrect sound',
   'Disclosure, captions and final playback reviewed',
 ];
-export function UgcV2Studio({ brandId, brandName }: { brandId: string; brandName: string }) {
+export function UgcV2Studio({
+  brandId,
+  brandName,
+  animationView = false,
+}: {
+  brandId: string;
+  brandName: string;
+  animationView?: boolean;
+}) {
   const key = 'cos-ugc-v2:' + brandId;
   const [campaigns, setCampaigns] = useState<Campaign[]>([]);
   const current = useRef<Campaign[]>([]);
@@ -102,7 +118,7 @@ export function UgcV2Studio({ brandId, brandName }: { brandId: string; brandName
   const [shotId, setShotId] = useState('');
   const [busy, setBusy] = useState('');
   const [tab, setTab] = useState<'Storyboard' | 'Assets' | 'Audio' | 'Queue' | 'Final edit' | 'Captions'>(
-    'Assets',
+    animationView ? 'Final edit' : 'Assets',
   );
   const [assetFilter, setAssetFilter] = useState('All');
   const [queueFilter, setQueueFilter] = useState('All');
@@ -151,6 +167,10 @@ export function UgcV2Studio({ brandId, brandName }: { brandId: string; brandName
     a.remove();
   }, [captionDownload, shared]);
 
+  useEffect(() => {
+    if (animationView || new URLSearchParams(window.location.hash.split('?')[1] ?? '').get('edit') === '1')
+      setTab('Final edit');
+  }, [animationView]);
   const postProduction = tab === 'Captions' || tab === 'Final edit';
   // Keep cached job/worker data available for settings and validation. Only pause periodic
   // voice/H3 refreshes when post-production has no generation job to monitor.
@@ -215,7 +235,14 @@ export function UgcV2Studio({ brandId, brandName }: { brandId: string; brandName
       setShared(data);
       setLastPoll(Date.now());
       setPollError('');
-      setActiveId((old) => (list.some((c) => c.id === old) ? old : (list[0]?.id ?? '')));
+      setActiveId((old) => {
+        const requested = new URLSearchParams(window.location.hash.split('?')[1] ?? '').get('campaign');
+        return list.some((c) => c.id === old)
+          ? old
+          : list.some((c) => c.id === requested)
+            ? requested!
+            : (list[0]?.id ?? '');
+      });
       // Browser storage is now a recovery cache, not the shared source of truth.
       try {
         localStorage.setItem(key, JSON.stringify(list));
@@ -565,10 +592,25 @@ export function UgcV2Studio({ brandId, brandName }: { brandId: string; brandName
   function ready(s: Shot) {
     return !needsVoice(s) || speechFits(audio(s), s.durationSec);
   }
-  const videoJob = (s: Shot) =>
-    liveJobs.current.find((j) => j.id === s.job) ??
-    projectJobs.data?.jobs.find((j) => j.id === s.job) ??
-    h3.data?.jobs.find((j) => j.id === s.job);
+  const animationJob = (s: Shot) => shared?.animationJobs?.find((j) => j.id === s.animationJob);
+  const videoJob = (s: Shot): Job | undefined =>
+    s.type === 'remotion'
+      ? animationJob(s)
+        ? {
+            id: animationJob(s)!.id,
+            status:
+              animationJob(s)!.status === 'READY'
+                ? 'SUCCEEDED'
+                : animationJob(s)!.status === 'STOPPED'
+                  ? 'CANCELLED'
+                  : animationJob(s)!.status,
+            error: animationJob(s)!.detail,
+            provider: 'remotion',
+          }
+        : undefined
+      : (liveJobs.current.find((j) => j.id === s.job) ??
+        projectJobs.data?.jobs.find((j) => j.id === s.job) ??
+        h3.data?.jobs.find((j) => j.id === s.job));
   async function generateAudio(id: string) {
     await startServer(id, 'audio');
   }
@@ -715,11 +757,24 @@ export function UgcV2Studio({ brandId, brandName }: { brandId: string; brandName
   function preflight(c: Campaign) {
     const problems: string[] = [];
     if (!c.rightsConfirmed) problems.push('Confirm usage rights once for this campaign.');
-    if (!h3.data?.ready || !h3.data.workers.some((w) => w.id === c.videoWorker && w.enabled))
+    if (
+      c.shots.some((s) => s.type === 'h3') &&
+      (!h3.data?.ready || !h3.data.workers.some((w) => w.id === c.videoWorker && w.enabled))
+    )
       problems.push('Select an available H3 worker.');
     if (c.assets.some((a) => !a.approved || !a.fileId))
       problems.push('Approve and bind all campaign assets.');
     if (c.shots.some((s) => !ready(s))) problems.push('Complete speech recordings and duration checks.');
+    for (const x of c.shots.filter((s) => s.type === 'remotion')) {
+      if (
+        !x.animation ||
+        !animationClipSchema.safeParse(x.animation).success ||
+        requiredAnimationSlots(x.animation.config).some(
+          (i) => !c.assets.some((a) => a.id === x.animation!.assets[i] && a.approved && a.fileId),
+        )
+      )
+        problems.push(x.id + ': approve animation configuration and image bindings.');
+    }
     for (const x of c.shots) {
       const issue = routingError(x);
       if (issue) problems.push(x.id + ': ' + issue);
@@ -807,11 +862,20 @@ export function UgcV2Studio({ brandId, brandName }: { brandId: string; brandName
   const approved = c?.assets.filter((a) => a.approved && a.fileId).length ?? 0;
   const audioReady = c?.shots.filter((s) => needsVoice(s) && ready(s)).length ?? 0;
   const h3Shots = c?.shots.filter((s) => s.type === 'h3') ?? [];
-  const finished = h3Shots.filter((s) => !s.audioDirty && videoJob(s)?.status === 'SUCCEEDED').length;
-  const failed = h3Shots.filter(
+  const renderShots = c?.shots.filter((s) => s.type !== 'photo') ?? [];
+  const finished = renderShots.filter(
+    (s) =>
+      !s.audioDirty &&
+      videoJob(s)?.status === 'SUCCEEDED' &&
+      (s.type !== 'remotion' || s.animationRenderKey === animationRenderKey(c!, s)),
+  ).length;
+  const failed = renderShots.filter(
     (s) =>
       videoJob(s)?.status === 'FAILED' ||
-      (s.diagnosticJob === s.job && !dialogueVerified(s) && s.diagnostic?.output?.signal === false),
+      (s.type === 'h3' &&
+        s.diagnosticJob === s.job &&
+        !dialogueVerified(s) &&
+        s.diagnostic?.output?.signal === false),
   ).length;
   async function startServer(
     id: string,
@@ -1226,12 +1290,28 @@ export function UgcV2Studio({ brandId, brandName }: { brandId: string; brandName
                   {audioReady}/{c.shots.filter((s) => needsVoice(s)).length} speech
                 </span>
                 <span className="rounded bg-violet-500/15 px-2 py-1 text-text">
-                  {finished}/{h3Shots.length} renders
+                  {finished}/{renderShots.length} renders
                 </span>
                 {failed > 0 && <span className="text-bad">{failed} need attention</span>}
               </div>
             </div>
             <div className="flex flex-wrap items-center gap-2">
+              <Button
+                size="sm"
+                disabled={disabled || saving}
+                onClick={() =>
+                  void run('Opening shared editor', async () => {
+                    await flush();
+                    window.location.hash =
+                      (animationView ? 'ugc' : 'animation') +
+                      '?campaign=' +
+                      encodeURIComponent(c.id) +
+                      (animationView ? '&edit=1' : '');
+                  })
+                }
+              >
+                {animationView ? 'Return to UGC Studio' : 'Open same project in Animation Studio'}
+              </Button>
               <Button
                 variant="primary"
                 disabled={
@@ -1239,7 +1319,7 @@ export function UgcV2Studio({ brandId, brandName }: { brandId: string; brandName
                 }
                 onClick={() => void run('Generating complete draft', () => completeDraft(c.id))}
               >
-                Generate complete draft
+                Generate Final Video (draft)
               </Button>
               {tab === 'Storyboard' && (
                 <Button
@@ -1383,20 +1463,26 @@ export function UgcV2Studio({ brandId, brandName }: { brandId: string; brandName
                               <span className="min-w-0 flex-1">
                                 <b className="text-sm">
                                   {x.id} ·{' '}
-                                  {x.type === 'photo'
-                                    ? 'Product photo'
-                                    : x.mode === 'dialogue'
-                                      ? 'Dialogue'
-                                      : 'B-roll'}
+                                  {x.type === 'remotion'
+                                    ? 'Remotion animation'
+                                    : x.type === 'photo'
+                                      ? 'Product photo'
+                                      : x.mode === 'dialogue'
+                                        ? 'Dialogue'
+                                        : 'B-roll'}
                                 </b>
                                 <span className="block text-xs text-muted">
                                   {x.startSec}–{x.endSec}s · {x.references.length} refs
                                 </span>
                                 <span className="block text-xs text-info">
                                   {ready(x) ? 'Speech ready' : 'Speech pending'} ·{' '}
-                                  {x.type === 'photo'
-                                    ? 'Photo insert'
-                                    : (videoJob(x)?.status ?? (x.pending ? 'Uncertain' : 'Not queued'))}
+                                  {x.type === 'remotion'
+                                    ? x.animationRenderKey === animationRenderKey(c, x)
+                                      ? (videoJob(x)?.status ?? 'Not queued')
+                                      : 'Needs render'
+                                    : x.type === 'photo'
+                                      ? 'Photo insert'
+                                      : (videoJob(x)?.status ?? (x.pending ? 'Uncertain' : 'Not queued'))}
                                 </span>
                                 {x.type === 'h3' && x.job && (
                                   <span className="block text-xs text-warn">
@@ -1417,7 +1503,20 @@ export function UgcV2Studio({ brandId, brandName }: { brandId: string; brandName
                   <Card className="min-w-0">
                     <CardTitle>{s.id} · Preview</CardTitle>
                     <div className="mt-2 flex min-h-48 items-center justify-center rounded-lg bg-black p-2">
-                      {videoJob(s)?.status === 'SUCCEEDED' ? (
+                      {s.type === 'remotion' &&
+                      s.animationJob &&
+                      s.animationRenderKey === animationRenderKey(c, s) &&
+                      videoJob(s)?.status === 'SUCCEEDED' ? (
+                        <UgcMediaVideo
+                          key={s.animationJob}
+                          className="max-h-[52vh] w-full object-contain"
+                          src={'/api/v1/comfy/animations/exports/' + s.animationJob}
+                        />
+                      ) : s.type === 'remotion' ? (
+                        <p className="text-xs text-white">
+                          Live animation preview in the scene editor below.
+                        </p>
+                      ) : videoJob(s)?.status === 'SUCCEEDED' ? (
                         <UgcMediaVideo
                           key={s.job}
                           className="max-h-[52vh] w-full object-contain"
@@ -1434,13 +1533,28 @@ export function UgcV2Studio({ brandId, brandName }: { brandId: string; brandName
                       )}
                     </div>
                     <p className="mt-2 text-xs text-muted">
-                      {videoJob(s)?.status === 'SUCCEEDED'
-                        ? 'Raw H3 output — post-production narration and music are not included.'
-                        : s.type === 'photo'
-                          ? 'Original photo — no H3 render required.'
-                          : 'Prepared reference image — not generated footage.'}
+                      {s.type === 'remotion'
+                        ? 'Remotion visual scene — VoiceStudio narration is mixed during assembly.'
+                        : videoJob(s)?.status === 'SUCCEEDED'
+                          ? 'Raw H3 output — post-production narration and music are not included.'
+                          : s.type === 'photo'
+                            ? 'Original photo — no H3 render required.'
+                            : 'Prepared reference image — not generated footage.'}
                     </p>
                     <div className="mt-2 flex flex-wrap gap-2">
+                      {s.type === 'remotion' && (
+                        <Button
+                          variant="primary"
+                          disabled={
+                            disabled ||
+                            !!blockers.length ||
+                            ['QUEUED', 'RUNNING'].includes(videoJob(s)?.status ?? '')
+                          }
+                          onClick={() => void run('Rendering ' + s.id, () => render(c.id, s.id))}
+                        >
+                          {s.animationJob ? 'Regenerate animation scene' : 'Generate animation scene'}
+                        </Button>
+                      )}
                       {s.type === 'h3' && (
                         <Button
                           variant="primary"
@@ -1476,17 +1590,20 @@ export function UgcV2Studio({ brandId, brandName }: { brandId: string; brandName
                         Job {s.job} · {videoJob(s)?.status ?? 'Not in recent history'} {videoJob(s)?.error}
                       </p>
                     )}
-                    {videoJob(s)?.status === 'SUCCEEDED' && (
-                      <label className="mt-2 flex gap-2 text-xs">
-                        <input
-                          type="checkbox"
-                          checked={!!s.accepted && dialogueVerified(s)}
-                          disabled={!dialogueVerified(s)}
-                          onChange={(e) => shot(c.id, s.id, { accepted: e.target.checked })}
-                        />
-                        Accept take after playback and lip-sync/handling review
-                      </label>
-                    )}
+                    {videoJob(s)?.status === 'SUCCEEDED' &&
+                      (s.type !== 'remotion' || s.animationRenderKey === animationRenderKey(c, s)) && (
+                        <label className="mt-2 flex gap-2 text-xs">
+                          <input
+                            type="checkbox"
+                            checked={!!s.accepted && dialogueVerified(s)}
+                            disabled={!dialogueVerified(s)}
+                            onChange={(e) => shot(c.id, s.id, { accepted: e.target.checked })}
+                          />
+                          {s.type === 'remotion'
+                            ? 'Accept animation after product accuracy and playback review'
+                            : 'Accept take after playback and lip-sync/handling review'}
+                        </label>
+                      )}
                   </Card>
                   <Card className="min-w-0">
                     <CardTitle>{s.id} · Audio routing</CardTitle>
@@ -1823,8 +1940,53 @@ export function UgcV2Studio({ brandId, brandName }: { brandId: string; brandName
                         </div>
                       </details>
                     )}
+                    {s.type === 'remotion' && s.animation && (
+                      <SceneAnimationEditor
+                        key={s.id}
+                        campaign={c}
+                        shot={s}
+                        brandId={brandId}
+                        disabled={disabled}
+                        onSave={(animation) => shot(c.id, s.id, { animation, accepted: false })}
+                      />
+                    )}
                     {s.type === 'photo' && (
                       <>
+                        <Button
+                          size="sm"
+                          disabled={disabled || !s.photo}
+                          onClick={() => {
+                            const promoted = promotePhotoAnimations(c),
+                              converted = promoted.shots.find((x) => x.id === s.id);
+                            if (converted?.type === 'remotion') {
+                              patch(c.id, { shots: promoted.shots, animationPlan: promoted.animationPlan });
+                              return;
+                            }
+                            const config = structuredClone(animationPresets[0]!.config);
+                            const assets = [s.photo!];
+                            const animation = animationClipSchema.parse({
+                              id: crypto.randomUUID(),
+                              startFrame: Math.round(s.startSec * 30),
+                              endFrame: Math.round(s.endSec * 30),
+                              mode: 'replace',
+                              config,
+                              assets,
+                            });
+                            if (
+                              c.animationPlan?.some(
+                                (a) => a.startFrame < animation.endFrame && a.endFrame > animation.startFrame,
+                              )
+                            ) {
+                              setError(
+                                'An existing research animation overlaps this shot. Resolve the plan in Final Edit first.',
+                              );
+                              return;
+                            }
+                            shot(c.id, s.id, { type: 'remotion', animation, accepted: false });
+                          }}
+                        >
+                          Animate this product photo
+                        </Button>
                         <p className="mt-2 text-xs text-muted">
                           Original photo insert · {s.effect}. Narration is added in Final edit.
                         </p>
@@ -2066,9 +2228,60 @@ export function UgcV2Studio({ brandId, brandName }: { brandId: string; brandName
               <Card>
                 <CardTitle>Render queue and diagnostics</CardTitle>
                 <p className="text-xs text-muted">
-                  Real H3 job receipts; no inferred GPU progress. Audio signal is not proof of correct words
-                  or lip-sync.
+                  Actual H3 and Remotion job receipts. Audio signal is not proof of correct words or lip-sync.
                 </p>
+                {c.shots
+                  .filter((s) => s.type === 'remotion')
+                  .map((x) => (
+                    <div key={x.id} className="my-2 rounded border border-border p-3 space-y-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <b className="flex-1 text-sm">
+                          {x.id} · Remotion ·{' '}
+                          {x.animationRenderKey === animationRenderKey(c, x)
+                            ? (animationJob(x)?.status ?? 'Not queued')
+                            : 'Needs render'}
+                        </b>
+                        <Button
+                          size="sm"
+                          onClick={() => {
+                            setShotId(x.id);
+                            setTab('Storyboard');
+                          }}
+                        >
+                          Open animation scene
+                        </Button>
+                        {x.animationJob &&
+                          ['QUEUED', 'RUNNING'].includes(animationJob(x)?.status ?? '') &&
+                          !running && (
+                            <Button
+                              size="sm"
+                              onClick={() =>
+                                void run('Stopping animation', async () => {
+                                  await post(
+                                    '/comfy/animations/' + brandId + '/jobs/' + x.animationJob + '/stop',
+                                  );
+                                  setNote('Animation cancellation requested.');
+                                })
+                              }
+                            >
+                              Stop animation
+                            </Button>
+                          )}
+                      </div>
+                      <p className="text-xs text-muted">
+                        {x.animation?.config.name} · {x.durationSec}s ·{' '}
+                        {animationJob(x)?.detail ?? 'Narration mixed separately in assembly.'}
+                      </p>
+                      {x.animationJob &&
+                        x.animationRenderKey === animationRenderKey(c, x) &&
+                        animationJob(x)?.status === 'READY' && (
+                          <UgcMediaVideo
+                            className="max-h-48 w-full object-contain"
+                            src={'/api/v1/comfy/animations/exports/' + x.animationJob}
+                          />
+                        )}
+                    </div>
+                  ))}
                 <div className="my-3 flex flex-wrap gap-1" aria-label="Filter renders">
                   {['All', 'Needs review', 'Verified'].map((f) => (
                     <Button
@@ -2639,7 +2852,7 @@ function AudioRoute({ shot: s, ready }: { shot: Shot; ready: boolean }) {
     ['VoiceStudio', !needsVoice(s) ? 'Not required' : ready ? 'Recording ready' : 'Missing / not ready'],
     [
       'Planned input',
-      s.type === 'photo'
+      s.type !== 'h3'
         ? 'No H3 job'
         : route.source === 'native'
           ? 'Native generated audio'
@@ -2651,7 +2864,7 @@ function AudioRoute({ shot: s, ready }: { shot: Shot; ready: boolean }) {
     ],
     [
       'Saved H3 input',
-      s.type === 'photo'
+      s.type !== 'h3'
         ? 'Not applicable'
         : d
           ? d.attached
@@ -2661,10 +2874,10 @@ function AudioRoute({ shot: s, ready }: { shot: Shot; ready: boolean }) {
             ? 'Transfer receipt: ' + s.audioReceipt.name
             : 'Unverified',
     ],
-    ['Requested lock', s.type === 'photo' ? 'Not applicable' : route.lock ? 'ON' : 'OFF'],
+    ['Requested lock', s.type !== 'h3' ? 'Not applicable' : route.lock ? 'ON' : 'OFF'],
     [
       'Saved lock',
-      s.type === 'photo'
+      s.type !== 'h3'
         ? 'Not applicable'
         : d
           ? d.lockRequested === null
@@ -2676,7 +2889,7 @@ function AudioRoute({ shot: s, ready }: { shot: Shot; ready: boolean }) {
     ],
     [
       'Dispatched graph',
-      s.type === 'photo'
+      s.type !== 'h3'
         ? 'Not applicable'
         : d?.dispatch
           ? d.dispatch.matches
@@ -2711,7 +2924,7 @@ function AudioRoute({ shot: s, ready }: { shot: Shot; ready: boolean }) {
     ],
     ['Comparison source', d?.sourceIdentity ?? 'Unverified'],
     ...(d?.sourceError ? [['Source check error', d.sourceError]] : []),
-    ['Output audio', s.type === 'photo' ? 'Photo insert' : signal(d?.output ?? null)],
+    ['Output audio', s.type !== 'h3' ? 'Visual-only insert' : signal(d?.output ?? null)],
     [
       'Final edit',
       route.edit === 'clip'
@@ -2767,7 +2980,13 @@ function Timeline({
   const rows: { label: string; color: string; value: (s: Shot) => string }[] = [
     {
       label: 'Video',
-      value: (s) => s.id + ' · ' + Number(length(s).toFixed(2)) + 's',
+      value: (s) =>
+        s.id +
+        ' · ' +
+        (s.type === 'remotion' ? 'Remotion' : s.type === 'photo' ? 'Photo' : 'H3') +
+        ' · ' +
+        Number(length(s).toFixed(2)) +
+        's',
       color: 'bg-violet-500/40',
     },
   ];
@@ -2794,7 +3013,7 @@ function Timeline({
     rows.push({
       label: 'H3 audio',
       value: (s) =>
-        s.type === 'photo'
+        s.type !== 'h3'
           ? ''
           : audioRoute(s).source === 'native'
             ? 'Native'
@@ -2806,7 +3025,7 @@ function Timeline({
   return (
     <Card className="min-w-0">
       <div className="flex flex-wrap justify-between gap-1">
-        <CardTitle>{edit ? 'Final edit timeline' : 'H3 generation timeline'}</CardTitle>
+        <CardTitle>{edit ? 'Final edit timeline' : 'Scene generation timeline'}</CardTitle>
         <span className="text-xs text-muted">
           {Number(c.shots.reduce((n, s) => n + length(s), 0).toFixed(2))}s · {plan ? 'proposed' : 'planned'}{' '}
           durations

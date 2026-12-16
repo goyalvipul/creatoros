@@ -7,6 +7,7 @@ import { Button, Card, CardTitle } from '@/components/ui';
 import { useApi } from '@/lib/api';
 import {
   audioRoute,
+  animationProtected,
   smartFrames,
   smartPlanIssues,
   type Campaign,
@@ -296,7 +297,12 @@ export function SmartEditor({
               const shot = c.shots.find((x) => x.id === s.id);
               const lead = s.activity[0]?.startFrame ?? s.frames - 15,
                 tail = s.activity.at(-1)?.endFrame ?? 15;
-              const canOffset = !!shot && shot.mode !== 'dialogue' && audioRoute(shot).edit === 'narration';
+              const lockedAnimation = !!shot && animationProtected(c, shot);
+              const canOffset =
+                !!shot &&
+                !lockedAnimation &&
+                shot.mode !== 'dialogue' &&
+                audioRoute(shot).edit === 'narration';
               return (
                 <div key={s.id} className="my-2 rounded-lg border border-border p-2">
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -306,7 +312,8 @@ export function SmartEditor({
                     <label className="flex gap-1 text-xs">
                       <input
                         type="checkbox"
-                        checked={s.protected}
+                        checked={s.protected || lockedAnimation}
+                        disabled={disabled || lockedAnimation}
                         onChange={(e) =>
                           patch(
                             s.id,
@@ -316,7 +323,7 @@ export function SmartEditor({
                           )
                         }
                       />
-                      Protect full shot
+                      {lockedAnimation ? 'Animation timing protected' : 'Protect full shot'}
                     </label>
                     <Button size="sm" onClick={() => setExpanded(expanded === s.id ? '' : s.id)}>
                       {expanded === s.id ? 'Hide' : 'Frames & trims'}
@@ -378,7 +385,7 @@ export function SmartEditor({
                           max={Math.max(0, Math.min(lead, s.endFrame - 15))}
                           step={1}
                           value={s.startFrame}
-                          disabled={disabled || s.protected}
+                          disabled={disabled || s.protected || lockedAnimation}
                           onChange={(e) => patch(s.id, { startFrame: Number(e.target.value) })}
                         />
                       </label>
@@ -392,7 +399,7 @@ export function SmartEditor({
                           max={s.frames}
                           step={1}
                           value={s.endFrame}
-                          disabled={disabled || s.protected}
+                          disabled={disabled || s.protected || lockedAnimation}
                           onChange={(e) => patch(s.id, { endFrame: Number(e.target.value) })}
                         />
                       </label>

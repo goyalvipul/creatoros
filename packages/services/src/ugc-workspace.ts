@@ -4,11 +4,16 @@ import {
   type CaptionDepthMode,
 } from '@creatoros/domain/ugc-captions';
 import { randomUUID } from 'node:crypto';
-import { animationPlanSchema, requiredAnimationSlots } from '@creatoros/domain/animation';
+import {
+  animationPlanSchema,
+  animationClipSchema,
+  requiredAnimationSlots,
+} from '@creatoros/domain/animation';
 import {
   creativeCompositionSchema,
   captionDraftsSchema,
   creativeRecipeSchema,
+  newCreativeComposition,
   type CreativeRecipe,
   type CreativeComposition,
 } from '@creatoros/domain/ugc-creative';
@@ -32,6 +37,11 @@ import {
   speechFits,
   resolveVoiceSelection,
   smartFingerprint,
+  animationRenderKey,
+  animationProtected,
+  remapAnimationPlan,
+  canonicalAnimationJson,
+  promotePhotoAnimations,
   smartPlanIssues,
   type SmartPlan,
   type SmartReport,
@@ -40,6 +50,12 @@ import { conflict, badRequest, notFound, systemCtx, type Ctx, type Db, type Serv
 import { createDraftProject } from './projects';
 import { queueVoiceStudio, voiceStudioInput } from './voicestudio';
 import { generateH3 } from './h3';
+import {
+  animationJobInput,
+  queueAnimationJob,
+  standaloneRecipe,
+  openAnimationExport,
+} from './animation-jobs';
 import { h3Form } from './h3-form';
 import { openQwenAudio } from './qwen';
 import { uploadLtxInput } from './comfy';
@@ -69,7 +85,10 @@ const shot = z
     startSec: z.number().min(0),
     endSec: z.number().positive(),
     durationSec: z.number().min(1).max(10),
-    type: z.enum(['h3', 'photo']),
+    type: z.enum(['h3', 'photo', 'remotion']),
+    animation: animationClipSchema.optional(),
+    animationJob: uuid.optional(),
+    animationRenderKey: z.string().max(600000).optional(),
     mode: z.enum(['dialogue', 'vo', 'nat']),
     script: z.string().max(4000),
     prompt: z.string().max(30000),
@@ -156,6 +175,13 @@ const campaignsSchema = z
         rightsConfirmed: z.boolean().optional(),
         smartPlan: smartPlan.optional(),
         creative: creativeCompositionSchema.optional(),
+        creativeDrafts: z
+          .record(uuid, creativeCompositionSchema)
+          .refine(
+            (v) =>
+              Object.keys(v).length <= 8 && Object.entries(v).every(([id, s]) => s.sourceExportId === id),
+          )
+          .optional(),
         animationPlan: animationPlanSchema.optional(),
         captionDrafts: captionDraftsSchema.optional(),
         captionSourceId: uuid.optional(),
@@ -215,6 +241,8 @@ type Run = {
     | 'caption-render'
     | 'caption-depth-preview';
   originalExportId?: string;
+  animationExportId?: string;
+  finalizingAnimation?: boolean;
   shotId?: string;
   submitted?: boolean;
   checkedJobs?: string[];
@@ -250,6 +278,23 @@ function parseCampaigns(raw: string): Campaign[] {
       c.shots.at(-1)?.endSec !== c.duration
     )
       throw badRequest('Invalid campaign timeline.');
+    for (const s of c.shots) {
+      if (s.type === 'remotion') {
+        const a = s.animation;
+        if (
+          !a ||
+          s.mode === 'dialogue' ||
+          a.mode !== 'replace' ||
+          a.config.aspect !== '9:16' ||
+          a.startFrame !== Math.round(s.startSec * 30) ||
+          a.endFrame !== Math.round(s.endSec * 30) ||
+          requiredAnimationSlots(a.config).some((i) => !c.assets.some((x) => x.id === a.assets[i]))
+        )
+          throw badRequest('Invalid Remotion scene: ' + s.id);
+      } else if (s.animation || s.animationJob || s.animationRenderKey)
+        throw badRequest('Unexpected Remotion fields on non-animation shot');
+    }
+
     if (
       c.animationPlan?.some(
         (a) =>
@@ -276,6 +321,13 @@ async function validateLinks(ctx: Ctx, brandId: string, cs: Campaign[]) {
         sql`select id from creative_projects where id=${c.projectId} and org_id=${ctx.orgId} and brand_id=${brandId} and deleted_at is null`,
       );
       if (!r.rows.length) throw badRequest('Campaign ' + c.id + ' has a project outside this creator.');
+    }
+    for (const s of c.shots.filter((s) => s.animationJob)) {
+      if (!c.projectId) throw badRequest('Animation job requires a production project');
+      const r = await ctx.db.execute(
+        sql`select id from animation_jobs where id=${s.animationJob} and org_id=${ctx.orgId} and brand_id=${brandId} and project_id=${c.projectId}`,
+      );
+      if (!r.rows.length) throw badRequest('Animation job belongs to another project.');
     }
     const ids = [
       ...new Set(
@@ -314,12 +366,26 @@ async function response(ctx: Ctx, brandId: string, w: Workspace) {
   const exports = await ctx.db.execute(
     sql`select id,campaign_id as "campaignId",project_id as "projectId",byte_size as "byteSize",source_revision as "sourceRevision",created_at as "createdAt",edit_kind as "editKind",report,composition from ugc_exports where org_id=${ctx.orgId} and brand_id=${brandId} and status='READY' order by created_at desc limit 100`,
   );
+  const ids = [
+    ...new Set(w.campaigns.flatMap((c) => c.shots.flatMap((s) => (s.animationJob ? [s.animationJob] : [])))),
+  ];
+  const animationJobs = ids.length
+    ? (
+        await ctx.db.execute(
+          sql`select id,status,detail from animation_jobs where org_id=${ctx.orgId} and brand_id=${brandId} and id in (${sql.join(
+            ids.map((i) => sql`${i}::uuid`),
+            sql`, `,
+          )})`,
+        )
+      ).rows
+    : [];
   // Return opaque JSON: the web API client recursively camelizes object keys, including imported source manifests.
   return {
     revision: w.revision,
     campaignsJson: JSON.stringify(w.campaigns),
     run: w.run,
     exports: exports.rows,
+    animationJobs,
   };
 }
 export async function getUgcWorkspace(ctx: Ctx, brandId: string) {
@@ -356,10 +422,14 @@ export async function startUgcRun(ctx: Ctx, brandId: string, input: z.infer<type
       throw conflict('Campaign changed or production is already active.');
     const c = w.campaigns.find((x) => x.id === input.campaignId);
     if (!c || !c.rightsConfirmed) throw badRequest('Select a campaign and confirm usage rights.');
+    if (['complete', 'videos'].includes(input.mode)) {
+      const promoted = promotePhotoAnimations(c);
+      Object.assign(c, promoted);
+    }
     const target = input.shotId ? c.shots.find((s) => s.id === input.shotId) : undefined;
     if (
       (input.mode === 'shot' || input.mode === 'retake') &&
-      (!target || (input.mode === 'shot' && target.type !== 'h3'))
+      (!target || (input.mode === 'shot' && target.type === 'photo'))
     )
       throw badRequest('Choose a valid shot.');
     const captionMode = ['caption-transcribe', 'caption-render', 'caption-depth-preview'].includes(
@@ -444,24 +514,31 @@ async function exportFile(
   analyze = false,
 ) {
   if (!c.projectId) throw badRequest('No project.');
-  const clips = c.shots.map((s) => {
-    const a = c.assets.find((a) => a.id === s.photo),
-      route = audioRoute(s);
-    if (s.type === 'h3' && (!s.job || s.audioDirty || !dialogueVerified(s)))
-      throw badRequest(s.id + ' needs validated footage.');
-    if (s.type === 'photo' && (!a?.fileId || !a.approved)) throw badRequest('Approve original photo ' + s.id);
-    return {
-      id: s.id,
-      duration: s.durationSec,
-      jobId: s.type === 'h3' ? s.job : undefined,
-      photoId: a?.fileId,
-      mode: s.mode,
-      editAudio: route.edit,
-      voiceJobId: route.edit === 'narration' || route.edit === 'mix' ? s.voiceJob : undefined,
-      clipGain: s.clipGain,
-      narrationGain: s.narrationGain,
-    };
-  });
+  const clips = await Promise.all(
+    c.shots.map(async (s) => {
+      const a = c.assets.find((a) => a.id === s.photo),
+        route = audioRoute(s);
+      if (s.type === 'h3' && (!s.job || s.audioDirty || !dialogueVerified(s)))
+        throw badRequest(s.id + ' needs validated footage.');
+      if (s.type === 'photo' && (!a?.fileId || !a.approved))
+        throw badRequest('Approve original photo ' + s.id);
+      if (s.type === 'remotion' && !(await readySceneAnimation(ctx, brandId, c, s)))
+        throw badRequest(s.id + ' requires the current Remotion scene render.');
+
+      return {
+        id: s.id,
+        duration: s.durationSec,
+        jobId: s.type === 'h3' ? s.job : undefined,
+        photoId: s.type === 'photo' ? a?.fileId : undefined,
+        animationId: s.type === 'remotion' ? s.animationJob : undefined,
+        mode: s.mode,
+        editAudio: route.edit,
+        voiceJobId: route.edit === 'narration' || route.edit === 'mix' ? s.voiceJob : undefined,
+        clipGain: s.clipGain,
+        narrationGain: s.narrationGain,
+      };
+    }),
+  );
   const body = ugcAssemblyInput.parse({
     projectId: c.projectId,
     clips,
@@ -478,6 +555,7 @@ async function exportFile(
   const protectedIds = c.shots
     .filter(
       (s) =>
+        animationProtected(c, s) ||
         (s.type === 'h3' &&
           (s.mode !== 'dialogue' ||
             /\b(spray|apply|uncap|pour|press|pick up|put down|lower|raise|twist)\b/i.test(s.prompt))) ||
@@ -766,6 +844,7 @@ async function advanceCreative(ctx: Ctx, brandId: string, c: Campaign, run: Run,
   await ctx.db.execute(
     sql`insert into ugc_exports(id,org_id,brand_id,campaign_id,project_id,status,byte_size,source_revision,edit_kind,report,composition) values(${run.id},${ctx.orgId},${brandId},${c.id},${c.projectId},'READY',${result.bytes.length},${revision},'creative',${JSON.stringify(result.report)}::jsonb,${JSON.stringify(result.creative)}::jsonb) on conflict(id) do nothing`,
   );
+  if (run.mode === 'creative' && result.creative.animations?.length) c.captionSourceId = run.id;
   if (run.mode === 'caption-render')
     c.captionDrafts = { ...c.captionDrafts, [result.creative.sourceExportId]: result.creative };
   else c.creative = result.creative;
@@ -775,6 +854,73 @@ async function advanceCreative(ctx: Ctx, brandId: string, c: Campaign, run: Run,
   p.stage = 'Creative MP4 saved';
   run.status = 'SUCCEEDED';
   run.detail = 'Creative render ready. Review captions, timing, audio and product accuracy.';
+}
+function sceneAnimationInput(c: Campaign, s: Shot) {
+  const a = s.animation;
+  if (!a || !c.projectId) throw badRequest('Missing Remotion configuration or production project');
+  return animationJobInput.parse({
+    config: a.config,
+    durationFrames: Math.round(s.durationSec * 30),
+    projectId: c.projectId,
+    bindings: a.assets.map((assetId, i) => {
+      if (!requiredAnimationSlots(a.config).includes(i)) return null;
+      const asset = c.assets.find((x) => x.id === assetId && x.approved && x.fileId);
+      if (!asset?.fileId) throw badRequest('Approve animation asset ' + assetId);
+      return asset.fileId;
+    }),
+    rightsConfirmed: true,
+  });
+}
+async function currentSceneAnimation(ctx: Ctx, brandId: string, c: Campaign, s: Shot) {
+  if (!s.animationJob || s.animationRenderKey !== animationRenderKey(c, s)) return undefined;
+  const r = await ctx.db.execute(
+    sql`select id,status,detail,recipe from animation_jobs where id=${s.animationJob} and org_id=${ctx.orgId} and brand_id=${brandId} and project_id=${c.projectId}`,
+  );
+  const row = r.rows[0] as { id: string; status: string; detail: string; recipe: unknown } | undefined;
+  if (
+    !row ||
+    canonicalAnimationJson(creativeRecipeSchema.parse(row.recipe)) !==
+      canonicalAnimationJson(standaloneRecipe(row.id, sceneAnimationInput(c, s)))
+  )
+    return undefined;
+  return row;
+}
+async function readySceneAnimation(ctx: Ctx, brandId: string, c: Campaign, s: Shot) {
+  const job = await currentSceneAnimation(ctx, brandId, c, s);
+  if (job?.status !== 'READY') return false;
+  await openAnimationExport(ctx, job.id);
+  return true;
+}
+async function advanceSceneAnimations(ctx: Ctx, brandId: string, c: Campaign, run: Run) {
+  for (const s of c.shots.filter(
+    (s) => s.type === 'remotion' && (run.mode !== 'shot' || run.shotId === s.id),
+  )) {
+    const old = await currentSceneAnimation(ctx, brandId, c, s);
+    if (old && (old.status === 'QUEUED' || old.status === 'RUNNING')) {
+      if (run.mode === 'shot') run.submitted = true;
+      run.detail = s.id + ' Remotion: ' + old.detail;
+      return false;
+    }
+    if (old?.status === 'READY' && !(run.mode === 'shot' && !run.submitted)) {
+      await openAnimationExport(ctx, old.id);
+      continue;
+    }
+    if (['assemble', 'analyze', 'smart'].includes(run.mode))
+      throw badRequest(s.id + ' requires a fresh Remotion render.');
+    if (old && ['FAILED', 'STOPPED'].includes(old.status) && run.submitted)
+      throw badRequest(s.id + ' animation ' + old.status + ': ' + old.detail);
+    if (old && ['FAILED', 'STOPPED'].includes(old.status) && run.mode !== 'shot')
+      throw badRequest(s.id + ' animation ' + old.status + '; regenerate the scene: ' + old.detail);
+    const input = sceneAnimationInput(c, s);
+    const result = await queueAnimationJob(ctx, brandId, input);
+    s.animationJob = result.id;
+    s.animationRenderKey = animationRenderKey(c, s);
+    s.accepted = false;
+    if (run.mode === 'shot') run.submitted = true;
+    run.detail = s.id + ' Remotion scene queued (no H3 generation)';
+    return false;
+  }
+  return true;
 }
 async function advance(ctx: Ctx, brandId: string, w: Workspace) {
   const run = w.run!;
@@ -796,6 +942,19 @@ async function advance(ctx: Ctx, brandId: string, w: Workspace) {
   const c = w.campaigns.find((c) => c.id === run.campaignId);
   if (!c || !c.rightsConfirmed) throw badRequest('Campaign or rights confirmation missing.');
   run.status = 'RUNNING';
+  if (run.finalizingAnimation && run.animationExportId) {
+    const sub = { ...run, id: run.animationExportId, mode: 'creative' as const };
+    await advanceCreative(ctx, brandId, c, sub, w.revision);
+    run.processing = sub.processing;
+    run.detail = sub.detail;
+    run.status = sub.status;
+    if (sub.status === 'SUCCEEDED') {
+      run.exportId = sub.exportId;
+      run.finalizingAnimation = false;
+      run.detail = 'Final video with research animations saved. Review and apply captions.';
+    }
+    return;
+  }
   if (['creative', 'caption-transcribe', 'caption-render', 'caption-depth-preview'].includes(run.mode)) {
     await advanceCreative(ctx, brandId, c, run, w.revision);
     return;
@@ -1027,6 +1186,7 @@ async function advance(ctx: Ctx, brandId: string, w: Workspace) {
     }
     if (!dialogueVerified(s)) throw badRequest(s.id + ' audio validation failed; inspect or regenerate.');
   }
+  if (!(await advanceSceneAnimations(ctx, brandId, c, run))) return;
   if (run.mode === 'videos' || run.mode === 'shot') {
     run.status = 'SUCCEEDED';
     run.detail = 'Selected footage rendered and checked. Review playback before final assembly.';
@@ -1044,6 +1204,46 @@ async function advance(ctx: Ctx, brandId: string, w: Workspace) {
     if (!(await exportFile(ctx, brandId, c, run, w.revision, 'optimized'))) return;
   } else if (!(await exportFile(ctx, brandId, c, run, w.revision, 'original', run.mode === 'analyze')))
     return;
+  if (run.mode !== 'analyze' && c.animationPlan?.length && run.exportId) {
+    const cuts = run.mode === 'smart' || run.mode === 'complete' ? c.smartReport?.cuts : undefined;
+    if ((run.mode === 'smart' || run.mode === 'complete') && !cuts)
+      throw badRequest('Smart Edit cut receipt missing for animation remap.');
+    const animations = remapAnimationPlan(c, cuts);
+    const duration = cuts
+      ? cuts.reduce((n, x) => n + x.endFrame - x.startFrame, 0)
+      : Math.round(c.duration * 30);
+    const draft = newCreativeComposition(run.exportId, duration);
+    if (c.creative) {
+      c.creativeDrafts = { ...c.creativeDrafts, [c.creative.sourceExportId]: c.creative };
+      const entries = Object.entries(c.creativeDrafts);
+      c.creativeDrafts = Object.fromEntries(entries.slice(-8));
+    }
+    c.creative = creativeCompositionSchema.parse({
+      ...draft,
+      style: { ...draft.style, captions: 'none' },
+      animations,
+    });
+    run.animationExportId = randomUUID();
+    run.finalizingAnimation = true;
+    run.processing = undefined;
+    run.detail = 'Rendering planned overlays on the assembled timeline';
+    return;
+  }
+  if (run.mode !== 'analyze' && run.exportId && c.shots.some((s) => s.type === 'remotion')) {
+    c.captionSourceId = run.exportId;
+    if (c.creative?.sourceExportId !== run.exportId) {
+      if (c.creative) {
+        const entries = Object.entries({ ...c.creativeDrafts, [c.creative.sourceExportId]: c.creative });
+        c.creativeDrafts = Object.fromEntries(entries.slice(-8));
+      }
+      const duration =
+        (run.mode === 'smart' || run.mode === 'complete') && c.smartReport?.cuts
+          ? c.smartReport.cuts.reduce((n, x) => n + x.endFrame - x.startFrame, 0)
+          : Math.round(c.duration * 30);
+      const draft = newCreativeComposition(run.exportId, duration);
+      c.creative = { ...draft, style: { ...draft.style, captions: 'none' } };
+    }
+  }
   run.status = 'SUCCEEDED';
   run.detail =
     run.mode === 'analyze'

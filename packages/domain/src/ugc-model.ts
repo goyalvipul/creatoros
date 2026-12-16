@@ -1,5 +1,10 @@
 import type { CreativeComposition } from './ugc-creative';
-import { animationPlanSchema, requiredAnimationSlots, type AnimationClip } from './animation';
+import {
+  animationPlanSchema,
+  animationClipSchema,
+  requiredAnimationSlots,
+  type AnimationClip,
+} from './animation';
 export type Asset = { id: string; kind: string; path: string; fileId?: string; approved?: boolean };
 export type Ref = { asset_id: string; role: string; target: string; order: number };
 export type AudioSignal = {
@@ -57,7 +62,10 @@ export type Shot = {
   startSec: number;
   endSec: number;
   durationSec: number;
-  type: 'h3' | 'photo';
+  type: 'h3' | 'photo' | 'remotion';
+  animation?: AnimationClip;
+  animationJob?: string;
+  animationRenderKey?: string;
   mode: 'dialogue' | 'vo' | 'nat';
   script: string;
   prompt: string;
@@ -145,6 +153,7 @@ export type Campaign = {
   exportReviews?: Record<string, string[]>;
   smartPlan?: SmartPlan;
   creative?: CreativeComposition;
+  creativeDrafts?: Record<string, CreativeComposition>;
   animationPlan?: AnimationClip[];
   captionDrafts?: Record<string, CreativeComposition>;
   captionSourceId?: string;
@@ -205,8 +214,12 @@ export function parseV2(raw: unknown): Campaign[] {
     }
     const shared = arr(c.shared_references ?? [], 'shared references');
     const shots: Shot[] = [
-      ...arr(c.segments, 'segments', 60).map((s) => makeShot(s, 'h3')),
-      ...arr(c.edit_inserts ?? [], 'edit inserts', 60).map((s) => makeShot(s, 'photo')),
+      ...arr(c.segments, 'segments', 60).map((s) =>
+        makeShot(s, s.type === 'remotion' ? 'remotion' : s.type === 'photo' ? 'photo' : 'h3'),
+      ),
+      ...arr(c.edit_inserts ?? [], 'edit inserts', 60).map((s) =>
+        makeShot(s, s.type === 'remotion' ? 'remotion' : 'photo'),
+      ),
     ];
     function makeShot(s: Record<string, unknown>, type: Shot['type']): Shot {
       const startSec = num(s.startSec, 'start'),
@@ -220,8 +233,7 @@ export function parseV2(raw: unknown): Campaign[] {
         throw Error('Shot length must be 1–10 seconds and match its interval');
       const mode = s.audio_mode;
       if (mode !== 'dialogue' && mode !== 'vo' && mode !== 'nat') throw Error('Unknown audio mode');
-      if (type === 'photo' && mode === 'dialogue')
-        throw Error('Photo inserts cannot have lip-synced dialogue');
+      if (type !== 'h3' && mode === 'dialogue') throw Error('Non-H3 scenes cannot have lip-synced dialogue');
       const references =
         type === 'h3'
           ? [...(s.inherit_shared === true ? shared : []), ...arr(s.references, 'references')]
@@ -253,7 +265,18 @@ export function parseV2(raw: unknown): Campaign[] {
           !references.some((r) => r.asset_id === firstFrame && r.target === 'start_frame'))
       )
         throw Error('V2 independent shots require an explicit starting reference and shot continuity');
+      const animation = type === 'remotion' ? animationClipSchema.parse(s.animation) : undefined;
+      if (
+        animation &&
+        (animation.mode !== 'replace' ||
+          animation.config.aspect !== '9:16' ||
+          animation.startFrame !== Math.round(startSec * 30) ||
+          animation.endFrame !== Math.round(endSec * 30) ||
+          requiredAnimationSlots(animation.config).some((i) => !assetIds.has(animation.assets[i]!)))
+      )
+        throw Error('Remotion scene requires a full-scene replacement animation with known assets');
       return {
+        ...(animation ? { animation } : {}),
         id: str(s.id, 'shot ID', 120),
         type,
         startSec,
@@ -309,7 +332,7 @@ export function parseV2(raw: unknown): Campaign[] {
       )
     )
       throw Error('Animation plan has invalid timing or unknown asset IDs');
-    return {
+    return promotePhotoAnimations({
       ...(animationPlan ? { animationPlan } : {}),
       id,
       brand: str(c.brand, 'brand', 200),
@@ -319,7 +342,7 @@ export function parseV2(raw: unknown): Campaign[] {
       assets,
       shots,
       source: c,
-    };
+    });
   });
 }
 export function matchAsset(a: Asset, files: { id: string; fileName: string }[]): string | undefined {
@@ -354,7 +377,7 @@ export function defaultBinding(s: Shot): 'ref' | 'i2v' {
 }
 export function audioRoute(s: Shot) {
   const source: AudioSource =
-    s.type === 'photo'
+    s.type !== 'h3'
       ? 'native'
       : (s.audioSource ?? (s.mode === 'dialogue' || (s.mode === 'vo' && !s.job) ? 'voice' : 'native'));
   const lock = s.type === 'h3' && source !== 'native' && (s.audioLock ?? true);
@@ -362,9 +385,9 @@ export function audioRoute(s: Shot) {
     s.audioPurpose ?? (s.mode === 'dialogue' ? 'dialogue' : s.mode === 'vo' ? 'narration' : 'reference');
   const edit: EditAudio =
     s.editAudio ??
-    (s.mode === 'vo' && (s.type === 'photo' || source === 'native')
+    (s.mode === 'vo' && (s.type !== 'h3' || source === 'native')
       ? 'narration'
-      : s.type === 'photo'
+      : s.type !== 'h3'
         ? 'mute'
         : 'clip');
   return { source, lock, purpose, edit };
@@ -392,8 +415,8 @@ export function needsVoice(s: Shot) {
 }
 export function routingError(s: Shot) {
   const a = audioRoute(s);
-  if (s.type === 'photo' && (a.edit === 'clip' || a.edit === 'mix'))
-    return 'A photo has no generated clip audio.';
+  if (s.type !== 'h3' && (a.edit === 'clip' || a.edit === 'mix'))
+    return 'A non-H3 scene has no generated clip audio.';
   if (a.source === 'library' && !s.audioLibraryId) return 'Select one library audio file.';
   if (needsVoice(s) && !s.script.trim()) return 'Provide a VoiceStudio script.';
   if (a.source === 'voice' && a.edit === 'mix')
@@ -406,7 +429,7 @@ export function routingError(s: Shot) {
 export function dialogueVerified(s: Shot) {
   const a = audioRoute(s);
   if (s.audioDirty) return false;
-  if (s.type === 'photo') return true;
+  if (s.type !== 'h3') return true;
   const d = s.diagnosticJob === s.job ? s.diagnostic : undefined;
   const mustCheck =
     !!s.audioSource || a.source !== 'native' || (a.purpose === 'dialogue' && a.edit !== 'mute');
@@ -432,6 +455,7 @@ export function dialogueVerified(s: Shot) {
   return d.output?.signal === true;
 }
 export function shotName(s: Shot) {
+  if (s.type === 'remotion') return s.animation?.config.name ?? 'Remotion animation';
   if (s.type === 'photo') return 'Product photo';
   const label = s.references.find((r) => r.target === 'start_frame')?.role;
   return label?.replace(/[_-]/g, ' ') || s.id;
@@ -516,7 +540,9 @@ export function smartFingerprint(c: Campaign): string {
       s.narrationGain,
       s.audioDirty,
       s.prompt,
+      ...(s.type === 'remotion' ? [s.animationJob, animationRenderKey(c, s)] : []),
     ]),
+    ...(c.animationPlan?.length ? [canonicalAnimationJson(c.animationPlan)] : []),
   ]);
 }
 export function smartFrames(p: SmartPlan) {
@@ -541,8 +567,10 @@ export function smartPlanIssues(p: SmartPlan, c: Campaign): string[] {
       errors.push(s.id + ': invalid trim.');
       continue;
     }
-    if (s.protected && (s.startFrame !== 0 || s.endFrame !== s.frames))
+    if ((s.protected || animationProtected(c, x)) && (s.startFrame !== 0 || s.endFrame !== s.frames))
       errors.push(s.id + ': protected action; unlock explicitly before trimming.');
+    if (animationProtected(c, x) && s.narrationOffsetFrames)
+      errors.push(s.id + ': animation narration timing is protected.');
     if (s.activity.some((a) => a.startFrame < s.startFrame || a.endFrame > s.endFrame))
       errors.push(s.id + ': trim would remove detected audio activity.');
     if (
@@ -656,6 +684,22 @@ export function assemblyIssues(
     const problem = routingError(s);
     if (problem) add(problem, 'audio');
     if (!voiceReady(s)) add('Required speech missing, failed or too long.', 'audio');
+    if (s.type === 'remotion') {
+      if (
+        !s.animation ||
+        requiredAnimationSlots(s.animation.config).some(
+          (i) => !c.assets.some((a) => a.id === s.animation!.assets[i] && a.approved && a.fileId),
+        )
+      )
+        add('Approve animation image bindings.', 'assets');
+      if (
+        !s.animationJob ||
+        s.animationRenderKey !== animationRenderKey(c, s) ||
+        videoStatus(s) !== 'SUCCEEDED'
+      )
+        add('Generate or regenerate this Remotion scene.', 'render');
+      continue;
+    }
     if (s.type === 'photo') {
       if (!c.assets.some((a) => a.id === s.photo && a.fileId && a.approved))
         add('Original photo needs binding and approval.', 'assets');
@@ -699,4 +743,89 @@ export function assemblyIssues(
     }
   }
   return out;
+}
+
+/** Old Director Kit V2.1 full-photo replacement plans become native scene renders.
+ * Overlays and partial replacements stay post-assembly clips. Never generate both. */
+export function promotePhotoAnimations(c: Campaign): Campaign {
+  const used = new Set<string>();
+  const shots = c.shots.map((s) => {
+    if (s.type !== 'photo') return s;
+    const overlaps = (c.animationPlan ?? []).filter(
+      (a) => a.startFrame < Math.round(s.endSec * 30) && a.endFrame > Math.round(s.startSec * 30),
+    );
+    const a = overlaps[0];
+    if (
+      overlaps.length !== 1 ||
+      !a ||
+      a.mode !== 'replace' ||
+      a.startFrame !== Math.round(s.startSec * 30) ||
+      a.endFrame !== Math.round(s.endSec * 30)
+    )
+      return s;
+    used.add(a.id);
+    return { ...s, type: 'remotion' as const, animation: a };
+  });
+  return { ...c, shots, animationPlan: c.animationPlan?.filter((a) => !used.has(a.id)) };
+}
+export function canonicalAnimationJson(v: unknown): string {
+  function sorted(x: unknown): unknown {
+    if (Array.isArray(x)) return x.map(sorted);
+    if (x && typeof x === 'object')
+      return Object.fromEntries(
+        Object.entries(x)
+          .sort(([a], [b]) => a.localeCompare(b))
+          .map(([k, v]) => [k, sorted(v)]),
+      );
+    return x;
+  }
+  return JSON.stringify(sorted(v));
+}
+export function animationRenderKey(c: Campaign, s: Shot) {
+  if (s.type !== 'remotion' || !s.animation) return '';
+  return canonicalAnimationJson([
+    s.animation,
+    Math.round(s.durationSec * 30),
+    requiredAnimationSlots(s.animation.config).map((i) => {
+      const a = c.assets.find((a) => a.id === s.animation!.assets[i]);
+      return [i, a?.fileId, a?.approved];
+    }),
+  ]);
+}
+export function animationProtected(c: Campaign, s: Shot) {
+  return (
+    s.type === 'remotion' ||
+    !!c.animationPlan?.some(
+      (a) => a.startFrame < Math.round(s.endSec * 30) && a.endFrame > Math.round(s.startSec * 30),
+    )
+  );
+}
+/** Preserve animation timing exactly by protecting all intersecting source shots;
+ * shift the interval by cuts to earlier shots. Refuse destructive historical cuts. */
+export function remapAnimationPlan(c: Campaign, cuts: SmartReport['cuts']): AnimationClip[] {
+  if (!cuts) return structuredClone(c.animationPlan ?? []);
+  if (cuts.length !== c.shots.length || cuts.some((x, i) => x.id !== c.shots[i]!.id))
+    throw Error('Animation remap requires matching source cuts');
+  let at = 0;
+  const segments = cuts.map((x, i) => {
+    const shot = c.shots[i]!,
+      start = Math.round(shot.startSec * 30) + x.startFrame,
+      end = Math.round(shot.startSec * 30) + x.endFrame;
+    if (x.startFrame < 0 || x.endFrame > Math.round(shot.durationSec * 30) || end <= start)
+      throw Error('Invalid source cuts');
+    const mapped = { start, end, at };
+    at += end - start;
+    return mapped;
+  });
+  return (c.animationPlan ?? []).map((a) => {
+    const intersections = segments
+      .map((s) => ({ ...s, lo: Math.max(s.start, a.startFrame), hi: Math.min(s.end, a.endFrame) }))
+      .filter((s) => s.hi > s.lo);
+    if (intersections.reduce((n, s) => n + s.hi - s.lo, 0) !== a.endFrame - a.startFrame)
+      throw Error('Smart Edit removed planned animation frames. Reanalyze with animation protection.');
+    const first = intersections[0];
+    if (!first) throw Error('Animation outside source');
+    const startFrame = first.at + first.lo - first.start;
+    return { ...a, startFrame, endFrame: startFrame + a.endFrame - a.startFrame };
+  });
 }

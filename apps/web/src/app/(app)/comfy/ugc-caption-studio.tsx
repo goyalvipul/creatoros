@@ -1875,8 +1875,8 @@ export function CaptionStudio({
                       key={e.id}
                     >
                       <span>
-                        {new Date(e.createdAt).toLocaleString()} · {e.composition?.style.captionDesign?.preset} ·{' '}
-                        {(e.byteSize / 1048576).toFixed(1)} MB
+                        {new Date(e.createdAt).toLocaleString()} ·{' '}
+                        {e.composition?.style.captionDesign?.preset} · {(e.byteSize / 1048576).toFixed(1)} MB
                       </span>
                       <a className="text-accent" href={url(e.id)} target="_blank" rel="noreferrer">
                         Play

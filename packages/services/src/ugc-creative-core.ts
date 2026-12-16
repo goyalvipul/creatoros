@@ -6,7 +6,11 @@ import { probe } from './ugc-media-core';
 import { finalSmartReport } from './ugc-smart-edit';
 
 export function creativeMediaNames(recipe: CreativeRecipe) {
-  return ['source-0', ...recipe.photos.map((_, i) => 'source-' + (i + 1))];
+  return [
+    'source-0',
+    ...recipe.photos.map((_, i) => 'source-' + (i + 1)),
+    ...(recipe.composition.audioTracks ?? []).map((_, i) => 'source-' + (recipe.photos.length + i + 1)),
+  ];
 }
 async function runCreativeRecipe(
   root: string,

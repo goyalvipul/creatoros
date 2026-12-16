@@ -2,6 +2,8 @@ import React, { useMemo, useRef } from 'react';
 import {
   AbsoluteFill,
   Html5Video,
+  Audio,
+  Sequence,
   OffthreadVideo,
   Img,
   interpolate,
@@ -25,6 +27,7 @@ export type CreativeProps = {
   spec: Spec;
   src: string;
   photos: Record<string, string>;
+  audioSources?: Record<string, string>;
   guides?: boolean;
   muted?: boolean;
   matteSrc?: string;
@@ -183,6 +186,7 @@ export function CreativeComposition({
   spec,
   src,
   photos,
+  audioSources = {},
   guides = false,
   muted = false,
   matteSrc,
@@ -196,7 +200,9 @@ export function CreativeComposition({
   const style = spec.style;
   const fontReady = useCreativeBaseFont(
     style.font,
-    spec.tracks.length > 0 || (!style.captionDesign && style.captions !== 'none'),
+    spec.tracks.length > 0 ||
+      !!spec.textOverlays?.length ||
+      (!style.captionDesign && style.captions !== 'none'),
   );
   const group = captionGroups(spec.words).find(
     (g) => frame >= g[0]!.startFrame && frame < g.at(-1)!.endFrame,
@@ -211,6 +217,25 @@ export function CreativeComposition({
           <Html5Video src={media(src)} muted={muted} pauseWhenBuffering style={videoStyle} />
         </div>
       )}
+      {(spec.audioTracks ?? []).map(
+        (t) =>
+          audioSources[t.id] && (
+            <Sequence
+              key={t.id}
+              from={t.startFrame}
+              durationInFrames={t.endFrame - t.startFrame}
+              layout="none"
+            >
+              <Audio
+                src={media(audioSources[t.id]!)}
+                trimBefore={t.trimBefore}
+                volume={t.volume}
+                muted={muted}
+                pauseWhenBuffering
+              />
+            </Sequence>
+          ),
+      )}
       {fontReady && spec.tracks.map((t) => <Track key={t.id} track={t} spec={spec} photos={photos} />)}
       <div
         ref={captions}
@@ -221,6 +246,39 @@ export function CreativeComposition({
           visibility: liveDepth ? 'hidden' : 'visible',
         }}
       >
+        {fontReady &&
+          (spec.textOverlays ?? [])
+            .filter((t) => frame >= t.startFrame && frame < t.endFrame)
+            .map((t) => (
+              <div
+                key={t.id}
+                data-timed-text-id={t.id}
+                style={{
+                  position: 'absolute',
+                  left: t.x + '%',
+                  top: t.y + '%',
+                  width: t.width + '%',
+                  transform: 'translate(-50%, -50%)',
+                  textAlign: 'center',
+                  overflowWrap: 'anywhere',
+                  whiteSpace: 'pre-wrap',
+                  fontFamily: style.font,
+                  fontWeight: 700,
+                  fontSize: t.size,
+                  color: t.color,
+                  textShadow: '0 2px 5px #000',
+                  padding: 12,
+                  borderRadius: 12,
+                  background:
+                    t.background +
+                    Math.round(t.backgroundOpacity * 255)
+                      .toString(16)
+                      .padStart(2, '0'),
+                }}
+              >
+                {t.text}
+              </div>
+            ))}
         {style.captionDesign &&
           style.captions !== 'none' &&
           (spec.words.some((w) => w.speaker !== undefined) && spec.captionSpeakerStyles?.length ? (

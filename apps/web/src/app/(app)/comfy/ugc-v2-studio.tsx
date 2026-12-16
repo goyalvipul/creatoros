@@ -156,9 +156,15 @@ export function UgcV2Studio({ brandId, brandName }: { brandId: string; brandName
   // voice/H3 refreshes when post-production has no generation job to monitor.
   const captionOrAssemblyRun =
     running &&
-    ['assemble', 'analyze', 'smart', 'creative', 'caption-transcribe', 'caption-render', 'caption-depth-preview'].includes(
-      shared?.run?.mode ?? '',
-    );
+    [
+      'assemble',
+      'analyze',
+      'smart',
+      'creative',
+      'caption-transcribe',
+      'caption-render',
+      'caption-depth-preview',
+    ].includes(shared?.run?.mode ?? '');
   const slowProviderPolling = postProduction && !settingsOpen && (!running || captionOrAssemblyRun);
   const workspacePollPolicy = useRef({ running: false, postProduction: false });
   workspacePollPolicy.current = { running: !!running, postProduction };
@@ -2440,7 +2446,9 @@ export function UgcV2Studio({ brandId, brandName }: { brandId: string; brandName
               running={
                 !!running &&
                 shared?.run?.campaignId === c.id &&
-                ['caption-render', 'caption-transcribe', 'caption-depth-preview'].includes(shared.run.mode ?? '')
+                ['caption-render', 'caption-transcribe', 'caption-depth-preview'].includes(
+                  shared.run.mode ?? '',
+                )
               }
               onSave={(spec) => {
                 const latest = get(c.id);

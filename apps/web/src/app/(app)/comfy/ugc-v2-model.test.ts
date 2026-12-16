@@ -323,3 +323,75 @@ describe('Assembly preflight and audio recovery', () => {
     expect(restoreRenderedRoute({ ...checked, diagnostic: { ...d, savedPurpose: null } })).toBeNull();
   });
 });
+
+import { animationPresets } from '@creatoros/domain/animation';
+import {
+  animationProtected,
+  animationRenderKey,
+  promotePhotoAnimations,
+  remapAnimationPlan,
+  smartFingerprint,
+} from './ugc-v2-model';
+describe('research-driven native Remotion scenes', () => {
+  const clip = {
+    id: 'research-product',
+    startFrame: 210,
+    endFrame: 360,
+    mode: 'replace' as const,
+    config: animationPresets[0]!.config,
+    assets: ['A02'],
+  };
+  it('promotes an exact legacy photo replacement and retains existing speech and H3 scenes', () => {
+    const legacy = parseV2(fixture())[0]!;
+    const c = promotePhotoAnimations({ ...legacy, animationPlan: [clip] });
+    const s = c.shots[1]!;
+    expect(s.type).toBe('remotion');
+    expect(s.script).toBe(legacy.shots[1]!.script);
+    expect(audioRoute(s)).toMatchObject({ source: 'native', lock: false, edit: 'narration' });
+    expect(needsVoice(s)).toBe(true);
+    expect(c.animationPlan).toEqual([]);
+    expect(c.shots.filter((s) => s.type === 'h3')).toHaveLength(4);
+    expect(animationProtected(c, s)).toBe(true);
+    expect(promotePhotoAnimations(c)).toEqual(c);
+  });
+  it('imports explicit native scene and rejects unknown assets or mismatched intervals', () => {
+    const f = fixture();
+    const c = f.campaigns[0]!;
+    Object.assign(c.edit_inserts[0]!, { type: 'remotion', animation: clip });
+    const parsed = parseV2(f)[0]!;
+    expect(parsed.shots[1]!.animation).toEqual(clip);
+    Object.assign(c.edit_inserts[0]!, { animation: { ...clip, assets: ['missing'] } });
+    expect(() => parseV2(f)).toThrow('known assets');
+  });
+  it('invalidates a rendered take after changes to its configuration or approved source', () => {
+    const c = promotePhotoAnimations({ ...parseV2(fixture())[0]!, animationPlan: [clip] });
+    const s = c.shots[1]!;
+    const a = c.assets.find((a) => a.id === 'A02')!;
+    a.approved = true;
+    a.fileId = 'first';
+    const key = animationRenderKey(c, s);
+    expect(animationRenderKey(JSON.parse(JSON.stringify(c)), s)).toBe(key);
+    const fingerprint = smartFingerprint(c);
+    a.fileId = 'replacement';
+    expect(animationRenderKey(c, s)).not.toBe(key);
+    expect(smartFingerprint(c)).not.toBe(fingerprint);
+  });
+  it('remaps an overlay through earlier cuts without changing its duration; refuses to truncate it', () => {
+    const c = parseV2(fixture())[0]!;
+    c.animationPlan = [{ ...clip, mode: 'overlay' }];
+    const cuts = c.shots.map((s) => ({
+      id: s.id,
+      startFrame: s.id === 'S01' ? 30 : 0,
+      endFrame: Math.round(s.durationSec * 30),
+      narrationOffsetFrames: 0,
+    }));
+    expect(remapAnimationPlan(c, cuts)[0]).toMatchObject({ startFrame: 180, endFrame: 330 });
+    expect(animationProtected(c, c.shots[1]!)).toBe(true);
+    expect(() =>
+      remapAnimationPlan(
+        c,
+        cuts.map((x) => (x.id === 'S02' ? { ...x, startFrame: 5 } : x)),
+      ),
+    ).toThrow('removed planned animation frames');
+  });
+});

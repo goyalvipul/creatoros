@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { mkdtemp, writeFile, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, writeFile, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { z } from 'zod';
@@ -136,6 +136,12 @@ export async function validateUgcMedia(ctx: Ctx, body: UgcAssembly) {
   const jobIds = [
     ...new Set(body.clips.flatMap((s) => [s.jobId, s.voiceJobId].filter((x): x is string => !!x))),
   ];
+  for (const clip of body.clips.filter((s) => s.animationId)) {
+    const r = await ctx.db.execute(
+      sql`select id from animation_jobs where id=${clip.animationId} and org_id=${ctx.orgId} and project_id=${body.projectId} and status='READY' and recipe->>'standaloneAspect'='9:16' and (recipe->'composition'->>'durationFrames')::int=${Math.round(clip.duration * 30)}`,
+    );
+    if (!r.rows.length) throw fail('Missing successful project animation: ' + clip.id);
+  }
   for (const id of jobIds) {
     const row = await ctx.db.execute(
       sql`select id from generation_jobs where id=${id} and org_id=${ctx.orgId} and project_id=${body.projectId} and status='SUCCEEDED'`,
@@ -160,6 +166,17 @@ export async function readUgcMedia(ctx: Ctx, body: UgcAssembly, name: string) {
       if (!['image/png', 'image/jpeg', 'image/webp'].includes(image.mime))
         throw fail('Photo must be a supported original image.');
       return image.bytes;
+    }
+    if (clip.animationId) {
+      const path = join(
+        ctx.env.attachmentsDir,
+        'animation-exports',
+        uuid.parse(ctx.orgId),
+        uuid.parse(clip.animationId) + '.mp4',
+      );
+      const size = (await stat(path)).size;
+      if (!size || size > 160 * 1024 * 1024) throw fail('Animation source exceeds staging limit');
+      return readFile(path);
     }
     const { upstream } = await openLtxVideo(ctx.db, ctx.orgId, clip.jobId!);
     return responseBytes(upstream, 160 * 1024 * 1024);

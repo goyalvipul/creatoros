@@ -21,6 +21,7 @@ import { badRequest, notFound, conflict, systemCtx, type Ctx, type Db, type Serv
 export const animationJobInput = z
   .object({
     config: animationConfigSchema,
+    durationFrames: z.number().int().min(15).max(1800).optional(),
     projectId: z.uuid().optional(),
     bindings: z.array(z.uuid().nullable()).max(6),
     soundtrack: z
@@ -42,7 +43,7 @@ async function checkBrand(ctx: Ctx, id: string) {
   if (!r.rows.length) throw notFound('Creator');
 }
 export function standaloneRecipe(id: string, input: AnimationJobInput): CreativeRecipe {
-  const spec = newCreativeComposition(id, input.config.durationFrames);
+  const spec = newCreativeComposition(id, input.durationFrames ?? input.config.durationFrames);
   spec.style = { ...spec.style, captions: 'none' };
   spec.animations = [
     {

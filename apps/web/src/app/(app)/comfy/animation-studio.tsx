@@ -24,6 +24,9 @@ import { useWorkspace } from '@/lib/workspace';
 import { ProfileLibraryPicker } from '../settings/creator-production-assets';
 import { TimelineClip } from './ugc-timeline-clip';
 import dynamic from 'next/dynamic';
+const SharedCampaignEditor = dynamic(() => import('./ugc-v2-studio').then((m) => m.UgcV2Studio), {
+  ssr: false,
+});
 const VideoAnimationStudio = dynamic(
   () => import('./animation-video-studio').then((m) => m.AnimationVideoStudio),
   { ssr: false },
@@ -702,16 +705,23 @@ export function AnimationEditor({
 export function AnimationStudio() {
   const workspace = useWorkspace();
   return workspace.id ? (
-    <WorkspaceAnimationStudio key={workspace.id} brandId={workspace.id} />
+    <WorkspaceAnimationStudio
+      key={workspace.id}
+      brandId={workspace.id}
+      brandName={workspace.brand?.name ?? 'Creator'}
+    />
   ) : (
     <p className="p-4 text-sm text-muted">Select a creator workspace.</p>
   );
 }
-function WorkspaceAnimationStudio({ brandId }: { brandId: string }) {
+function WorkspaceAnimationStudio({ brandId, brandName }: { brandId: string; brandName: string }) {
   const [config, setConfig] = useState<AnimationConfig>(demo);
   const [assets, setAssets] = useState<Asset[]>([]);
   const [bindings, setBindings] = useState<string[]>([]);
   const [tab, setTab] = useState('Video Editor');
+  useEffect(() => {
+    if (new URLSearchParams(window.location.hash.split('?')[1] ?? '').has('campaign')) setTab('UGC Projects');
+  }, []);
   const [category, setCategory] = useState('All');
   const [query, setQuery] = useState('');
   const [playing, setPlaying] = useState('');
@@ -914,7 +924,15 @@ function WorkspaceAnimationStudio({ brandId }: { brandId: string }) {
         </p>
       </div>
       <div className="flex flex-wrap gap-2">
-        {['Video Editor', 'Explore', 'Editor', 'My Configurations', 'Render History', 'Usage'].map((t) => (
+        {[
+          'Video Editor',
+          'UGC Projects',
+          'Explore',
+          'Editor',
+          'My Configurations',
+          'Render History',
+          'Usage',
+        ].map((t) => (
           <Button key={t} size="sm" onClick={() => setTab(t)} disabled={tab === t}>
             {t}
           </Button>
@@ -956,6 +974,9 @@ function WorkspaceAnimationStudio({ brandId }: { brandId: string }) {
           }}
         />
       </div>
+      {tab === 'UGC Projects' && (
+        <SharedCampaignEditor brandId={brandId} brandName={brandName} animationView />
+      )}
       {tab === 'Usage' && (
         <div className="space-y-3">
           <p className="text-xs text-muted">

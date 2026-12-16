@@ -17,7 +17,7 @@ import {
   type CreativeTemplate,
   type CreativeWord,
 } from '@creatoros/domain/ugc-creative';
-import type { Campaign } from './ugc-v2-model';
+import { remapAnimationPlan, type Campaign } from './ugc-v2-model';
 import type { SmartExport } from './ugc-smart-editor';
 type Templates = { builtin: CreativeTemplate[]; saved: { id: string; template: CreativeTemplate }[] };
 const source = (id: string) => '/api/v1/comfy/ugc/exports/' + encodeURIComponent(id);
@@ -156,7 +156,14 @@ export function CreativeEditor({
   }
   function selectSource(id: string) {
     const e = ready.find((e) => e.id === id);
-    if (e?.report) setDraft(newCreativeComposition(id, Math.round(e.report.durationSec * 30)));
+    if (e?.report)
+      setDraft(
+        c.creative?.sourceExportId === id
+          ? structuredClone(c.creative)
+          : c.creativeDrafts?.[id]
+            ? structuredClone(c.creativeDrafts[id]!)
+            : newCreativeComposition(id, Math.round(e.report.durationSec * 30)),
+      );
     setWordPage(0);
   }
   function submit(render: boolean, transcribe = false, beats = false) {
@@ -439,8 +446,8 @@ export function CreativeEditor({
                 <div className="rounded border border-border p-3 space-y-2">
                   <b className="text-xs">Campaign research animation plan · {c.animationPlan.length} clips</b>
                   <p className="text-xs text-muted">
-                    Apply only to the uncut original export. Verify all assigned assets and claims before
-                    rendering.
+                    Apply to the original or its Smart Edit export using the recorded cut map. Verify all
+                    assigned assets and claims before rendering.
                   </p>
                   <Button
                     size="sm"
@@ -448,16 +455,29 @@ export function CreativeEditor({
                     onClick={() => {
                       const source = ready.find((e) => e.id === spec.sourceExportId);
                       if (
-                        !!spec.sourceGaps?.length ||
-                        source?.editKind !== 'original' ||
-                        spec.durationFrames !== Math.round(c.duration * 30)
+                        spec.sourceGaps?.length ||
+                        !source?.report ||
+                        (source.editKind === 'optimized' && !source.report.cuts)
                       ) {
-                        setError(
-                          'Select the original export with the same timing as the campaign research plan.',
-                        );
+                        setError('Choose a matching original or Smart Edit export with a cut receipt.');
                         return;
                       }
-                      const plan = c.animationPlan!;
+                      let plan;
+                      try {
+                        plan = remapAnimationPlan(
+                          c,
+                          source.editKind === 'optimized' ? source.report.cuts : undefined,
+                        );
+                        const expected =
+                          source.editKind === 'optimized'
+                            ? source.report.cuts!.reduce((n, x) => n + x.endFrame - x.startFrame, 0)
+                            : Math.round(c.duration * 30);
+                        if (spec.durationFrames !== expected || plan.some((a) => a.endFrame > expected))
+                          throw Error('Source timing differs from the campaign.');
+                      } catch (e) {
+                        setError(String(e));
+                        return;
+                      }
                       if (
                         plan.some((a) =>
                           requiredAnimationSlots(a.config).some((i) => !photoUrls[a.assets[i] ?? '']),

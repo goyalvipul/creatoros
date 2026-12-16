@@ -188,6 +188,12 @@ export function CaptionStudio({
   const source =
     available.find((e) => e.id === selected) ??
     available.find((e) => e.id === c.captionSourceId) ??
+    available.find(
+      (e) =>
+        e.editKind === 'creative' &&
+        e.composition?.sourceExportId === c.creative?.sourceExportId &&
+        e.composition?.animations?.length,
+    ) ??
     available.find((e) => e.editKind === 'optimized') ??
     available[0];
   const spec = source

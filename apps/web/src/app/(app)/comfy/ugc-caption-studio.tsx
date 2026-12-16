@@ -651,7 +651,7 @@ export function CaptionStudio({
               <div className="shrink-0 overflow-hidden rounded-xl border border-border bg-black p-2">
                 <div
                   ref={stage}
-                  className="relative mx-auto w-full max-w-[min(340px,calc((100dvh-24rem)*0.5625))] max-xl:max-w-[min(340px,50vw)]"
+                  className="relative mx-auto w-full max-w-[min(340px,75vw)] xl:max-w-[clamp(120px,calc(56.25dvh_-_12rem),340px)]"
                 >
                   <DeferredUgcPreview
                     key={source.id}
@@ -743,8 +743,8 @@ export function CaptionStudio({
               </p>
             </section>
             <div className="min-w-0 space-y-3">
-              <div className="flex flex-wrap items-end justify-between gap-3">
-                <label className={label + ' flex-1 min-w-[200px]'}>
+              <div className="flex flex-wrap items-end justify-between gap-3 rounded-xl border border-border p-3">
+                <label className={label + ' min-w-0 flex-[1_1_200px]'}>
                   Source video
                   <select
                     className={field}
@@ -764,7 +764,7 @@ export function CaptionStudio({
                     ))}
                   </select>
                 </label>
-                <div className="flex gap-2 items-end">
+                <div className="flex min-w-0 flex-wrap items-end gap-2">
                   <label className={label}>
                     Speech language
                     <select
@@ -796,7 +796,7 @@ export function CaptionStudio({
                       type="button"
                       className={
                         'flex-1 whitespace-nowrap rounded-md px-2 py-2 text-xs font-medium ' +
-                        (t === tab ? 'bg-panel text-fg shadow-sm' : 'text-muted')
+                        (t === tab ? 'bg-accent text-white shadow-sm' : 'text-muted')
                       }
                       aria-pressed={t === tab}
                       onClick={() => setTab(t)}

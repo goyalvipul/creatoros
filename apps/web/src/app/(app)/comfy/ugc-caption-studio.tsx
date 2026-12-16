@@ -190,12 +190,16 @@ export function CaptionStudio({
   const depth = spec?.captionDepth ?? defaultCaptionDepth;
   const depthMode = depth.mode ?? 'person';
   const [maskOnly, setMaskOnly] = useState(false);
-  const mattePath = spec && depth.enabled ? '/comfy/ugc/exports/' + spec.sourceExportId + '/depth/' + depthMode : null;
+  const mattePath =
+    spec && depth.enabled ? '/comfy/ugc/exports/' + spec.sourceExportId + '/depth/' + depthMode : null;
   const matte = useApi<{ ready: boolean; revision?: string }>(mattePath ? mattePath + '/status' : null, {
     refreshInterval: running ? 3000 : 0,
     keepPreviousData: false,
   });
-  const matteSrc = mattePath && matte.data?.ready ? '/api/v1' + mattePath + '?v=' + encodeURIComponent(matte.data.revision ?? '') : undefined;
+  const matteSrc =
+    mattePath && matte.data?.ready
+      ? '/api/v1' + mattePath + '?v=' + encodeURIComponent(matte.data.revision ?? '')
+      : undefined;
   useEffect(() => {
     if (!running && mattePath) void matte.mutate();
   }, [running, mattePath, matte.mutate]);
@@ -752,7 +756,9 @@ export function CaptionStudio({
                 is retained.
                 {depth.enabled && (
                   <span className="block mt-1 text-accent">
-                    {matteSrc ? 'Live depth preview uses the cached foreground matte.' : 'Generate a depth preview in Advanced to see captions behind the subject.'}
+                    {matteSrc
+                      ? 'Live depth preview uses the cached foreground matte.'
+                      : 'Generate a depth preview in Advanced to see captions behind the subject.'}
                   </span>
                 )}
               </p>
@@ -810,7 +816,13 @@ export function CaptionStudio({
                         />
                         <label className={label}>
                           Motion blur mode
-                          <select className={field} value={design.motionBlurMode ?? 'soft'} onChange={(e) => style({ motionBlurMode: e.target.value === 'temporal' ? 'temporal' : 'soft' })}>
+                          <select
+                            className={field}
+                            value={design.motionBlurMode ?? 'soft'}
+                            onChange={(e) =>
+                              style({ motionBlurMode: e.target.value === 'temporal' ? 'temporal' : 'soft' })
+                            }
+                          >
                             <option value="soft">Soft blur</option>
                             <option value="temporal">Temporal (5 exposure samples)</option>
                           </select>
@@ -1422,22 +1434,37 @@ export function CaptionStudio({
                         </div>
                         <label className={label}>
                           Depth quality
-                          <select className={field} value={depthMode} onChange={(e) => changeDepth({ mode: e.target.value as CaptionDepthMode })}>
+                          <select
+                            className={field}
+                            value={depthMode}
+                            onChange={(e) => changeDepth({ mode: e.target.value as CaptionDepthMode })}
+                          >
                             <option value="person">Person</option>
                             <option value="refined">Refined person / hair edges</option>
                             <option value="foreground">General foreground / products</option>
                           </select>
                         </label>
                         <div className="flex flex-wrap items-center gap-2">
-                          <Button size="sm" disabled={!depth.enabled || blocked || !!matteSrc} onClick={() => run('caption-depth-preview')}>
+                          <Button
+                            size="sm"
+                            disabled={!depth.enabled || blocked || !!matteSrc}
+                            onClick={() => run('caption-depth-preview')}
+                          >
                             {matteSrc ? 'Cached depth preview ready' : 'Generate depth preview'}
                           </Button>
                           <label className="flex items-center gap-2 text-xs">
-                            <input type="checkbox" disabled={!matteSrc} checked={maskOnly && !!matteSrc} onChange={(e) => setMaskOnly(e.target.checked)} />
+                            <input
+                              type="checkbox"
+                              disabled={!matteSrc}
+                              checked={maskOnly && !!matteSrc}
+                              onChange={(e) => setMaskOnly(e.target.checked)}
+                            />
                             Show mask
                           </label>
                         </div>
-                        {matte.error && <p className="text-xs text-bad">Unable to check cached depth preview.</p>}
+                        {matte.error && (
+                          <p className="text-xs text-bad">Unable to check cached depth preview.</p>
+                        )}
                         <Range
                           name="Subject confidence threshold"
                           value={depth.threshold}

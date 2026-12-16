@@ -575,7 +575,7 @@ function recipeFor(c: Campaign, mode: Run['mode'] = 'creative'): CreativeRecipe 
       },
       photos: [],
       transcriptOnly: mode === 'caption-transcribe',
-      depthPreviewOnly: mode === 'caption-depth-preview',
+      ...(mode === 'caption-depth-preview' ? { depthPreviewOnly: true } : {}),
     });
   }
 

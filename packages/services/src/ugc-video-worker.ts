@@ -9,7 +9,7 @@ import { z } from 'zod';
 import { processUgcMedia, ugcAssemblyInput, type SmartAssemblyOptions } from './ugc-media-core';
 import type { SmartPlan, SmartReport } from '@creatoros/domain/ugc-model';
 import { creativeRecipeSchema, type CreativeComposition } from '@creatoros/domain/ugc-creative';
-import { processCreativeMedia } from './ugc-creative-core';
+import { processCreativeMedia, processCaptionTranscript } from './ugc-creative-core';
 import type { UgcEncoder } from './ugc-smart-edit';
 
 const manifestSchema = z
@@ -87,7 +87,8 @@ async function main() {
   await mkdir(work, { recursive: true });
   const status = (stage: string) => process.stdout.write(JSON.stringify({ stage }) + '\n');
   status('Checking encoder capabilities');
-  let encoder = await encoderFor(manifest.encoder);
+  const transcriptOnly = 'composition' in manifest.body && manifest.body.transcriptOnly === true;
+  let encoder: UgcEncoder = transcriptOnly ? 'cpu' : await encoderFor(manifest.encoder);
   let plan: SmartPlan | undefined, report: SmartReport | undefined;
   const smart: SmartAssemblyOptions = {
     ...manifest.smart,
@@ -107,6 +108,16 @@ async function main() {
     await copyFile(source, dest);
     if ((await digest(dest)) !== entry.sha) throw Error('Input changed during copy.');
   };
+  if ('composition' in manifest.body && manifest.body.transcriptOnly) {
+    const creative = await processCaptionTranscript(work, manifest.body, materialize, status);
+    await writeFile(
+      join(jobDir, 'result.json'),
+      JSON.stringify({ transcriptOnly: true, creative, encoder: 'cpu' }),
+      { mode: 0o600 },
+    );
+    status('Transcript validated; no video encoded');
+    return;
+  }
   let final: string, creative: CreativeComposition | undefined;
   if ('composition' in manifest.body) {
     const output = await processCreativeMedia(

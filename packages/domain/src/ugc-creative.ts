@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { captionDesignSchema, captionWordFields } from './ugc-captions';
 
 const color = z.string().regex(/^#[0-9a-fA-F]{6}$/);
 const frame = z.number().int().min(0).max(3600);
@@ -8,7 +9,7 @@ const id = z
   .max(120)
   .refine((v) => !['__proto__', 'constructor', 'prototype'].includes(v));
 export const wordSchema = z
-  .object({ text: z.string().min(1).max(100), startFrame: frame, endFrame: frame })
+  .object({ text: z.string().min(1).max(100), startFrame: frame, endFrame: frame, ...captionWordFields })
   .strict()
   .refine((w) => w.endFrame > w.startFrame);
 const trackBase = z.object({
@@ -51,6 +52,7 @@ export const creativeStyleSchema = z
     captions: z.enum(['none', 'classic', 'karaoke', 'bold', 'minimal']),
     captionY: z.number().min(20).max(90),
     captionSize: z.number().int().min(28).max(88),
+    captionDesign: captionDesignSchema.optional(),
   })
   .strict();
 export const creativeTemplateSchema = z
@@ -95,10 +97,22 @@ export type CreativeWord = z.infer<typeof wordSchema>;
 export const creativeRecipeSchema = z
   .object({
     composition: creativeCompositionSchema,
+    transcriptOnly: z.boolean().optional(),
     photos: z.array(z.object({ assetId: id, fileId: z.uuid() }).strict()).max(12),
   })
   .strict()
   .superRefine((v, c) => {
+    if (
+      v.transcriptOnly &&
+      (!v.composition.autoTranscribe ||
+        v.photos.length ||
+        v.composition.tracks.length ||
+        v.composition.autoBeats)
+    )
+      c.addIssue({
+        code: 'custom',
+        message: 'Transcript job must contain only source media and transcription',
+      });
     if (
       new Set(v.photos.map((p) => p.assetId)).size !== v.photos.length ||
       v.composition.tracks.some((t) => t.kind === 'photo' && !v.photos.some((p) => p.assetId === t.assetId))
@@ -214,3 +228,15 @@ export function captionGroups(words: CreativeWord[]): CreativeWord[][] {
   }
   return groups;
 }
+
+export const captionDraftsSchema = z
+  .record(z.uuid(), creativeCompositionSchema)
+  .refine(
+    (v) =>
+      Object.keys(v).length <= 30 &&
+      Object.entries(v).every(
+        ([id, c]) =>
+          id === c.sourceExportId && !!c.style.captionDesign && c.tracks.length === 0 && !c.autoBeats,
+      ),
+    'Invalid source-specific caption drafts',
+  );

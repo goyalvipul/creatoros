@@ -64,6 +64,7 @@ type Receipt = {
     plan?: SmartPlan;
     report?: SmartReport;
     creative?: CreativeComposition;
+    transcriptOnly?: boolean;
   };
 };
 export type ProcessingRun = {
@@ -326,6 +327,21 @@ export async function advanceVideoProcessing(
       throw badRequest(status.error ?? status.stage);
     p.stage = status.stage;
     if (status.state === 'RUNNING') return null;
+    if ('composition' in body && body.transcriptOnly) {
+      if (status.state !== 'SUCCEEDED' || !status.result?.transcriptOnly || status.name)
+        throw badRequest('Invalid transcript-only receipt. Upgrade the Windows processing agent and bundle.');
+      const creative = creativeCompositionSchema.parse(status.result.creative);
+      if (
+        creative.autoTranscribe ||
+        creative.sourceExportId !== body.composition.sourceExportId ||
+        creative.durationFrames !== body.composition.durationFrames
+      )
+        throw badRequest('Transcript receipt source mismatch.');
+      p.phase = 'done';
+      p.stage = 'Word timestamps returned; no video encoded';
+      p.encoder = 'cpu';
+      return { bytes: Buffer.alloc(0), creative };
+    }
     if (status.state !== 'SUCCEEDED' || !status.result || status.name !== 'ugc-' + p.jobId + '.mp4')
       throw badRequest('Invalid processing receipt.');
     if (p.phase !== 'retrieve') {

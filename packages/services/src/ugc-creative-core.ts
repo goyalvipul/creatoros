@@ -8,7 +8,7 @@ import { finalSmartReport } from './ugc-smart-edit';
 export function creativeMediaNames(recipe: CreativeRecipe) {
   return ['source-0', ...recipe.photos.map((_, i) => 'source-' + (i + 1))];
 }
-export async function processCreativeMedia(
+async function runCreativeRecipe(
   root: string,
   recipe: CreativeRecipe,
   materialize: (name: string, dest: string) => Promise<void>,
@@ -61,6 +61,34 @@ export async function processCreativeMedia(
   const spec = creativeCompositionSchema.parse(
     JSON.parse(await readFile(join(root, 'creative-result.json'), 'utf8')),
   );
+  return spec;
+}
+export async function processCaptionTranscript(
+  root: string,
+  recipe: CreativeRecipe,
+  materialize: (name: string, dest: string) => Promise<void>,
+  progress?: (s: string) => void,
+) {
+  if (!recipe.transcriptOnly) throw Error('Transcript-only recipe required.');
+  const spec = await runCreativeRecipe(root, recipe, materialize, progress);
+  if (
+    spec.autoTranscribe ||
+    spec.sourceExportId !== recipe.composition.sourceExportId ||
+    spec.durationFrames !== recipe.composition.durationFrames
+  )
+    throw Error('Invalid transcript receipt.');
+  return spec;
+}
+export async function processCreativeMedia(
+  root: string,
+  recipe: CreativeRecipe,
+  materialize: (name: string, dest: string) => Promise<void>,
+  progress?: (s: string) => void,
+  encoder: 'cpu' | 'nvenc' = 'cpu',
+  allowCpu = false,
+) {
+  if (recipe.transcriptOnly) throw Error('Rendering recipe required.');
+  const spec = await runCreativeRecipe(root, recipe, materialize, progress, encoder, allowCpu);
   const final = join(root, 'creative.mp4'),
     result = await probe(final),
     size = (await stat(final)).size;

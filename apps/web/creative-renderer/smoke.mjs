@@ -101,6 +101,10 @@ try {
     },
     photos: [{ assetId: 'product', fileId: '22222222-2222-4222-8222-222222222222' }],
   };
+  if (process.env.UGC_CAPTION_SMOKE === '1') {
+    const { captionPresets } = await import('../../../packages/domain/src/ugc-captions.ts');
+    recipe.composition.style.captionDesign = captionPresets[2].design;
+  }
   await writeFile(join(dir, 'creative-recipe.json'), JSON.stringify(recipe));
   execFileSync(process.execPath, [join(dirname(fileURLToPath(import.meta.url)), 'render.mjs'), dir], {
     stdio: 'inherit',

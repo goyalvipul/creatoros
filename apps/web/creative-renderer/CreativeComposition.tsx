@@ -15,6 +15,7 @@ import {
   type CreativeComposition as Spec,
   type CreativeOverlay,
 } from '@creatoros/domain/ugc-creative';
+import { CaptionLayer } from './CaptionLayer';
 import '@fontsource/inter/700.css';
 import '@fontsource/montserrat/700.css';
 
@@ -159,7 +160,10 @@ export function CreativeComposition({ spec, src, photos, guides = false, muted =
       {spec.tracks.map((t) => (
         <Track key={t.id} track={t} spec={spec} photos={photos} />
       ))}
-      {style.captions !== 'none' && group && (
+      {style.captionDesign && style.captions !== 'none' && (
+        <CaptionLayer words={spec.words} design={style.captionDesign} />
+      )}
+      {!style.captionDesign && style.captions !== 'none' && group && (
         <div
           style={{
             position: 'absolute',

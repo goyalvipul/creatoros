@@ -51,6 +51,7 @@ if (spec.autoTranscribe) {
       join(dir, 'speech.wav'),
       join(dir, 'words.json'),
       String(spec.durationFrames),
+      spec.style.captionDesign?.language || 'auto',
     ],
     {
       timeout: 15 * 60000,
@@ -77,80 +78,85 @@ if (spec.autoBeats) {
   );
   spec.autoBeats = false;
 }
-const publicDir = join(dir, 'creative-public');
-await mkdir(publicDir, { recursive: true });
-await copyFile(source, join(publicDir, 'base.mp4'));
-const photos = Object.create(null);
-for (const [i, p] of recipe.photos.entries()) {
-  const b = await readFile(join(dir, 'source-' + (i + 1)));
-  const ext =
-    b[0] === 0x89 && b[1] === 0x50
-      ? 'png'
-      : b[0] === 0xff && b[1] === 0xd8
-        ? 'jpg'
-        : b.subarray(0, 4).toString() === 'RIFF'
-          ? 'webp'
-          : null;
-  if (!ext) throw Error('Unsupported product photo bytes');
-  const file = 'photo-' + i + '.' + ext;
-  await writeFile(join(publicDir, file), b);
-  photos[p.assetId] = 'asset:' + file;
-}
-const serveUrl = await bundleForJob(dir, publicDir, status);
-const inputProps = { spec, src: 'asset:base.mp4', photos, guides: false, muted: false };
-const browserExecutable = process.env.UGC_CHROME;
-if (!browserExecutable) throw Error('Configure UGC_CHROME with a local Chromium executable.');
-const composition = await selectComposition({
-  serveUrl,
-  id: 'KemokemCreative',
-  inputProps,
-  browserExecutable,
-  timeoutInMilliseconds: 60000,
-});
-status('Rendering creative composition');
-let last = -1;
-const requested = process.env.UGC_CREATIVE_ENCODER || 'cpu';
-let actual = requested === 'nvenc' ? 'nvenc' : 'cpu';
-async function render(encoder) {
-  last = -1;
-  await renderMedia({
+if (recipe.transcriptOnly) {
+  status('Word-level transcript ready; no video encoded');
+  await writeFile(join(dir, 'creative-result.json'), JSON.stringify(spec));
+} else {
+  const publicDir = join(dir, 'creative-public');
+  await mkdir(publicDir, { recursive: true });
+  await copyFile(source, join(publicDir, 'base.mp4'));
+  const photos = Object.create(null);
+  for (const [i, p] of recipe.photos.entries()) {
+    const b = await readFile(join(dir, 'source-' + (i + 1)));
+    const ext =
+      b[0] === 0x89 && b[1] === 0x50
+        ? 'png'
+        : b[0] === 0xff && b[1] === 0xd8
+          ? 'jpg'
+          : b.subarray(0, 4).toString() === 'RIFF'
+            ? 'webp'
+            : null;
+    if (!ext) throw Error('Unsupported product photo bytes');
+    const file = 'photo-' + i + '.' + ext;
+    await writeFile(join(publicDir, file), b);
+    photos[p.assetId] = 'asset:' + file;
+  }
+  const serveUrl = await bundleForJob(dir, publicDir, status);
+  const inputProps = { spec, src: 'asset:base.mp4', photos, guides: false, muted: false };
+  const browserExecutable = process.env.UGC_CHROME;
+  if (!browserExecutable) throw Error('Configure UGC_CHROME with a local Chromium executable.');
+  const composition = await selectComposition({
     serveUrl,
-    composition,
+    id: 'KemokemCreative',
     inputProps,
-    codec: 'h264',
-    audioCodec: 'aac',
-    pixelFormat: 'yuv420p',
-    outputLocation: join(dir, 'creative.mp4'),
     browserExecutable,
-    concurrency: 2,
     timeoutInMilliseconds: 60000,
-    ...(encoder === 'nvenc'
-      ? { hardwareAcceleration: 'required', videoBitrate: '12M' }
-      : { hardwareAcceleration: 'disable', crf: 20 }),
-    overwrite: true,
-    enforceAudioTrack: true,
-    onProgress: ({ progress }) => {
-      const p = Math.floor((progress * 100) / 10) * 10;
-      if (p !== last) {
-        last = p;
-        status('Remotion rendering ' + p + '%');
-      }
-    },
   });
+  status('Rendering creative composition');
+  let last = -1;
+  const requested = process.env.UGC_CREATIVE_ENCODER || 'cpu';
+  let actual = requested === 'nvenc' ? 'nvenc' : 'cpu';
+  async function render(encoder) {
+    last = -1;
+    await renderMedia({
+      serveUrl,
+      composition,
+      inputProps,
+      codec: 'h264',
+      audioCodec: 'aac',
+      pixelFormat: 'yuv420p',
+      outputLocation: join(dir, 'creative.mp4'),
+      browserExecutable,
+      concurrency: 2,
+      timeoutInMilliseconds: 60000,
+      ...(encoder === 'nvenc'
+        ? { hardwareAcceleration: 'required', videoBitrate: '12M' }
+        : { hardwareAcceleration: 'disable', crf: 20 }),
+      overwrite: true,
+      enforceAudioTrack: true,
+      onProgress: ({ progress }) => {
+        const p = Math.floor((progress * 100) / 10) * 10;
+        if (p !== last) {
+          last = p;
+          status('Remotion rendering ' + p + '%');
+        }
+      },
+    });
+  }
+  status('Creative encoder: ' + actual.toUpperCase());
+  try {
+    await render(actual);
+  } catch (e) {
+    if (
+      actual !== 'nvenc' ||
+      process.env.UGC_CREATIVE_ALLOW_CPU !== '1' ||
+      !/nvenc|hardware.accelerat|encoder.*(?:unavailable|not found)|cuda|nvidia/i.test(String(e?.message))
+    )
+      throw e;
+    actual = 'cpu';
+    status('NVENC unavailable in Remotion; retrying CPU encoding');
+    await render(actual);
+  }
+  await writeFile(join(dir, 'creative-encoder.json'), JSON.stringify({ encoder: actual }));
+  await writeFile(join(dir, 'creative-result.json'), JSON.stringify(spec));
 }
-status('Creative encoder: ' + actual.toUpperCase());
-try {
-  await render(actual);
-} catch (e) {
-  if (
-    actual !== 'nvenc' ||
-    process.env.UGC_CREATIVE_ALLOW_CPU !== '1' ||
-    !/nvenc|hardware.accelerat|encoder.*(?:unavailable|not found)|cuda|nvidia/i.test(String(e?.message))
-  )
-    throw e;
-  actual = 'cpu';
-  status('NVENC unavailable in Remotion; retrying CPU encoding');
-  await render(actual);
-}
-await writeFile(join(dir, 'creative-encoder.json'), JSON.stringify({ encoder: actual }));
-await writeFile(join(dir, 'creative-result.json'), JSON.stringify(spec));

@@ -133,6 +133,15 @@ export function CaptionStudio({
   const [tab, setTab] = useState<'styles' | 'type' | 'words' | 'language' | 'advanced'>('styles');
   const [sample, setSample] = useState('');
   const policy = useUgcPreviewPolicy();
+  const [wideEditor, setWideEditor] = useState(false);
+  useEffect(() => {
+    const media = window.matchMedia('(min-width: 1280px)');
+    const sync = () => setWideEditor(media.matches);
+    sync();
+    media.addEventListener('change', sync);
+    return () => media.removeEventListener('change', sync);
+  }, []);
+
   const [seek, setSeek] = useState<{ frame: number; serial: number }>();
   useEffect(() => {
     if (!policy.visible || tab !== 'styles') setSample('');
@@ -188,6 +197,28 @@ export function CaptionStudio({
   const fillerCount = spec?.words.filter((w) => isCaptionFiller(w.text) && !w.hidden).length ?? 0;
   const activeTranslation = spec?.captionTranslation;
   const blocked = disabled || translating || fontLoading;
+  function previewCaption(frame?: number, explicit = false) {
+    const instance = player.current;
+    if (!spec || (!instance && !explicit)) return;
+    const first = spec.words.find((w) => !w.hidden);
+    if (!first) return;
+    if (!explicit && instance?.isPlaying()) return;
+    const current = instance?.getCurrentFrame() ?? -1;
+    const active = spec.words.some((w) => !w.hidden && current >= w.startFrame && current < w.endFrame);
+    if (frame === undefined && active && !explicit) return;
+    const next = Math.max(
+      0,
+      Math.min(
+        spec.durationFrames - 1,
+        frame ??
+          (active
+            ? current
+            : first.startFrame + Math.min(2, Math.max(0, first.endFrame - first.startFrame - 1))),
+      ),
+    );
+    instance?.pause();
+    setSeek((old) => ({ frame: next, serial: (old?.serial ?? 0) + 1 }));
+  }
   function update(p: Partial<CreativeComposition>) {
     if (disabled) return;
     if (spec) {
@@ -203,6 +234,7 @@ export function CaptionStudio({
     if (disabled) return;
     if (spec) {
       setDraft(withDesign(spec, { ...design, ...p }));
+      previewCaption();
       setMessage('Unsaved changes');
     }
   }
@@ -212,6 +244,7 @@ export function CaptionStudio({
       setDraft(
         withDesign(spec, { ...d, language: design.language, vocabulary: d.vocabulary ?? design.vocabulary }),
       );
+      previewCaption();
       setMessage('Unsaved changes');
     }
   }
@@ -463,6 +496,73 @@ export function CaptionStudio({
       if (fontFile.current) fontFile.current.value = '';
     }
   }
+  const gallery = (
+    <div
+      role="group"
+      aria-label="Caption template gallery"
+      className="min-w-0 space-y-3 rounded-xl border border-border p-3"
+    >
+      <div className="flex justify-between items-center">
+        <div>
+          <h3 className="font-semibold">Animated caption styles</h3>
+          <p className="text-xs text-muted">Select to apply instantly. Play a sample only when needed.</p>
+        </div>
+        <span className="text-xs text-muted">17 presets</span>
+      </div>
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4">
+        {captionPresets.map((p) => {
+          const play = policy.visible && sample === p.id;
+          return (
+            <div
+              key={p.id}
+              className={
+                'min-w-0 rounded-xl overflow-hidden border ' +
+                (design.preset === p.id ? 'border-accent ring-1 ring-accent' : 'border-border')
+              }
+            >
+              <button
+                type="button"
+                className="block w-full text-left"
+                aria-pressed={design.preset === p.id}
+                onClick={() => setPreset(p.design)}
+              >
+                <div className="pointer-events-none aspect-[4/3] overflow-hidden bg-[#25232b]">
+                  {play ? (
+                    <SamplePreview design={p.design} />
+                  ) : (
+                    <img
+                      src={'/caption-previews/' + p.id + '.webp'}
+                      alt={p.name + ' caption example'}
+                      width={360}
+                      height={270}
+                      loading="lazy"
+                      decoding="async"
+                      className="w-full h-full object-cover"
+                    />
+                  )}
+                </div>
+                <div className="p-2">
+                  <b className="block text-xs">{p.name}</b>
+                  <span className="block text-[10px] leading-tight text-muted">{p.description}</span>
+                </div>
+              </button>
+              <button
+                type="button"
+                aria-label={(play ? 'Stop ' : 'Animate ') + p.name}
+                className="w-full border-t border-border py-1.5 text-xs text-muted hover:text-fg"
+                onClick={() => {
+                  player.current?.pause();
+                  setSample(play ? '' : p.id);
+                }}
+              >
+                {play ? 'Stop sample' : 'Play sample'}
+              </button>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
   return (
     <Card className="min-w-0 space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-3">
@@ -551,10 +651,13 @@ export function CaptionStudio({
             <span className="ml-auto text-muted">{message || 'Source-specific draft'}</span>
           </div>
           {error && <Notice tone="warn">{error}</Notice>}
-          <div className="grid min-w-0 items-start gap-4 xl:grid-cols-[minmax(260px,0.85fr)_minmax(0,1.65fr)]">
-            <div className="space-y-3 xl:sticky xl:top-3">
-              <div className="overflow-hidden rounded-xl border border-border bg-black p-2">
-                <div ref={stage} className="relative mx-auto max-w-[340px]">
+          <div className="grid min-w-0 items-start gap-4 xl:grid-cols-[minmax(360px,1fr)_minmax(0,1.35fr)]">
+            <div className="flex min-w-0 max-h-[calc(100dvh-3rem)] flex-col gap-2 xl:sticky xl:top-3">
+              <div className="shrink-0 overflow-hidden rounded-xl border border-border bg-black p-2">
+                <div
+                  ref={stage}
+                  className="relative mx-auto max-w-[min(340px,20dvh)] xl:max-w-[min(340px,25dvh)]"
+                >
                   <DeferredUgcPreview
                     key={source.id}
                     spec={spec}
@@ -640,1067 +743,1060 @@ export function CaptionStudio({
                   </span>
                 )}
               </p>
-            </div>
-            <fieldset disabled={blocked} className="min-w-0 space-y-3">
-              <div className="flex flex-wrap gap-1 rounded-lg border border-border bg-panel2 p-1">
-                {(['styles', 'type', 'words', 'language', 'advanced'] as const).map((t) => (
-                  <button
-                    key={t}
-                    type="button"
-                    className={
-                      'flex-1 rounded-md px-2 py-2 text-sm font-medium ' +
-                      (t === tab ? 'bg-panel text-fg shadow-sm' : 'text-muted')
-                    }
-                    aria-pressed={t === tab}
-                    onClick={() => setTab(t)}
-                  >
-                    {t === 'styles'
-                      ? 'Templates'
-                      : t === 'type'
-                        ? 'Typography'
-                        : t === 'language'
-                          ? 'Language'
-                          : t === 'advanced'
-                            ? 'Advanced'
-                            : 'Transcript'}
-                  </button>
-                ))}
-              </div>
-              {tab === 'styles' && (
-                <>
-                  <div className="flex justify-between items-center">
-                    <div>
-                      <h3 className="font-semibold">Animated caption styles</h3>
-                      <p className="text-xs text-muted">
-                        Select to apply instantly. Play a sample only when needed.
-                      </p>
-                    </div>
-                    <span className="text-xs text-muted">17 presets</span>
-                  </div>
-                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4">
-                    {captionPresets.map((p) => {
-                      const play = policy.visible && sample === p.id;
-                      return (
-                        <div
-                          key={p.id}
-                          className={
-                            'min-w-0 rounded-xl overflow-hidden border ' +
-                            (design.preset === p.id ? 'border-accent ring-1 ring-accent' : 'border-border')
-                          }
-                        >
-                          <button
-                            type="button"
-                            className="block w-full text-left"
-                            aria-pressed={design.preset === p.id}
-                            onClick={() => setPreset(p.design)}
-                          >
-                            <div className="pointer-events-none aspect-[4/3] overflow-hidden bg-[#25232b]">
-                              {play ? (
-                                <SamplePreview design={p.design} />
-                              ) : (
-                                <img
-                                  src={'/caption-previews/' + p.id + '.webp'}
-                                  alt={p.name + ' caption example'}
-                                  width={360}
-                                  height={270}
-                                  loading="lazy"
-                                  decoding="async"
-                                  className="w-full h-full object-cover"
-                                />
-                              )}
-                            </div>
-                            <div className="p-2">
-                              <b className="block text-xs">{p.name}</b>
-                              <span className="block text-[10px] leading-tight text-muted">
-                                {p.description}
-                              </span>
-                            </div>
-                          </button>
-                          <button
-                            type="button"
-                            aria-label={(play ? 'Stop ' : 'Animate ') + p.name}
-                            className="w-full border-t border-border py-1.5 text-xs text-muted hover:text-fg"
-                            onClick={() => {
-                              player.current?.pause();
-                              setSample(play ? '' : p.id);
-                            }}
-                          >
-                            {play ? 'Stop sample' : 'Play sample'}
-                          </button>
-                        </div>
-                      );
-                    })}
-                  </div>
-                  <div className="grid grid-cols-2 gap-3">
-                    <Range
-                      name="Animation speed"
-                      value={design.speed}
-                      min={0.5}
-                      max={2}
-                      step={0.1}
-                      onChange={(speed) => style({ speed })}
-                    />
-                    <Range
-                      name="Motion blur"
-                      value={design.motionBlur ?? 0}
-                      min={0}
-                      max={1}
-                      step={0.1}
-                      onChange={(motionBlur) => style({ motionBlur })}
-                    />
-                    <Range
-                      name="Animation intensity"
-                      value={design.intensity}
-                      min={0}
-                      max={2}
-                      step={0.1}
-                      onChange={(intensity) => style({ intensity })}
-                    />
-                    <Range
-                      name="Words per phrase"
-                      value={design.maxWords}
-                      min={1}
-                      max={10}
-                      onChange={(maxWords) => style({ maxWords })}
-                    />
-                    <Range
-                      name="Caption width"
-                      value={design.width}
-                      min={30}
-                      max={94}
-                      onChange={(width) => style({ width })}
-                    />
-                  </div>
-                  <label className="flex gap-2 text-sm">
-                    <input
-                      type="checkbox"
-                      checked={design.autoEmphasis}
-                      onChange={(e) => style({ autoEmphasis: e.target.checked })}
-                    />{' '}
-                    Automatic keyword emphasis
-                  </label>
-                  <div className="space-y-2 rounded-lg border border-border p-3">
-                    <h3 className="text-sm font-semibold">Your creator presets</h3>
-                    <select
-                      aria-label="Saved caption preset"
-                      className={field}
-                      value=""
-                      onChange={(e) => {
-                        const t = saved.find((t) => t.id === e.target.value);
-                        if (t?.template.style.captionDesign) setPreset(t.template.style.captionDesign);
-                      }}
-                    >
-                      <option value="">Apply saved preset</option>
-                      {saved.map((t) => (
-                        <option key={t.id} value={t.id}>
-                          {t.template.name.replace('Caption · ', '')}
-                        </option>
-                      ))}
-                    </select>
-                    <div className="flex flex-wrap gap-2">
-                      <input
-                        aria-label="Preset name"
-                        value={name}
-                        maxLength={65}
-                        placeholder="Name your style"
-                        className={field + ' flex-1'}
-                        onChange={(e) => setName(e.target.value)}
-                      />
-                      <Button size="sm" onClick={() => void savePreset(false)}>
-                        Save preset
-                      </Button>
-                      <Button size="sm" onClick={() => void savePreset(true)}>
-                        Set creator default
-                      </Button>
-                    </div>
-                  </div>
-                </>
-              )}
-              {tab === 'type' && (
-                <>
-                  <h3 className="font-semibold">Typography & finish</h3>
-                  <div className="grid grid-cols-2 gap-3">
-                    <div className="col-span-2 space-y-2 rounded-lg border border-border p-3">
-                      <h4 className="font-semibold text-sm">Licensed custom font</h4>
-                      <p className="text-xs text-muted">
-                        Upload one WOFF2, TTF or OTF (256 KiB max). The font is embedded in this draft and
-                        saved presets. Bundled Indic fonts remain the fallback.
-                      </p>
-                      <input
-                        hidden
-                        type="file"
-                        ref={fontFile}
-                        accept=".woff2,.ttf,.otf"
-                        onChange={(e) => void uploadFont(e.target.files?.[0])}
-                      />
-                      <div className="flex flex-wrap gap-2">
-                        <Button size="sm" onClick={() => fontFile.current?.click()}>
-                          {fontLoading ? 'Checking font…' : 'Upload licensed font'}
-                        </Button>
-                        {design.customFont && (
-                          <Button size="sm" onClick={() => style({ customFont: undefined })}>
-                            Remove font
-                          </Button>
-                        )}
-                      </div>
-                      {design.customFont && (
-                        <label className={label}>
-                          {design.customFont.name}
-                          <select
-                            className={field}
-                            value={design.customFont.use}
-                            onChange={(e) =>
-                              style({
-                                customFont: {
-                                  ...design.customFont!,
-                                  use: e.target.value as 'main' | 'accent' | 'both',
-                                },
-                              })
-                            }
-                          >
-                            <option value="main">Main words</option>
-                            <option value="accent">Emphasis words</option>
-                            <option value="both">All words</option>
-                          </select>
-                        </label>
-                      )}
-                    </div>
-                    {(['font', 'accentFont'] as const).map((k) => (
-                      <label key={k} className={label}>
-                        {k === 'font' ? 'Main font' : 'Emphasis font'}
-                        <select
-                          className={field}
-                          value={design[k]}
-                          onChange={(e) => style({ [k]: e.target.value })}
-                        >
-                          {captionFonts.map((f) => (
-                            <option key={f}>{f}</option>
-                          ))}
-                        </select>
-                      </label>
-                    ))}
-                    {(['weight', 'accentWeight'] as const).map((k) => (
-                      <label key={k} className={label}>
-                        {k === 'weight' ? 'Font weight' : 'Emphasis weight'}
-                        <select
-                          className={field}
-                          value={design[k]}
-                          onChange={(e) => style({ [k]: e.target.value })}
-                        >
-                          <option value="400">Regular</option>
-                          <option value="700">Bold</option>
-                          <option value="900">Black (where available)</option>
-                        </select>
-                      </label>
-                    ))}
-                    <label className={label}>
-                      Capitalization
-                      <select
-                        className={field}
-                        value={design.capitalization}
-                        onChange={(e) =>
-                          style({ capitalization: e.target.value as CaptionDesign['capitalization'] })
-                        }
-                      >
-                        <option value="original">As spoken</option>
-                        <option value="uppercase">UPPERCASE</option>
-                        <option value="lowercase">lowercase</option>
-                      </select>
-                    </label>
-                    <label className={label}>
-                      Alignment
-                      <select
-                        className={field}
-                        value={design.align}
-                        onChange={(e) => style({ align: e.target.value as CaptionDesign['align'] })}
-                      >
-                        <option>left</option>
-                        <option>center</option>
-                        <option>right</option>
-                      </select>
-                    </label>
-                    <Range
-                      name="Font size"
-                      value={design.size}
-                      min={24}
-                      max={160}
-                      onChange={(size) => style({ size })}
-                    />
-                    <Range
-                      name="Letter spacing"
-                      value={design.letterSpacing}
-                      min={-3}
-                      max={12}
-                      step={0.5}
-                      onChange={(letterSpacing) => style({ letterSpacing })}
-                    />
-                    <Range
-                      name="Line height"
-                      value={design.lineHeight}
-                      min={0.9}
-                      max={1.8}
-                      step={0.05}
-                      onChange={(lineHeight) => style({ lineHeight })}
-                    />
-                    <Range
-                      name="Outline thickness"
-                      value={design.strokeWidth}
-                      min={0}
-                      max={12}
-                      step={0.5}
-                      onChange={(strokeWidth) => style({ strokeWidth })}
-                    />
-                    <Color name="Text" value={design.color} onChange={(color) => style({ color })} />
-                    <Color
-                      name="Highlight"
-                      value={design.highlight}
-                      onChange={(highlight) => style({ highlight })}
-                    />
-                    <Color name="Outline" value={design.stroke} onChange={(stroke) => style({ stroke })} />
-                    <Color name="Shadow" value={design.shadow} onChange={(shadow) => style({ shadow })} />
-                    <Range
-                      name="Shadow blur"
-                      value={design.shadowBlur}
-                      min={0}
-                      max={40}
-                      onChange={(shadowBlur) => style({ shadowBlur })}
-                    />
-                    <Range
-                      name="Glow"
-                      value={design.glow}
-                      min={0}
-                      max={40}
-                      onChange={(glow) => style({ glow })}
-                    />
-                    <Color
-                      name="Background"
-                      value={design.background}
-                      onChange={(background) => style({ background })}
-                    />
-                    <Range
-                      name="Background opacity"
-                      value={design.backgroundOpacity}
-                      min={0}
-                      max={1}
-                      step={0.05}
-                      onChange={(backgroundOpacity) => style({ backgroundOpacity })}
-                    />
-                    <Range
-                      name="Background padding"
-                      value={design.padding}
-                      min={0}
-                      max={45}
-                      onChange={(padding) => style({ padding })}
-                    />
-                    <Range
-                      name="Corner radius"
-                      value={design.radius}
-                      min={0}
-                      max={60}
-                      onChange={(radius) => style({ radius })}
-                    />
-                    <label className="flex items-center gap-2 text-xs">
-                      <input
-                        type="checkbox"
-                        checked={design.gradient}
-                        onChange={(e) => style({ gradient: e.target.checked })}
-                      />{' '}
-                      Gradient emphasis
-                    </label>
-                    <Color
-                      name="Gradient end"
-                      value={design.gradientEnd}
-                      onChange={(gradientEnd) => style({ gradientEnd })}
-                    />
-                  </div>
-                  <p className="text-xs text-muted">
-                    Text automatically fits the frame. Hindi and Punjabi words use the corresponding bundled
-                    Noto font.
-                  </p>
-                </>
-              )}
-              {tab === 'words' && (
-                <>
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                      <h3 className="font-semibold">Word timing & phrase editor</h3>
-                      <p className="text-xs text-muted">
-                        Click a phrase to seek. Edit spelling, timings, emphasis and boundaries.
-                      </p>
-                    </div>
-                    <div className="flex gap-2">
-                      <input
-                        type="file"
-                        accept=".srt,application/x-subrip,text/plain"
-                        ref={file}
-                        hidden
-                        onChange={(e) => void importSrt(e.target.files?.[0])}
-                      />
-                      <Button size="sm" onClick={() => file.current?.click()}>
-                        Import SRT
-                      </Button>
-                      <Button size="sm" disabled={!spec.words.length} onClick={downloadSrt}>
-                        Export SRT
-                      </Button>
-                    </div>
-                  </div>
-                  <div className="rounded-lg border border-border p-3 space-y-2">
-                    <div className="flex items-center justify-between gap-2">
-                      <div>
-                        <h4 className="font-semibold text-sm">Filler-word candidates</h4>
-                        <p className="text-xs text-muted">
-                          {fillerCount} visible candidates. Hide from captions only; audio is unchanged.
-                        </p>
-                      </div>
-                      <Button
-                        size="sm"
-                        disabled={!fillerCount}
-                        onClick={() => {
-                          if (
-                            window.confirm(
-                              'Hide detected filler-word candidates from captions? You can restore them individually. Translation will need review or regeneration.',
-                            )
-                          )
-                            update({
-                              words: spec.words.map((w) =>
-                                isCaptionFiller(w.text) ? { ...w, hidden: true } : w,
-                              ),
-                            });
-                        }}
-                      >
-                        Hide candidates
-                      </Button>
-                    </div>
-                    {spec.words.some((w) => w.hidden) && (
-                      <Button
-                        size="sm"
-                        onClick={() => update({ words: spec.words.map((w) => ({ ...w, hidden: false })) })}
-                      >
-                        Restore hidden words
-                      </Button>
-                    )}
-                  </div>
-                  {!spec.words.length ? (
-                    <Notice tone="info">
-                      Generate captions using Whisper, import an SRT, or add words manually.
-                    </Notice>
-                  ) : (
-                    <div className="max-h-[220px] overflow-auto rounded-lg border border-border p-2 space-y-1">
-                      {groups.map((g, i) => (
-                        <button
-                          type="button"
-                          key={i}
-                          className="flex w-full gap-2 rounded px-2 py-1 text-left text-xs hover:bg-panel2"
-                          onClick={() => {
-                            player.current?.pause();
-                            setSeek((old) => ({ frame: g[0]!.startFrame, serial: (old?.serial ?? 0) + 1 }));
-                            setWordPage(Math.floor(spec.words.indexOf(g[0]!) / 20));
-                          }}
-                        >
-                          <span className="shrink-0 font-mono text-muted">{stamp(g[0]!.startFrame)}</span>
-                          <b>{g.map((w) => w.text).join(' ')}</b>
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                  <div className="space-y-2">
-                    {spec.words.slice(wordPage * 20, wordPage * 20 + 20).map((w, i) => {
-                      const j = wordPage * 20 + i;
-                      return (
-                        <div key={j} className="rounded-lg border border-border p-2 space-y-2">
-                          <div className="flex items-center gap-2">
-                            <button
-                              type="button"
-                              className="font-mono text-xs text-accent"
-                              onClick={() => {
-                                player.current?.pause();
-                                setSeek((old) => ({ frame: w.startFrame, serial: (old?.serial ?? 0) + 1 }));
-                              }}
-                            >
-                              {stamp(w.startFrame)}
-                            </button>
-                            <input
-                              aria-label={'Word ' + (j + 1)}
-                              maxLength={100}
-                              className={field}
-                              value={w.text}
-                              onChange={(e) => word(j, { text: e.target.value })}
-                            />
-                            <Button
-                              size="sm"
-                              onClick={() => update({ words: spec.words.filter((_, k) => j !== k) })}
-                            >
-                              Remove
-                            </Button>
-                          </div>
-                          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                            <label className={label}>
-                              Start frame
-                              <input
-                                className={field}
-                                type="number"
-                                min={0}
-                                max={spec.durationFrames - 1}
-                                value={w.startFrame}
-                                onChange={(e) => word(j, { startFrame: Number(e.target.value) })}
-                              />
-                            </label>
-                            <label className={label}>
-                              End frame
-                              <input
-                                className={field}
-                                type="number"
-                                min={1}
-                                max={spec.durationFrames}
-                                value={w.endFrame}
-                                onChange={(e) => word(j, { endFrame: Number(e.target.value) })}
-                              />
-                            </label>
-                            <label className={label}>
-                              Emphasis
-                              <select
-                                className={field}
-                                value={w.emphasis === undefined ? 'auto' : String(w.emphasis)}
-                                onChange={(e) =>
-                                  word(j, {
-                                    emphasis:
-                                      e.target.value === 'auto' ? undefined : e.target.value === 'true',
-                                  })
-                                }
-                              >
-                                <option value="auto">Auto</option>
-                                <option value="true">Emphasize</option>
-                                <option value="false">Normal</option>
-                              </select>
-                            </label>
-                            <label className={label}>
-                              Phrase
-                              <select
-                                className={field}
-                                disabled={j === 0}
-                                value={w.breakBefore ? 'split' : w.joinPrevious ? 'join' : 'auto'}
-                                onChange={(e) =>
-                                  word(j, {
-                                    breakBefore: e.target.value === 'split',
-                                    joinPrevious: e.target.value === 'join',
-                                  })
-                                }
-                              >
-                                <option value="auto">Automatic</option>
-                                <option value="split">Split here</option>
-                                <option value="join">Join previous</option>
-                              </select>
-                            </label>
-                          </div>
-                          <div className="grid grid-cols-2 gap-2">
-                            <label className={label}>
-                              Speaker
-                              <select
-                                aria-label={'Speaker for word ' + (j + 1)}
-                                className={field}
-                                value={w.speaker ?? ''}
-                                onChange={(e) =>
-                                  word(j, {
-                                    speaker: e.target.value === '' ? undefined : Number(e.target.value),
-                                  })
-                                }
-                              >
-                                <option value="">Unassigned</option>
-                                {Array.from({ length: 8 }, (_, n) => (
-                                  <option key={n} value={n}>
-                                    {spec.captionSpeakerStyles?.find((p) => p.speaker === n)?.name ??
-                                      'Speaker ' + (n + 1)}
-                                  </option>
-                                ))}
-                              </select>
-                            </label>
-                            <label className={label}>
-                              Word animation
-                              <select
-                                className={field}
-                                value={w.animation ?? 'inherit'}
-                                onChange={(e) =>
-                                  word(j, { animation: e.target.value as CreativeWord['animation'] })
-                                }
-                              >
-                                {wordAnimations.map((a) => (
-                                  <option key={a} value={a}>
-                                    {a}
-                                  </option>
-                                ))}
-                              </select>
-                            </label>
-                            <label className={label}>
-                              Animated icon / emoji
-                              <select
-                                className={field}
-                                value={w.icon ?? ''}
-                                onChange={(e) =>
-                                  word(j, { icon: (e.target.value || undefined) as CreativeWord['icon'] })
-                                }
-                              >
-                                <option value="">None</option>
-                                {captionIcons.map((a) => (
-                                  <option key={a} value={a}>
-                                    {a.replace('emoji-', 'Emoji: ')}
-                                  </option>
-                                ))}
-                              </select>
-                            </label>
-                            <label className="col-span-2 flex items-center gap-2 text-xs">
-                              <input
-                                type="checkbox"
-                                checked={!!w.hidden}
-                                onChange={(e) => word(j, { hidden: e.target.checked })}
-                              />
-                              Hide from captions{isCaptionFiller(w.text) ? ' · possible filler' : ''}
-                            </label>
-                          </div>
-                          <div className="flex gap-2 items-center text-xs">
-                            <input
-                              aria-label="Word color"
-                              type="color"
-                              value={w.color ?? design.highlight}
-                              onChange={(e) => word(j, { color: e.target.value })}
-                            />
-                            <Button
-                              size="sm"
-                              disabled={!w.color}
-                              onClick={() => word(j, { color: undefined })}
-                            >
-                              Reset word color
-                            </Button>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                  <div className="flex gap-2 flex-wrap">
-                    <Button size="sm" disabled={wordPage === 0} onClick={() => setWordPage((p) => p - 1)}>
-                      Previous
-                    </Button>
-                    <Button
-                      size="sm"
-                      disabled={(wordPage + 1) * 20 >= spec.words.length}
-                      onClick={() => setWordPage((p) => p + 1)}
-                    >
-                      Next
-                    </Button>
-                    <Button
-                      size="sm"
-                      disabled={
-                        spec.words.length >= 2000 || (spec.words.at(-1)?.endFrame ?? 0) >= spec.durationFrames
+              <fieldset
+                disabled={blocked}
+                aria-label="Caption editing controls"
+                className="flex min-h-0 min-w-0 flex-1 flex-col gap-2 rounded-xl border border-border p-2"
+              >
+                <div className="flex shrink-0 flex-wrap gap-1 rounded-lg border border-border bg-panel2 p-1">
+                  {(['styles', 'type', 'words', 'language', 'advanced'] as const).map((t) => (
+                    <button
+                      key={t}
+                      type="button"
+                      className={
+                        'flex-1 whitespace-nowrap rounded-md px-2 py-2 text-xs font-medium ' +
+                        (t === tab ? 'bg-panel text-fg shadow-sm' : 'text-muted')
                       }
-                      onClick={() => {
-                        const at = spec.words.at(-1)?.endFrame ?? 0;
-                        update({
-                          words: [
-                            ...spec.words,
-                            {
-                              text: 'Word',
-                              startFrame: at,
-                              endFrame: Math.min(spec.durationFrames, at + 15),
-                            },
-                          ],
-                        });
-                        setWordPage(Math.floor(spec.words.length / 20));
-                      }}
+                      aria-pressed={t === tab}
+                      onClick={() => setTab(t)}
                     >
-                      Add word
-                    </Button>
-                  </div>
-                </>
-              )}
-              {tab === 'advanced' && (
-                <>
-                  <div className="rounded-xl border border-border p-3 space-y-3">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div>
-                        <h3 className="font-semibold">Depth Layer</h3>
-                        <p className="text-xs text-muted">Place animated text behind a moving person.</p>
+                      {t === 'styles'
+                        ? 'Templates'
+                        : t === 'type'
+                          ? 'Typography'
+                          : t === 'language'
+                            ? 'Language'
+                            : t === 'advanced'
+                              ? 'Advanced'
+                              : 'Transcript'}
+                    </button>
+                  ))}
+                </div>
+                <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 text-xs">
+                  <span className="text-muted">Edit while viewing the video above.</span>
+                  <Button
+                    size="sm"
+                    disabled={!spec.words.some((w) => !w.hidden)}
+                    onClick={() => previewCaption(undefined, true)}
+                  >
+                    Preview captions
+                  </Button>
+                </div>
+                <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain pr-1">
+                  {tab === 'styles' && (
+                    <>
+                      {!wideEditor && gallery}
+                      <div className="grid grid-cols-2 gap-3">
+                        <Range
+                          name="Animation speed"
+                          value={design.speed}
+                          min={0.5}
+                          max={2}
+                          step={0.1}
+                          onChange={(speed) => style({ speed })}
+                        />
+                        <Range
+                          name="Motion blur"
+                          value={design.motionBlur ?? 0}
+                          min={0}
+                          max={1}
+                          step={0.1}
+                          onChange={(motionBlur) => style({ motionBlur })}
+                        />
+                        <Range
+                          name="Animation intensity"
+                          value={design.intensity}
+                          min={0}
+                          max={2}
+                          step={0.1}
+                          onChange={(intensity) => style({ intensity })}
+                        />
+                        <Range
+                          name="Words per phrase"
+                          value={design.maxWords}
+                          min={1}
+                          max={10}
+                          onChange={(maxWords) => style({ maxWords })}
+                        />
+                        <Range
+                          name="Caption width"
+                          value={design.width}
+                          min={30}
+                          max={94}
+                          onChange={(width) => style({ width })}
+                        />
                       </div>
-                      <label className="flex items-center gap-2 text-sm">
+                      <label className="flex gap-2 text-sm">
                         <input
                           type="checkbox"
-                          checked={depth.enabled}
-                          onChange={(e) => changeDepth({ enabled: e.target.checked })}
-                        />
-                        Enable
+                          checked={design.autoEmphasis}
+                          onChange={(e) => style({ autoEmphasis: e.target.checked })}
+                        />{' '}
+                        Automatic keyword emphasis
                       </label>
-                    </div>
-                    <div className="rounded-lg bg-panel2 p-3 text-xs text-muted">
-                      Runs on the processing worker with a local foreground segmentation model. This is an
-                      export effect, not a browser segmentation preview. Render the video to inspect edges,
-                      especially hair, hands and product shots. Use the existing X/Y placement and any caption
-                      template.
-                    </div>
-                    <Range
-                      name="Subject confidence threshold"
-                      value={depth.threshold}
-                      min={0.15}
-                      max={0.85}
-                      step={0.05}
-                      onChange={(threshold) => changeDepth({ threshold })}
-                    />
-                    <Range
-                      name="Edge feather"
-                      value={depth.feather}
-                      min={0.02}
-                      max={0.4}
-                      step={0.02}
-                      onChange={(feather) => changeDepth({ feather })}
-                    />
-                    <Button
-                      size="sm"
-                      onClick={() => update({ captionDepth: { ...defaultCaptionDepth, enabled: true } })}
-                    >
-                      Reset mask settings
-                    </Button>
-                    <p className="text-xs text-muted">
-                      Requires the optional depth model on the selected worker. All caption text, including
-                      translations, is behind detected people when enabled; disable for normal foreground
-                      captions.
-                    </p>
-                  </div>
-                  <div className="rounded-xl border border-border p-3 space-y-3">
-                    <h3 className="font-semibold">Speaker detection &amp; styles</h3>
-                    <label className={label}>
-                      Expected speaker count
-                      <select
-                        className={field}
-                        value={spec.captionExpectedSpeakers ?? 0}
-                        onChange={(e) => update({ captionExpectedSpeakers: Number(e.target.value) })}
-                      >
-                        <option value={0}>Auto detect</option>
-                        {Array.from({ length: 8 }, (_, i) => (
-                          <option key={i} value={i + 1}>
-                            {i + 1}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                    <p className="text-xs text-muted">
-                      Set the actual number if known. Automatic clustering may split one voice into several
-                      labels.
-                    </p>
-                    <p className="text-xs text-muted">
-                      Automatically label the existing transcript without transcribing it again. Labels are
-                      anonymous and editable. Up to eight speakers; uncertain words remain unassigned. No
-                      voice identity recognition.
-                    </p>
-                    <div className="flex flex-wrap gap-2">
-                      <Button size="sm" disabled={!spec.words.length} onClick={detectSpeakers}>
-                        Detect speakers
-                      </Button>
-                      <Button
-                        size="sm"
-                        disabled={!spec.words.length}
-                        onClick={() => {
-                          if (
-                            window.confirm(
-                              'Remove all speaker labels? Transcript text and timings remain unchanged.',
-                            )
-                          )
-                            update({
-                              words: spec.words.map((w) => ({ ...w, speaker: undefined })),
-                              captionSpeakerStyles: [],
-                            });
-                        }}
-                      >
-                        Clear labels &amp; styles
-                      </Button>
-                    </div>
-                    <p className="text-xs text-muted">
-                      {speakerIds.length} speaker profiles · {unknownWords} visible unassigned words. Assign
-                      speakers manually in Transcript, or detect with the local model.
-                    </p>
-                    <div className="flex flex-wrap gap-2">
-                      {speakerIds.length < 8 && (
-                        <Button
-                          size="sm"
-                          onClick={() => {
-                            const next = Array.from({ length: 8 }, (_, n) => n).find(
-                              (n) => !speakerIds.includes(n),
-                            );
-                            if (next !== undefined) speakerStyle(next, {});
+                      <div className="space-y-2 rounded-lg border border-border p-3">
+                        <h3 className="text-sm font-semibold">Your creator presets</h3>
+                        <select
+                          aria-label="Saved caption preset"
+                          className={field}
+                          value=""
+                          onChange={(e) => {
+                            const t = saved.find((t) => t.id === e.target.value);
+                            if (t?.template.style.captionDesign) setPreset(t.template.style.captionDesign);
                           }}
                         >
-                          Add speaker style
-                        </Button>
-                      )}
-                    </div>
-                    {speakerIds.map((id) => {
-                      const profile = spec.captionSpeakerStyles?.find((p) => p.speaker === id);
-                      const count = spec.words.filter((w) => w.speaker === id && !w.hidden).length;
-                      return (
-                        <div className="space-y-2 rounded-lg border border-border p-3" key={id}>
-                          <div className="flex items-center justify-between">
-                            <b className="text-sm">{profile?.name ?? 'Speaker ' + (id + 1)}</b>
-                            <span className="text-xs text-muted">{count} words</span>
-                          </div>
+                          <option value="">Apply saved preset</option>
+                          {saved.map((t) => (
+                            <option key={t.id} value={t.id}>
+                              {t.template.name.replace('Caption · ', '')}
+                            </option>
+                          ))}
+                        </select>
+                        <div className="flex flex-wrap gap-2">
                           <input
-                            aria-label={'Name speaker ' + (id + 1)}
-                            className={field}
-                            value={profile?.name ?? 'Speaker ' + (id + 1)}
-                            maxLength={40}
-                            onChange={(e) => speakerStyle(id, { name: e.target.value })}
+                            aria-label="Preset name"
+                            value={name}
+                            maxLength={65}
+                            placeholder="Name your style"
+                            className={field + ' flex-1'}
+                            onChange={(e) => setName(e.target.value)}
                           />
-                          <label className={label}>
-                            Template
+                          <Button size="sm" onClick={() => void savePreset(false)}>
+                            Save preset
+                          </Button>
+                          <Button size="sm" onClick={() => void savePreset(true)}>
+                            Set creator default
+                          </Button>
+                        </div>
+                      </div>
+                    </>
+                  )}
+                  {tab === 'type' && (
+                    <>
+                      <h3 className="font-semibold">Typography & finish</h3>
+                      <div className="grid grid-cols-2 gap-3">
+                        <div className="col-span-2 space-y-2 rounded-lg border border-border p-3">
+                          <h4 className="font-semibold text-sm">Licensed custom font</h4>
+                          <p className="text-xs text-muted">
+                            Upload one WOFF2, TTF or OTF (256 KiB max). The font is embedded in this draft and
+                            saved presets. Bundled Indic fonts remain the fallback.
+                          </p>
+                          <input
+                            hidden
+                            type="file"
+                            ref={fontFile}
+                            accept=".woff2,.ttf,.otf"
+                            onChange={(e) => void uploadFont(e.target.files?.[0])}
+                          />
+                          <div className="flex flex-wrap gap-2">
+                            <Button size="sm" onClick={() => fontFile.current?.click()}>
+                              {fontLoading ? 'Checking font…' : 'Upload licensed font'}
+                            </Button>
+                            {design.customFont && (
+                              <Button size="sm" onClick={() => style({ customFont: undefined })}>
+                                Remove font
+                              </Button>
+                            )}
+                          </div>
+                          {design.customFont && (
+                            <label className={label}>
+                              {design.customFont.name}
+                              <select
+                                className={field}
+                                value={design.customFont.use}
+                                onChange={(e) =>
+                                  style({
+                                    customFont: {
+                                      ...design.customFont!,
+                                      use: e.target.value as 'main' | 'accent' | 'both',
+                                    },
+                                  })
+                                }
+                              >
+                                <option value="main">Main words</option>
+                                <option value="accent">Emphasis words</option>
+                                <option value="both">All words</option>
+                              </select>
+                            </label>
+                          )}
+                        </div>
+                        {(['font', 'accentFont'] as const).map((k) => (
+                          <label key={k} className={label}>
+                            {k === 'font' ? 'Main font' : 'Emphasis font'}
                             <select
                               className={field}
-                              value={profile?.preset ?? ''}
-                              onChange={(e) =>
-                                speakerStyle(id, {
-                                  preset: (e.target.value || undefined) as CaptionSpeakerStyle['preset'],
-                                })
-                              }
+                              value={design[k]}
+                              onChange={(e) => style({ [k]: e.target.value })}
                             >
-                              <option value="">Use main caption template</option>
-                              {captionPresets.map((p) => (
-                                <option key={p.id} value={p.id}>
-                                  {p.name}
-                                </option>
-                              ))}
-                            </select>
-                          </label>
-                          <label className={label}>
-                            Font
-                            <select
-                              className={field}
-                              value={profile?.font ?? ''}
-                              onChange={(e) =>
-                                speakerStyle(id, {
-                                  font: (e.target.value || undefined) as CaptionSpeakerStyle['font'],
-                                })
-                              }
-                            >
-                              <option value="">Inherit template font</option>
                               {captionFonts.map((f) => (
                                 <option key={f}>{f}</option>
                               ))}
                             </select>
                           </label>
-                          <div className="grid grid-cols-2 gap-2">
-                            <Color
-                              name="Text color"
-                              value={profile?.color ?? design.color}
-                              onChange={(color) => speakerStyle(id, { color })}
-                            />
-                            <Color
-                              name="Highlight"
-                              value={profile?.highlight ?? design.highlight}
-                              onChange={(highlight) => speakerStyle(id, { highlight })}
-                            />
-                          </div>
-                          <Range
-                            name="Vertical position"
-                            value={profile?.y ?? design.y}
-                            min={10}
-                            max={90}
-                            onChange={(y) => speakerStyle(id, { y })}
+                        ))}
+                        {(['weight', 'accentWeight'] as const).map((k) => (
+                          <label key={k} className={label}>
+                            {k === 'weight' ? 'Font weight' : 'Emphasis weight'}
+                            <select
+                              className={field}
+                              value={design[k]}
+                              onChange={(e) => style({ [k]: e.target.value })}
+                            >
+                              <option value="400">Regular</option>
+                              <option value="700">Bold</option>
+                              <option value="900">Black (where available)</option>
+                            </select>
+                          </label>
+                        ))}
+                        <label className={label}>
+                          Capitalization
+                          <select
+                            className={field}
+                            value={design.capitalization}
+                            onChange={(e) =>
+                              style({ capitalization: e.target.value as CaptionDesign['capitalization'] })
+                            }
+                          >
+                            <option value="original">As spoken</option>
+                            <option value="uppercase">UPPERCASE</option>
+                            <option value="lowercase">lowercase</option>
+                          </select>
+                        </label>
+                        <label className={label}>
+                          Alignment
+                          <select
+                            className={field}
+                            value={design.align}
+                            onChange={(e) => style({ align: e.target.value as CaptionDesign['align'] })}
+                          >
+                            <option>left</option>
+                            <option>center</option>
+                            <option>right</option>
+                          </select>
+                        </label>
+                        <Range
+                          name="Font size"
+                          value={design.size}
+                          min={24}
+                          max={160}
+                          onChange={(size) => style({ size })}
+                        />
+                        <Range
+                          name="Letter spacing"
+                          value={design.letterSpacing}
+                          min={-3}
+                          max={12}
+                          step={0.5}
+                          onChange={(letterSpacing) => style({ letterSpacing })}
+                        />
+                        <Range
+                          name="Line height"
+                          value={design.lineHeight}
+                          min={0.9}
+                          max={1.8}
+                          step={0.05}
+                          onChange={(lineHeight) => style({ lineHeight })}
+                        />
+                        <Range
+                          name="Outline thickness"
+                          value={design.strokeWidth}
+                          min={0}
+                          max={12}
+                          step={0.5}
+                          onChange={(strokeWidth) => style({ strokeWidth })}
+                        />
+                        <Color name="Text" value={design.color} onChange={(color) => style({ color })} />
+                        <Color
+                          name="Highlight"
+                          value={design.highlight}
+                          onChange={(highlight) => style({ highlight })}
+                        />
+                        <Color
+                          name="Outline"
+                          value={design.stroke}
+                          onChange={(stroke) => style({ stroke })}
+                        />
+                        <Color name="Shadow" value={design.shadow} onChange={(shadow) => style({ shadow })} />
+                        <Range
+                          name="Shadow blur"
+                          value={design.shadowBlur}
+                          min={0}
+                          max={40}
+                          onChange={(shadowBlur) => style({ shadowBlur })}
+                        />
+                        <Range
+                          name="Glow"
+                          value={design.glow}
+                          min={0}
+                          max={40}
+                          onChange={(glow) => style({ glow })}
+                        />
+                        <Color
+                          name="Background"
+                          value={design.background}
+                          onChange={(background) => style({ background })}
+                        />
+                        <Range
+                          name="Background opacity"
+                          value={design.backgroundOpacity}
+                          min={0}
+                          max={1}
+                          step={0.05}
+                          onChange={(backgroundOpacity) => style({ backgroundOpacity })}
+                        />
+                        <Range
+                          name="Background padding"
+                          value={design.padding}
+                          min={0}
+                          max={45}
+                          onChange={(padding) => style({ padding })}
+                        />
+                        <Range
+                          name="Corner radius"
+                          value={design.radius}
+                          min={0}
+                          max={60}
+                          onChange={(radius) => style({ radius })}
+                        />
+                        <label className="flex items-center gap-2 text-xs">
+                          <input
+                            type="checkbox"
+                            checked={design.gradient}
+                            onChange={(e) => style({ gradient: e.target.checked })}
+                          />{' '}
+                          Gradient emphasis
+                        </label>
+                        <Color
+                          name="Gradient end"
+                          value={design.gradientEnd}
+                          onChange={(gradientEnd) => style({ gradientEnd })}
+                        />
+                      </div>
+                      <p className="text-xs text-muted">
+                        Text automatically fits the frame. Hindi and Punjabi words use the corresponding
+                        bundled Noto font.
+                      </p>
+                    </>
+                  )}
+                  {tab === 'words' && (
+                    <>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <h3 className="font-semibold">Word timing & phrase editor</h3>
+                          <p className="text-xs text-muted">
+                            Click a phrase to seek. Edit spelling, timings, emphasis and boundaries.
+                          </p>
+                        </div>
+                        <div className="flex gap-2">
+                          <input
+                            type="file"
+                            accept=".srt,application/x-subrip,text/plain"
+                            ref={file}
+                            hidden
+                            onChange={(e) => void importSrt(e.target.files?.[0])}
                           />
-                          <div className="flex gap-2 flex-wrap">
+                          <Button size="sm" onClick={() => file.current?.click()}>
+                            Import SRT
+                          </Button>
+                          <Button size="sm" disabled={!spec.words.length} onClick={downloadSrt}>
+                            Export SRT
+                          </Button>
+                        </div>
+                      </div>
+                      <div className="rounded-lg border border-border p-3 space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <div>
+                            <h4 className="font-semibold text-sm">Filler-word candidates</h4>
+                            <p className="text-xs text-muted">
+                              {fillerCount} visible candidates. Hide from captions only; audio is unchanged.
+                            </p>
+                          </div>
+                          <Button
+                            size="sm"
+                            disabled={!fillerCount}
+                            onClick={() => {
+                              if (
+                                window.confirm(
+                                  'Hide detected filler-word candidates from captions? You can restore them individually. Translation will need review or regeneration.',
+                                )
+                              )
+                                update({
+                                  words: spec.words.map((w) =>
+                                    isCaptionFiller(w.text) ? { ...w, hidden: true } : w,
+                                  ),
+                                });
+                            }}
+                          >
+                            Hide candidates
+                          </Button>
+                        </div>
+                        {spec.words.some((w) => w.hidden) && (
+                          <Button
+                            size="sm"
+                            onClick={() =>
+                              update({ words: spec.words.map((w) => ({ ...w, hidden: false })) })
+                            }
+                          >
+                            Restore hidden words
+                          </Button>
+                        )}
+                      </div>
+                      {!spec.words.length ? (
+                        <Notice tone="info">
+                          Generate captions using Whisper, import an SRT, or add words manually.
+                        </Notice>
+                      ) : (
+                        <div className="max-h-[220px] overflow-auto rounded-lg border border-border p-2 space-y-1">
+                          {groups.map((g, i) => (
+                            <button
+                              type="button"
+                              key={i}
+                              className="flex w-full gap-2 rounded px-2 py-1 text-left text-xs hover:bg-panel2"
+                              onClick={() => {
+                                player.current?.pause();
+                                setSeek((old) => ({
+                                  frame: g[0]!.startFrame,
+                                  serial: (old?.serial ?? 0) + 1,
+                                }));
+                                setWordPage(Math.floor(spec.words.indexOf(g[0]!) / 20));
+                              }}
+                            >
+                              <span className="shrink-0 font-mono text-muted">{stamp(g[0]!.startFrame)}</span>
+                              <b>{g.map((w) => w.text).join(' ')}</b>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                      <div className="space-y-2">
+                        {spec.words.slice(wordPage * 20, wordPage * 20 + 20).map((w, i) => {
+                          const j = wordPage * 20 + i;
+                          return (
+                            <div key={j} className="rounded-lg border border-border p-2 space-y-2">
+                              <div className="flex items-center gap-2">
+                                <button
+                                  type="button"
+                                  className="font-mono text-xs text-accent"
+                                  onClick={() => {
+                                    player.current?.pause();
+                                    setSeek((old) => ({
+                                      frame: w.startFrame,
+                                      serial: (old?.serial ?? 0) + 1,
+                                    }));
+                                  }}
+                                >
+                                  {stamp(w.startFrame)}
+                                </button>
+                                <input
+                                  aria-label={'Word ' + (j + 1)}
+                                  maxLength={100}
+                                  className={field}
+                                  value={w.text}
+                                  onChange={(e) => word(j, { text: e.target.value })}
+                                />
+                                <Button
+                                  size="sm"
+                                  onClick={() => update({ words: spec.words.filter((_, k) => j !== k) })}
+                                >
+                                  Remove
+                                </Button>
+                              </div>
+                              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                                <label className={label}>
+                                  Start frame
+                                  <input
+                                    className={field}
+                                    type="number"
+                                    min={0}
+                                    max={spec.durationFrames - 1}
+                                    value={w.startFrame}
+                                    onChange={(e) => word(j, { startFrame: Number(e.target.value) })}
+                                  />
+                                </label>
+                                <label className={label}>
+                                  End frame
+                                  <input
+                                    className={field}
+                                    type="number"
+                                    min={1}
+                                    max={spec.durationFrames}
+                                    value={w.endFrame}
+                                    onChange={(e) => word(j, { endFrame: Number(e.target.value) })}
+                                  />
+                                </label>
+                                <label className={label}>
+                                  Emphasis
+                                  <select
+                                    className={field}
+                                    value={w.emphasis === undefined ? 'auto' : String(w.emphasis)}
+                                    onChange={(e) =>
+                                      word(j, {
+                                        emphasis:
+                                          e.target.value === 'auto' ? undefined : e.target.value === 'true',
+                                      })
+                                    }
+                                  >
+                                    <option value="auto">Auto</option>
+                                    <option value="true">Emphasize</option>
+                                    <option value="false">Normal</option>
+                                  </select>
+                                </label>
+                                <label className={label}>
+                                  Phrase
+                                  <select
+                                    className={field}
+                                    disabled={j === 0}
+                                    value={w.breakBefore ? 'split' : w.joinPrevious ? 'join' : 'auto'}
+                                    onChange={(e) =>
+                                      word(j, {
+                                        breakBefore: e.target.value === 'split',
+                                        joinPrevious: e.target.value === 'join',
+                                      })
+                                    }
+                                  >
+                                    <option value="auto">Automatic</option>
+                                    <option value="split">Split here</option>
+                                    <option value="join">Join previous</option>
+                                  </select>
+                                </label>
+                              </div>
+                              <div className="grid grid-cols-2 gap-2">
+                                <label className={label}>
+                                  Speaker
+                                  <select
+                                    aria-label={'Speaker for word ' + (j + 1)}
+                                    className={field}
+                                    value={w.speaker ?? ''}
+                                    onChange={(e) =>
+                                      word(j, {
+                                        speaker: e.target.value === '' ? undefined : Number(e.target.value),
+                                      })
+                                    }
+                                  >
+                                    <option value="">Unassigned</option>
+                                    {Array.from({ length: 8 }, (_, n) => (
+                                      <option key={n} value={n}>
+                                        {spec.captionSpeakerStyles?.find((p) => p.speaker === n)?.name ??
+                                          'Speaker ' + (n + 1)}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </label>
+                                <label className={label}>
+                                  Word animation
+                                  <select
+                                    className={field}
+                                    value={w.animation ?? 'inherit'}
+                                    onChange={(e) =>
+                                      word(j, { animation: e.target.value as CreativeWord['animation'] })
+                                    }
+                                  >
+                                    {wordAnimations.map((a) => (
+                                      <option key={a} value={a}>
+                                        {a}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </label>
+                                <label className={label}>
+                                  Animated icon / emoji
+                                  <select
+                                    className={field}
+                                    value={w.icon ?? ''}
+                                    onChange={(e) =>
+                                      word(j, { icon: (e.target.value || undefined) as CreativeWord['icon'] })
+                                    }
+                                  >
+                                    <option value="">None</option>
+                                    {captionIcons.map((a) => (
+                                      <option key={a} value={a}>
+                                        {a.replace('emoji-', 'Emoji: ')}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </label>
+                                <label className="col-span-2 flex items-center gap-2 text-xs">
+                                  <input
+                                    type="checkbox"
+                                    checked={!!w.hidden}
+                                    onChange={(e) => word(j, { hidden: e.target.checked })}
+                                  />
+                                  Hide from captions{isCaptionFiller(w.text) ? ' · possible filler' : ''}
+                                </label>
+                              </div>
+                              <div className="flex gap-2 items-center text-xs">
+                                <input
+                                  aria-label="Word color"
+                                  type="color"
+                                  value={w.color ?? design.highlight}
+                                  onChange={(e) => word(j, { color: e.target.value })}
+                                />
+                                <Button
+                                  size="sm"
+                                  disabled={!w.color}
+                                  onClick={() => word(j, { color: undefined })}
+                                >
+                                  Reset word color
+                                </Button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                      <div className="flex gap-2 flex-wrap">
+                        <Button size="sm" disabled={wordPage === 0} onClick={() => setWordPage((p) => p - 1)}>
+                          Previous
+                        </Button>
+                        <Button
+                          size="sm"
+                          disabled={(wordPage + 1) * 20 >= spec.words.length}
+                          onClick={() => setWordPage((p) => p + 1)}
+                        >
+                          Next
+                        </Button>
+                        <Button
+                          size="sm"
+                          disabled={
+                            spec.words.length >= 2000 ||
+                            (spec.words.at(-1)?.endFrame ?? 0) >= spec.durationFrames
+                          }
+                          onClick={() => {
+                            const at = spec.words.at(-1)?.endFrame ?? 0;
+                            update({
+                              words: [
+                                ...spec.words,
+                                {
+                                  text: 'Word',
+                                  startFrame: at,
+                                  endFrame: Math.min(spec.durationFrames, at + 15),
+                                },
+                              ],
+                            });
+                            setWordPage(Math.floor(spec.words.length / 20));
+                          }}
+                        >
+                          Add word
+                        </Button>
+                      </div>
+                    </>
+                  )}
+                  {tab === 'advanced' && (
+                    <>
+                      <div className="rounded-xl border border-border p-3 space-y-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div>
+                            <h3 className="font-semibold">Depth Layer</h3>
+                            <p className="text-xs text-muted">Place animated text behind a moving person.</p>
+                          </div>
+                          <label className="flex items-center gap-2 text-sm">
+                            <input
+                              type="checkbox"
+                              checked={depth.enabled}
+                              onChange={(e) => changeDepth({ enabled: e.target.checked })}
+                            />
+                            Enable
+                          </label>
+                        </div>
+                        <div className="rounded-lg bg-panel2 p-3 text-xs text-muted">
+                          Runs on the processing worker with a local foreground segmentation model. This is an
+                          export effect, not a browser segmentation preview. Render the video to inspect
+                          edges, especially hair, hands and product shots. Use the existing X/Y placement and
+                          any caption template.
+                        </div>
+                        <Range
+                          name="Subject confidence threshold"
+                          value={depth.threshold}
+                          min={0.15}
+                          max={0.85}
+                          step={0.05}
+                          onChange={(threshold) => changeDepth({ threshold })}
+                        />
+                        <Range
+                          name="Edge feather"
+                          value={depth.feather}
+                          min={0.02}
+                          max={0.4}
+                          step={0.02}
+                          onChange={(feather) => changeDepth({ feather })}
+                        />
+                        <Button
+                          size="sm"
+                          onClick={() => update({ captionDepth: { ...defaultCaptionDepth, enabled: true } })}
+                        >
+                          Reset mask settings
+                        </Button>
+                        <p className="text-xs text-muted">
+                          Requires the optional depth model on the selected worker. All caption text,
+                          including translations, is behind detected people when enabled; disable for normal
+                          foreground captions.
+                        </p>
+                      </div>
+                      <div className="rounded-xl border border-border p-3 space-y-3">
+                        <h3 className="font-semibold">Speaker detection &amp; styles</h3>
+                        <label className={label}>
+                          Expected speaker count
+                          <select
+                            className={field}
+                            value={spec.captionExpectedSpeakers ?? 0}
+                            onChange={(e) => update({ captionExpectedSpeakers: Number(e.target.value) })}
+                          >
+                            <option value={0}>Auto detect</option>
+                            {Array.from({ length: 8 }, (_, i) => (
+                              <option key={i} value={i + 1}>
+                                {i + 1}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                        <p className="text-xs text-muted">
+                          Set the actual number if known. Automatic clustering may split one voice into
+                          several labels.
+                        </p>
+                        <p className="text-xs text-muted">
+                          Automatically label the existing transcript without transcribing it again. Labels
+                          are anonymous and editable. Up to eight speakers; uncertain words remain unassigned.
+                          No voice identity recognition.
+                        </p>
+                        <div className="flex flex-wrap gap-2">
+                          <Button size="sm" disabled={!spec.words.length} onClick={detectSpeakers}>
+                            Detect speakers
+                          </Button>
+                          <Button
+                            size="sm"
+                            disabled={!spec.words.length}
+                            onClick={() => {
+                              if (
+                                window.confirm(
+                                  'Remove all speaker labels? Transcript text and timings remain unchanged.',
+                                )
+                              )
+                                update({
+                                  words: spec.words.map((w) => ({ ...w, speaker: undefined })),
+                                  captionSpeakerStyles: [],
+                                });
+                            }}
+                          >
+                            Clear labels &amp; styles
+                          </Button>
+                        </div>
+                        <p className="text-xs text-muted">
+                          {speakerIds.length} speaker profiles · {unknownWords} visible unassigned words.
+                          Assign speakers manually in Transcript, or detect with the local model.
+                        </p>
+                        <div className="flex flex-wrap gap-2">
+                          {speakerIds.length < 8 && (
+                            <Button
+                              size="sm"
+                              onClick={() => {
+                                const next = Array.from({ length: 8 }, (_, n) => n).find(
+                                  (n) => !speakerIds.includes(n),
+                                );
+                                if (next !== undefined) speakerStyle(next, {});
+                              }}
+                            >
+                              Add speaker style
+                            </Button>
+                          )}
+                        </div>
+                        {speakerIds.map((id) => {
+                          const profile = spec.captionSpeakerStyles?.find((p) => p.speaker === id);
+                          const count = spec.words.filter((w) => w.speaker === id && !w.hidden).length;
+                          return (
+                            <div className="space-y-2 rounded-lg border border-border p-3" key={id}>
+                              <div className="flex items-center justify-between">
+                                <b className="text-sm">{profile?.name ?? 'Speaker ' + (id + 1)}</b>
+                                <span className="text-xs text-muted">{count} words</span>
+                              </div>
+                              <input
+                                aria-label={'Name speaker ' + (id + 1)}
+                                className={field}
+                                value={profile?.name ?? 'Speaker ' + (id + 1)}
+                                maxLength={40}
+                                onChange={(e) => speakerStyle(id, { name: e.target.value })}
+                              />
+                              <label className={label}>
+                                Template
+                                <select
+                                  className={field}
+                                  value={profile?.preset ?? ''}
+                                  onChange={(e) =>
+                                    speakerStyle(id, {
+                                      preset: (e.target.value || undefined) as CaptionSpeakerStyle['preset'],
+                                    })
+                                  }
+                                >
+                                  <option value="">Use main caption template</option>
+                                  {captionPresets.map((p) => (
+                                    <option key={p.id} value={p.id}>
+                                      {p.name}
+                                    </option>
+                                  ))}
+                                </select>
+                              </label>
+                              <label className={label}>
+                                Font
+                                <select
+                                  className={field}
+                                  value={profile?.font ?? ''}
+                                  onChange={(e) =>
+                                    speakerStyle(id, {
+                                      font: (e.target.value || undefined) as CaptionSpeakerStyle['font'],
+                                    })
+                                  }
+                                >
+                                  <option value="">Inherit template font</option>
+                                  {captionFonts.map((f) => (
+                                    <option key={f}>{f}</option>
+                                  ))}
+                                </select>
+                              </label>
+                              <div className="grid grid-cols-2 gap-2">
+                                <Color
+                                  name="Text color"
+                                  value={profile?.color ?? design.color}
+                                  onChange={(color) => speakerStyle(id, { color })}
+                                />
+                                <Color
+                                  name="Highlight"
+                                  value={profile?.highlight ?? design.highlight}
+                                  onChange={(highlight) => speakerStyle(id, { highlight })}
+                                />
+                              </div>
+                              <Range
+                                name="Vertical position"
+                                value={profile?.y ?? design.y}
+                                min={10}
+                                max={90}
+                                onChange={(y) => speakerStyle(id, { y })}
+                              />
+                              <div className="flex gap-2 flex-wrap">
+                                <Button
+                                  size="sm"
+                                  onClick={() =>
+                                    update({
+                                      captionSpeakerStyles:
+                                        spec.captionSpeakerStyles?.filter((p) => p.speaker !== id) ?? [],
+                                    })
+                                  }
+                                >
+                                  Reset style
+                                </Button>
+                                <Button
+                                  size="sm"
+                                  disabled={!count}
+                                  onClick={() => {
+                                    const first = spec.words.find((w) => w.speaker === id);
+                                    if (first) {
+                                      player.current?.pause();
+                                      setSeek((old) => ({
+                                        frame: first.startFrame,
+                                        serial: (old?.serial ?? 0) + 1,
+                                      }));
+                                    }
+                                  }}
+                                >
+                                  Preview speaker
+                                </Button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </>
+                  )}
+                  {tab === 'language' && (
+                    <>
+                      <div className="rounded-xl border border-border p-3 space-y-3">
+                        <h3 className="font-semibold">Vocabulary &amp; pronunciation hints</h3>
+                        <p className="text-xs text-muted">
+                          Preferred spelling is sent to local Whisper as a hint. Apply dictionary corrects
+                          exact recognized tokens without changing their timing. Save a custom preset to reuse
+                          your dictionary.
+                        </p>
+                        <div className="grid grid-cols-2 gap-2">
+                          <input
+                            aria-label="Recognized word"
+                            className={field}
+                            placeholder="Heard: Yessel"
+                            value={heard}
+                            maxLength={80}
+                            onChange={(e) => setHeard(e.target.value)}
+                          />
+                          <input
+                            aria-label="Preferred spelling"
+                            className={field}
+                            placeholder="Preferred: YSL"
+                            value={preferred}
+                            maxLength={80}
+                            onChange={(e) => setPreferred(e.target.value)}
+                          />
+                        </div>
+                        <div className="flex gap-2">
+                          <Button
+                            size="sm"
+                            disabled={!heard.trim() || !preferred.trim()}
+                            onClick={addVocabulary}
+                          >
+                            Add entry
+                          </Button>
+                          <Button
+                            size="sm"
+                            disabled={!design.vocabulary?.length || !spec.words.length}
+                            onClick={() => {
+                              const words = applyCaptionVocabulary(spec.words, design.vocabulary);
+                              const changed = words.find(
+                                (w, i) => !w.hidden && w.text !== spec.words[i]?.text,
+                              );
+                              update({ words });
+                              if (changed)
+                                previewCaption(
+                                  changed.startFrame +
+                                    Math.min(2, Math.max(0, changed.endFrame - changed.startFrame - 1)),
+                                  true,
+                                );
+                              setMessage(
+                                changed
+                                  ? 'Dictionary applied · review the corrected caption.'
+                                  : 'No visible matching words changed.',
+                              );
+                            }}
+                          >
+                            Apply dictionary
+                          </Button>
+                        </div>
+                        {(design.vocabulary ?? []).map((v, i) => (
+                          <div className="flex items-center justify-between gap-2 text-sm" key={i}>
+                            <span>
+                              {v.heard} → <b>{v.preferred}</b>
+                            </span>
                             <Button
                               size="sm"
                               onClick={() =>
-                                update({
-                                  captionSpeakerStyles:
-                                    spec.captionSpeakerStyles?.filter((p) => p.speaker !== id) ?? [],
-                                })
+                                style({ vocabulary: design.vocabulary?.filter((_, j) => i !== j) })
                               }
                             >
-                              Reset style
-                            </Button>
-                            <Button
-                              size="sm"
-                              disabled={!count}
-                              onClick={() => {
-                                const first = spec.words.find((w) => w.speaker === id);
-                                if (first) {
-                                  player.current?.pause();
-                                  setSeek((old) => ({
-                                    frame: first.startFrame,
-                                    serial: (old?.serial ?? 0) + 1,
-                                  }));
-                                }
-                              }}
-                            >
-                              Preview speaker
+                              Remove
                             </Button>
                           </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </>
-              )}
-              {tab === 'language' && (
-                <>
-                  <div className="rounded-xl border border-border p-3 space-y-3">
-                    <h3 className="font-semibold">Vocabulary &amp; pronunciation hints</h3>
-                    <p className="text-xs text-muted">
-                      Preferred spelling is sent to local Whisper as a hint. Apply dictionary corrects exact
-                      recognized tokens without changing their timing. Save a custom preset to reuse your
-                      dictionary.
-                    </p>
-                    <div className="grid grid-cols-2 gap-2">
-                      <input
-                        aria-label="Recognized word"
-                        className={field}
-                        placeholder="Heard: Yessel"
-                        value={heard}
-                        maxLength={80}
-                        onChange={(e) => setHeard(e.target.value)}
-                      />
-                      <input
-                        aria-label="Preferred spelling"
-                        className={field}
-                        placeholder="Preferred: YSL"
-                        value={preferred}
-                        maxLength={80}
-                        onChange={(e) => setPreferred(e.target.value)}
-                      />
-                    </div>
-                    <div className="flex gap-2">
-                      <Button size="sm" disabled={!heard.trim() || !preferred.trim()} onClick={addVocabulary}>
-                        Add entry
-                      </Button>
-                      <Button
-                        size="sm"
-                        disabled={!design.vocabulary?.length || !spec.words.length}
-                        onClick={() =>
-                          update({ words: applyCaptionVocabulary(spec.words, design.vocabulary) })
-                        }
-                      >
-                        Apply dictionary
-                      </Button>
-                    </div>
-                    {(design.vocabulary ?? []).map((v, i) => (
-                      <div className="flex items-center justify-between gap-2 text-sm" key={i}>
-                        <span>
-                          {v.heard} → <b>{v.preferred}</b>
-                        </span>
-                        <Button
-                          size="sm"
-                          onClick={() => style({ vocabulary: design.vocabulary?.filter((_, j) => i !== j) })}
-                        >
-                          Remove
-                        </Button>
+                        ))}
                       </div>
-                    ))}
-                  </div>
-                  <div className="rounded-xl border border-border p-3 space-y-3">
-                    <h3 className="font-semibold">Translation &amp; bilingual captions</h3>
-                    <p className="text-xs text-muted">
-                      Translated subtitles use phrase-level timing, not invented word timings. Editing source
-                      words or hiding fillers clears the translation to prevent stale captions. No speech or
-                      audio is changed.
-                    </p>
-                    <label className={label}>
-                      Target language
-                      <select
-                        className={field}
-                        value={language}
-                        onChange={(e) => setLanguage(e.target.value as CaptionTranslation['language'])}
-                      >
-                        <option value="en">English</option>
-                        <option value="hi">Hindi</option>
-                        <option value="pa">Punjabi</option>
-                        <option value="es">Spanish</option>
-                        <option value="fr">French</option>
-                        <option value="de">German</option>
-                      </select>
-                    </label>
-                    <div className="flex flex-wrap gap-2">
-                      <Button
-                        size="sm"
-                        disabled={!groups.length || translating}
-                        onClick={() => void translate()}
-                      >
-                        {translating ? 'Translating…' : 'Translate with Gemini'}
-                      </Button>
-                      <input
-                        hidden
-                        type="file"
-                        accept=".srt,text/plain"
-                        ref={translationFile}
-                        onChange={(e) => void importTranslation(e.target.files?.[0])}
-                      />
-                      <Button size="sm" onClick={() => translationFile.current?.click()}>
-                        Import translated SRT
-                      </Button>
-                      {activeTranslation && (
-                        <Button size="sm" onClick={downloadTranslation}>
-                          Export translated SRT
-                        </Button>
-                      )}
-                    </div>
-                    <p className="text-xs text-muted">
-                      Gemini is optional and may be billable. Only text is sent after confirmation; importing
-                      SRT is entirely local.
-                    </p>
-                    {activeTranslation && (
-                      <>
+                      <div className="rounded-xl border border-border p-3 space-y-3">
+                        <h3 className="font-semibold">Translation &amp; bilingual captions</h3>
+                        <p className="text-xs text-muted">
+                          Translated subtitles use phrase-level timing, not invented word timings. Editing
+                          source words or hiding fillers clears the translation to prevent stale captions. No
+                          speech or audio is changed.
+                        </p>
                         <label className={label}>
-                          Display mode · {activeTranslation.language.toUpperCase()}
+                          Target language
                           <select
                             className={field}
-                            value={activeTranslation.mode}
-                            onChange={(e) =>
-                              update({
-                                captionTranslation: {
-                                  ...activeTranslation,
-                                  mode: e.target.value as CaptionTranslation['mode'],
-                                },
-                              })
-                            }
+                            value={language}
+                            onChange={(e) => setLanguage(e.target.value as CaptionTranslation['language'])}
                           >
-                            <option value="off">Original only</option>
-                            <option value="bilingual">Original + translation</option>
-                            <option value="translated">Translation only</option>
+                            <option value="en">English</option>
+                            <option value="hi">Hindi</option>
+                            <option value="pa">Punjabi</option>
+                            <option value="es">Spanish</option>
+                            <option value="fr">French</option>
+                            <option value="de">German</option>
                           </select>
                         </label>
-                        <div className="max-h-[420px] overflow-auto space-y-2">
-                          {activeTranslation.cues.map((cue, i) => (
-                            <label className={label} key={i}>
-                              <button
-                                type="button"
-                                className="text-accent"
-                                onClick={() => {
-                                  player.current?.pause();
-                                  setSeek((old) => ({
-                                    frame: cue.startFrame,
-                                    serial: (old?.serial ?? 0) + 1,
-                                  }));
-                                }}
-                              >
-                                {stamp(cue.startFrame)} – {stamp(cue.endFrame)}
-                              </button>
-                              <textarea
+                        <div className="flex flex-wrap gap-2">
+                          <Button
+                            size="sm"
+                            disabled={!groups.length || translating}
+                            onClick={() => void translate()}
+                          >
+                            {translating ? 'Translating…' : 'Translate with Gemini'}
+                          </Button>
+                          <input
+                            hidden
+                            type="file"
+                            accept=".srt,text/plain"
+                            ref={translationFile}
+                            onChange={(e) => void importTranslation(e.target.files?.[0])}
+                          />
+                          <Button size="sm" onClick={() => translationFile.current?.click()}>
+                            Import translated SRT
+                          </Button>
+                          {activeTranslation && (
+                            <Button size="sm" onClick={downloadTranslation}>
+                              Export translated SRT
+                            </Button>
+                          )}
+                        </div>
+                        <p className="text-xs text-muted">
+                          Gemini is optional and may be billable. Only text is sent after confirmation;
+                          importing SRT is entirely local.
+                        </p>
+                        {activeTranslation && (
+                          <>
+                            <label className={label}>
+                              Display mode · {activeTranslation.language.toUpperCase()}
+                              <select
                                 className={field}
-                                maxLength={300}
-                                value={cue.text}
+                                value={activeTranslation.mode}
                                 onChange={(e) =>
                                   update({
                                     captionTranslation: {
                                       ...activeTranslation,
-                                      cues: activeTranslation.cues.map((c, j) =>
-                                        i === j ? { ...c, text: e.target.value } : c,
-                                      ),
+                                      mode: e.target.value as CaptionTranslation['mode'],
                                     },
                                   })
                                 }
-                              />
+                              >
+                                <option value="off">Original only</option>
+                                <option value="bilingual">Original + translation</option>
+                                <option value="translated">Translation only</option>
+                              </select>
                             </label>
-                          ))}
-                        </div>
-                      </>
-                    )}
-                  </div>
-                </>
-              )}
-            </fieldset>
+                            <div className="max-h-[420px] overflow-auto space-y-2">
+                              {activeTranslation.cues.map((cue, i) => (
+                                <label className={label} key={i}>
+                                  <button
+                                    type="button"
+                                    className="text-accent"
+                                    onClick={() => {
+                                      player.current?.pause();
+                                      setSeek((old) => ({
+                                        frame: cue.startFrame,
+                                        serial: (old?.serial ?? 0) + 1,
+                                      }));
+                                    }}
+                                  >
+                                    {stamp(cue.startFrame)} – {stamp(cue.endFrame)}
+                                  </button>
+                                  <textarea
+                                    className={field}
+                                    maxLength={300}
+                                    value={cue.text}
+                                    onChange={(e) =>
+                                      update({
+                                        captionTranslation: {
+                                          ...activeTranslation,
+                                          cues: activeTranslation.cues.map((c, j) =>
+                                            i === j ? { ...c, text: e.target.value } : c,
+                                          ),
+                                        },
+                                      })
+                                    }
+                                  />
+                                </label>
+                              ))}
+                            </div>
+                          </>
+                        )}
+                      </div>
+                    </>
+                  )}
+                </div>
+              </fieldset>
+            </div>
+            {wideEditor && (
+              <fieldset disabled={blocked} className="min-w-0">
+                {gallery}
+              </fieldset>
+            )}
           </div>
           {results.length > 0 && (
             <div className="border-t border-border pt-3">

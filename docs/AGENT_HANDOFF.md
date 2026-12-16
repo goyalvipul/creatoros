@@ -559,3 +559,5 @@ Caption Studio P1: see docs/kemokem-video-processing.md. Preserve P0 and origina
 PR #75 lightweight PWA preview update: static caption thumbnails, on-demand players and shared lazy fonts; bounded private 360p playback proxy only, original media remains the export source. See docs/kemokem-video-processing.md. 38/38 frame parity and P1 smoke passed; installed-PWA acceptance pending.
 
 P2 caption candidate: see docs/kemokem-video-processing.md. Existing transcript-only protocol supports speaker analysis; optional local model env paths; depth render uses second pass and no live matte preview. Do not deploy until the selected worker has the models and real inference is validated. Preserve P1 production and existing agents.
+
+Caption Studio layout follow-up: moved all editing tabs below the preview and kept one responsive gallery. Caption style changes seek to a visible word only when the already loaded player is paused on a silent frame; dictionary application seeks to the first visible correction. Explicit Preview captions can load the player. No worker/schema changes. Layout E2E fixture added; verify desktop and installed PWA.

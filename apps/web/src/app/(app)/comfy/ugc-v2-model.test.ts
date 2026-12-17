@@ -395,7 +395,12 @@ describe('research-driven native Remotion scenes', () => {
   });
 });
 
-import { campaignAssetUsage, campaignAssetsReady, animationAssetEditIssues } from './ugc-v2-model';
+import {
+  campaignAssetUsage,
+  campaignAssetsReady,
+  animationAssetEditIssues,
+  reconcileAssetChanges,
+} from './ugc-v2-model';
 describe('animation-only campaign image edits', () => {
   it('adds pending optional images without changing footage or narration and blocks only when bound', () => {
     const c = parseV2(fixture())[0]!;
@@ -441,15 +446,46 @@ describe('animation-only campaign image edits', () => {
       'Asset bedroom.png is used by a scene or saved edit.',
     );
   });
-  it('protects original inputs and allows new animation slot bindings without touching another scene', () => {
+  it('allows original inputs to be replaced after rendering and protects only uncertain submissions', () => {
     const c = parseV2(fixture())[0]!;
     c.shots[0]!.job = 'old-job';
     c.assets = c.assets.map((a) => ({ ...a, fileId: a.id, approved: true }));
     const next = structuredClone(c);
     next.assets[0]!.fileId = 'replaced';
-    expect(animationAssetEditIssues(c, next)).toEqual([
-      expect.stringContaining('locked by generated footage'),
+    expect(animationAssetEditIssues(c, next)).toEqual([]);
+    expect(reconcileAssetChanges(c, next).shots).toEqual(c.shots);
+    next.assets.find((a) => a.id === 'A05')!.fileId = 'new-start';
+    c.shots[0]!.voiceJob = 'old-voice';
+    next.shots[0]!.voiceJob = 'old-voice';
+    const changed = reconcileAssetChanges(c, next);
+    expect(changed.shots[0]).toMatchObject({
+      job: 'old-job',
+      voiceJob: 'old-voice',
+      imageDirty: true,
+      accepted: false,
+    });
+    expect(changed.shots.slice(1)).toEqual(c.shots.slice(1));
+    expect(changed.assets.find((a) => a.id === 'A05')?.versions).toEqual(['A05']);
+    expect(renderReferences(changed, { ...changed.shots[0]!, binding: 'ref' })[0]?.fileId).toBe('new-start');
+    expect(
+      assemblyIssues(
+        changed,
+        () => true,
+        () => 'SUCCEEDED',
+      ),
+    ).toContainEqual(
+      expect.objectContaining({
+        shotId: 'S01',
+        action: 'render',
+        message: expect.stringContaining('Reference images changed'),
+      }),
+    );
+    const pending = structuredClone(c);
+    pending.shots[0]!.pending = true;
+    expect(animationAssetEditIssues(pending, next)).toEqual([
+      expect.stringContaining('uncertain submission'),
     ]);
+
     const safe = structuredClone(c);
     safe.assets.push({
       id: 'a',
@@ -530,7 +566,7 @@ describe('executable image plans and pre-render replacement', () => {
     };
     expect(() => validateImageDependencies([a, b])).toThrow('cycle');
   });
-  it('replaces a bound Remotion image before rendering, but protects a rendered reference', () => {
+  it('replaces a bound Remotion image before and after rendering, preserving its previous render', () => {
     const c = parseV2(fixture())[0]!,
       photo = c.shots.find((s) => s.type === 'photo')!;
     c.assets.push({ id: 'bg', kind: 'animation_background', path: 'bg.png', fileId: 'old', approved: true });
@@ -550,7 +586,21 @@ describe('executable image plans and pre-render replacement', () => {
     expect(animationAssetEditIssues(before, c)).toEqual([]);
     expect(c.assets.at(-1)?.versions).toEqual(['old']);
     before.shots.find((s) => s.id === photo.id)!.animationJob = 'rendered';
-    expect(animationAssetEditIssues(before, c)).toEqual([expect.stringContaining('locked')]);
+    c.shots.find((s) => s.id === photo.id)!.animationJob = 'rendered';
+    expect(animationAssetEditIssues(before, c)).toEqual([]);
+    const replaced = reconcileAssetChanges(before, c);
+    expect(replaced.shots.find((s) => s.id === photo.id)?.animationJob).toBe('rendered');
+    expect(
+      animationRenderKey(
+        before,
+        before.shots.find((s) => s.id === photo.id)!,
+      ),
+    ).not.toBe(
+      animationRenderKey(
+        replaced,
+        replaced.shots.find((s) => s.id === photo.id)!,
+      ),
+    );
   });
 });
 

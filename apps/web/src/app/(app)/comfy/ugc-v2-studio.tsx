@@ -19,6 +19,7 @@ import {
   hydrateImagePlans,
   mergeImagePlans,
   replaceAssetFile,
+  reconcileAssetChanges,
   validateImageDependencies,
   campaignAssetUsage,
   isAnimationAsset,
@@ -441,7 +442,11 @@ export function UgcV2Studio({
       setPreview('');
       p = { ...p, review: [] };
     }
-    save(current.current.map((c) => (c.id === id ? { ...c, ...p } : c)));
+    save(
+      current.current.map((c) =>
+        c.id === id ? (p.assets ? reconcileAssetChanges(c, { ...c, ...p }) : { ...c, ...p }) : c,
+      ),
+    );
   }
   function shot(id: string, sid: string, p: Partial<Shot>) {
     const changed = ['binding', 'references', 'prompt'].some((k) => k in p);
@@ -470,7 +475,7 @@ export function UgcV2Studio({
   function asset(id: string, aid: string, fileId: string) {
     const c = get(id);
     if (campaignAssetUsage(c).locked.has(aid))
-      throw Error('Locked by rendered footage. Add a new image and replace the scene slot.');
+      throw Error('Reconcile the uncertain shot submission before changing this image.');
     patch(id, { assets: c.assets.map((a) => (a.id === aid ? replaceAssetFile(a, fileId) : a)) });
   }
   function patchAsset(id: string, aid: string, p: Partial<Campaign['assets'][number]>) {
@@ -881,7 +886,10 @@ export function UgcV2Studio({
     }
     if (c.projectPending) problems.push('Reconcile project creation in Settings.');
     for (const s of c.shots.filter(
-      (s) => s.type === 'h3' && (!s.job || (s.audioDirty && terminal(videoJob(s)))) && !s.pending,
+      (s) =>
+        s.type === 'h3' &&
+        (!s.job || ((s.audioDirty || s.imageDirty) && terminal(videoJob(s)))) &&
+        !s.pending,
     )) {
       try {
         renderReferences(c, { ...s, binding: defaultBinding(s) }, profile.data?.referenceFileIds?.[0]);
@@ -889,8 +897,8 @@ export function UgcV2Studio({
         problems.push(s.id + ': ' + String(e instanceof Error ? e.message : e));
       }
     }
-    if (c.shots.some((s) => s.audioDirty && s.job && !terminal(videoJob(s))))
-      problems.push('Wait for the previous take before rerendering changed audio.');
+    if (c.shots.some((s) => (s.audioDirty || s.imageDirty) && s.job && !terminal(videoJob(s))))
+      problems.push('Wait for the previous take before rerendering changed inputs.');
     if (c.shots.some((s) => s.pending))
       problems.push('A shot has uncertain admission; reconcile it before batch generation.');
     return problems;
@@ -965,6 +973,7 @@ export function UgcV2Studio({
   const finished = renderShots.filter(
     (s) =>
       !s.audioDirty &&
+      !s.imageDirty &&
       videoJob(s)?.status === 'SUCCEEDED' &&
       (s.type !== 'remotion' || s.animationRenderKey === animationRenderKey(c!, s)),
   ).length;
@@ -1579,15 +1588,19 @@ export function UgcV2Studio({
                                       ? 'Photo insert'
                                       : (videoJob(x)?.status ?? (x.pending ? 'Uncertain' : 'Not queued'))}
                                 </span>
-                                {x.type === 'h3' && x.job && (
-                                  <span className="block text-xs text-warn">
-                                    {x.audioDirty
-                                      ? 'Audio changed — rerender'
-                                      : dialogueVerified(x)
-                                        ? 'Audio route ready'
-                                        : 'Audio needs verification'}
-                                  </span>
-                                )}
+                                {x.type === 'h3' &&
+                                  x.job &&
+                                  (x.imageDirty || x.audioDirty || videoJob(x)?.status === 'SUCCEEDED') && (
+                                    <span className="block text-xs text-warn">
+                                      {x.imageDirty
+                                        ? 'Images changed — rerender'
+                                        : x.audioDirty
+                                          ? 'Audio changed — rerender'
+                                          : dialogueVerified(x)
+                                            ? 'Audio route ready'
+                                            : 'Audio needs verification'}
+                                    </span>
+                                  )}
                               </span>
                             </button>
                           </div>
@@ -1636,6 +1649,12 @@ export function UgcV2Studio({
                             ? 'Original photo — no H3 render required.'
                             : 'Prepared reference image — not generated footage.'}
                     </p>
+                    {s.imageDirty && (
+                      <Notice tone="warn">
+                        Reference images changed. This is the previous take. Regenerate the shot to use the
+                        new images.
+                      </Notice>
+                    )}
                     <div className="mt-2 flex flex-wrap gap-2">
                       {s.type === 'remotion' && (
                         <Button
@@ -1659,7 +1678,7 @@ export function UgcV2Studio({
                           {s.job ? 'Regenerate shot' : 'Generate shot'}
                         </Button>
                       )}
-                      {s.job && (
+                      {s.job && videoJob(s)?.status === 'SUCCEEDED' && (
                         <Button
                           disabled={s.pending}
                           onClick={() =>
@@ -2309,7 +2328,9 @@ export function UgcV2Studio({
                               </p>
                             )}
                             {campaignAssetUsage(c).locked.has(a.id) && (
-                              <p className="text-xs text-muted">Locked by rendered footage or saved edit</p>
+                              <p className="text-xs text-muted">
+                                Temporarily locked by uncertain shot submission
+                              </p>
                             )}
                             <AssetCardControls
                               key={a.id + ':' + (a.fileId ?? 'missing')}
@@ -2535,10 +2556,14 @@ export function UgcV2Studio({
                           (x) =>
                             f === 'All' ||
                             (f === 'Verified'
-                              ? videoJob(x)?.status === 'SUCCEEDED' && !x.audioDirty && dialogueVerified(x)
+                              ? videoJob(x)?.status === 'SUCCEEDED' &&
+                                !x.audioDirty &&
+                                !x.imageDirty &&
+                                dialogueVerified(x)
                               : !(
                                   videoJob(x)?.status === 'SUCCEEDED' &&
                                   !x.audioDirty &&
+                                  !x.imageDirty &&
                                   dialogueVerified(x)
                                 )),
                         ).length
@@ -2552,15 +2577,26 @@ export function UgcV2Studio({
                     (x) =>
                       queueFilter === 'All' ||
                       (queueFilter === 'Verified'
-                        ? videoJob(x)?.status === 'SUCCEEDED' && !x.audioDirty && dialogueVerified(x)
-                        : !(videoJob(x)?.status === 'SUCCEEDED' && !x.audioDirty && dialogueVerified(x))),
+                        ? videoJob(x)?.status === 'SUCCEEDED' &&
+                          !x.audioDirty &&
+                          !x.imageDirty &&
+                          dialogueVerified(x)
+                        : !(
+                            videoJob(x)?.status === 'SUCCEEDED' &&
+                            !x.audioDirty &&
+                            !x.imageDirty &&
+                            dialogueVerified(x)
+                          )),
                   )
                   .map((x) => (
                     <div
                       key={x.id}
                       className={
                         'my-2 rounded-lg border p-3 ' +
-                        (videoJob(x)?.status === 'SUCCEEDED' && !x.audioDirty && dialogueVerified(x)
+                        (videoJob(x)?.status === 'SUCCEEDED' &&
+                        !x.audioDirty &&
+                        !x.imageDirty &&
+                        dialogueVerified(x)
                           ? 'border-border'
                           : 'border-amber-500/60 bg-amber-500/5')
                       }
@@ -2573,7 +2609,7 @@ export function UgcV2Studio({
                         <div className="flex gap-2">
                           <Button
                             size="sm"
-                            disabled={!x.job || x.pending}
+                            disabled={!x.job || x.pending || videoJob(x)?.status !== 'SUCCEEDED'}
                             onClick={() =>
                               void run('Inspecting ' + x.id, async () => {
                                 await inspect(c.id, x.id);

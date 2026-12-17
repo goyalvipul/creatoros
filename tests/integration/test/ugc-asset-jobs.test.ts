@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, it } from 'vitest';
-import { brands, devices, fileInstances, sql } from '@creatoros/db';
+import { brands, devices, fileInstances, generationJobs, sql } from '@creatoros/db';
 import { randomUUID } from 'node:crypto';
 import {
   getUgcWorkspace,
@@ -122,6 +122,28 @@ it('queues a dependency-aware UGC asset, creates assigned generation and review 
   });
   expect(queued.queued).toHaveLength(1);
   let w = await getUgcWorkspace(ctx, brandId);
+  const historicalCampaign = JSON.parse(w.campaignsJson)[0] as Campaign;
+  const [historical] = await ctx.db
+    .insert(generationJobs)
+    .values({
+      orgId: ctx.orgId,
+      projectId: historicalCampaign.projectId!,
+      provider: 'comfyui-h3',
+      status: 'SUCCEEDED',
+      settings: {},
+      workflow: {},
+    })
+    .returning();
+  historicalCampaign.shots[0]!.job = historical!.id;
+  historicalCampaign.shots[0]!.references = [
+    { asset_id: 'S01', role: 'start', target: 'start_frame', order: 1 },
+  ];
+  historicalCampaign.shots[0]!.binding = 'i2v';
+  w = await saveUgcWorkspace(ctx, brandId, {
+    revision: w.revision,
+    campaignsJson: JSON.stringify([historicalCampaign]),
+  });
+
   await expect(
     startUgcRun(ctx, brandId, { revision: w.revision, campaignId: c.id, mode: 'audio' }),
   ).rejects.toThrow('pending image generation');
@@ -241,7 +263,15 @@ it('queues a dependency-aware UGC asset, creates assigned generation and review 
   expect(current.assets[0]?.fileId).toBe(original);
   expect(current.assets[0]?.provenance).toBeUndefined();
   expect(current.rightsConfirmed).toBe(false);
-  expect(current.shots).toEqual(c.shots);
+  expect(current.shots[0]).toMatchObject({
+    job: historical!.id,
+    imageDirty: true,
+    binding: 'i2v',
+    accepted: false,
+  });
+  const priorJob = await ctx.db.execute(sql`select status from generation_jobs where id=${historical!.id}`);
+  expect(priorJob.rows[0]?.status).toBe('SUCCEEDED');
+
   // User can queue a corrected take, cancel, and retain the selected file.
   const retry = await queueUgcAssets(ctx, brandId, {
     revision: w.revision,

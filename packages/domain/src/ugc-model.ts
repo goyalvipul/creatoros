@@ -267,6 +267,7 @@ export type Shot = {
   clipGain?: number;
   narrationGain?: number;
   audioDirty?: boolean;
+  imageDirty?: boolean;
   diagnostic?: AudioDiagnostic;
   diagnosticJob?: string;
   audioReceipt?: { name: string; workerId: string; voiceJob: string };
@@ -750,6 +751,7 @@ export function smartFingerprint(c: Campaign): string {
       s.narrationGain,
       s.audioDirty,
       s.prompt,
+      ...(s.imageDirty ? ['changed-images'] : []),
       ...(s.type === 'remotion' ? [s.animationJob, animationRenderKey(c, s)] : []),
     ]),
     ...(c.animationPlan?.length ? [canonicalAnimationJson(c.animationPlan)] : []),
@@ -928,6 +930,10 @@ export function assemblyIssues(
       );
       continue;
     }
+    if (s.imageDirty) {
+      add('Reference images changed. Regenerate this shot; previous take is preserved.', 'render');
+      continue;
+    }
     if (s.audioDirty) {
       add(
         'Rendered audio is outdated. ' +
@@ -1063,11 +1069,9 @@ export function campaignAssetUsage(c: Campaign) {
       (x): x is string => !!x,
     );
     refs.forEach((id) => used.add(id));
-    if (s.job || s.pending || s.previousJobs?.length) refs.forEach((id) => locked.add(id));
+    if (s.pending) refs.forEach((id) => locked.add(id));
     if (s.animation) {
       clip(s.animation);
-      if (s.animationJob)
-        requiredAnimationSlots(s.animation.config).forEach((i) => locked.add(s.animation!.assets[i]!));
     }
   }
   (c.animationPlan ?? []).forEach(clip);
@@ -1079,15 +1083,8 @@ export function campaignAssetUsage(c: Campaign) {
     draft?.tracks.forEach((t) => {
       if (t.kind === 'photo') used.add(t.assetId);
     });
-    draft?.animations?.forEach((a) => {
-      clip(a);
-      requiredAnimationSlots(a.config).forEach((i) => locked.add(a.assets[i]!));
-    });
+    draft?.animations?.forEach(clip);
   }
-  // Retain the conservative lock on original campaign inputs after H3 admission.
-  // Only newly registered animation media can be freely edited.
-  if (c.shots.some((s) => s.job || s.pending || s.previousJobs?.length))
-    c.assets.filter((a) => !isAnimationAsset(a)).forEach((a) => locked.add(a.id));
   return { used, locked };
 }
 export function campaignAssetsReady(c: Campaign) {
@@ -1106,7 +1103,52 @@ export function animationAssetEditIssues(before: Campaign, after: Campaign): str
       locked.has(a.id) &&
       (!n || n.fileId !== a.fileId || n.approved !== a.approved || n.kind !== a.kind || n.path !== a.path)
     )
-      errors.push('Asset ' + a.path + ' is locked by generated footage. Add a new image instead.');
+      errors.push(
+        'Asset ' + a.path + ' has an uncertain submission. Reconcile the shot before replacing its image.',
+      );
   }
   return errors;
+}
+
+/** Updating a draft binding does not mutate historical job inputs or exported files.
+ * Keep the selected take for preview, but mark only affected H3 shots for rerender. */
+export function reconcileAssetChanges(before: Campaign, after: Campaign): Campaign {
+  const previous = new Map(before.assets.map((a) => [a.id, a]));
+  const changed = new Set(
+    after.assets
+      .filter((a) => previous.has(a.id) && previous.get(a.id)?.fileId !== a.fileId)
+      .map((a) => a.id),
+  );
+  if (!changed.size) return after;
+  const assets = after.assets.map((a) => {
+    const old = previous.get(a.id);
+    if (!old || !changed.has(a.id)) return a;
+    return {
+      ...a,
+      versions: [
+        ...new Set([...(a.versions ?? []), ...(old.versions ?? []), ...(old.fileId ? [old.fileId] : [])]),
+      ]
+        .filter((id) => id !== a.fileId)
+        .slice(-20),
+    };
+  });
+  const shots = after.shots.map((s) => {
+    const actual = s.references
+      .filter((r) => r.target === 'start_frame' || r.target === 'model_reference')
+      .filter(
+        (r) => defaultBinding(s) !== 'i2v' || (r.target === 'start_frame' && r.asset_id === s.firstFrame),
+      );
+    const old = before.shots.find((x) => x.id === s.id);
+    if (s.type === 'h3' && s.job && old?.job === s.job && actual.some((r) => changed.has(r.asset_id)))
+      return { ...s, imageDirty: true, accepted: false };
+    if (
+      (s.type === 'photo' && s.photo && changed.has(s.photo)) ||
+      (s.type === 'remotion' &&
+        s.animation &&
+        requiredAnimationSlots(s.animation.config).some((i) => changed.has(s.animation!.assets[i]!)))
+    )
+      return { ...s, accepted: false };
+    return s;
+  });
+  return { ...after, assets, shots, review: [] };
 }

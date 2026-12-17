@@ -13,6 +13,7 @@ import {
   imageAssetSnapshot,
   imagePlanTarget,
   replaceAssetFile,
+  reconcileAssetChanges,
   validateImageDependencies,
 } from '@creatoros/domain/ugc-model';
 import { type Ctx, type Db, type ServiceEnv, systemCtx, badRequest, conflict, notFound } from './types';
@@ -266,7 +267,13 @@ async function bindCandidate(ctx: Ctx, j: Job, w: Workspace, c: Campaign, a: Ass
   }
   await imageFingerprint(ctx.db, ctx.orgId, fileId);
   for (const dep of imageDependencies(c, a)) await imageFingerprint(ctx.db, ctx.orgId, dep.fileId!);
-  c.assets = c.assets.map((x) => (x.id === a.id ? replaceAssetFile(x, fileId) : x));
+  Object.assign(
+    c,
+    reconcileAssetChanges(c, {
+      ...c,
+      assets: c.assets.map((x) => (x.id === a.id ? replaceAssetFile(x, fileId) : x)),
+    }),
+  );
   c.review = [];
   await persist(ctx, j.brand_id, w);
   await status(ctx, j, 'READY', 'Image ready. Automatically linked to the requested asset.');
@@ -621,7 +628,13 @@ export async function controlUgcAsset(
       ).length
     )
       throw badRequest('Candidate is no longer available.');
-    c.assets = c.assets.map((x) => (x.id === a.id ? replaceAssetFile(x, j.file_id!) : x));
+    Object.assign(
+      c,
+      reconcileAssetChanges(c, {
+        ...c,
+        assets: c.assets.map((x) => (x.id === a.id ? replaceAssetFile(x, j.file_id!) : x)),
+      }),
+    );
     c.review = [];
     validateImageDependencies(c.assets);
     await persist(scoped, brandId, w);

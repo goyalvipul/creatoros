@@ -47,6 +47,7 @@ import {
   promotePhotoAnimations,
   campaignAssetsReady,
   animationAssetEditIssues,
+  reconcileAssetChanges,
   smartPlanIssues,
   type SmartPlan,
   type SmartReport,
@@ -121,6 +122,7 @@ const shot = z
     voiceRequest: uuid.optional(),
     pending: z.boolean().optional(),
     audioDirty: z.boolean().optional(),
+    imageDirty: z.boolean().optional(),
     accepted: z.boolean().optional(),
     audioLibraryId: uuid.optional(),
     audioSource: z.enum(['native', 'voice', 'library']).optional(),
@@ -420,6 +422,7 @@ export async function saveUgcWorkspace(ctx: Ctx, brandId: string, input: z.infer
       if (old) {
         const errors = animationAssetEditIssues(old, c);
         if (errors.length) throw badRequest(errors[0]!);
+        Object.assign(c, reconcileAssetChanges(old, c));
       }
     }
   }
@@ -527,7 +530,8 @@ export async function startUgcRun(ctx: Ctx, brandId: string, input: z.infer<type
       throw badRequest('Resolve missing assets or uncertain jobs first.');
     if (['complete', 'videos', 'shot'].includes(input.mode)) {
       c.shots = c.shots.map((s) =>
-        s.type === 'h3' && (input.mode === 'shot' ? s.id === input.shotId : !s.job || s.audioDirty)
+        s.type === 'h3' &&
+        (input.mode === 'shot' ? s.id === input.shotId : !s.job || s.audioDirty || s.imageDirty)
           ? lockedH3Shot(s)
           : s,
       );
@@ -595,7 +599,7 @@ async function exportFile(
     c.shots.map(async (s) => {
       const a = c.assets.find((a) => a.id === s.photo),
         route = audioRoute(s);
-      if (s.type === 'h3' && (!s.job || s.audioDirty || !dialogueVerified(s)))
+      if (s.type === 'h3' && (!s.job || s.audioDirty || s.imageDirty || !dialogueVerified(s)))
         throw badRequest(s.id + ' needs validated footage.');
       if (s.type === 'photo' && !a?.fileId) throw badRequest('Add original photo ' + s.id);
       if (s.type === 'remotion' && !(await readySceneAnimation(ctx, brandId, c, s)))
@@ -1145,7 +1149,7 @@ async function advance(ctx: Ctx, brandId: string, w: Workspace) {
     return;
   }
   for (const s of c.shots.filter((s) => s.type === 'h3' && (run.mode !== 'shot' || s.id === run.shotId))) {
-    if (!s.job || s.audioDirty || (run.mode === 'shot' && !run.submitted)) {
+    if (!s.job || s.audioDirty || s.imageDirty || (run.mode === 'shot' && !run.submitted)) {
       if (['assemble', 'analyze', 'smart'].includes(run.mode)) throw badRequest(s.id + ' needs a render.');
       if (s.job && !terminal(job(s.job))) {
         run.detail = 'Waiting for prior ' + s.id + ' take';
@@ -1232,6 +1236,7 @@ async function advance(ctx: Ctx, brandId: string, w: Workspace) {
         audioLock: route.lock,
         audioPurpose: route.purpose,
         audioDirty: undefined,
+        imageDirty: undefined,
         accepted: false,
         diagnostic: undefined,
         diagnosticJob: undefined,

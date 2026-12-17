@@ -424,24 +424,6 @@ export async function saveUgcWorkspace(ctx: Ctx, brandId: string, input: z.infer
     }
   }
   for (const c of cs) {
-    const old = previous?.campaigns.find((x) => x.id === c.id);
-    for (const a of c.assets) {
-      const before = old?.assets.find((x) => x.id === a.id);
-      if (
-        a.imagePlan?.action === 'original' &&
-        a.approved &&
-        !a.provenance?.confirmed &&
-        (!before?.approved || before.fileId !== a.fileId)
-      )
-        throw badRequest('Confirm genuine product photo provenance for ' + a.id);
-      if (
-        a.fileId !== before?.fileId &&
-        a.provenance &&
-        before?.provenance &&
-        JSON.stringify(a.provenance) === JSON.stringify(before.provenance)
-      )
-        throw badRequest('Replacement original needs fresh provenance.');
-    }
     const existing = new Set(c.assets.map((a) => a.id));
     // Drafts and animation bindings must never point to a removed asset. H3 historical
     // references are checked above rather than changing legacy import semantics.
@@ -516,7 +498,7 @@ export async function startUgcRun(ctx: Ctx, brandId: string, input: z.infer<type
     if (pendingAssets.rows.length)
       throw conflict('Finish or cancel pending image generation before rendering.');
     const c = w.campaigns.find((x) => x.id === input.campaignId);
-    if (!c || !c.rightsConfirmed) throw badRequest('Select a campaign and confirm usage rights.');
+    if (!c) throw badRequest('Select a campaign.');
     if (['complete', 'videos'].includes(input.mode)) {
       const promoted = promotePhotoAnimations(c);
       Object.assign(c, promoted);
@@ -615,8 +597,7 @@ async function exportFile(
         route = audioRoute(s);
       if (s.type === 'h3' && (!s.job || s.audioDirty || !dialogueVerified(s)))
         throw badRequest(s.id + ' needs validated footage.');
-      if (s.type === 'photo' && (!a?.fileId || !a.approved))
-        throw badRequest('Approve original photo ' + s.id);
+      if (s.type === 'photo' && !a?.fileId) throw badRequest('Add original photo ' + s.id);
       if (s.type === 'remotion' && !(await readySceneAnimation(ctx, brandId, c, s)))
         throw badRequest(s.id + ' requires the current Remotion scene render.');
 
@@ -802,8 +783,8 @@ function recipeFor(c: Campaign, mode: Run['mode'] = 'creative'): CreativeRecipe 
     ]),
   ];
   const photos = ids.map((assetId) => {
-    const a = c.assets.find((a) => a.id === assetId && a.approved && a.fileId);
-    if (!a?.fileId) throw badRequest('Approve the product photo before creative rendering: ' + assetId);
+    const a = c.assets.find((a) => a.id === assetId && a.fileId);
+    if (!a?.fileId) throw badRequest('Add the product photo before creative rendering: ' + assetId);
     return { assetId, fileId: a.fileId };
   });
   return creativeRecipeSchema.parse({ composition: c.creative, photos });
@@ -811,9 +792,9 @@ function recipeFor(c: Campaign, mode: Run['mode'] = 'creative'): CreativeRecipe 
 export async function openCreativePhoto(ctx: Ctx, brandId: string, campaignId: string, assetId: string) {
   await brandCheck(ctx, brandId);
   const w = await workspace(ctx, brandId);
-  const c = w.campaigns.find((c) => c.id === campaignId && c.rightsConfirmed);
-  const a = c?.assets.find((a) => a.id === assetId && a.approved && a.fileId);
-  if (!a?.fileId) throw notFound('Approved product photo');
+  const c = w.campaigns.find((c) => c.id === campaignId);
+  const a = c?.assets.find((a) => a.id === assetId && a.fileId);
+  if (!a?.fileId) throw notFound('Product photo');
   const media = await readAgentFileBytes(ctx.db, ctx.env, ctx.orgId, a.fileId, 20 * 1024 * 1024);
   if (!['image/jpeg', 'image/png', 'image/webp'].includes(media.mime))
     throw badRequest('Unsupported product photo.');
@@ -959,8 +940,8 @@ function sceneAnimationInput(c: Campaign, s: Shot) {
     projectId: c.projectId,
     bindings: a.assets.map((assetId, i) => {
       if (!requiredAnimationSlots(a.config).includes(i)) return null;
-      const asset = c.assets.find((x) => x.id === assetId && x.approved && x.fileId);
-      if (!asset?.fileId) throw badRequest('Approve animation asset ' + assetId);
+      const asset = c.assets.find((x) => x.id === assetId && x.fileId);
+      if (!asset?.fileId) throw badRequest('Add animation asset ' + assetId);
       return asset.fileId;
     }),
     rightsConfirmed: true,
@@ -1035,7 +1016,7 @@ async function advance(ctx: Ctx, brandId: string, w: Workspace) {
     return;
   }
   const c = w.campaigns.find((c) => c.id === run.campaignId);
-  if (!c || !c.rightsConfirmed) throw badRequest('Campaign or rights confirmation missing.');
+  if (!c) throw badRequest('Campaign missing.');
   run.status = 'RUNNING';
   if (run.finalizingAnimation && run.animationExportId) {
     const sub = { ...run, id: run.animationExportId, mode: 'creative' as const };

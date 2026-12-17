@@ -88,10 +88,10 @@ describe('V2 production contract', () => {
     s.binding = 'i2v';
     expect(renderReferences(c, s).map((r) => r.fileId)).toEqual(['A05']);
   });
-  it('blocks missing approvals, duplicate filename matches and timeline gaps', () => {
+  it('blocks missing images, duplicate filename matches and timeline gaps', () => {
     const c = parseV2(fixture())[0]!;
     c.shots[0]!.binding = 'ref';
-    expect(() => renderReferences(c, c.shots[0]!)).toThrow('Approve');
+    expect(() => renderReferences(c, c.shots[0]!)).toThrow('Add image');
     const a = c.assets[0]!;
     expect(
       matchAsset(a, [
@@ -281,7 +281,6 @@ describe('Assembly preflight and audio recovery', () => {
     const c = { ...parseV2(fixture())[0]!, projectId: 'project' };
     const issues = assemblyIssues(
       c,
-      true,
       () => true,
       () => undefined,
     );
@@ -426,9 +425,11 @@ describe('animation-only campaign image edits', () => {
       config,
       assets: ['A02', 'new-bg'],
     };
-    expect(campaignAssetsReady(c)).toBe(false);
+    expect(campaignAssetsReady(c)).toBe(true);
     expect(campaignAssetUsage(c).used.has('new-bg')).toBe(true);
-    c.assets.at(-1)!.approved = true;
+    c.assets.at(-1)!.fileId = undefined;
+    expect(campaignAssetsReady(c)).toBe(false);
+    c.assets.at(-1)!.fileId = 'bg-file';
     expect(campaignAssetsReady(c)).toBe(true);
     const bound = structuredClone(c);
     const key = animationRenderKey(c, photo);
@@ -498,12 +499,13 @@ describe('executable image plans and pre-render replacement', () => {
     expect(hydrated.shots).toEqual(old.shots);
     expect(hydrated.projectId).toBe('existing');
     expect(hydrated.assets[4]!.fileId).toBe('A05');
-    expect(imageDependencyReady(hydrated, hydrated.assets[4]!)).toBe(false);
-    hydrated.assets[2]!.provenance = { note: 'Own original', confirmed: true };
+    hydrated.assets[2]!.approved = false;
     expect(imageDependencyReady(hydrated, hydrated.assets[4]!)).toBe(true);
+    expect(hydrated.assets[2]!.provenance).toBeUndefined();
     const oldKey = imageAssetSnapshot(hydrated, hydrated.assets[4]!);
     hydrated.assets[3] = replaceAssetFile(hydrated.assets[3]!, 'new-bg');
     expect(hydrated.assets[3]!.versions).toEqual(['A04']);
+    expect(hydrated.assets[3]!.approved).toBe(true);
     expect(imageAssetSnapshot(hydrated, hydrated.assets[4]!)).not.toBe(oldKey);
   });
   it('rejects cycles, unknown dependencies and generation of original packshots', () => {

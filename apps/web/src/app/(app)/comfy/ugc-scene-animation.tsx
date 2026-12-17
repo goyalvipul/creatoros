@@ -11,7 +11,6 @@ import {
 import {
   animationAssetKinds,
   isAnimationAsset,
-  campaignAssetUsage,
   type AnimationAssetKind,
   type Campaign,
   type Shot,
@@ -33,7 +32,6 @@ export function SceneAnimationEditor({
   canRegenerate = false,
   onBusyChange,
   onAddAsset,
-  onApproveAsset,
 }: {
   campaign: Campaign;
   shot: Shot;
@@ -44,7 +42,6 @@ export function SceneAnimationEditor({
   canRegenerate?: boolean;
   onBusyChange: (busy: boolean) => void;
   onAddAsset: (fileId: string, name: string, kind: AnimationAssetKind) => string;
-  onApproveAsset: (id: string) => void;
 }) {
   const [draft, setDraft] = useState(() => structuredClone(shot.animation!));
   const [error, setError] = useState('');
@@ -57,7 +54,7 @@ export function SceneAnimationEditor({
   const path = '/comfy/ugc/templates/' + brandId;
   const saved = useApi<Saved>(open ? path : null);
   const photos = campaign.assets
-    .filter((a) => a.approved && a.fileId)
+    .filter((a) => a.fileId)
     .map((a) => ({
       id: a.id,
       name: a.path,
@@ -69,7 +66,6 @@ export function SceneAnimationEditor({
         '/' +
         encodeURIComponent(a.id),
     }));
-  const locked = campaignAssetUsage(campaign).locked;
   const slots = requiredAnimationSlots(draft.config);
   const pending = slots.filter((i) => !photos.some((p) => p.id === draft.assets[i]));
   const blocked = disabled || uploading || savingCopy;
@@ -83,7 +79,7 @@ export function SceneAnimationEditor({
   function add(fileId: string, name: string) {
     try {
       onAddAsset(fileId, name, kind);
-      setMessage('Image added to campaign. Review and approve it below, then bind it to a slot.');
+      setMessage('Image added to campaign. Ready to assign to a slot.');
       setError('');
     } catch (e) {
       setError(String(e));
@@ -120,7 +116,7 @@ export function SceneAnimationEditor({
         mode: 'replace',
       });
       if (requiredAnimationSlots(a.config).some((i) => !photos.some((p) => p.id === a.assets[i])))
-        throw Error('Assign all required approved photos.');
+        throw Error('Assign all required images.');
       if (regenerate && onSaveAndRender) onSaveAndRender(a);
       else onSave(a);
       setError('');
@@ -195,7 +191,7 @@ export function SceneAnimationEditor({
                 setUploading(v);
                 onBusyChange(v);
               }}
-              attachmentHint="Images are registered here for approval; no original H3 references are replaced."
+              attachmentHint="Images are ready to use immediately; no original H3 references are replaced."
             />
             <Button
               size="sm"
@@ -221,26 +217,8 @@ export function SceneAnimationEditor({
                   <div key={a.id} className="min-w-0 rounded border border-border p-2 space-y-2">
                     <LibraryImage fileId={a.fileId!} className="h-24 w-full rounded" contain />
                     <p className="break-all text-xs font-medium">{a.path}</p>
-                    <p className="text-xs text-muted">
-                      {a.kind.replace('animation_', '')} · {a.approved ? 'Approved' : 'Review required'}
-                    </p>
-                    {!a.approved && (
-                      <Button
-                        size="sm"
-                        disabled={blocked || locked.has(a.id)}
-                        onClick={() => {
-                          try {
-                            onApproveAsset(a.id);
-                            setError('');
-                          } catch (e) {
-                            setError(String(e));
-                          }
-                        }}
-                      >
-                        Approve image
-                      </Button>
-                    )}
-                    {a.approved && slots.length > 0 && (
+                    <p className="text-xs text-muted">{a.kind.replace('animation_', '')} · Ready</p>
+                    {slots.length > 0 && (
                       <select
                         aria-label={'Assign ' + a.path + ' to image slot'}
                         className="w-full min-w-0 rounded border border-border bg-panel2 p-2 text-xs"
@@ -308,7 +286,7 @@ export function SceneAnimationEditor({
           </label>
           {pending.length > 0 && (
             <p role="status" className="text-xs text-warn">
-              Assign approved images to required slots: {pending.map((i) => i + 1).join(', ')}.
+              Assign images to required slots: {pending.map((i) => i + 1).join(', ')}.
             </p>
           )}
           <AnimationEditor

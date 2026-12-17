@@ -1,13 +1,12 @@
 'use client';
 import { useState } from 'react';
-import { Button, Input, Textarea } from '@/components/ui';
+import { Button, Textarea } from '@/components/ui';
 import { LibraryImage } from '@/components/library-image';
 import {
   type Asset,
   type Campaign,
   type ImagePlan,
   ugcImagePlanSchema,
-  ugcImageProvenanceSchema,
   imageDependencies,
   campaignAssetUsage,
 } from '@creatoros/domain/ugc-model';
@@ -59,8 +58,6 @@ export function AssetCardControls({
   const [draft, setDraft] = useState<ImagePlan | undefined>(plan);
   const [correction, setCorrection] = useState('');
   const [upload, setUpload] = useState(false);
-  const [url, setUrl] = useState(asset.provenance?.sourceUrl ?? plan?.sources[0] ?? '');
-  const [note, setNote] = useState(asset.provenance?.note ?? '');
   const [history, setHistory] = useState(false);
   const locked = campaignAssetUsage(campaign).locked.has(asset.id);
   const relevant = jobs.filter((j) => j.assetId === asset.id && j.campaignId === campaign.id);
@@ -70,9 +67,7 @@ export function AssetCardControls({
   const creator = asset.kind === 'creator_reference' || plan?.action === 'reuse';
   const canGenerate = !!plan && ['generate', 'cutout', 'composite'].includes(plan.action);
   const dependencies = imageDependencies(campaign, asset);
-  const missing = dependencies.filter(
-    (a) => !a.fileId || !a.approved || (a.imagePlan?.action === 'original' && !a.provenance?.confirmed),
-  );
+  const missing = dependencies.filter((a) => !a.fileId);
   function update(p: Partial<Asset>) {
     try {
       onPatch(p);
@@ -87,7 +82,7 @@ export function AssetCardControls({
         <div className="rounded border border-border p-2 space-y-2">
           <p className="text-xs font-semibold">
             {original
-              ? 'Original product acquisition'
+              ? 'Original product photo'
               : creator
                 ? 'Reuse canonical creator'
                 : plan.action === 'composite'
@@ -98,10 +93,7 @@ export function AssetCardControls({
           </p>
           {original && (
             <>
-              <p className="text-xs text-muted">
-                Use real product photography only. Open the source gallery, select the exact SKU/angle and
-                upload the unchanged original. Do not generate packaging.
-              </p>
+              <p className="text-xs text-muted">Upload the actual product photo.</p>
               {plan.sources.map((s) => (
                 <a
                   className="block break-all text-xs underline"
@@ -110,55 +102,9 @@ export function AssetCardControls({
                   target="_blank"
                   rel="noreferrer noopener"
                 >
-                  Open product source · {new URL(s).hostname}
+                  Product photos · {new URL(s).hostname}
                 </a>
               ))}
-              {asset.fileId && (
-                <div className="space-y-1">
-                  <label className="block text-xs">
-                    Actual source URL (optional for own photo)
-                    <Input
-                      value={url}
-                      disabled={disabled || !!active}
-                      onChange={(e) => setUrl(e.target.value)}
-                    />
-                  </label>
-                  <label className="block text-xs">
-                    Source / permission / SKU note
-                    <Textarea
-                      rows={2}
-                      value={note}
-                      disabled={disabled || !!active}
-                      onChange={(e) => setNote(e.target.value)}
-                      placeholder="Own photograph or authorized gallery, exact variant and angle"
-                    />
-                  </label>
-                  <Button
-                    size="sm"
-                    disabled={disabled || !!active || !note.trim()}
-                    onClick={() => {
-                      try {
-                        update({
-                          provenance: ugcImageProvenanceSchema.parse({
-                            sourceUrl: url.trim() || undefined,
-                            note: note.trim(),
-                            confirmed: true,
-                          }),
-                        });
-                      } catch (e) {
-                        setError(String(e));
-                      }
-                    }}
-                  >
-                    Confirm genuine photo and usage rights
-                  </Button>
-                  <p className="text-xs text-muted">
-                    {asset.provenance?.confirmed
-                      ? 'Owner-confirmed provenance (not independently authenticated).'
-                      : 'Confirm provenance before using as a generation reference.'}
-                  </p>
-                </div>
-              )}
             </>
           )}
           {plan.prompt && (
@@ -170,20 +116,25 @@ export function AssetCardControls({
             </details>
           )}
           {dependencies.length > 0 && (
-            <div className="flex flex-wrap gap-2">
-              {dependencies.map((a) => (
-                <button
-                  type="button"
-                  disabled={!a.fileId}
-                  key={a.id}
-                  onClick={() => a.fileId && onPreview(a.fileId)}
-                  className="flex items-center gap-1 rounded border border-border p-1 text-xs"
-                >
-                  {a.fileId && <LibraryImage fileId={a.fileId} className="size-8 rounded" contain />}
-                  {a.id} · {missing.some((x) => x.id === a.id) ? 'Waiting' : 'Ready'}
-                </button>
-              ))}
-            </div>
+            <details>
+              <summary className="cursor-pointer text-xs">
+                Reference images ({dependencies.length - missing.length}/{dependencies.length} ready)
+              </summary>
+              <div className="mt-2 flex flex-wrap gap-2">
+                {dependencies.map((a) => (
+                  <button
+                    type="button"
+                    disabled={!a.fileId}
+                    key={a.id}
+                    onClick={() => a.fileId && onPreview(a.fileId)}
+                    className="flex items-center gap-1 rounded border border-border p-1 text-xs"
+                  >
+                    {a.fileId && <LibraryImage fileId={a.fileId} className="size-8 rounded" contain />}
+                    {a.id} · {missing.some((x) => x.id === a.id) ? 'Waiting' : 'Ready'}
+                  </button>
+                ))}
+              </div>
+            </details>
           )}
           {!creator && (
             <Button
@@ -276,12 +227,12 @@ export function AssetCardControls({
             <>
               {missing.length > 0 && (
                 <p className="text-xs text-muted">
-                  Waiting for approval: {missing.map((a) => a.id).join(', ')}
+                  Missing reference images: {missing.map((a) => a.id).join(', ')}
                 </p>
               )}
               {(asset.fileId || relevant.length > 0) && (
-                <label className="block text-xs">
-                  Correction for new attempt
+                <details>
+                  <summary className="cursor-pointer text-xs">Add correction (optional)</summary>
                   <Textarea
                     rows={2}
                     disabled={disabledEdit}
@@ -289,7 +240,7 @@ export function AssetCardControls({
                     onChange={(e) => setCorrection(e.target.value)}
                     placeholder="Keep product label exact; fix grip or camera angle…"
                   />
-                </label>
+                </details>
               )}
               <Button
                 disabled={disabledEdit || editing || (!plan.prompt.trim() && plan.action === 'generate')}

@@ -123,7 +123,6 @@ export async function queueUgcAssets(ctx: Ctx, brandId: string, input: z.infer<t
     if (index < 0) throw notFound('Campaign');
     const c = hydrateImagePlans(w.campaigns[index]!);
     w.campaigns[index] = c;
-    if (!c.rightsConfirmed) throw badRequest('Confirm campaign usage rights first.');
     const locked = campaignAssetUsage(c).locked;
     const targets = c.assets.filter((a) =>
       input.assetId
@@ -169,7 +168,7 @@ export async function queueUgcAssets(ctx: Ctx, brandId: string, input: z.infer<t
       const jobId = randomUUID();
       const result =
         await tx.execute(sql`insert into ugc_asset_jobs(id,org_id,brand_id,owner_id,campaign_id,asset_id,state,plan,correction,detail)
-   values(${jobId},${ctx.orgId},${brandId},${ctx.userId},${c.id},${a.id},'WAITING',${JSON.stringify({ imagePlan: a.imagePlan, target: imagePlanTarget(a) })}::jsonb,${input.correction},'Waiting for approved dependencies')
+   values(${jobId},${ctx.orgId},${brandId},${ctx.userId},${c.id},${a.id},'WAITING',${JSON.stringify({ imagePlan: a.imagePlan, target: imagePlanTarget(a) })}::jsonb,${input.correction},'Waiting for reference images')
    on conflict do nothing returning id`);
       if (result.rows.length) queued.push(jobId);
     }
@@ -210,20 +209,16 @@ async function bindCandidate(ctx: Ctx, j: Job, w: Workspace, c: Campaign, a: Ass
   }
   await imageFingerprint(ctx.db, ctx.orgId, fileId);
   for (const dep of imageDependencies(c, a)) await imageFingerprint(ctx.db, ctx.orgId, dep.fileId!);
-  c.assets = c.assets.map((x) => (x.id === a.id ? { ...replaceAssetFile(x, fileId), approved: false } : x));
+  c.assets = c.assets.map((x) => (x.id === a.id ? replaceAssetFile(x, fileId) : x));
   c.review = [];
   await persist(ctx, j.brand_id, w);
-  await status(ctx, j, 'READY', 'Image linked to exact asset. Inspect and approve before use.');
+  await status(ctx, j, 'READY', 'Image ready. Automatically linked to the requested asset.');
 }
 async function advance(ctx: Ctx, w: Workspace, j: Job) {
   const c = w.campaigns.find((c) => c.id === j.campaign_id),
     a = c?.assets.find((a) => a.id === j.asset_id);
   if (!c || !a || !c.projectId) {
     await status(ctx, j, 'STALE', 'Campaign or asset removed.');
-    return;
-  }
-  if (!c.rightsConfirmed) {
-    await status(ctx, j, 'FAILED', 'Campaign rights authorization was withdrawn.');
     return;
   }
   if (['QUEUED', 'RUNNING'].includes(w.run?.status ?? '')) {
@@ -244,12 +239,9 @@ async function advance(ctx: Ctx, w: Workspace, j: Job) {
         ctx,
         j,
         'WAITING',
-        'Approve required images: ' +
+        'Add missing reference images: ' +
           imageDependencies(c, a)
-            .filter(
-              (x) =>
-                !x.fileId || !x.approved || (x.imagePlan?.action === 'original' && !x.provenance?.confirmed),
-            )
+            .filter((x) => !x.fileId)
             .map((x) => x.id)
             .join(', '),
       );
@@ -297,7 +289,7 @@ async function advance(ctx: Ctx, w: Workspace, j: Job) {
     const { profile } = await agentCreatorContext(ctx, j.brand_id, false);
     const canonical = profile?.reference_file_ids ?? [];
     if (plan.role === 'scene' && !canonical.length)
-      throw badRequest('Set approved canonical creator references first.');
+      throw badRequest('Select the canonical creator reference first.');
     const deps = imageDependencies(c, a);
     if (deps.some((x) => x.kind === 'creator_reference' && !canonical.includes(x.fileId!)))
       throw badRequest('Select the current canonical creator reference from the saved profile.');
@@ -538,7 +530,6 @@ export async function controlUgcAsset(
     if (
       !c ||
       !a ||
-      !c.rightsConfirmed ||
       ['QUEUED', 'RUNNING'].includes(w.run?.status ?? '') ||
       campaignAssetUsage(c).locked.has(a.id)
     )
@@ -551,9 +542,7 @@ export async function controlUgcAsset(
       ).length
     )
       throw badRequest('Candidate is no longer available.');
-    c.assets = c.assets.map((x) =>
-      x.id === a.id ? { ...replaceAssetFile(x, j.file_id!), approved: false } : x,
-    );
+    c.assets = c.assets.map((x) => (x.id === a.id ? replaceAssetFile(x, j.file_id!) : x));
     c.review = [];
     validateImageDependencies(c.assets);
     await persist(scoped, brandId, w);

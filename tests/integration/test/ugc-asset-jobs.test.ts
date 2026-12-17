@@ -68,14 +68,13 @@ it('queues a dependency-aware UGC asset, creates assigned generation and review 
     product: 'Cream',
     creator: 'Mehak',
     duration: 5,
-    rightsConfirmed: true,
+    rightsConfirmed: false,
     source: {},
     assets: [
       {
         id: 'P',
         kind: 'original_product_photo',
         path: 'original.png',
-        fileId: original,
         approved: false,
         imagePlan: ugcImagePlanSchema.parse({
           action: 'original',
@@ -127,8 +126,10 @@ it('queues a dependency-aware UGC asset, creates assigned generation and review 
   let board = await ugcAssetJobs(ctx, brandId);
   expect(board.jobs[0]).toMatchObject({ state: 'WAITING', detail: expect.stringContaining('P') });
   let current = JSON.parse(w.campaignsJson)[0] as Campaign;
-  current.assets[0]!.approved = true;
-  current.assets[0]!.provenance = { confirmed: true, note: 'Own original photograph' };
+  // Already-linked legacy images must work without a provenance or approval action.
+  current.assets[0]!.fileId = original;
+  expect(current.assets[0]!.approved).toBe(false);
+  expect(current.assets[0]!.provenance).toBeUndefined();
   w = await saveUgcWorkspace(ctx, brandId, {
     revision: w.revision,
     campaignsJson: JSON.stringify([current]),
@@ -183,8 +184,10 @@ it('queues a dependency-aware UGC asset, creates assigned generation and review 
   expect(board.jobs[0], JSON.stringify(board.jobs[0])).toMatchObject({ state: 'READY', fileId: candidate });
   w = await getUgcWorkspace(ctx, brandId);
   current = JSON.parse(w.campaignsJson)[0] as Campaign;
-  expect(current.assets[1]).toMatchObject({ id: 'S01', fileId: candidate, approved: false });
+  expect(current.assets[1]).toMatchObject({ id: 'S01', fileId: candidate, approved: true });
   expect(current.assets[0]?.fileId).toBe(original);
+  expect(current.assets[0]?.provenance).toBeUndefined();
+  expect(current.rightsConfirmed).toBe(false);
   expect(current.shots).toEqual(c.shots);
   // User can queue a corrected take, cancel, and retain the selected file.
   const retry = await queueUgcAssets(ctx, brandId, {

@@ -142,9 +142,7 @@ export function imageDependencies(c: Campaign, a: Asset) {
     .filter((x): x is Asset => !!x);
 }
 export function imageDependencyReady(c: Campaign, a: Asset) {
-  return imageDependencies(c, a).every(
-    (x) => x.fileId && x.approved && (x.imagePlan?.action !== 'original' || x.provenance?.confirmed),
-  );
+  return imageDependencies(c, a).every((x) => !!x.fileId);
 }
 export function imageAssetSnapshot(c: Campaign, a: Asset) {
   return canonicalAnimationJson([
@@ -169,11 +167,11 @@ export function mergeImagePlans(existing: Campaign, incoming: Campaign): Campaig
   return { ...existing, assets };
 }
 export function replaceAssetFile(a: Asset, fileId: string): Asset {
-  if (a.fileId === fileId) return a;
+  if (a.fileId === fileId) return { ...a, approved: true };
   return {
     ...a,
     fileId,
-    approved: false,
+    approved: true,
     provenance: undefined,
     versions: [...new Set([...(a.versions ?? []), ...(a.fileId ? [a.fileId] : [])])]
       .filter((id) => id !== fileId)
@@ -538,7 +536,7 @@ export function renderReferences(c: Campaign, s: Shot, identity?: string) {
   return selected.map((r) => {
     const a = c.assets.find((a) => a.id === r.asset_id);
     const fileId = a?.fileId || (a?.kind === 'creator_reference' ? identity : undefined);
-    if (!fileId || !a?.approved) throw Error('Approve and bind ' + r.asset_id);
+    if (!fileId) throw Error('Add image ' + r.asset_id);
     return { fileId, role: r.role, target: r.target };
   });
 }
@@ -848,12 +846,10 @@ export type AssemblyIssue = {
 };
 export function assemblyIssues(
   c: Campaign,
-  rights: boolean,
   voiceReady: (s: Shot) => boolean,
   videoStatus: (s: Shot) => string | undefined,
 ): AssemblyIssue[] {
   const out: AssemblyIssue[] = [];
-  if (!rights) out.push({ message: 'Confirm campaign usage rights.', action: 'settings' });
   if (!c.projectId) out.push({ message: 'Production project is missing.', action: 'settings' });
   for (const s of c.shots) {
     const add = (message: string, action: AssemblyIssue['action']) =>
@@ -865,10 +861,10 @@ export function assemblyIssues(
       if (
         !s.animation ||
         requiredAnimationSlots(s.animation.config).some(
-          (i) => !c.assets.some((a) => a.id === s.animation!.assets[i] && a.approved && a.fileId),
+          (i) => !c.assets.some((a) => a.id === s.animation!.assets[i] && a.fileId),
         )
       )
-        add('Approve animation image bindings.', 'assets');
+        add('Add missing animation images.', 'assets');
       if (
         !s.animationJob ||
         s.animationRenderKey !== animationRenderKey(c, s) ||
@@ -878,8 +874,8 @@ export function assemblyIssues(
       continue;
     }
     if (s.type === 'photo') {
-      if (!c.assets.some((a) => a.id === s.photo && a.fileId && a.approved))
-        add('Original photo needs binding and approval.', 'assets');
+      if (!c.assets.some((a) => a.id === s.photo && a.fileId))
+        add('Add the original product photo.', 'assets');
       continue;
     }
     if (s.pending) {
@@ -1061,11 +1057,7 @@ export function campaignAssetUsage(c: Campaign) {
 }
 export function campaignAssetsReady(c: Campaign) {
   const { used } = campaignAssetUsage(c);
-  return c.assets.every(
-    (a) =>
-      (isAnimationAsset(a) && !used.has(a.id)) ||
-      !!(a.approved && a.fileId && (a.imagePlan?.action !== 'original' || a.provenance?.confirmed)),
-  );
+  return c.assets.every((a) => (isAnimationAsset(a) && !used.has(a.id)) || !!a.fileId);
 }
 export function animationAssetEditIssues(before: Campaign, after: Campaign): string[] {
   const errors: string[] = [];

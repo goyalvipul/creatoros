@@ -432,10 +432,6 @@ export function UgcV2Studio({
     }
     save(current.current.map((c) => (c.id === id ? { ...c, ...p } : c)));
   }
-  function confirmRights(id: string, value: boolean) {
-    const c = get(id);
-    patch(id, { rightsConfirmed: value, review: c.review ?? [] });
-  }
   function shot(id: string, sid: string, p: Partial<Shot>) {
     const changed = ['binding', 'references', 'prompt'].some((k) => k in p);
     const c = get(id);
@@ -483,7 +479,7 @@ export function UgcV2Studio({
       });
       adopt(await api<SharedWorkspace>(serverPath));
       await assetBoard.mutate();
-      setNote('Image request queued. Approve each returned image before dependent scenes proceed.');
+      setNote('Image request queued. Ready images are linked automatically.');
     });
   }
   async function controlAsset(jobId: string, action: 'cancel' | 'select') {
@@ -502,15 +498,10 @@ export function UgcV2Studio({
     patch(id, {
       assets: [
         ...c.assets,
-        { id: aid, kind, path: filename(name).slice(0, 500) || 'animation-image', fileId, approved: false },
+        { id: aid, kind, path: filename(name).slice(0, 500) || 'animation-image', fileId, approved: true },
       ],
     });
     return aid;
-  }
-  function approveAnimationAsset(id: string, aid: string) {
-    const c = get(id);
-    if (campaignAssetUsage(c).locked.has(aid)) throw Error('Asset is locked by generated footage.');
-    patch(id, { assets: c.assets.map((a) => (a.id === aid && a.fileId ? { ...a, approved: true } : a)) });
   }
   async function run(label: string, fn: () => Promise<void>) {
     if (lock.current || uploading) return;
@@ -815,23 +806,22 @@ export function UgcV2Studio({
   }
   function preflight(c: Campaign) {
     const problems: string[] = [];
-    if (!c.rightsConfirmed) problems.push('Confirm usage rights once for this campaign.');
     if (
       c.shots.some((s) => s.type === 'h3') &&
       (!h3.data?.ready || !h3.data.workers.some((w) => w.id === c.videoWorker && w.enabled))
     )
       problems.push('Select an available H3 worker.');
-    if (!campaignAssetsReady(c)) problems.push('Approve and bind all campaign assets.');
+    if (!campaignAssetsReady(c)) problems.push('Add missing campaign images.');
     if (c.shots.some((s) => !ready(s))) problems.push('Complete speech recordings and duration checks.');
     for (const x of c.shots.filter((s) => s.type === 'remotion')) {
       if (
         !x.animation ||
         !animationClipSchema.safeParse(x.animation).success ||
         requiredAnimationSlots(x.animation.config).some(
-          (i) => !c.assets.some((a) => a.id === x.animation!.assets[i] && a.approved && a.fileId),
+          (i) => !c.assets.some((a) => a.id === x.animation!.assets[i] && a.fileId),
         )
       )
-        problems.push(x.id + ': approve animation configuration and image bindings.');
+        problems.push(x.id + ': save animation configuration and add missing images.');
     }
     for (const x of c.shots) {
       const issue = routingError(x);
@@ -908,7 +898,6 @@ export function UgcV2Studio({
     }
   }
   const c = campaigns.find((c) => c.id === activeId);
-  const rights = c?.rightsConfirmed === true;
   const selectedExportId = (shared?.exports ?? []).find(
     (e) => e.campaignId === c?.id && preview.endsWith('/' + e.id),
   )?.id;
@@ -916,8 +905,8 @@ export function UgcV2Studio({
   const s = c?.shots.find((s) => s.id === shotId) ?? c?.shots[0];
   const disabled = !!busy || uploading || stopping || running || !!syncError || !shared;
   const blockers = c ? preflight(c) : [];
-  const assemblyBlockers = c ? assemblyIssues(c, rights, ready, (s) => videoJob(s)?.status) : [];
-  const approved = c?.assets.filter((a) => a.approved && a.fileId).length ?? 0;
+  const assemblyBlockers = c ? assemblyIssues(c, ready, (s) => videoJob(s)?.status) : [];
+  const readyAssets = c?.assets.filter((a) => a.fileId).length ?? 0;
   const audioReady = c?.shots.filter((s) => needsVoice(s) && ready(s)).length ?? 0;
   const h3Shots = c?.shots.filter((s) => s.type === 'h3') ?? [];
   const renderShots = c?.shots.filter((s) => s.type !== 'photo') ?? [];
@@ -1129,7 +1118,6 @@ export function UgcV2Studio({
           size="sm"
           disabled={
             disabled ||
-            !rights ||
             blocked ||
             busyTake ||
             !x.script.trim() ||
@@ -1143,12 +1131,6 @@ export function UgcV2Studio({
               ? 'Regenerate audio'
               : 'Generate shot audio'}
         </Button>
-        {!rights && (
-          <label className="flex items-start gap-2 text-xs">
-            <input type="checkbox" checked={false} onChange={(e) => confirmRights(c.id, e.target.checked)} />
-            Remember my usage rights for this campaign.
-          </label>
-        )}
         {blocked && (
           <p className="text-xs text-muted">Wait for the active shot or reconcile the original speech job.</p>
         )}
@@ -1345,7 +1327,7 @@ export function UgcV2Studio({
               </p>
               <div className="flex flex-wrap gap-2 text-xs">
                 <span className="rounded bg-emerald-500/15 px-2 py-1 text-text">
-                  {approved}/{c.assets.length} assets
+                  {readyAssets}/{c.assets.length} assets
                 </span>
                 <span className="rounded bg-sky-500/15 px-2 py-1 text-text">
                   {audioReady}/{c.shots.filter((s) => needsVoice(s)).length} speech
@@ -1392,7 +1374,7 @@ export function UgcV2Studio({
               )}
               {tab === 'Audio' && (
                 <Button
-                  disabled={disabled || !rights}
+                  disabled={disabled}
                   onClick={() => void run('Submitting speech', () => generateAudio(c.id))}
                 >
                   Generate audio
@@ -1400,7 +1382,7 @@ export function UgcV2Studio({
               )}
               {tab === 'Queue' && (
                 <Button
-                  disabled={disabled || !rights}
+                  disabled={disabled}
                   onClick={() => {
                     setTab('Final edit');
                     void run('Assembling original preview', () => assemble(c.id));
@@ -1439,17 +1421,6 @@ export function UgcV2Studio({
               )}
             </div>
             {!!blockers.length && <p className="text-xs text-warn">{blockers.join(' · ')}</p>}
-            {!rights && (
-              <label className="flex gap-2 text-xs">
-                <input
-                  type="checkbox"
-                  disabled={disabled}
-                  checked={rights}
-                  onChange={(e) => confirmRights(c.id, e.target.checked)}
-                />
-                Confirm usage rights for this campaign
-              </label>
-            )}
             <nav aria-label="UGC workspace" className="flex flex-wrap gap-1 border-t border-border pt-2">
               {(['Assets', 'Audio', 'Storyboard', 'Queue', 'Final edit', 'Captions'] as const).map((t, i) => (
                 <Button
@@ -1890,7 +1861,7 @@ export function UgcV2Studio({
                                   {a?.fileId && (
                                     <LibraryImage fileId={a.fileId} className="h-20 w-full" contain />
                                   )}
-                                  <p className="text-xs">{a?.approved ? 'Approved' : 'Needs approval'}</p>
+                                  <p className="text-xs">{a?.fileId ? 'Ready' : 'Missing'}</p>
                                   {!s.pending &&
                                     (!s.job || terminal(videoJob(s))) &&
                                     r.target !== 'start_frame' && (
@@ -2064,7 +2035,6 @@ export function UgcV2Studio({
                     disabled={disabled}
                     onBusyChange={setUploading}
                     onAddAsset={(fileId, name, kind) => addAnimationAsset(c.id, fileId, name, kind)}
-                    onApproveAsset={(aid) => approveAnimationAsset(c.id, aid)}
                     onSave={(animation) => shot(c.id, s.id, { animation, accepted: false })}
                     canRegenerate={
                       !blockers.length && !['QUEUED', 'RUNNING'].includes(videoJob(s)?.status ?? '')
@@ -2111,7 +2081,7 @@ export function UgcV2Studio({
                       onClick={() => {
                         if (
                           window.confirm(
-                            'Queue missing generated images and product cutouts? Each generated image uses one image task and a review task. Requests wait for approved dependencies. No paid API fallback.',
+                            'Queue missing generated images and product cutouts? Each generated image uses one image task and a review task. Requests wait only for missing reference images. No paid API fallback.',
                           )
                         )
                           void queueAsset(c.id);
@@ -2136,8 +2106,8 @@ export function UgcV2Studio({
                   </div>
 
                   <p className="text-xs text-muted">
-                    Exact filename matches only. Review each thumbnail before approval. Existing creator
-                    reference is inherited when selected.
+                    Exact filename matches only. Uploaded and selected images are ready immediately. Existing
+                    creator reference is inherited when selected.
                   </p>
                   {!running && !syncError && (
                     <ProfileUpload
@@ -2154,7 +2124,7 @@ export function UgcV2Studio({
                           asset(c.id, matches[0]!.id, id);
                         else addAnimationAsset(c.id, id, name, 'animation_detail');
                       }}
-                      attachmentHint="Unmatched images are registered as additional animation assets. Approve them before use."
+                      attachmentHint="Unmatched images are registered as additional animation assets. Ready to use immediately."
                     />
                   )}
                   <div className="my-3 flex flex-wrap gap-1" aria-label="Filter assets">
@@ -2202,9 +2172,7 @@ export function UgcV2Studio({
                               <b>
                                 {a.id} · {a.kind.replaceAll('_', ' ')}
                               </b>
-                              <span className="text-muted">
-                                {a.approved && id ? 'Approved' : id ? 'Review' : 'Missing'}
-                              </span>
+                              <span className="text-muted">{id ? 'Ready' : 'Missing'}</span>
                             </div>
                             {id ? (
                               <button type="button" className="w-full" onClick={() => setExpandedAsset(id)}>
@@ -2289,31 +2257,6 @@ export function UgcV2Studio({
                               >
                                 Library
                               </Button>
-                              {id && (
-                                <label className="flex gap-1 text-xs">
-                                  <input
-                                    type="checkbox"
-                                    checked={!!a.approved}
-                                    disabled={
-                                      disabled ||
-                                      campaignAssetUsage(c).locked.has(a.id) ||
-                                      (!!a.imagePlan &&
-                                        a.imagePlan.action === 'original' &&
-                                        !a.provenance?.confirmed)
-                                    }
-                                    onChange={(e) =>
-                                      patch(c.id, {
-                                        assets: get(c.id).assets.map((x) =>
-                                          x.id === a.id
-                                            ? { ...x, fileId: id, approved: e.target.checked }
-                                            : x,
-                                        ),
-                                      })
-                                    }
-                                  />
-                                  Approve reference
-                                </label>
-                              )}
                             </div>
                           </div>
                         );
@@ -2758,7 +2701,7 @@ export function UgcV2Studio({
                           />
                         </Field>
                         <Button
-                          disabled={!rights || disabled}
+                          disabled={disabled}
                           onClick={() => void run('Assembling final MP4', () => assemble(c.id))}
                         >
                           Assemble original preview
@@ -2868,7 +2811,7 @@ export function UgcV2Studio({
               campaign={c}
               brandId={brandId}
               exports={shared?.exports ?? []}
-              disabled={disabled || !rights}
+              disabled={disabled}
               running={
                 !!running &&
                 shared?.run?.campaignId === c.id &&
@@ -2908,14 +2851,6 @@ export function UgcV2Studio({
             <Dialog open onClose={() => setSettingsOpen(false)} title="Campaign settings">
               <fieldset disabled={disabled}>
                 <div className="space-y-3">
-                  <label className="flex gap-2">
-                    <input
-                      type="checkbox"
-                      checked={rights}
-                      onChange={(e) => confirmRights(c.id, e.target.checked)}
-                    />
-                    I have rights to use these assets, voice and soundtrack.
-                  </label>
                   <Field label="Production project (created on first generation)">
                     <Select
                       value={c.projectId ?? ''}

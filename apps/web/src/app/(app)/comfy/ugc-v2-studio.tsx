@@ -24,6 +24,8 @@ import {
   FolderOpen,
 } from 'lucide-react';
 import assetStyles from './ugc-assets.module.css';
+import audioStyles from './ugc-audio.module.css';
+import { RecordingPlayer, recordingIdentity, recordingStatus } from './ugc-audio-ui';
 import { api, post, useApi } from '@/lib/api';
 import { Button, Card, CardTitle, Input, Field, Select, Notice, Textarea, Dialog } from '@/components/ui';
 import { LibraryImage } from '@/components/library-image';
@@ -166,6 +168,8 @@ export function UgcV2Studio({
     animationView ? 'Final edit' : 'Assets',
   );
   const [assetFilter, setAssetFilter] = useState('All');
+  const [audioCompare, setAudioCompare] = useState('');
+  const [audioFilter, setAudioFilter] = useState<'All' | 'Needs attention'>('All');
   const [assetUploadOpen, setAssetUploadOpen] = useState(false);
   const [animationLibraryOpen, setAnimationLibraryOpen] = useState(false);
   const [queueFilter, setQueueFilter] = useState('All');
@@ -1135,107 +1139,148 @@ export function UgcV2Studio({
   }
   function voiceConsistency(c: Campaign) {
     const entries = c.shots
-      .filter((s) => s.voiceJob || s.audioReceipt?.voiceJob)
+      .filter((s) => needsVoice(s) || s.voiceJob)
       .map((s) => {
         const d = s.diagnosticJob === s.job ? s.diagnostic : undefined;
         const attached = d?.attachedVoiceJobId ?? s.audioReceipt?.voiceJob;
-        const rendered = s.type === 'h3' && s.job ? attached : undefined;
-        const selected = voiceJobById(s.voiceJob),
+        const rendered = s.type === 'h3' && videoJob(s)?.status === 'SUCCEEDED' ? attached : undefined;
+        const selected = audio(s),
           used = voiceJobById(rendered);
-        const playback = rendered ? used : selected;
-        return { s, selected, used, rendered, playback };
+        return { s, selected, rendered, used };
       });
-    const identity = (j?: Job) =>
-      j?.profileId && j.profileRevision && j.workerId && typeof j.speed === 'number'
-        ? JSON.stringify([j.workerId, j.profileId, j.profileRevision, j.speed])
-        : null;
-    const keys = new Set(entries.map((e) => identity(e.playback)).filter(Boolean));
-    const unknown = entries.filter((e) => !identity(e.playback)).length;
+    const identities = entries
+      .filter((e) => e.selected?.status === 'SUCCEEDED')
+      .map((e) => recordingIdentity(e.selected));
+    const keys = new Set(identities.filter(Boolean)),
+      known = identities.filter(Boolean).length;
+    const unknown = entries.length - known;
+    const mismatches = entries.filter((e) => e.rendered && e.rendered !== e.s.voiceJob);
+    const matched = entries.length > 0 && keys.size === 1 && !unknown && !mismatches.length;
     return (
-      <Card>
-        <CardTitle>Campaign voice consistency</CardTitle>
+      <section className={audioStyles.panel + ' space-y-3'} aria-label="Campaign voice consistency">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-sm font-semibold">Campaign consistency</h3>
+          <StatusPill
+            status={{
+              label: matched
+                ? entries.length + '/' + entries.length + ' matched'
+                : keys.size > 1
+                  ? 'Mixed voices'
+                  : unknown
+                    ? 'Incomplete'
+                    : mismatches.length
+                      ? 'Different rendered takes'
+                      : 'No recordings',
+              tone: matched ? 'success' : keys.size > 1 || mismatches.length ? 'warning' : 'neutral',
+            }}
+          />
+        </div>
         <p className="text-xs text-muted">
           {keys.size > 1
-            ? 'Different voice profile, worker, revision or speed detected across recordings.'
-            : unknown
-              ? 'Some recording identities are unverified.'
-              : keys.size === 1
-                ? 'Recorded metadata matches across these shots. Delivery and voice timbre can still vary.'
-                : 'No recordings to compare.'}
+            ? 'Selected recordings use different voice profiles, revisions, workers or speeds.'
+            : matched
+              ? 'Selected recordings share the same saved voice metadata.'
+              : unknown
+                ? 'Some recordings or their saved voice metadata are not available.'
+                : mismatches.length
+                  ? 'Some rendered shots use an older recording.'
+                  : 'No speech recordings to compare.'}
         </p>
         <div className="divide-y divide-border">
-          {entries.map(({ s, selected, used, rendered, playback }) => (
-            <div key={s.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
-              <div>
-                <b className="text-sm">
-                  {s.id} · {playback?.profileName ?? 'Profile unverified'}
+          {entries.map(({ s, selected, rendered, used }) => (
+            <div key={s.id} className="flex flex-wrap items-center justify-between gap-2 py-3">
+              <div className="min-w-0 flex-1">
+                <b className="break-words text-xs">
+                  {s.id} · {selected?.profileName ?? (selected?.profileId ? 'Saved profile' : 'Unverified')}
                 </b>
-                <p className="text-xs text-muted">
-                  {playback?.profileRevision?.slice(0, 12) ?? 'Revision unverified'} ·{' '}
-                  {voices.data?.find((w) => w.id === playback?.workerId)?.label ??
-                    playback?.workerId ??
-                    'Worker unverified'}{' '}
-                  · {playback?.speed ?? '—'}×
+                <p className="break-all font-mono text-[11px] text-muted">
+                  {selected?.profileRevision?.slice(0, 12) ?? 'No revision'} ·{' '}
+                  {typeof selected?.speed === 'number' ? selected.speed + '×' : 'Speed unknown'}
                 </p>
                 {rendered && rendered !== s.voiceJob && (
-                  <p className="text-xs text-warn">
-                    Render used a different recording than currently selected.
-                  </p>
+                  <p className="text-xs text-warn">Rendered take differs</p>
                 )}
-                {selected && used && identity(selected) !== identity(used) && (
-                  <p className="text-xs text-warn">Selected and rendered voice metadata differ.</p>
+                {rendered && used && recordingIdentity(selected) !== recordingIdentity(used) && (
+                  <p className="text-xs text-warn">Rendered voice metadata differs</p>
                 )}
               </div>
               <Button
                 size="sm"
-                onClick={() => {
-                  setShotId(s.id);
-                  setTab('Storyboard');
-                }}
+                disabled={
+                  !s.voiceJob && !rendered && !s.speechCandidate?.jobId && !s.previousVoiceJobs?.length
+                }
+                onClick={() => setAudioCompare(s.id)}
               >
-                Compare take
+                Compare
               </Button>
             </div>
           ))}
         </div>
         <p className="text-xs text-muted">
-          This compares recorded job metadata, not speaker recognition. Use Inspect audio to compare the
-          actual rendered waveform with its source.
+          Metadata matching is not a listening or speaker-recognition test.
         </p>
-      </Card>
+      </section>
     );
   }
-  function speechTakes(c: Campaign, x: Shot) {
+  function speechBlocked(x: Shot) {
+    return !!(
+      x.pending ||
+      (x.job && !terminal(videoJob(x))) ||
+      (x.voiceJob && !terminal(audio(x))) ||
+      (x.voiceRequest && !x.voiceJob)
+    );
+  }
+  function retakeDisabled(c: Campaign, x: Shot) {
+    const a = x.speechCandidate;
+    return (
+      disabled ||
+      speechBlocked(x) ||
+      !!(a?.jobId && !terminal(voiceJobById(a.jobId))) ||
+      !x.script.trim() ||
+      ((!a || !!a.jobId) && (!voice(c, x).w?.available || !voice(c, x).v))
+    );
+  }
+  function retakeButton(c: Campaign, x: Shot) {
+    const a = x.speechCandidate;
+    return (
+      <Button
+        size="sm"
+        disabled={retakeDisabled(c, x)}
+        onClick={() => void run('Generating speech ' + x.id, () => regenerateSpeech(c.id, x.id))}
+      >
+        <RefreshCw size={14} aria-hidden="true" />{' '}
+        {a && !a.jobId ? 'Retry submission' : x.voiceJob ? 'Regenerate' : 'Generate audio'}
+      </Button>
+    );
+  }
+  function speechTakes(c: Campaign, x: Shot, compact = false) {
     const alternate = x.speechCandidate,
       job = voiceJobById(alternate?.jobId);
-    const busyTake = !!alternate?.jobId && !terminal(job);
-    const blocked =
-      x.pending ||
-      (!!x.job && !terminal(videoJob(x))) ||
-      (!!x.voiceJob && !terminal(audio(x))) ||
-      (!!x.voiceRequest && !x.voiceJob);
+    const blocked = speechBlocked(x);
     if (!x.script.trim() && !x.voiceJob) return null;
     return (
       <div className="my-2 space-y-2">
-        {voiceProvenance(x.voiceJob)}
-        {voicePicker(c, x)}
-        <Button
-          size="sm"
-          disabled={
-            disabled ||
-            blocked ||
-            busyTake ||
-            !x.script.trim() ||
-            ((!alternate || !!alternate.jobId) && (!voice(c, x).w?.available || !voice(c, x).v))
-          }
-          onClick={() => void run('Regenerating speech ' + x.id, () => regenerateSpeech(c.id, x.id))}
-        >
-          {alternate && !alternate.jobId
-            ? 'Retry audio submission'
-            : x.voiceJob
-              ? 'Regenerate audio'
-              : 'Generate shot audio'}
-        </Button>
+        {compact ? (
+          <details className={audioStyles.metadata}>
+            <summary className="cursor-pointer break-words text-xs font-medium">
+              Voice override &amp; worker metadata{' '}
+              {audio(x)?.workerId
+                ? ' · ' + (voices.data?.find((w) => w.id === audio(x)?.workerId)?.label ?? audio(x)?.workerId)
+                : ''}{' '}
+              {typeof audio(x)?.speed === 'number' ? ' · ' + audio(x)?.speed + '×' : ''}
+            </summary>
+            <div className="mt-3 space-y-2">
+              {voiceProvenance(x.voiceJob)}
+              {voicePicker(c, x)}
+            </div>
+          </details>
+        ) : (
+          <>
+            {voiceProvenance(x.voiceJob)}
+            {voicePicker(c, x)}
+            {retakeButton(c, x)}
+          </>
+        )}
         {blocked && (
           <p className="text-xs text-muted">Wait for the active shot or reconcile the original speech job.</p>
         )}
@@ -1279,7 +1324,7 @@ export function UgcV2Studio({
               Use this take
             </Button>
             <p className="text-xs text-muted">
-              Current recording stays selected until you approve a replacement.
+              Current recording stays selected until you choose another take.
             </p>
           </div>
         )}
@@ -1422,6 +1467,8 @@ export function UgcV2Studio({
         onChange={(e) => {
           liveJobs.current = [];
           setActiveId(e.target.value);
+          setAudioCompare('');
+          setAudioFilter('All');
           setShotId('');
           setPick('');
           setRefChoice('');
@@ -1491,14 +1538,6 @@ export function UgcV2Studio({
                   Render missing / changed ({renderShots.length - finished})
                 </Button>
               )}
-              {tab === 'Audio' && (
-                <Button
-                  disabled={disabled}
-                  onClick={() => void run('Submitting speech', () => generateAudio(c.id))}
-                >
-                  Generate audio
-                </Button>
-              )}
               {tab === 'Queue' && (
                 <Button
                   disabled={disabled}
@@ -1529,7 +1568,7 @@ export function UgcV2Studio({
               {(tab === 'Queue' || tab === 'Audio') && (
                 <Button
                   size="sm"
-                  disabled={disabled}
+                  disabled={disabled || !h3Shots.some((s) => videoJob(s)?.status === 'SUCCEEDED')}
                   onClick={() => {
                     setTab('Queue');
                     void run('Checking outputs', () => inspectAll(c.id));
@@ -2710,59 +2749,321 @@ export function UgcV2Studio({
               </div>
             )}
             {tab === 'Audio' && (
-              <div className="grid min-w-0 grid-cols-1 items-start gap-3 xl:grid-cols-[minmax(240px,0.8fr)_minmax(0,2fr)]">
-                <div className="min-w-0 space-y-3">
-                  <Card>
-                    <CardTitle>VoiceStudio identity</CardTitle>
-                    <div className="my-2 space-y-2">
-                      {voicePicker(c)}
-                      <p className="mt-1 text-xs text-muted">
-                        Choose the campaign voice here or override it for an individual shot. Existing
-                        recordings are unchanged.
-                      </p>
-                    </div>
-                  </Card>
-                  {voiceConsistency(c)}
-                </div>
-                <Card>
-                  <CardTitle>VoiceStudio recordings</CardTitle>
-                  <p className="text-xs text-muted">
-                    Each H3 shot has one optional audio input. Lock and purpose are independent; choose the
-                    route in Storyboard. Final Edit controls whether clip audio or additional narration is
-                    retained.
-                  </p>
-                  <div className="divide-y divide-border">
-                    {c.shots.map((x) => (
-                      <div
-                        key={x.id}
-                        className="grid min-w-0 gap-3 py-3 2xl:grid-cols-[minmax(0,1fr)_minmax(220px,0.8fr)]"
-                      >
-                        <div>
-                          <b>{x.id}</b>
-                          <p className="text-xs text-muted">
-                            {x.mode} · {x.durationSec}s
-                          </p>
-                          <p className="mt-2 text-sm">{x.script}</p>
-                        </div>
-                        <div className="min-w-0">
-                          {x.voiceJob && (
-                            <audio
-                              controls
-                              preload="none"
-                              className="w-full"
-                              src={'/api/v1/comfy/jobs/' + x.voiceJob + '/audio'}
-                            />
-                          )}
-                          <p className="text-xs">
-                            {audio(x)?.status ?? (!needsVoice(x) ? 'Not required' : 'Missing')} ·{' '}
-                            {audio(x)?.durationMs ?? '—'} ms
-                          </p>
-                          {speechTakes(c, x)}
-                        </div>
+              <div className={audioStyles.shell} data-testid="ugc-audio-studio" data-ugc-audio-scope>
+                <div className={audioStyles.grid}>
+                  <aside aria-label="VoiceStudio identity and consistency" className="min-w-0 space-y-4">
+                    <section className={audioStyles.panel + ' space-y-3'}>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <h3 className="text-sm font-semibold">VoiceStudio identity</h3>
+                        <StatusPill
+                          status={{
+                            label:
+                              voice(c).w?.available && voice(c).v
+                                ? 'Available'
+                                : voices.error
+                                  ? 'Connection error'
+                                  : !voices.data
+                                    ? 'Loading'
+                                    : 'Unavailable',
+                            tone: voice(c).w?.available && voice(c).v ? 'success' : 'warning',
+                          }}
+                        />
                       </div>
-                    ))}
-                  </div>
-                </Card>
+                      {voicePicker(c)}
+                      {voices.error && (
+                        <Notice tone="bad">Voice workers unavailable: {voices.error.message}</Notice>
+                      )}
+                      <p className="text-xs text-muted">
+                        Changing the default affects new recordings only. Existing takes stay unchanged.
+                      </p>
+                    </section>
+                    {voiceConsistency(c)}
+                  </aside>
+                  <section aria-label="VoiceStudio recordings" className="min-w-0 space-y-3">
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div>
+                        <h3 className="text-lg font-semibold">
+                          VoiceStudio recordings ({c.shots.length} shots)
+                        </h3>
+                        <p className="mt-1 text-xs text-muted">
+                          {audioReady}/{c.shots.filter(needsVoice).length} required recordings ready
+                        </p>
+                      </div>
+                      <Button
+                        size="sm"
+                        variant="primary"
+                        disabled={
+                          disabled ||
+                          !c.shots.some((x) => needsVoice(x) && !x.voiceJob && x.script.trim()) ||
+                          c.shots
+                            .filter(needsVoice)
+                            .some(
+                              (x) =>
+                                (x.voiceJob && !ready(x)) ||
+                                !x.script.trim() ||
+                                (!x.voiceJob && (!voice(c, x).w?.available || !voice(c, x).v)) ||
+                                !!(x.speechCandidate && !x.speechCandidate.jobId) ||
+                                !!(x.voiceRequest && !x.voiceJob && !x.voiceAdmission),
+                            )
+                        }
+                        onClick={() => void run('Generating missing speech', () => generateAudio(c.id))}
+                      >
+                        <RefreshCw size={14} aria-hidden="true" /> Generate missing audio
+                      </Button>
+                    </div>
+                    <p className="text-xs text-muted">
+                      Generate missing speech without replacing existing recordings. Use Regenerate on a shot
+                      to compare a new take.
+                    </p>
+                    {speech.error && (
+                      <Notice tone="bad">Recording status unavailable: {speech.error.message}</Notice>
+                    )}
+                    <div className="flex flex-wrap gap-1" aria-label="Filter recordings">
+                      {(['All', 'Needs attention'] as const).map((f) => (
+                        <Button
+                          key={f}
+                          size="sm"
+                          variant={audioFilter === f ? 'primary' : 'ghost'}
+                          aria-pressed={audioFilter === f}
+                          onClick={() => setAudioFilter(f)}
+                        >
+                          {f} (
+                          {f === 'All'
+                            ? c.shots.length
+                            : c.shots.filter(
+                                (x) => (needsVoice(x) && !ready(x)) || !!x.speechCandidate || !!x.audioDirty,
+                              ).length}
+                          )
+                        </Button>
+                      ))}
+                    </div>
+                    {c.shots
+                      .filter(
+                        (x) =>
+                          audioFilter === 'All' ||
+                          (needsVoice(x) && !ready(x)) ||
+                          !!x.speechCandidate ||
+                          !!x.audioDirty,
+                      )
+                      .map((x) => {
+                        const j = audio(x),
+                          status = recordingStatus(x, j),
+                          route = audioRoute(x);
+                        return (
+                          <article
+                            key={x.id}
+                            className={audioStyles.panel + ' space-y-3'}
+                            data-testid={'audio-shot-' + x.id}
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <b className="text-sm">{x.id}</b>
+                                <span className="rounded bg-panel2 px-2 py-1 text-xs text-muted">
+                                  {x.mode === 'dialogue'
+                                    ? 'Dialogue'
+                                    : x.mode === 'vo'
+                                      ? 'Voiceover'
+                                      : 'Natural audio'}{' '}
+                                  · {x.durationSec}s
+                                </span>
+                                <StatusPill status={status} />
+                              </div>
+                              {(needsVoice(x) || !!x.voiceJob || !!x.script.trim()) && retakeButton(c, x)}
+                            </div>
+                            <p className="whitespace-pre-wrap break-words text-sm leading-relaxed">
+                              {x.script || 'No spoken line.'}
+                            </p>
+                            {!x.voiceJob && !x.voiceRequest && needsVoice(x) && (
+                              <details className={audioStyles.metadata}>
+                                <summary className="cursor-pointer text-xs font-medium">Edit script</summary>
+                                <Textarea
+                                  aria-label={'Script for ' + x.id}
+                                  className="mt-2"
+                                  rows={3}
+                                  value={x.script}
+                                  disabled={disabled || !!x.speechCandidate}
+                                  onChange={(e) =>
+                                    shot(c.id, x.id, { script: e.target.value, accepted: false })
+                                  }
+                                />
+                              </details>
+                            )}
+                            {j?.status === 'SUCCEEDED' && x.voiceJob && (
+                              <RecordingPlayer
+                                key={x.voiceJob}
+                                jobId={x.voiceJob}
+                                label={x.id + ' recording'}
+                                durationMs={j.durationMs}
+                              />
+                            )}
+                            {status.tone === 'error' || status.tone === 'warning' ? (
+                              <div
+                                role="status"
+                                className={audioStyles.message + ' space-y-1 text-xs'}
+                                data-tone={status.tone}
+                              >
+                                {status.label === 'Too long' ? (
+                                  <p>
+                                    Recording is {(j!.durationMs! / 1000).toFixed(2)}s; shot allows{' '}
+                                    {x.durationSec}s. Generate a shorter take before rendering.
+                                  </p>
+                                ) : status.label === 'Duration unverified' ? (
+                                  <p>
+                                    Duration is missing or invalid. Generate a new take or check the saved
+                                    recording.
+                                  </p>
+                                ) : status.label === 'Recording failed' ? (
+                                  <p>
+                                    {j?.error || 'VoiceStudio did not complete the recording.'} Regenerate
+                                    this shot when the worker is available.
+                                  </p>
+                                ) : status.label === 'Submission uncertain' ? (
+                                  <p>
+                                    Resolve the original submission before generating again to avoid duplicate
+                                    jobs.
+                                  </p>
+                                ) : status.label === 'Script missing' ? (
+                                  <p>Enter a spoken line in Edit script.</p>
+                                ) : status.label === 'Status unavailable' ? (
+                                  <p>
+                                    A recording is linked, but its job status has not been retrieved. Check
+                                    the worker or refresh.
+                                  </p>
+                                ) : status.label === 'Cancelled' ? (
+                                  <p>This recording was cancelled. Generate another take.</p>
+                                ) : (
+                                  <p>No recording yet. Generate this shot or use Generate missing audio.</p>
+                                )}
+                              </div>
+                            ) : null}
+                            {x.audioDirty && (
+                              <Notice tone="warn">
+                                Selected audio changed. Regenerate the affected H3 shot to use this recording.
+                              </Notice>
+                            )}
+                            {!needsVoice(x) && !x.voiceJob && (
+                              <p className="text-xs text-muted">
+                                No VoiceStudio recording is required for the current audio route (
+                                {route.source === 'library'
+                                  ? 'Library audio'
+                                  : route.edit === 'mute'
+                                    ? 'Muted'
+                                    : 'Natural audio'}
+                                ).
+                              </p>
+                            )}
+                            {speechTakes(c, x, true)}
+                            {x.voiceJob && j?.status === 'SUCCEEDED' && (
+                              <p className="text-xs text-muted">
+                                Recording duration:{' '}
+                                {typeof j.durationMs === 'number'
+                                  ? (j.durationMs / 1000).toFixed(2) + 's'
+                                  : 'Unknown'}{' '}
+                                / {x.durationSec}s
+                              </p>
+                            )}
+                          </article>
+                        );
+                      })}
+                    {audioFilter === 'Needs attention' &&
+                      !c.shots.some(
+                        (x) => (needsVoice(x) && !ready(x)) || !!x.speechCandidate || !!x.audioDirty,
+                      ) && (
+                        <div className={audioStyles.panel + ' text-sm text-muted'}>
+                          No recordings need attention.
+                        </div>
+                      )}
+                  </section>
+                </div>
+                {audioCompare &&
+                  c.shots.some((x) => x.id === audioCompare) &&
+                  (() => {
+                    const x = c.shots.find((s) => s.id === audioCompare)!;
+                    const rendered =
+                      videoJob(x)?.status === 'SUCCEEDED'
+                        ? ((x.diagnosticJob === x.job ? x.diagnostic?.attachedVoiceJobId : undefined) ??
+                          x.audioReceipt?.voiceJob)
+                        : undefined;
+                    const takes = [
+                      ...new Set(
+                        [
+                          x.voiceJob,
+                          rendered,
+                          x.speechCandidate?.jobId,
+                          ...(x.previousVoiceJobs ?? []),
+                        ].filter((id): id is string => !!id),
+                      ),
+                    ];
+                    return (
+                      <Dialog
+                        open
+                        wide
+                        title={'Compare recordings · ' + x.id}
+                        onClose={() => setAudioCompare('')}
+                      >
+                        <div className="space-y-3" data-ugc-audio-scope>
+                          <p className="text-sm text-muted">
+                            Listen to the actual recordings. Selecting a different take preserves the previous
+                            one.
+                          </p>
+                          {takes.map((id) => {
+                            const j = voiceJobById(id);
+                            return (
+                              <div key={id} className={audioStyles.panel + ' space-y-2'}>
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <b className="text-sm">
+                                    {id === x.voiceJob
+                                      ? 'Current recording'
+                                      : id === rendered
+                                        ? 'Used by rendered video'
+                                        : id === x.speechCandidate?.jobId
+                                          ? 'New take'
+                                          : 'Previous take'}
+                                  </b>
+                                  <span className="text-xs text-muted">
+                                    {j?.status ?? 'Status unavailable'}
+                                  </span>
+                                </div>
+                                {voiceProvenance(id)}
+                                {j?.status === 'SUCCEEDED' && (
+                                  <RecordingPlayer
+                                    jobId={id}
+                                    label={id === x.voiceJob ? 'current take' : id.slice(0, 8) + ' take'}
+                                    durationMs={j.durationMs}
+                                  />
+                                )}
+                                {id !== x.voiceJob &&
+                                  (x.previousVoiceJobs?.includes(id) || x.speechCandidate?.jobId === id) && (
+                                    <Button
+                                      size="sm"
+                                      disabled={disabled || speechBlocked(x) || !speechFits(j, x.durationSec)}
+                                      onClick={() => {
+                                        chooseSpeechTake(c.id, x.id, id);
+                                        setAudioCompare('');
+                                      }}
+                                    >
+                                      Use this take
+                                    </Button>
+                                  )}
+                              </div>
+                            );
+                          })}
+                          {videoJob(x)?.status === 'SUCCEEDED' && x.type === 'h3' && (
+                            <Button
+                              size="sm"
+                              onClick={() => {
+                                setAudioCompare('');
+                                setShotId(x.id);
+                                setTab('Storyboard');
+                              }}
+                            >
+                              Open rendered shot
+                            </Button>
+                          )}
+                        </div>
+                      </Dialog>
+                    );
+                  })()}
               </div>
             )}
             {tab === 'Queue' && (

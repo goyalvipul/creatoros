@@ -1,0 +1,50 @@
+.shell {
+  container: ugc-queue / inline-size;
+  min-width: 0;
+}
+.card {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--panel);
+}
+.card[data-tone='error'] {
+  border-color: var(--bad);
+}
+.failure {
+  border: 1px solid color-mix(in srgb, var(--bad) 40%, var(--border));
+  background: color-mix(in srgb, var(--bad) 8%, var(--panel));
+  border-radius: 8px;
+  padding: 10px;
+  overflow-wrap: anywhere;
+}
+.details {
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel-2);
+  padding: 10px;
+}
+.audio {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  min-width: 0;
+}
+@container ugc-queue (min-width:768px) {
+  .audio {
+    grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
+  }
+}
+@container ugc-queue (max-width:767px) {
+  .card {
+    padding: 12px;
+  }
+  .card button {
+    min-height: 44px;
+  }
+}

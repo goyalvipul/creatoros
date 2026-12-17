@@ -407,7 +407,13 @@ export function parseV2(raw: unknown): Campaign[] {
         (s.durationSec !== undefined && s.durationSec !== durationSec)
       )
         throw Error('Shot length must be 1–10 seconds and match its interval');
-      const mode = s.audio_mode;
+      const mode =
+        s.audio_mode ??
+        (type === 'remotion'
+          ? typeof s.audio_script === 'string' && s.audio_script.trim()
+            ? 'vo'
+            : 'nat'
+          : undefined);
       if (mode !== 'dialogue' && mode !== 'vo' && mode !== 'nat') throw Error('Unknown audio mode');
       if (type !== 'h3' && mode === 'dialogue') throw Error('Non-H3 scenes cannot have lip-synced dialogue');
       const references =
@@ -459,7 +465,12 @@ export function parseV2(raw: unknown): Campaign[] {
         endSec,
         durationSec,
         mode,
-        script: mode === 'nat' ? '' : str(s.audio_script, 'speech', 4000),
+        script:
+          mode === 'nat'
+            ? ''
+            : type === 'remotion' && (s.audio_script === undefined || s.audio_script === '')
+              ? ''
+              : str(s.audio_script, 'speech', 4000),
         prompt: type === 'h3' ? str(s.h3_prompt, 'H3 prompt') : '',
         references,
         firstFrame,

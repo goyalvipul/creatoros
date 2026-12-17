@@ -353,6 +353,31 @@ describe('research-driven native Remotion scenes', () => {
     expect(animationProtected(c, s)).toBe(true);
     expect(promotePhotoAnimations(c)).toEqual(c);
   });
+  it('imports a Remotion insert without audio and allows narration later without changing the visual render key', () => {
+    const f = fixture();
+    Object.assign(f.campaigns[0]!.edit_inserts[0]!, {
+      type: 'remotion',
+      animation: clip,
+      audio_mode: undefined,
+      audio_script: undefined,
+    });
+    const c = parseV2(f)[0]!,
+      s = c.shots[1]!;
+    expect(s.mode).toBe('nat');
+    expect(needsVoice(s)).toBe(false);
+    const narrated = {
+      ...s,
+      mode: 'vo' as const,
+      editAudio: 'narration' as const,
+      script: 'The next benefit.',
+    };
+    expect(needsVoice(narrated)).toBe(true);
+    expect(routingError(narrated)).toBeNull();
+    expect(animationRenderKey(c, narrated)).toBe(animationRenderKey(c, s));
+    expect(routingError({ ...narrated, script: '' })).toContain('script');
+    Object.assign(f.campaigns[0]!.edit_inserts[0]!, { audio_mode: 'vo', audio_script: undefined });
+    expect(parseV2(f)[0]!.shots[1]!.script).toBe('');
+  });
   it('imports explicit native scene and rejects unknown assets or mismatched intervals', () => {
     const f = fixture();
     const c = f.campaigns[0]!;

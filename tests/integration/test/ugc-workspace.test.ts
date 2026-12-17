@@ -132,3 +132,127 @@ describe('shared UGC workspaces', () => {
     expect((await stopUgcRun(ctx, brand!.id)).run?.status).toBe('STOPPED');
   });
 });
+
+it('attaches a first successful Remotion narration and leaves its visual configuration intact', async () => {
+  const { ctx } = await makeOrg(fresh.handle);
+  const [brand] = await ctx.db
+    .insert(brands)
+    .values({ orgId: ctx.orgId, name: 'Animation narration' })
+    .returning();
+  const [project] = await ctx.db
+    .insert(creativeProjects)
+    .values({ orgId: ctx.orgId, brandId: brand!.id, title: 'Narration' })
+    .returning();
+  const [voice] = await ctx.db
+    .insert(generationJobs)
+    .values({
+      orgId: ctx.orgId,
+      projectId: project!.id,
+      provider: 'comfyui-voicestudio-tts',
+      status: 'SUCCEEDED',
+      settings: { audioDurationMs: 3000 },
+      workflow: {},
+    })
+    .returning();
+  const { animationPresets } = await import('@creatoros/domain/animation');
+  const { randomUUID } = await import('node:crypto');
+  const config = animationPresets[0]!.config;
+  const animation = { id: 'anim', startFrame: 0, endFrame: 150, mode: 'replace', config, assets: ['P'] };
+  const c = {
+    ...campaign(),
+    projectId: project!.id,
+    assets: [{ id: 'P', kind: 'original_product_photo', path: 'p.png' }],
+    shots: [
+      {
+        ...campaign().shots[0]!,
+        type: 'remotion',
+        mode: 'vo',
+        script: 'The product benefit.',
+        editAudio: 'narration',
+        animation,
+        speechCandidate: {
+          jobId: voice!.id,
+          requestId: randomUUID(),
+          workerId: randomUUID(),
+          profileId: randomUUID(),
+          profileRevision: 'rev',
+          text: 'The product benefit.',
+          speed: 1,
+        },
+      },
+    ],
+  };
+  const w = await saveUgcWorkspace(ctx, brand!.id, { revision: 0, campaignsJson: JSON.stringify([c]) });
+  await startUgcRun(ctx, brand!.id, {
+    revision: w.revision,
+    campaignId: c.id,
+    mode: 'retake',
+    shotId: 'S01',
+  });
+  // Simulate a committed admission receipt; no real VoiceStudio job is submitted.
+  await ctx.db.execute(
+    sql`update ugc_workspaces set run=run||'{"submitted":true}'::jsonb where org_id=${ctx.orgId} and brand_id=${brand!.id}`,
+  );
+  await runDueUgc(ctx.db, ctx.env);
+  const done = await getUgcWorkspace(ctx, brand!.id);
+  expect(done.run?.status).toBe('SUCCEEDED');
+  const s = JSON.parse(done.campaignsJson)[0].shots[0];
+  expect(s.voiceJob).toBe(voice!.id);
+  expect(s.speechCandidate).toBeUndefined();
+  expect(s.animation).toEqual(animation);
+  expect(s.audioDirty).toBeFalsy();
+});
+
+it('pending render pass skips a failed take and monitors a later running shot', async () => {
+  const { ctx } = await makeOrg(fresh.handle);
+  const [brand] = await ctx.db.insert(brands).values({ orgId: ctx.orgId, name: 'Pending batch' }).returning();
+  const [project] = await ctx.db
+    .insert(creativeProjects)
+    .values({ orgId: ctx.orgId, brandId: brand!.id, title: 'Batch' })
+    .returning();
+  const base = { orgId: ctx.orgId, projectId: project!.id, settings: {}, workflow: {} };
+  const [failed, running, voice] = await ctx.db
+    .insert(generationJobs)
+    .values([
+      { ...base, provider: 'comfyui-h3', status: 'FAILED' },
+      { ...base, provider: 'comfyui-h3', status: 'RUNNING' },
+      {
+        ...base,
+        provider: 'comfyui-voicestudio-tts',
+        status: 'SUCCEEDED',
+        settings: { audioDurationMs: 2000 },
+      },
+    ])
+    .returning();
+  const s = {
+    ...campaign().shots[0]!,
+    mode: 'dialogue',
+    script: 'A spoken line.',
+    voiceJob: voice!.id,
+    audioSource: 'voice',
+    audioLock: true,
+  };
+  const c = {
+    ...campaign(),
+    projectId: project!.id,
+    duration: 10,
+    shots: [
+      { ...s, job: failed!.id },
+      { ...s, id: 'S02', startSec: 5, endSec: 10, job: running!.id },
+    ],
+  };
+  const w = await saveUgcWorkspace(ctx, brand!.id, { revision: 0, campaignsJson: JSON.stringify([c]) });
+  await startUgcRun(ctx, brand!.id, { revision: w.revision, campaignId: c.id, mode: 'videos' });
+  await runDueUgc(ctx.db, ctx.env);
+  const mid = await getUgcWorkspace(ctx, brand!.id);
+  expect(mid.run?.detail).toContain('Waiting for S02 video');
+  await ctx.db.execute(sql`update generation_jobs set status='CANCELLED' where id=${running!.id}`);
+  await runDueUgc(ctx.db, ctx.env);
+  const done = await getUgcWorkspace(ctx, brand!.id);
+  expect(done.run?.status).toBe('FAILED');
+  expect(done.run?.detail).toContain('S01, S02');
+  expect(JSON.parse(done.campaignsJson)[0].shots.map((x: { job: string }) => x.job)).toEqual([
+    failed!.id,
+    running!.id,
+  ]);
+});

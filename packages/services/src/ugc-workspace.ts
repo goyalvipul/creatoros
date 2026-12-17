@@ -38,6 +38,7 @@ import {
   renderReferences,
   dialogueVerified,
   speechFits,
+  selectSpeechTake,
   resolveVoiceSelection,
   smartFingerprint,
   animationRenderKey,
@@ -256,6 +257,7 @@ type Run = {
   shotId?: string;
   submitted?: boolean;
   checkedJobs?: string[];
+  skippedShots?: string[];
   status: 'QUEUED' | 'RUNNING' | 'SUCCEEDED' | 'FAILED' | 'STOPPED';
   detail: string;
   defaultVoice?: VoiceSelection & { speed: number };
@@ -976,6 +978,10 @@ async function advanceSceneAnimations(ctx: Ctx, brandId: string, c: Campaign, ru
     (s) => s.type === 'remotion' && (run.mode !== 'shot' || run.shotId === s.id),
   )) {
     const old = await currentSceneAnimation(ctx, brandId, c, s);
+    if (run.mode === 'videos' && old && ['FAILED', 'STOPPED'].includes(old.status)) {
+      run.skippedShots = [...new Set([...(run.skippedShots ?? []), s.id])];
+      continue;
+    }
     if (old && (old.status === 'QUEUED' || old.status === 'RUNNING')) {
       if (run.mode === 'shot') run.submitted = true;
       run.detail = s.id + ' Remotion: ' + old.detail;
@@ -1095,6 +1101,11 @@ async function advance(ctx: Ctx, brandId: string, w: Workspace) {
     if (j.status !== 'SUCCEEDED')
       throw badRequest('Alternate speech ' + j.status + '; original recording retained.');
     run.status = 'SUCCEEDED';
+    if (s.type === 'remotion' && !s.voiceJob && speechFits(j, s.durationSec) && s.speechCandidate?.jobId) {
+      Object.assign(s, selectSpeechTake(s, s.speechCandidate.jobId));
+      run.detail = 'First animation narration ready and selected. Visual render unchanged.';
+      return;
+    }
     run.detail = speechFits(j, s.durationSec)
       ? 'Alternate recording ready to preview and select.'
       : 'Alternate recording exceeds duration or is unverified; original retained.';
@@ -1149,6 +1160,12 @@ async function advance(ctx: Ctx, brandId: string, w: Workspace) {
     return;
   }
   for (const s of c.shots.filter((s) => s.type === 'h3' && (run.mode !== 'shot' || s.id === run.shotId))) {
+    if (run.mode === 'videos' && s.job && ['FAILED', 'CANCELLED'].includes(job(s.job)?.status ?? '')) {
+      run.skippedShots = [...new Set([...(run.skippedShots ?? []), s.id])];
+      continue;
+    }
+    if (run.mode === 'videos' && run.skippedShots?.includes(s.id)) continue;
+
     if (!s.job || s.audioDirty || s.imageDirty || (run.mode === 'shot' && !run.submitted)) {
       if (['assemble', 'analyze', 'smart'].includes(run.mode)) throw badRequest(s.id + ' needs a render.');
       if (s.job && !terminal(job(s.job))) {
@@ -1265,12 +1282,22 @@ async function advance(ctx: Ctx, brandId: string, w: Workspace) {
       run.detail = s.id + ' audio inspected';
       return;
     }
-    if (!dialogueVerified(s)) throw badRequest(s.id + ' audio validation failed; inspect or regenerate.');
+    if (!dialogueVerified(s)) {
+      if (run.mode === 'videos') {
+        run.skippedShots = [...new Set([...(run.skippedShots ?? []), s.id])];
+        continue;
+      }
+      throw badRequest(s.id + ' audio validation failed; inspect or regenerate.');
+    }
   }
   if (!(await advanceSceneAnimations(ctx, brandId, c, run))) return;
   if (run.mode === 'videos' || run.mode === 'shot') {
-    run.status = 'SUCCEEDED';
-    run.detail = 'Selected footage rendered and checked. Review playback before final assembly.';
+    run.status = run.skippedShots?.length ? 'FAILED' : 'SUCCEEDED';
+    run.detail = run.skippedShots?.length
+      ? 'Pending render pass finished. Needs individual attention: ' +
+        run.skippedShots.join(', ') +
+        '. Existing takes retained.'
+      : 'Selected footage rendered and checked. Review playback before final assembly.';
     return;
   }
   if (run.mode === 'complete' && (!run.originalExportId || run.exportId !== run.originalExportId)) {

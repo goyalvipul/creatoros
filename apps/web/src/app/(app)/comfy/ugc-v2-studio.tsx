@@ -25,6 +25,8 @@ import {
 } from 'lucide-react';
 import assetStyles from './ugc-assets.module.css';
 import audioStyles from './ugc-audio.module.css';
+import queueStyles from './ugc-queue.module.css';
+import { queueStatus, finalAudioLabel, pendingQueueShot } from './ugc-queue-ui';
 import { RecordingPlayer, recordingIdentity, recordingStatus } from './ugc-audio-ui';
 import { api, post, useApi } from '@/lib/api';
 import { Button, Card, CardTitle, Input, Field, Select, Notice, Textarea, Dialog } from '@/components/ui';
@@ -1073,8 +1075,9 @@ export function UgcV2Studio({
     if (['caption-transcribe', 'caption-render', 'caption-depth-preview'].includes(mode)) setTab('Captions');
     else if (mode === 'analyze' || mode === 'smart' || mode === 'assemble' || mode === 'creative')
       setTab('Final edit');
-    else if (mode === 'audio' || mode === 'retake') setTab('Audio');
-    else if (mode === 'shot') setTab('Storyboard');
+    else if (mode === 'audio' || mode === 'retake')
+      setTab(mode === 'retake' && tab === 'Queue' ? 'Queue' : 'Audio');
+    else if (mode === 'shot') setTab(tab === 'Queue' ? 'Queue' : 'Storyboard');
     else setTab('Queue');
     setNote('Server production queued. You can close this page; progress is shared across devices.');
   }
@@ -1540,7 +1543,7 @@ export function UgcV2Studio({
               )}
               {tab === 'Queue' && (
                 <Button
-                  disabled={disabled}
+                  disabled={disabled || !!assemblyBlockers.length}
                   onClick={() => {
                     setTab('Final edit');
                     void run('Assembling original preview', () => assemble(c.id));
@@ -3067,176 +3070,462 @@ export function UgcV2Studio({
               </div>
             )}
             {tab === 'Queue' && (
-              <Card>
-                <CardTitle>Render queue and diagnostics</CardTitle>
-                <p className="text-xs text-muted">
-                  Actual H3 and Remotion job receipts. Audio signal is not proof of correct words or lip-sync.
-                </p>
+              <div
+                data-testid="ugc-render-queue"
+                className={queueStyles.shell + ' space-y-4'}
+                data-ugc-audio-scope
+              >
                 {c.shots
-                  .filter((s) => s.type === 'remotion')
-                  .map((x) => (
-                    <div key={x.id} className="my-2 rounded border border-border p-3 space-y-2">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <b className="flex-1 text-sm">
-                          {x.id} · Remotion ·{' '}
-                          {x.animationRenderKey === animationRenderKey(c, x)
-                            ? (animationJob(x)?.status ?? 'Not queued')
-                            : 'Needs render'}
-                        </b>
-                        <Button
-                          size="sm"
-                          onClick={() => {
-                            setShotId(x.id);
-                            setTab('Storyboard');
-                          }}
-                        >
-                          Open animation scene
-                        </Button>
-                        {x.animationJob &&
-                          ['QUEUED', 'RUNNING'].includes(animationJob(x)?.status ?? '') &&
-                          !running && (
+                  .filter((x) => x.type === 'remotion')
+                  .map((x) => {
+                    const j = videoJob(x),
+                      status = queueStatus(c, x, j?.status),
+                      narration = audioRoute(x).edit === 'narration',
+                      v = audio(x),
+                      active = ['QUEUED', 'RUNNING'].includes(j?.status ?? '');
+                    return (
+                      <article
+                        key={x.id}
+                        data-testid={'queue-shot-' + x.id}
+                        className={queueStyles.card}
+                        data-tone={status.tone}
+                      >
+                        <div className="flex flex-wrap items-start justify-between gap-3">
+                          <div className="min-w-0 space-y-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <h3 className="text-base font-semibold">{x.id} · Remotion animation scene</h3>
+                              <StatusPill status={status} />
+                            </div>
+                            <p className="break-words text-xs text-muted">
+                              {x.animation?.config.name} · {x.durationSec}s · {x.startSec}–{x.endSec}s
+                            </p>
+                          </div>
+                          <div className="flex flex-wrap gap-2">
                             <Button
                               size="sm"
-                              onClick={() =>
-                                void run('Stopping animation', async () => {
-                                  await post(
-                                    '/comfy/animations/' + brandId + '/jobs/' + x.animationJob + '/stop',
-                                  );
-                                  setNote('Animation cancellation requested.');
-                                })
-                              }
+                              onClick={() => {
+                                setShotId(x.id);
+                                setTab('Storyboard');
+                              }}
                             >
-                              Stop animation
+                              Open animation scene
                             </Button>
-                          )}
-                      </div>
-                      <p className="text-xs text-muted">
-                        {x.animation?.config.name} · {x.durationSec}s ·{' '}
-                        {animationJob(x)?.detail ?? 'Narration mixed separately in assembly.'}
-                      </p>
-                      {x.animationJob &&
-                        x.animationRenderKey === animationRenderKey(c, x) &&
-                        animationJob(x)?.status === 'READY' && (
-                          <UgcMediaVideo
-                            className="max-h-48 w-full object-contain"
-                            src={'/api/v1/comfy/animations/exports/' + x.animationJob}
-                          />
-                        )}
-                    </div>
-                  ))}
-                <div className="my-3 flex flex-wrap gap-1" aria-label="Filter renders">
-                  {['All', 'Needs review', 'Verified'].map((f) => (
-                    <Button
-                      key={f}
-                      size="sm"
-                      variant={queueFilter === f ? 'primary' : 'ghost'}
-                      onClick={() => setQueueFilter(f)}
-                    >
-                      {f} (
-                      {
-                        h3Shots.filter(
-                          (x) =>
-                            f === 'All' ||
-                            (f === 'Verified'
-                              ? videoJob(x)?.status === 'SUCCEEDED' &&
-                                !x.audioDirty &&
-                                !x.imageDirty &&
-                                dialogueVerified(x)
-                              : !(
-                                  videoJob(x)?.status === 'SUCCEEDED' &&
-                                  !x.audioDirty &&
-                                  !x.imageDirty &&
-                                  dialogueVerified(x)
-                                )),
-                        ).length
-                      }
-                      )
-                    </Button>
-                  ))}
-                </div>
-                {h3Shots
-                  .filter(
-                    (x) =>
-                      queueFilter === 'All' ||
-                      (queueFilter === 'Verified'
-                        ? videoJob(x)?.status === 'SUCCEEDED' &&
-                          !x.audioDirty &&
-                          !x.imageDirty &&
-                          dialogueVerified(x)
-                        : !(
-                            videoJob(x)?.status === 'SUCCEEDED' &&
-                            !x.audioDirty &&
-                            !x.imageDirty &&
-                            dialogueVerified(x)
-                          )),
-                  )
-                  .map((x) => (
-                    <div
-                      key={x.id}
-                      className={
-                        'my-2 rounded-lg border p-3 ' +
-                        (videoJob(x)?.status === 'SUCCEEDED' &&
-                        !x.audioDirty &&
-                        !x.imageDirty &&
-                        dialogueVerified(x)
-                          ? 'border-border'
-                          : 'border-amber-500/60 bg-amber-500/5')
-                      }
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <b>
-                          {x.id} ·{' '}
-                          {videoJob(x)?.status ?? (x.pending ? 'Admission uncertain' : 'Not submitted')}
-                        </b>
-                        <div className="flex gap-2">
-                          <Button
-                            size="sm"
-                            disabled={!x.job || x.pending || videoJob(x)?.status !== 'SUCCEEDED'}
-                            onClick={() =>
-                              void run('Inspecting ' + x.id, async () => {
-                                await inspect(c.id, x.id);
-                              })
-                            }
-                          >
-                            Inspect audio
-                          </Button>
-                          <Button
-                            size="sm"
-                            onClick={() => {
-                              setShotId(x.id);
-                              setTab('Storyboard');
-                            }}
-                          >
-                            Open shot
-                          </Button>
+                            {active ? (
+                              <Button
+                                size="sm"
+                                disabled={running || disabled}
+                                onClick={() =>
+                                  void run('Stopping animation', async () => {
+                                    await post(
+                                      '/comfy/animations/' + brandId + '/jobs/' + x.animationJob + '/stop',
+                                    );
+                                    setNote('Animation cancellation requested.');
+                                  })
+                                }
+                              >
+                                Stop animation
+                              </Button>
+                            ) : (
+                              <Button
+                                size="sm"
+                                variant="primary"
+                                disabled={disabled || !!blockers.length}
+                                onClick={() => void run('Rendering ' + x.id, () => render(c.id, x.id))}
+                              >
+                                {status.tone === 'error'
+                                  ? 'Retry ' + x.id
+                                  : status.tone === 'success'
+                                    ? 'Regenerate animation'
+                                    : 'Render animation'}
+                              </Button>
+                            )}
+                          </div>
                         </div>
+                        {status.tone === 'error' && (
+                          <div role="alert" className={queueStyles.failure + ' text-sm'}>
+                            <b>{storyboardFailure(j?.error).title}</b>
+                            <p className="mt-1">{storyboardFailure(j?.error).message}</p>
+                            <details className="mt-2">
+                              <summary className="cursor-pointer text-xs">Technical details</summary>
+                              <p className="break-all text-xs">{j?.error}</p>
+                            </details>
+                          </div>
+                        )}
+                        {active && (
+                          <p className="text-xs text-muted">
+                            {animationJob(x)?.detail ?? 'Animation worker is processing the scene.'}
+                          </p>
+                        )}
+                        <div className={queueStyles.audio}>
+                          <div className="min-w-0 space-y-2">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <b className="text-sm">Scene audio</b>
+                              <StatusPill
+                                status={
+                                  narration
+                                    ? recordingStatus(x, v)
+                                    : { label: 'No narration', tone: 'neutral' }
+                                }
+                              />
+                            </div>
+                            <Field label="Audio in final video">
+                              <Select
+                                disabled={
+                                  disabled ||
+                                  speechBlocked(x) ||
+                                  !!(x.speechCandidate && !x.speechCandidate.jobId)
+                                }
+                                value={narration ? 'narration' : 'mute'}
+                                onChange={(e) =>
+                                  shot(c.id, x.id, {
+                                    mode: e.target.value === 'narration' ? 'vo' : 'nat',
+                                    editAudio: e.target.value as EditAudio,
+                                    audioPurpose: e.target.value === 'narration' ? 'narration' : 'reference',
+                                    accepted: false,
+                                  })
+                                }
+                              >
+                                <option value="narration">Campaign voice narration</option>
+                                <option value="mute">No narration (campaign soundtrack continues)</option>
+                              </Select>
+                            </Field>
+                            {narration ? (
+                              <>
+                                <Field label="Narration script">
+                                  <Textarea
+                                    aria-label={'Narration script for ' + x.id}
+                                    rows={3}
+                                    value={x.script}
+                                    disabled={
+                                      disabled || !!x.voiceJob || !!x.voiceRequest || !!x.speechCandidate
+                                    }
+                                    onChange={(e) =>
+                                      shot(c.id, x.id, { script: e.target.value, accepted: false })
+                                    }
+                                  />
+                                </Field>
+                                {!x.script.trim() && (
+                                  <p className="text-xs text-warn">
+                                    Add a short line that connects the previous and next shots.
+                                  </p>
+                                )}
+                                {v?.status === 'SUCCEEDED' && x.voiceJob && (
+                                  <RecordingPlayer
+                                    key={x.voiceJob}
+                                    jobId={x.voiceJob}
+                                    label={x.id + ' narration'}
+                                    durationMs={v.durationMs}
+                                  />
+                                )}
+                                {v?.status === 'FAILED' && (
+                                  <p role="alert" className="break-words text-xs text-bad">
+                                    {v.error ?? 'Narration generation failed.'}
+                                  </p>
+                                )}
+                                {v?.status === 'SUCCEEDED' && !ready(x) && (
+                                  <p className="text-xs text-warn">
+                                    Narration is too long or duration is unverified. Generate another take.
+                                  </p>
+                                )}
+                                <div className="flex flex-wrap items-center gap-2">
+                                  {retakeButton(c, x)}
+                                  <Button
+                                    size="sm"
+                                    onClick={() => {
+                                      setShotId(x.id);
+                                      setTab('Audio');
+                                    }}
+                                  >
+                                    Open Audio &amp; Voice
+                                  </Button>
+                                </div>
+                                {speechTakes(c, x, true)}
+                                <fieldset disabled={disabled}>
+                                  <Gain
+                                    label="Narration volume"
+                                    value={x.narrationGain ?? 1}
+                                    onChange={(value) => shot(c.id, x.id, { narrationGain: value })}
+                                  />
+                                </fieldset>
+                                <p className="text-xs text-muted">
+                                  Narration is mixed at this scene’s exact position during final assembly. The
+                                  existing animation does not need to be regenerated for an audio-only change.
+                                </p>
+                              </>
+                            ) : (
+                              <p className="text-xs text-muted">
+                                No spoken line. Add narration for a natural transition, or use campaign music
+                                and ambience.
+                              </p>
+                            )}
+                          </div>
+                          <div className="min-w-0 space-y-2">
+                            <b className="text-sm">Continuity</b>
+                            <div className={queueStyles.details + ' space-y-2 text-xs'}>
+                              {(() => {
+                                const i = c.shots.findIndex((s) => s.id === x.id);
+                                return (
+                                  <>
+                                    {c.shots[i - 1] && (
+                                      <p className="break-words">
+                                        <b>Previous · {c.shots[i - 1]!.id}</b>
+                                        <br />
+                                        {c.shots[i - 1]!.script || 'No spoken line'}
+                                      </p>
+                                    )}
+                                    {c.shots[i + 1] && (
+                                      <p className="break-words">
+                                        <b>Next · {c.shots[i + 1]!.id}</b>
+                                        <br />
+                                        {c.shots[i + 1]!.script || 'No spoken line'}
+                                      </p>
+                                    )}
+                                  </>
+                                );
+                              })()}
+                              <p className="text-muted">
+                                Campaign music: {c.music ? 'Selected' : 'Not selected'} · Ambience:{' '}
+                                {c.roomtone ? 'Selected' : 'Not selected'}
+                              </p>
+                              <Button
+                                size="sm"
+                                onClick={() => {
+                                  setShotId(x.id);
+                                  setInspectorTab('Audio Mixer');
+                                  setTab('Final edit');
+                                }}
+                              >
+                                Soundtrack &amp; ambience
+                              </Button>
+                            </div>
+                            {x.animationJob && status.tone === 'success' && (
+                              <details className={queueStyles.details}>
+                                <summary className="cursor-pointer text-xs font-medium">
+                                  Preview animation (visual only)
+                                </summary>
+                                <UgcMediaVideo
+                                  className="mt-2 max-h-48 w-full object-contain"
+                                  src={'/api/v1/comfy/animations/exports/' + x.animationJob}
+                                />
+                              </details>
+                            )}
+                          </div>
+                        </div>
+                      </article>
+                    );
+                  })}
+                {(() => {
+                  const filters = [
+                    'All',
+                    'Failed',
+                    'Not submitted',
+                    'In progress',
+                    'Needs review',
+                    'Verified',
+                  ];
+                  const matches = (x: Shot, f: string) => {
+                    const status = queueStatus(c, x, videoJob(x)?.status);
+                    return (
+                      f === 'All' ||
+                      (f === 'Failed'
+                        ? status.tone === 'error' || status.label === 'Cancelled'
+                        : f === 'Not submitted'
+                          ? status.label === 'Not submitted'
+                          : f === 'In progress'
+                            ? status.tone === 'active'
+                            : f === 'Verified'
+                              ? status.label === 'Verified'
+                              : status.tone === 'warning' && status.label !== 'Cancelled')
+                    );
+                  };
+                  const pending = renderShots.filter((x) =>
+                    pendingQueueShot(c, x, videoJob(x)?.status),
+                  ).length;
+                  return (
+                    <section aria-label="H3 render jobs" className="min-w-0 space-y-3">
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div>
+                          <h3 className="text-base font-semibold">H3 render jobs</h3>
+                          <p className="text-xs text-muted">
+                            Pending H3 and Remotion scenes; failed takes can be retried individually.
+                          </p>
+                        </div>
+                        <Button
+                          size="sm"
+                          variant="primary"
+                          disabled={disabled || !pending || !!blockers.length}
+                          onClick={() => void run('Submitting pending renders', () => renderAll(c.id))}
+                        >
+                          Submit all pending ({pending})
+                        </Button>
                       </div>
-                      <p className="break-all text-xs text-muted">
-                        {x.job} {videoJob(x)?.error}
-                      </p>
-                      {inspectionResult(c, x)}
-                      <AudioRoute shot={x} ready={ready(x)} />
-                      {!!x.previousJobs?.length && (
-                        <details>
-                          <summary className="text-xs cursor-pointer">
-                            Previous takes ({x.previousJobs.length})
-                          </summary>
-                          {x.previousJobs.map((j) => (
-                            <a
-                              key={j}
-                              className="block break-all text-xs text-accent"
-                              href={'/api/v1/comfy/jobs/' + j + '/video'}
-                              target="_blank"
-                              rel="noreferrer"
+                      <div aria-label="Filter renders" className="flex flex-wrap gap-1">
+                        {filters.map((f) => (
+                          <Button
+                            key={f}
+                            size="sm"
+                            variant={queueFilter === f ? 'primary' : 'ghost'}
+                            aria-pressed={queueFilter === f}
+                            onClick={() => setQueueFilter(f)}
+                          >
+                            {f === 'All' ? 'All H3 jobs' : f} ({h3Shots.filter((x) => matches(x, f)).length})
+                          </Button>
+                        ))}
+                      </div>
+                      {h3Shots
+                        .filter((x) => matches(x, queueFilter))
+                        .map((x) => {
+                          const j = videoJob(x),
+                            status = queueStatus(c, x, j?.status),
+                            route = audioRoute(x),
+                            active = ['QUEUED', 'RUNNING'].includes(j?.status ?? '');
+                          return (
+                            <article
+                              key={x.id}
+                              data-testid={'queue-shot-' + x.id}
+                              className={queueStyles.card}
+                              data-tone={status.tone}
                             >
-                              {j}
-                            </a>
-                          ))}
-                        </details>
+                              <div className="flex flex-wrap items-start justify-between gap-2">
+                                <div className="min-w-0 flex-1 space-y-1">
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <h4 className="text-base font-semibold">{x.id}</h4>
+                                    <StatusPill status={status} />
+                                  </div>
+                                  <p className="text-xs text-muted">
+                                    Final edit: {finalAudioLabel(x)} · {x.durationSec}s
+                                  </p>
+                                </div>
+                                <div className="flex flex-wrap gap-2">
+                                  <Button
+                                    size="sm"
+                                    onClick={() => {
+                                      setShotId(x.id);
+                                      setTab('Storyboard');
+                                    }}
+                                  >
+                                    Open shot
+                                  </Button>
+                                  {j?.status === 'SUCCEEDED' && (
+                                    <Button
+                                      size="sm"
+                                      disabled={disabled || x.pending}
+                                      onClick={() =>
+                                        void run('Inspecting ' + x.id, async () => {
+                                          await inspect(c.id, x.id);
+                                        })
+                                      }
+                                    >
+                                      Inspect audio
+                                    </Button>
+                                  )}
+                                  {!active && status.label !== 'Verified' && (
+                                    <Button
+                                      size="sm"
+                                      variant="primary"
+                                      disabled={
+                                        disabled ||
+                                        !!blockers.length ||
+                                        x.pending ||
+                                        !!(x.job && !terminal(j))
+                                      }
+                                      onClick={() => void run('Rendering ' + x.id, () => render(c.id, x.id))}
+                                    >
+                                      {j?.status === 'FAILED' || j?.status === 'CANCELLED'
+                                        ? 'Retry ' + x.id
+                                        : x.job
+                                          ? 'Regenerate ' + x.id
+                                          : 'Submit ' + x.id}
+                                    </Button>
+                                  )}
+                                </div>
+                              </div>
+                              {status.tone === 'error' && (
+                                <div role="alert" className={queueStyles.failure + ' text-sm'}>
+                                  <b>{storyboardFailure(j?.error).title}</b>
+                                  <p className="mt-1">{storyboardFailure(j?.error).message}</p>
+                                </div>
+                              )}
+                              {status.label === 'Submission uncertain' && (
+                                <p className="text-xs text-warn">
+                                  Open shot to reconcile its submission before retrying.
+                                </p>
+                              )}
+                              {status.label === 'Status unavailable' && (
+                                <p className="text-xs text-warn">
+                                  A take is linked but the job status has not loaded. Check the receipt before
+                                  resubmitting.
+                                </p>
+                              )}
+                              {status.label === 'Audio check needed' && (
+                                <p className="text-xs text-warn">
+                                  Video rendered successfully. Check the saved input and output audio before
+                                  assembly.
+                                </p>
+                              )}
+                              <div className="flex flex-wrap gap-2">
+                                <StatusPill
+                                  status={{
+                                    label: !needsVoice(x)
+                                      ? 'VoiceStudio not required'
+                                      : ready(x)
+                                        ? 'VoiceStudio ready'
+                                        : 'VoiceStudio not ready',
+                                    tone: !needsVoice(x) ? 'neutral' : ready(x) ? 'success' : 'warning',
+                                  }}
+                                />
+                                <StatusPill
+                                  status={{
+                                    label: 'Audio lock: ' + (route.lock ? 'ON' : 'OFF'),
+                                    tone: route.lock ? 'success' : 'warning',
+                                  }}
+                                />
+                              </div>
+                              {j?.status === 'SUCCEEDED' && inspectionResult(c, x)}
+                              <details className={queueStyles.details}>
+                                <summary className="cursor-pointer text-xs font-medium">
+                                  Verification checks &amp; job receipt{' '}
+                                  {x.job ? '(' + x.job.slice(0, 8) + '…)' : ''}
+                                </summary>
+                                {!x.job ? (
+                                  <p className="mt-2 text-xs text-muted">Checks populate after submission.</p>
+                                ) : (
+                                  <>
+                                    <p className="mt-2 break-all text-xs text-muted">
+                                      {x.job} · {j?.error ?? j?.status ?? 'Status unavailable'}
+                                    </p>
+                                    <AudioRoute shot={x} ready={ready(x)} />
+                                  </>
+                                )}
+                                {!!x.previousJobs?.length && (
+                                  <div className="mt-2 space-y-1">
+                                    <b className="text-xs">Previous takes ({x.previousJobs.length})</b>
+                                    {x.previousJobs.map((id) => (
+                                      <a
+                                        key={id}
+                                        className="block break-all text-xs text-accent"
+                                        href={'/api/v1/comfy/jobs/' + id + '/video'}
+                                        target="_blank"
+                                        rel="noreferrer"
+                                      >
+                                        {id}
+                                      </a>
+                                    ))}
+                                  </div>
+                                )}
+                              </details>
+                            </article>
+                          );
+                        })}
+                      {!h3Shots.some((x) => matches(x, queueFilter)) && (
+                        <div className={queueStyles.card + ' text-sm text-muted'}>
+                          No H3 shots in this filter.
+                        </div>
                       )}
-                    </div>
-                  ))}
-              </Card>
+                    </section>
+                  );
+                })()}
+              </div>
             )}
             {tab === 'Final edit' && (
               <>

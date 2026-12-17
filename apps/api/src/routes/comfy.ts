@@ -99,6 +99,11 @@ import {
 } from '@creatoros/services';
 import {
   getUgcWorkspace,
+  ugcAssetJobs,
+  queueUgcAssets,
+  controlUgcAsset,
+  ugcAssetQueueInput,
+  ugcAssetControlInput,
   translateCaptionPhrases,
   getCreativeTemplates,
   saveCreativeTemplate,
@@ -456,6 +461,41 @@ export async function comfyRoutes(app: FastifyInstance, deps: AppDeps): Promise<
       params: ugcBrand,
     },
     ({ ctx, params }) => stopUgcRun(ctx, params.brandId),
+  );
+  route(
+    {
+      method: 'GET',
+      url: '/comfy/ugc/workspaces/:brandId/asset-jobs',
+      tag: 'ComfyUI',
+      summary: 'UGC image generation queue and usage',
+      role: 'OWNER',
+      params: ugcBrand,
+    },
+    ({ ctx, params }) => ugcAssetJobs(ctx, params.brandId),
+  );
+  route(
+    {
+      method: 'POST',
+      url: '/comfy/ugc/workspaces/:brandId/asset-jobs',
+      tag: 'ComfyUI',
+      summary: 'Queue UGC image generation or product cutout',
+      role: 'OWNER',
+      params: ugcBrand,
+      body: ugcAssetQueueInput,
+    },
+    ({ ctx, params, body }) => queueUgcAssets(ctx, params.brandId, body),
+  );
+  route(
+    {
+      method: 'POST',
+      url: '/comfy/ugc/workspaces/:brandId/asset-jobs/control',
+      tag: 'ComfyUI',
+      summary: 'Cancel or select UGC image candidate',
+      role: 'OWNER',
+      params: ugcBrand,
+      body: ugcAssetControlInput,
+    },
+    ({ ctx, params, body }) => controlUgcAsset(ctx, params.brandId, body),
   );
   route(
     {

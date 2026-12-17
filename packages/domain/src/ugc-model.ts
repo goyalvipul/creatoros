@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import type { CreativeComposition } from './ugc-creative';
 import {
   animationPlanSchema,
@@ -5,7 +6,181 @@ import {
   requiredAnimationSlots,
   type AnimationClip,
 } from './animation';
-export type Asset = { id: string; kind: string; path: string; fileId?: string; approved?: boolean };
+export const ugcImagePlanSchema = z
+  .object({
+    action: z.enum(['reuse', 'original', 'generate', 'cutout', 'composite']),
+    prompt: z.string().max(6000).default(''),
+    references: z.array(z.string().min(1).max(120)).max(8).default([]),
+    aspect: z.enum(['9:16', '1:1', '16:9', '4:5', '3:2', '2:3']).default('9:16'),
+    sources: z
+      .array(z.url().refine((u) => u.startsWith('https://')))
+      .max(8)
+      .default([]),
+    role: z.enum(['scene', 'environment', 'product', 'detail']).default('scene'),
+  })
+  .strict()
+  .superRefine((p, c) => {
+    if (new Set(p.references).size !== p.references.length)
+      c.addIssue({ code: 'custom', message: 'Duplicate image dependency' });
+    if (p.action === 'cutout' && p.references.length !== 1)
+      c.addIssue({ code: 'custom', message: 'A cutout needs exactly one original source' });
+  });
+export const ugcImageProvenanceSchema = z
+  .object({
+    sourceUrl: z
+      .url()
+      .refine((u) => u.startsWith('https://'))
+      .optional(),
+    note: z.string().trim().min(1).max(1000),
+    confirmed: z.boolean(),
+  })
+  .strict();
+export type ImagePlan = z.infer<typeof ugcImagePlanSchema>;
+export type ImageProvenance = z.infer<typeof ugcImageProvenanceSchema>;
+export type Asset = {
+  id: string;
+  kind: string;
+  path: string;
+  fileId?: string;
+  approved?: boolean;
+  imagePlan?: ImagePlan;
+  provenance?: ImageProvenance;
+  versions?: string[];
+};
+// V3 director packs already contain prompts and dependencies in the source manifest.
+export function legacyImagePlan(a: Record<string, unknown>): ImagePlan | undefined {
+  const kind = String(a.kind ?? ''),
+    path = String(a.path ?? ''),
+    id = String(a.id ?? '');
+  if (a.image_plan !== undefined) return ugcImagePlanSchema.parse(a.image_plan);
+  const prompt = typeof a.image_prompt === 'string' ? a.image_prompt : '';
+  const refs = Array.isArray(a.depends_on) ? a.depends_on : [];
+  if (kind === 'creator_reference') return ugcImagePlanSchema.parse({ action: 'reuse' });
+  if (kind === 'original_product_photo')
+    return ugcImagePlanSchema.parse({
+      action: 'original',
+      prompt: typeof a.role === 'string' ? a.role : 'Use an authentic photo of the exact product variant.',
+      sources: typeof a.source === 'string' && a.source.startsWith('https://') ? [a.source] : [],
+      role: 'product',
+      aspect: '1:1',
+    });
+  if (!prompt) return undefined;
+  const cutout = kind === 'animation_product' && path.endsWith('_alpha.png');
+  const composite =
+    kind === 'animation_detail' &&
+    refs.length === 2 &&
+    /original product photograph|genuine product detail photo|preserve original/i.test(prompt);
+  const environment = id === 'ENV' || kind === 'animation_background';
+  const detail =
+    kind === 'animation_detail' ||
+    /hands[- ]only|hands preparing|hands opening|hands at|hands holding|hands applying|close.up of hands|close-up of Mehak.s hands/i.test(
+      prompt,
+    );
+  return ugcImagePlanSchema.parse({
+    action: cutout ? 'cutout' : composite ? 'composite' : 'generate',
+    prompt,
+    references: refs,
+    role: environment ? 'environment' : cutout ? 'product' : detail ? 'detail' : 'scene',
+    aspect: cutout ? '1:1' : '9:16',
+  });
+}
+export function hydrateImagePlans(c: Campaign): Campaign {
+  const registry = Array.isArray(c.source.asset_registry) ? c.source.asset_registry : [];
+  const assets = c.assets.map((a) => {
+    if (a.imagePlan) return a;
+    const src = registry.find(
+      (r: Record<string, unknown>) =>
+        r && typeof r === 'object' && r.id === a.id && r.kind === a.kind && r.path === a.path,
+    );
+    const plan = src ? legacyImagePlan(src) : undefined;
+    return plan ? { ...a, imagePlan: plan } : a;
+  });
+  validateImageDependencies(assets);
+  return { ...c, assets };
+}
+export function imagePlanTarget(a: Asset) {
+  return canonicalAnimationJson([a.imagePlan, a.fileId ?? null, a.approved ?? false, a.provenance ?? null]);
+}
+export function validateImageDependencies(assets: Asset[]) {
+  const byId = new Map(assets.map((a) => [a.id, a]));
+  const visited = new Set<string>(),
+    stack = new Set<string>();
+  function walk(a: Asset) {
+    if (stack.has(a.id)) throw Error('Image dependency cycle: ' + a.id);
+    if (visited.has(a.id)) return;
+    stack.add(a.id);
+    const p = a.imagePlan;
+    if (p) {
+      if (a.kind === 'creator_reference' && p.action !== 'reuse')
+        throw Error('Canonical creator references must be reused');
+      if (a.kind === 'original_product_photo' && p.action !== 'original')
+        throw Error('Original product photos must not be generated');
+      if (p.action === 'cutout' && byId.get(p.references[0]!)?.imagePlan?.action !== 'original')
+        throw Error('Cutout requires a genuine original product photo');
+      if (
+        p.action === 'composite' &&
+        (p.references.length !== 2 ||
+          p.aspect !== '9:16' ||
+          byId.get(p.references[0]!)?.imagePlan?.role !== 'environment' ||
+          byId.get(p.references[1]!)?.imagePlan?.action !== 'original')
+      )
+        throw Error('Product composite needs a matching environment followed by one genuine original photo');
+      for (const id of p.references) {
+        const ref = byId.get(id);
+        if (!ref) throw Error('Unknown image dependency: ' + id);
+        walk(ref);
+      }
+    }
+    stack.delete(a.id);
+    visited.add(a.id);
+  }
+  assets.forEach(walk);
+}
+export function imageDependencies(c: Campaign, a: Asset) {
+  return (a.imagePlan?.references ?? [])
+    .map((id) => c.assets.find((x) => x.id === id))
+    .filter((x): x is Asset => !!x);
+}
+export function imageDependencyReady(c: Campaign, a: Asset) {
+  return imageDependencies(c, a).every(
+    (x) => x.fileId && x.approved && (x.imagePlan?.action !== 'original' || x.provenance?.confirmed),
+  );
+}
+export function imageAssetSnapshot(c: Campaign, a: Asset) {
+  return canonicalAnimationJson([
+    a.fileId ?? null,
+    a.approved ?? false,
+    a.imagePlan,
+    a.provenance ?? null,
+    imageDependencies(c, a).map((x) => [x.id, x.fileId ?? null, x.approved ?? false, x.provenance ?? null]),
+  ]);
+}
+export function mergeImagePlans(existing: Campaign, incoming: Campaign): Campaign {
+  if (existing.id !== incoming.id || existing.product !== incoming.product)
+    throw Error('Campaign identity mismatch');
+  const plans = new Map(incoming.assets.map((a) => [a.id, a]));
+  const assets = existing.assets.map((a) => {
+    const p = plans.get(a.id);
+    return p?.imagePlan && p.kind === a.kind && filename(p.path) === filename(a.path)
+      ? { ...a, imagePlan: p.imagePlan }
+      : a;
+  });
+  validateImageDependencies(assets);
+  return { ...existing, assets };
+}
+export function replaceAssetFile(a: Asset, fileId: string): Asset {
+  if (a.fileId === fileId) return a;
+  return {
+    ...a,
+    fileId,
+    approved: false,
+    provenance: undefined,
+    versions: [...new Set([...(a.versions ?? []), ...(a.fileId ? [a.fileId] : [])])]
+      .filter((id) => id !== fileId)
+      .slice(-20),
+  };
+}
+
 export type Ref = { asset_id: string; role: string; target: string; order: number };
 export type AudioSignal = {
   stream: boolean;
@@ -204,9 +379,11 @@ export function parseV2(raw: unknown): Campaign[] {
       id: str(a.id, 'asset ID', 120),
       kind: str(a.kind, 'asset kind', 80),
       path: str(a.path, 'asset path', 500),
+      ...(legacyImagePlan(a) ? { imagePlan: legacyImagePlan(a) } : {}),
     }));
     const assetIds = new Set(assets.map((a) => a.id));
     if (assetIds.size !== assets.length) throw Error('Duplicate asset ID');
+    validateImageDependencies(assets);
     function asset(v: unknown) {
       const id = str(v, 'asset ID', 120);
       if (!assetIds.has(id)) throw Error('Unknown asset ' + id);
@@ -848,13 +1025,19 @@ export function campaignAssetUsage(c: Campaign) {
     requiredAnimationSlots(a.config).forEach((i) => {
       if (a.assets[i]) used.add(a.assets[i]!);
     });
+  // Plans are references too, even before a dependent image has been generated.
+  for (const a of c.assets) for (const ref of a.imagePlan?.references ?? []) used.add(ref);
   for (const s of c.shots) {
     const refs = [s.firstFrame, s.targetFrame, s.photo, ...s.references.map((r) => r.asset_id)].filter(
       (x): x is string => !!x,
     );
     refs.forEach((id) => used.add(id));
     if (s.job || s.pending || s.previousJobs?.length) refs.forEach((id) => locked.add(id));
-    if (s.animation) clip(s.animation);
+    if (s.animation) {
+      clip(s.animation);
+      if (s.animationJob)
+        requiredAnimationSlots(s.animation.config).forEach((i) => locked.add(s.animation!.assets[i]!));
+    }
   }
   (c.animationPlan ?? []).forEach(clip);
   for (const draft of [
@@ -865,7 +1048,10 @@ export function campaignAssetUsage(c: Campaign) {
     draft?.tracks.forEach((t) => {
       if (t.kind === 'photo') used.add(t.assetId);
     });
-    draft?.animations?.forEach(clip);
+    draft?.animations?.forEach((a) => {
+      clip(a);
+      requiredAnimationSlots(a.config).forEach((i) => locked.add(a.assets[i]!));
+    });
   }
   // Retain the conservative lock on original campaign inputs after H3 admission.
   // Only newly registered animation media can be freely edited.
@@ -875,18 +1061,20 @@ export function campaignAssetUsage(c: Campaign) {
 }
 export function campaignAssetsReady(c: Campaign) {
   const { used } = campaignAssetUsage(c);
-  return c.assets.every((a) => (isAnimationAsset(a) && !used.has(a.id)) || !!(a.approved && a.fileId));
+  return c.assets.every(
+    (a) =>
+      (isAnimationAsset(a) && !used.has(a.id)) ||
+      !!(a.approved && a.fileId && (a.imagePlan?.action !== 'original' || a.provenance?.confirmed)),
+  );
 }
 export function animationAssetEditIssues(before: Campaign, after: Campaign): string[] {
   const errors: string[] = [];
-  const { locked, used: previouslyUsed } = campaignAssetUsage(before),
+  const { locked } = campaignAssetUsage(before),
     { used } = campaignAssetUsage(after);
   const next = new Map(after.assets.map((a) => [a.id, a]));
   for (const a of before.assets) {
     const n = next.get(a.id);
     if (!n && used.has(a.id)) errors.push('Asset ' + a.path + ' is used by a scene or saved edit.');
-    if (n && isAnimationAsset(a) && a.fileId && previouslyUsed.has(a.id) && n.fileId !== a.fileId)
-      errors.push('Asset ' + a.path + ' is already bound. Add a new image and replace its scene slot.');
     if (
       locked.has(a.id) &&
       (!n || n.fileId !== a.fileId || n.approved !== a.approved || n.kind !== a.kind || n.path !== a.path)

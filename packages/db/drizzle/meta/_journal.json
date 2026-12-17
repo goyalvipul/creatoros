@@ -617,6 +617,13 @@
       "when": 1797200000033,
       "tag": "0087_animation_video_projects",
       "breakpoints": true
+    },
+    {
+      "idx": 88,
+      "version": "7",
+      "when": 1797200000034,
+      "tag": "0088_ugc_asset_jobs",
+      "breakpoints": true
     }
   ]
 }

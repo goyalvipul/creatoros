@@ -135,3 +135,5 @@ export * from './animation-jobs';
 export * from './animation-research';
 
 export * from './animation-video-projects';
+
+export * from './ugc-asset-jobs';

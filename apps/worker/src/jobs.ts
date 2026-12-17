@@ -359,10 +359,11 @@ export const JOB_TABLE = {
   'publish-due': jobDuePublishes,
   ltx: jobLtx,
   ugc: async (d: WorkerDeps) => {
-    const { runDueUgc, runDueAnimations } = await import('@creatoros/services');
+    const { runDueUgc, runDueAnimations, runDueUgcAssetJobs } = await import('@creatoros/services');
     const ugc = await runDueUgc(d.db, d.env);
     const animations = await runDueAnimations(d.db, d.env);
-    return { ugc, animations };
+    const assets = await runDueUgcAssetJobs(d.db, d.env);
+    return { ugc, animations, assets };
   },
   production: async (d: WorkerDeps) => {
     const services = await import('@creatoros/services');

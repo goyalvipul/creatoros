@@ -461,3 +461,93 @@ describe('animation-only campaign image edits', () => {
     expect(safe.shots).toEqual(c.shots);
   });
 });
+
+import {
+  hydrateImagePlans,
+  mergeImagePlans,
+  imageAssetSnapshot,
+  imageDependencyReady,
+  replaceAssetFile,
+  validateImageDependencies,
+  ugcImagePlanSchema,
+} from './ugc-v2-model';
+describe('executable image plans and pre-render replacement', () => {
+  it('recovers V3 prompt metadata without changing existing take IDs or file links', () => {
+    const f = fixture(),
+      raw = f.campaigns[0]!;
+    const registry = raw.asset_registry as Record<string, unknown>[];
+    Object.assign(registry[2]!, {
+      kind: 'original_product_photo',
+      source: 'https://example.com/real',
+      role: 'Exact product front',
+    });
+    Object.assign(registry[3]!, { image_prompt: 'Empty bathroom', depends_on: [] });
+    Object.assign(registry[4]!, {
+      image_prompt: 'Show product at vanity',
+      depends_on: ['A01', 'A03', 'A04'],
+    });
+    const imported = parseV2(f)[0]!;
+    const old = structuredClone(imported);
+    old.assets = old.assets.map((a) => ({ ...a, fileId: a.id, approved: true, imagePlan: undefined }));
+    old.shots[0]!.job = 'old-h3';
+    old.shots[0]!.voiceJob = 'old-voice';
+    old.projectId = 'existing';
+    const hydrated = hydrateImagePlans(old);
+    expect(hydrated.assets[4]!.imagePlan?.prompt).toBe('Show product at vanity');
+    expect(mergeImagePlans(old, imported)).toEqual(hydrated);
+    expect(hydrated.shots).toEqual(old.shots);
+    expect(hydrated.projectId).toBe('existing');
+    expect(hydrated.assets[4]!.fileId).toBe('A05');
+    expect(imageDependencyReady(hydrated, hydrated.assets[4]!)).toBe(false);
+    hydrated.assets[2]!.provenance = { note: 'Own original', confirmed: true };
+    expect(imageDependencyReady(hydrated, hydrated.assets[4]!)).toBe(true);
+    const oldKey = imageAssetSnapshot(hydrated, hydrated.assets[4]!);
+    hydrated.assets[3] = replaceAssetFile(hydrated.assets[3]!, 'new-bg');
+    expect(hydrated.assets[3]!.versions).toEqual(['A04']);
+    expect(imageAssetSnapshot(hydrated, hydrated.assets[4]!)).not.toBe(oldKey);
+  });
+  it('rejects cycles, unknown dependencies and generation of original packshots', () => {
+    const original = {
+      id: 'P',
+      kind: 'original_product_photo',
+      path: 'p.png',
+      imagePlan: ugcImagePlanSchema.parse({ action: 'generate', prompt: 'draw' }),
+    };
+    expect(() => validateImageDependencies([original])).toThrow('Original product');
+    const a = {
+      id: 'A',
+      kind: 'generated_scene',
+      path: 'a.png',
+      imagePlan: ugcImagePlanSchema.parse({ action: 'generate', references: ['B'] }),
+    };
+    expect(() => validateImageDependencies([a])).toThrow('Unknown');
+    const b = {
+      ...a,
+      id: 'B',
+      imagePlan: ugcImagePlanSchema.parse({ action: 'generate', references: ['A'] }),
+    };
+    expect(() => validateImageDependencies([a, b])).toThrow('cycle');
+  });
+  it('replaces a bound Remotion image before rendering, but protects a rendered reference', () => {
+    const c = parseV2(fixture())[0]!,
+      photo = c.shots.find((s) => s.type === 'photo')!;
+    c.assets.push({ id: 'bg', kind: 'animation_background', path: 'bg.png', fileId: 'old', approved: true });
+    photo.type = 'remotion';
+    const config = structuredClone(animationPresets[0]!.config);
+    config.background = { ...config.background, kind: 'image', slot: 1 };
+    photo.animation = {
+      id: 'anim',
+      startFrame: 210,
+      endFrame: 360,
+      mode: 'replace',
+      config,
+      assets: ['A02', 'bg'],
+    };
+    const before = structuredClone(c);
+    c.assets[c.assets.length - 1] = replaceAssetFile(c.assets.at(-1)!, 'new');
+    expect(animationAssetEditIssues(before, c)).toEqual([]);
+    expect(c.assets.at(-1)?.versions).toEqual(['old']);
+    before.shots.find((s) => s.id === photo.id)!.animationJob = 'rendered';
+    expect(animationAssetEditIssues(before, c)).toEqual([expect.stringContaining('locked')]);
+  });
+});

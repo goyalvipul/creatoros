@@ -25,6 +25,9 @@ import { sql } from '@creatoros/db';
 import { z } from 'zod';
 import {
   type Campaign,
+  ugcImagePlanSchema,
+  ugcImageProvenanceSchema,
+  validateImageDependencies,
   type Shot,
   type VoiceSelection,
   audioRoute,
@@ -43,7 +46,6 @@ import {
   canonicalAnimationJson,
   promotePhotoAnimations,
   campaignAssetsReady,
-  isAnimationAsset,
   animationAssetEditIssues,
   smartPlanIssues,
   type SmartPlan,
@@ -80,6 +82,9 @@ const asset = z
     path: z.string().min(1).max(500),
     fileId: uuid.optional(),
     approved: z.boolean().optional(),
+    imagePlan: ugcImagePlanSchema.optional(),
+    provenance: ugcImageProvenanceSchema.optional(),
+    versions: z.array(uuid).max(20).optional(),
   })
   .passthrough();
 const shot = z
@@ -398,6 +403,13 @@ export async function getUgcWorkspace(ctx: Ctx, brandId: string) {
 export async function saveUgcWorkspace(ctx: Ctx, brandId: string, input: z.infer<typeof ugcSaveInput>) {
   await brandCheck(ctx, brandId);
   const cs = parseCampaigns(input.campaignsJson);
+  for (const c of cs) {
+    try {
+      validateImageDependencies(c.assets);
+    } catch (e) {
+      throw badRequest(String(e));
+    }
+  }
   await validateLinks(ctx, brandId, cs);
   // The existing revision compare-and-swap prevents a concurrent save from bypassing this check.
   const previous = input.revision !== 0 ? await workspace(ctx, brandId) : undefined;
@@ -412,6 +424,24 @@ export async function saveUgcWorkspace(ctx: Ctx, brandId: string, input: z.infer
     }
   }
   for (const c of cs) {
+    const old = previous?.campaigns.find((x) => x.id === c.id);
+    for (const a of c.assets) {
+      const before = old?.assets.find((x) => x.id === a.id);
+      if (
+        a.imagePlan?.action === 'original' &&
+        a.approved &&
+        !a.provenance?.confirmed &&
+        (!before?.approved || before.fileId !== a.fileId)
+      )
+        throw badRequest('Confirm genuine product photo provenance for ' + a.id);
+      if (
+        a.fileId !== before?.fileId &&
+        a.provenance &&
+        before?.provenance &&
+        JSON.stringify(a.provenance) === JSON.stringify(before.provenance)
+      )
+        throw badRequest('Replacement original needs fresh provenance.');
+    }
     const existing = new Set(c.assets.map((a) => a.id));
     // Drafts and animation bindings must never point to a removed asset. H3 historical
     // references are checked above rather than changing legacy import semantics.
@@ -437,7 +467,6 @@ export async function saveUgcWorkspace(ctx: Ctx, brandId: string, input: z.infer
         c.assets
           .filter(
             (a) =>
-              isAnimationAsset(a) &&
               a.fileId &&
               !previous?.campaigns
                 .find((x) => x.id === c.id)
@@ -455,7 +484,7 @@ export async function saveUgcWorkspace(ctx: Ctx, brandId: string, input: z.infer
       )})`,
     );
     if (r.rows.length !== animationFiles.length)
-      throw badRequest('Animation assets must be indexed images owned by this organization.');
+      throw badRequest('Campaign assets must be indexed images owned by this organization.');
   }
   const data = JSON.stringify(cs);
   const r =
@@ -481,6 +510,11 @@ export async function startUgcRun(ctx: Ctx, brandId: string, input: z.infer<type
     const w = await workspace(scoped, brandId, true);
     if (w.revision !== input.revision || active(w.run))
       throw conflict('Campaign changed or production is already active.');
+    const pendingAssets = await scoped.db.execute(
+      sql`select id from ugc_asset_jobs where org_id=${ctx.orgId} and brand_id=${brandId} and campaign_id=${input.campaignId} and state in ('WAITING','GENERATING','REVIEWING') limit 1`,
+    );
+    if (pendingAssets.rows.length)
+      throw conflict('Finish or cancel pending image generation before rendering.');
     const c = w.campaigns.find((x) => x.id === input.campaignId);
     if (!c || !c.rightsConfirmed) throw badRequest('Select a campaign and confirm usage rights.');
     if (['complete', 'videos'].includes(input.mode)) {

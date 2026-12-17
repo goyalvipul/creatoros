@@ -8,6 +8,7 @@ import { UgcRunStatus, UgcMediaVideo } from './ugc-ux';
 import { api, post, useApi } from '@/lib/api';
 import { Button, Card, CardTitle, Input, Field, Select, Notice, Textarea, Dialog } from '@/components/ui';
 import { LibraryImage } from '@/components/library-image';
+import { AssetCardControls, activeAssetJob, type AssetJobBoard } from './ugc-asset-card-controls';
 import { ProfileUpload, ProfileLibraryPicker } from '../settings/creator-production-assets';
 import {
   filename,
@@ -15,6 +16,10 @@ import {
   parseV2,
   animationRenderKey,
   campaignAssetsReady,
+  hydrateImagePlans,
+  mergeImagePlans,
+  replaceAssetFile,
+  validateImageDependencies,
   campaignAssetUsage,
   isAnimationAsset,
   type AnimationAssetKind,
@@ -149,6 +154,10 @@ export function UgcV2Studio({
   const [syncError, setSyncError] = useState('');
   const [saving, setSaving] = useState(false);
   const serverPath = '/comfy/ugc/workspaces/' + brandId;
+  const assetBoard = useApi<AssetJobBoard>(serverPath + '/asset-jobs', {
+    refreshInterval: tab === 'Assets' ? 3000 : 10000,
+    keepPreviousData: false,
+  });
   const running = shared?.run?.status === 'QUEUED' || shared?.run?.status === 'RUNNING';
   const [captionDownload, setCaptionDownload] = useState<{ runId: string; campaignId: string } | null>(null);
   const downloadedCaptionRun = useRef('');
@@ -453,15 +462,36 @@ export function UgcV2Studio({
   }
   function asset(id: string, aid: string, fileId: string) {
     const c = get(id);
-    const usage = campaignAssetUsage(c);
-    if (
-      usage.locked.has(aid) ||
-      (usage.used.has(aid) && c.assets.some((a) => a.id === aid && isAnimationAsset(a) && a.fileId))
-    )
-      throw Error(
-        'This image is already used. Add a new image and replace the individual scene slot instead.',
-      );
-    patch(id, { assets: c.assets.map((a) => (a.id === aid ? { ...a, fileId, approved: false } : a)) });
+    if (campaignAssetUsage(c).locked.has(aid))
+      throw Error('Locked by rendered footage. Add a new image and replace the scene slot.');
+    patch(id, { assets: c.assets.map((a) => (a.id === aid ? replaceAssetFile(a, fileId) : a)) });
+  }
+  function patchAsset(id: string, aid: string, p: Partial<Campaign['assets'][number]>) {
+    const c = get(id);
+    const assets = c.assets.map((a) => (a.id === aid ? { ...a, ...p } : a));
+    validateImageDependencies(assets);
+    patch(id, { assets });
+  }
+  async function queueAsset(id: string, aid?: string, correction = '') {
+    await run(aid ? 'Queueing ' + aid : 'Queueing missing images', async () => {
+      await post(serverPath + '/asset-jobs', {
+        revision: revision.current,
+        campaignId: id,
+        assetId: aid,
+        correction,
+        maxImages: 20,
+      });
+      adopt(await api<SharedWorkspace>(serverPath));
+      await assetBoard.mutate();
+      setNote('Image request queued. Approve each returned image before dependent scenes proceed.');
+    });
+  }
+  async function controlAsset(jobId: string, action: 'cancel' | 'select') {
+    await run(action === 'cancel' ? 'Cancelling image request' : 'Selecting candidate', async () => {
+      await post(serverPath + '/asset-jobs/control', { jobId, action });
+      adopt(await api<SharedWorkspace>(serverPath));
+      await assetBoard.mutate();
+    });
   }
   function addAnimationAsset(id: string, fileId: string, name: string, kind: AnimationAssetKind) {
     const c = get(id);
@@ -1232,7 +1262,10 @@ export function UgcV2Studio({
                 if (f.size > 5 * 1024 * 1024) throw Error('JSON too large');
                 const incoming = parseV2(JSON.parse(await f.text()));
                 save([
-                  ...current.current,
+                  ...current.current.map((c) => {
+                    const match = incoming.find((x) => x.id === c.id);
+                    return match ? mergeImagePlans(c, match) : c;
+                  }),
                   ...incoming.filter((x) => !current.current.some((c) => c.id === x.id)),
                 ]);
                 liveJobs.current = [];
@@ -2050,6 +2083,58 @@ export function UgcV2Studio({
                 {' '}
                 <Card>
                   <CardTitle>Asset registry</CardTitle>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button
+                      size="sm"
+                      disabled={disabled}
+                      onClick={() =>
+                        void run('Recovering image prompts', async () => {
+                          const recovered = hydrateImagePlans(get(c.id));
+                          patch(c.id, { assets: recovered.assets });
+                          setNote(
+                            'Recovered saved image prompts and dependencies without changing linked assets.',
+                          );
+                        })
+                      }
+                    >
+                      Recover prompts from imported JSON
+                    </Button>
+                    <Button
+                      disabled={
+                        disabled ||
+                        !c.assets.some(
+                          (a) =>
+                            !a.fileId &&
+                            ['generate', 'cutout', 'composite'].includes(a.imagePlan?.action ?? ''),
+                        )
+                      }
+                      onClick={() => {
+                        if (
+                          window.confirm(
+                            'Queue missing generated images and product cutouts? Each generated image uses one image task and a review task. Requests wait for approved dependencies. No paid API fallback.',
+                          )
+                        )
+                          void queueAsset(c.id);
+                      }}
+                    >
+                      Generate missing images
+                    </Button>
+                    {assetBoard.data && (
+                      <p className="text-xs text-muted">
+                        Daily available: {Math.max(0, assetBoard.data.headroom.images)} image tasks ·{' '}
+                        {Math.max(0, assetBoard.data.headroom.tasks)} total tasks.{' '}
+                        {
+                          assetBoard.data.jobs.filter((j) => j.campaignId === c.id && activeAssetJob(j))
+                            .length
+                        }{' '}
+                        active asset requests.
+                      </p>
+                    )}
+                    {assetBoard.error && (
+                      <p className="text-xs text-bad">Image queue unavailable: {assetBoard.error.message}</p>
+                    )}
+                  </div>
+
                   <p className="text-xs text-muted">
                     Exact filename matches only. Review each thumbnail before approval. Existing creator
                     reference is inherited when selected.
@@ -2131,7 +2216,7 @@ export function UgcV2Studio({
                               </div>
                             )}
                             <p className="break-all font-mono text-xs text-muted">{filename(a.path)}</p>
-                            {isAnimationAsset(a) && (
+                            {isAnimationAsset(a) && !campaignAssetUsage(c).used.has(a.id) && (
                               <Button
                                 size="sm"
                                 disabled={
@@ -2157,9 +2242,38 @@ export function UgcV2Studio({
                                 Remove unused animation asset
                               </Button>
                             )}
-                            {campaignAssetUsage(c).locked.has(a.id) && (
-                              <p className="text-xs text-muted">Locked by generated footage</p>
+                            {isAnimationAsset(a) && campaignAssetUsage(c).used.has(a.id) && (
+                              <p className="text-xs text-muted">
+                                Used by{' '}
+                                {c.shots
+                                  .filter(
+                                    (s) =>
+                                      s.animation?.assets.includes(a.id) ||
+                                      s.photo === a.id ||
+                                      s.references.some((r) => r.asset_id === a.id),
+                                  )
+                                  .map((s) => s.id)
+                                  .join(', ') || 'saved edit or image dependency'}{' '}
+                                · cannot remove while referenced.
+                              </p>
                             )}
+                            {campaignAssetUsage(c).locked.has(a.id) && (
+                              <p className="text-xs text-muted">Locked by rendered footage or saved edit</p>
+                            )}
+                            <AssetCardControls
+                              key={a.id + ':' + (a.fileId ?? 'missing')}
+                              asset={a}
+                              campaign={c}
+                              brandId={brandId}
+                              jobs={assetBoard.data?.jobs ?? []}
+                              disabled={disabled}
+                              onPatch={(p) => patchAsset(c.id, a.id, p)}
+                              onReplace={(fileId) => asset(c.id, a.id, fileId)}
+                              onUploadBusy={setUploading}
+                              onGenerate={(correction) => void queueAsset(c.id, a.id, correction)}
+                              onControl={(jobId, action) => void controlAsset(jobId, action)}
+                              onPreview={setExpandedAsset}
+                            />
 
                             <div className="flex flex-wrap items-center justify-between gap-2">
                               <Button
@@ -2167,7 +2281,9 @@ export function UgcV2Studio({
                                 disabled={
                                   disabled ||
                                   campaignAssetUsage(c).locked.has(a.id) ||
-                                  (isAnimationAsset(a) && !!a.fileId && campaignAssetUsage(c).used.has(a.id))
+                                  !!assetBoard.data?.jobs.some(
+                                    (j) => j.campaignId === c.id && j.assetId === a.id && activeAssetJob(j),
+                                  )
                                 }
                                 onClick={() => setPick(a.id)}
                               >
@@ -2178,7 +2294,13 @@ export function UgcV2Studio({
                                   <input
                                     type="checkbox"
                                     checked={!!a.approved}
-                                    disabled={disabled || campaignAssetUsage(c).locked.has(a.id)}
+                                    disabled={
+                                      disabled ||
+                                      campaignAssetUsage(c).locked.has(a.id) ||
+                                      (!!a.imagePlan &&
+                                        a.imagePlan.action === 'original' &&
+                                        !a.provenance?.confirmed)
+                                    }
                                     onChange={(e) =>
                                       patch(c.id, {
                                         assets: get(c.id).assets.map((x) =>
@@ -2208,12 +2330,8 @@ export function UgcV2Studio({
                         disabled={
                           disabled ||
                           campaignAssetUsage(c).locked.has(pick) ||
-                          c.assets.some(
-                            (a) =>
-                              a.id === pick &&
-                              isAnimationAsset(a) &&
-                              !!a.fileId &&
-                              campaignAssetUsage(c).used.has(a.id),
+                          !!assetBoard.data?.jobs.some(
+                            (j) => j.campaignId === c.id && j.assetId === pick && activeAssetJob(j),
                           )
                         }
                         onAdded={(id) => {

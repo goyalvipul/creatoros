@@ -182,6 +182,7 @@ export async function createAgentTask(
       engine?: string | null;
     };
   },
+  ugcAssetJobId?: string,
 ) {
   const input = agentTaskInput.parse(raw);
   return ctx.db.transaction(async (tx) => {
@@ -264,10 +265,24 @@ export async function createAgentTask(
       )
         throw badRequest('Asset candidates must come from the current creator-approved catalogue.');
     }
+    const ugcReview =
+      ugcAssetJobId &&
+      input.taskType === 'IMAGE_REVIEW' &&
+      rows(
+        await tx.execute(sql`
+      select j.id from ugc_asset_jobs j join agent_tasks t on t.id=j.task_id and t.org_id=j.org_id
+      where j.id=${ugcAssetJobId} and j.org_id=${ctx.orgId} and j.owner_id=${ctx.userId}
+      and j.brand_id=${input.brandId} and j.state='REVIEWING' and j.review_task_id is null
+      and j.file_id=${input.fileId} and t.state='COMPLETED' and t.task_type='IMAGE_GENERATION'
+      and t.project_id=${input.projectId} and t.result->>'fileId'=${input.fileId}
+    `),
+      ).length > 0;
     if (input.taskType === 'IMAGE_REVIEW') {
-      if (!binding && !playground) throw badRequest('Image review requires an assigned agent run.');
+      if (!binding && !playground && !ugcReview)
+        throw badRequest('Image review requires an assigned agent run.');
       if (
         !(binding && (await isRunImage(scoped, binding.runId, input.projectId, input.fileId))) &&
+        !ugcReview &&
         !(await isApprovedAgentAsset(scoped, input.brandId, input.fileId))
       )
         throw badRequest(
@@ -681,7 +696,13 @@ export async function finishAgentTask(
     if (result.taskType === 'IMAGE_GENERATION') {
       if (
         task.input.taskType === 'IMAGE_GENERATION' &&
-        (task.run_state || task.playground) &&
+        (task.run_state ||
+          task.playground ||
+          rows(
+            await db.execute(
+              sql`select id from ugc_asset_jobs where task_id=${requestId} and org_id=${auth.ctx.orgId}`,
+            ),
+          ).length > 0) &&
         task.input.referenceFileIds.some((id) => !task.retrieved_image_ids.includes(id))
       )
         throw conflict('Retrieve the assigned reference images before completing generation.');

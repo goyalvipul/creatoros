@@ -16,10 +16,24 @@ test('UGC scene animation editor fits its container and adds an independent back
     product: 'Perfume',
     creator: 'Creator',
     duration: 5,
-    rightsConfirmed: true,
+    rightsConfirmed: false,
     source: {},
     assets: [
-      { id: 'product', kind: 'product_original', path: 'product.png', fileId: product, approved: true },
+      {
+        id: 'product',
+        kind: 'original_product_photo',
+        path: 'product.png',
+        fileId: product,
+        approved: false,
+        imagePlan: {
+          action: 'original',
+          prompt: 'Genuine product photo',
+          references: [],
+          sources: [],
+          aspect: '1:1',
+          role: 'product',
+        },
+      },
     ],
     shots: [
       {
@@ -83,6 +97,17 @@ test('UGC scene animation editor fits its container and adds an independent back
   await page.goto('/comfy#ugc');
   await page
     .getByRole('navigation', { name: 'UGC workspace' })
+    .getByRole('button', { name: /Assets/ })
+    .click();
+  const card = page.getByTestId('asset-actions-product');
+  await expect(card).toBeVisible();
+  await expect(page.getByText('Approve reference', { exact: true })).toHaveCount(0);
+  await expect(page.getByText('Confirm genuine photo and usage rights', { exact: true })).toHaveCount(0);
+  await expect(page.getByText('Confirm usage rights for this campaign', { exact: true })).toHaveCount(0);
+  await expect(card.locator('..').getByText('Ready', { exact: true })).toBeVisible();
+
+  await page
+    .getByRole('navigation', { name: 'UGC workspace' })
     .getByRole('button', { name: /Storyboard/ })
     .click();
   const scene = page.getByTestId('ugc-scene-animation');
@@ -96,7 +121,7 @@ test('UGC scene animation editor fits its container and adds an independent back
   await page.setViewportSize({ width: 1440, height: 900 });
   await scene.getByRole('button', { name: 'Select additional images from Library' }).click();
   await scene.getByRole('button', { name: 'Add reference', exact: true }).click();
-  await scene.getByRole('button', { name: 'Approve image', exact: true }).click();
+  await expect(scene.getByRole('button', { name: 'Approve image', exact: true })).toHaveCount(0);
   await scene.getByRole('button', { name: 'Close Library' }).click();
   await editor.getByLabel('Background', { exact: true }).selectOption('image');
   const slot = editor.getByRole('slider', { name: 'Background image slot' });

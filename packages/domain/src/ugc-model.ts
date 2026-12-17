@@ -142,9 +142,7 @@ export function imageDependencies(c: Campaign, a: Asset) {
     .filter((x): x is Asset => !!x);
 }
 export function imageDependencyReady(c: Campaign, a: Asset) {
-  return imageDependencies(c, a).every(
-    (x) => x.fileId && x.approved && (x.imagePlan?.action !== 'original' || x.provenance?.confirmed),
-  );
+  return imageDependencies(c, a).every((x) => !!x.fileId);
 }
 export function imageAssetSnapshot(c: Campaign, a: Asset) {
   return canonicalAnimationJson([
@@ -169,11 +167,11 @@ export function mergeImagePlans(existing: Campaign, incoming: Campaign): Campaig
   return { ...existing, assets };
 }
 export function replaceAssetFile(a: Asset, fileId: string): Asset {
-  if (a.fileId === fileId) return a;
+  if (a.fileId === fileId) return { ...a, approved: true };
   return {
     ...a,
     fileId,
-    approved: false,
+    approved: true,
     provenance: undefined,
     versions: [...new Set([...(a.versions ?? []), ...(a.fileId ? [a.fileId] : [])])]
       .filter((id) => id !== fileId)
@@ -269,6 +267,7 @@ export type Shot = {
   clipGain?: number;
   narrationGain?: number;
   audioDirty?: boolean;
+  imageDirty?: boolean;
   diagnostic?: AudioDiagnostic;
   diagnosticJob?: string;
   audioReceipt?: { name: string; workerId: string; voiceJob: string };
@@ -408,7 +407,13 @@ export function parseV2(raw: unknown): Campaign[] {
         (s.durationSec !== undefined && s.durationSec !== durationSec)
       )
         throw Error('Shot length must be 1–10 seconds and match its interval');
-      const mode = s.audio_mode;
+      const mode =
+        s.audio_mode ??
+        (type === 'remotion'
+          ? typeof s.audio_script === 'string' && s.audio_script.trim()
+            ? 'vo'
+            : 'nat'
+          : undefined);
       if (mode !== 'dialogue' && mode !== 'vo' && mode !== 'nat') throw Error('Unknown audio mode');
       if (type !== 'h3' && mode === 'dialogue') throw Error('Non-H3 scenes cannot have lip-synced dialogue');
       const references =
@@ -460,7 +465,12 @@ export function parseV2(raw: unknown): Campaign[] {
         endSec,
         durationSec,
         mode,
-        script: mode === 'nat' ? '' : str(s.audio_script, 'speech', 4000),
+        script:
+          mode === 'nat'
+            ? ''
+            : type === 'remotion' && (s.audio_script === undefined || s.audio_script === '')
+              ? ''
+              : str(s.audio_script, 'speech', 4000),
         prompt: type === 'h3' ? str(s.h3_prompt, 'H3 prompt') : '',
         references,
         firstFrame,
@@ -538,7 +548,7 @@ export function renderReferences(c: Campaign, s: Shot, identity?: string) {
   return selected.map((r) => {
     const a = c.assets.find((a) => a.id === r.asset_id);
     const fileId = a?.fileId || (a?.kind === 'creator_reference' ? identity : undefined);
-    if (!fileId || !a?.approved) throw Error('Approve and bind ' + r.asset_id);
+    if (!fileId) throw Error('Add image ' + r.asset_id);
     return { fileId, role: r.role, target: r.target };
   });
 }
@@ -664,6 +674,41 @@ export function selectSpeechTake(s: Shot, jobId: string): Partial<Shot> {
   };
 }
 
+/** Prefer an explicit campaign choice, then a remembered enabled worker, then the
+ * requested RTX 3090 default. Never silently reroute an explicitly selected worker. */
+export function defaultH3Worker(
+  explicit: string | undefined,
+  remembered: string | undefined,
+  workers: readonly { id: string; label: string; enabled: boolean }[],
+): string | undefined {
+  const enabled = workers.filter((w) => w.enabled);
+  if (explicit) return enabled.find((w) => w.id === explicit)?.id;
+  if (remembered && enabled.some((w) => w.id === remembered)) return remembered;
+  const preferred = enabled.filter((w) => /\bRTX\s*3090\b/i.test(w.label));
+  return preferred.length === 1 ? preferred[0]!.id : enabled.length === 1 ? enabled[0]!.id : undefined;
+}
+/** Only Mehak gets this fallback, and only an exact known voice revision. Creator
+ * production defaults and per-campaign/per-shot overrides take precedence. */
+export function mehakVoiceDefault(
+  creator: string,
+  workers: readonly {
+    id: string;
+    label: string;
+    available: boolean;
+    profiles: readonly { id: string; name: string; revision: string }[];
+  }[],
+): (VoiceSelection & { speed: number }) | undefined {
+  if (!/^mehak(?:\s|$)/i.test(creator.trim())) return undefined;
+  const matches = workers
+    .filter((w) => w.available && /\bRTX\s*3060\b/i.test(w.label))
+    .flatMap((w) =>
+      w.profiles
+        .filter((v) => v.name === 'mehak-sound' && v.revision.startsWith('fa5658dc'))
+        .map((v) => ({ workerId: w.id, profileId: v.id, profileRevision: v.revision, speed: 1 })),
+    );
+  return matches.length === 1 ? matches[0] : undefined;
+}
+
 /** A shot override is an exact worker/profile/revision tuple, never a name match. */
 export function resolveVoiceSelection(
   c: Campaign,
@@ -717,6 +762,7 @@ export function smartFingerprint(c: Campaign): string {
       s.narrationGain,
       s.audioDirty,
       s.prompt,
+      ...(s.imageDirty ? ['changed-images'] : []),
       ...(s.type === 'remotion' ? [s.animationJob, animationRenderKey(c, s)] : []),
     ]),
     ...(c.animationPlan?.length ? [canonicalAnimationJson(c.animationPlan)] : []),
@@ -848,12 +894,10 @@ export type AssemblyIssue = {
 };
 export function assemblyIssues(
   c: Campaign,
-  rights: boolean,
   voiceReady: (s: Shot) => boolean,
   videoStatus: (s: Shot) => string | undefined,
 ): AssemblyIssue[] {
   const out: AssemblyIssue[] = [];
-  if (!rights) out.push({ message: 'Confirm campaign usage rights.', action: 'settings' });
   if (!c.projectId) out.push({ message: 'Production project is missing.', action: 'settings' });
   for (const s of c.shots) {
     const add = (message: string, action: AssemblyIssue['action']) =>
@@ -865,10 +909,10 @@ export function assemblyIssues(
       if (
         !s.animation ||
         requiredAnimationSlots(s.animation.config).some(
-          (i) => !c.assets.some((a) => a.id === s.animation!.assets[i] && a.approved && a.fileId),
+          (i) => !c.assets.some((a) => a.id === s.animation!.assets[i] && a.fileId),
         )
       )
-        add('Approve animation image bindings.', 'assets');
+        add('Add missing animation images.', 'assets');
       if (
         !s.animationJob ||
         s.animationRenderKey !== animationRenderKey(c, s) ||
@@ -878,8 +922,8 @@ export function assemblyIssues(
       continue;
     }
     if (s.type === 'photo') {
-      if (!c.assets.some((a) => a.id === s.photo && a.fileId && a.approved))
-        add('Original photo needs binding and approval.', 'assets');
+      if (!c.assets.some((a) => a.id === s.photo && a.fileId))
+        add('Add the original product photo.', 'assets');
       continue;
     }
     if (s.pending) {
@@ -895,6 +939,10 @@ export function assemblyIssues(
         'Video status: ' + (videoStatus(s) ?? 'unverified') + '.',
         videoStatus(s) === 'FAILED' || videoStatus(s) === 'CANCELLED' ? 'render' : 'queue',
       );
+      continue;
+    }
+    if (s.imageDirty) {
+      add('Reference images changed. Regenerate this shot; previous take is preserved.', 'render');
       continue;
     }
     if (s.audioDirty) {
@@ -1032,11 +1080,9 @@ export function campaignAssetUsage(c: Campaign) {
       (x): x is string => !!x,
     );
     refs.forEach((id) => used.add(id));
-    if (s.job || s.pending || s.previousJobs?.length) refs.forEach((id) => locked.add(id));
+    if (s.pending) refs.forEach((id) => locked.add(id));
     if (s.animation) {
       clip(s.animation);
-      if (s.animationJob)
-        requiredAnimationSlots(s.animation.config).forEach((i) => locked.add(s.animation!.assets[i]!));
     }
   }
   (c.animationPlan ?? []).forEach(clip);
@@ -1048,24 +1094,13 @@ export function campaignAssetUsage(c: Campaign) {
     draft?.tracks.forEach((t) => {
       if (t.kind === 'photo') used.add(t.assetId);
     });
-    draft?.animations?.forEach((a) => {
-      clip(a);
-      requiredAnimationSlots(a.config).forEach((i) => locked.add(a.assets[i]!));
-    });
+    draft?.animations?.forEach(clip);
   }
-  // Retain the conservative lock on original campaign inputs after H3 admission.
-  // Only newly registered animation media can be freely edited.
-  if (c.shots.some((s) => s.job || s.pending || s.previousJobs?.length))
-    c.assets.filter((a) => !isAnimationAsset(a)).forEach((a) => locked.add(a.id));
   return { used, locked };
 }
 export function campaignAssetsReady(c: Campaign) {
   const { used } = campaignAssetUsage(c);
-  return c.assets.every(
-    (a) =>
-      (isAnimationAsset(a) && !used.has(a.id)) ||
-      !!(a.approved && a.fileId && (a.imagePlan?.action !== 'original' || a.provenance?.confirmed)),
-  );
+  return c.assets.every((a) => (isAnimationAsset(a) && !used.has(a.id)) || !!a.fileId);
 }
 export function animationAssetEditIssues(before: Campaign, after: Campaign): string[] {
   const errors: string[] = [];
@@ -1079,7 +1114,52 @@ export function animationAssetEditIssues(before: Campaign, after: Campaign): str
       locked.has(a.id) &&
       (!n || n.fileId !== a.fileId || n.approved !== a.approved || n.kind !== a.kind || n.path !== a.path)
     )
-      errors.push('Asset ' + a.path + ' is locked by generated footage. Add a new image instead.');
+      errors.push(
+        'Asset ' + a.path + ' has an uncertain submission. Reconcile the shot before replacing its image.',
+      );
   }
   return errors;
+}
+
+/** Updating a draft binding does not mutate historical job inputs or exported files.
+ * Keep the selected take for preview, but mark only affected H3 shots for rerender. */
+export function reconcileAssetChanges(before: Campaign, after: Campaign): Campaign {
+  const previous = new Map(before.assets.map((a) => [a.id, a]));
+  const changed = new Set(
+    after.assets
+      .filter((a) => previous.has(a.id) && previous.get(a.id)?.fileId !== a.fileId)
+      .map((a) => a.id),
+  );
+  if (!changed.size) return after;
+  const assets = after.assets.map((a) => {
+    const old = previous.get(a.id);
+    if (!old || !changed.has(a.id)) return a;
+    return {
+      ...a,
+      versions: [
+        ...new Set([...(a.versions ?? []), ...(old.versions ?? []), ...(old.fileId ? [old.fileId] : [])]),
+      ]
+        .filter((id) => id !== a.fileId)
+        .slice(-20),
+    };
+  });
+  const shots = after.shots.map((s) => {
+    const actual = s.references
+      .filter((r) => r.target === 'start_frame' || r.target === 'model_reference')
+      .filter(
+        (r) => defaultBinding(s) !== 'i2v' || (r.target === 'start_frame' && r.asset_id === s.firstFrame),
+      );
+    const old = before.shots.find((x) => x.id === s.id);
+    if (s.type === 'h3' && s.job && old?.job === s.job && actual.some((r) => changed.has(r.asset_id)))
+      return { ...s, imageDirty: true, accepted: false };
+    if (
+      (s.type === 'photo' && s.photo && changed.has(s.photo)) ||
+      (s.type === 'remotion' &&
+        s.animation &&
+        requiredAnimationSlots(s.animation.config).some((i) => changed.has(s.animation!.assets[i]!)))
+    )
+      return { ...s, accepted: false };
+    return s;
+  });
+  return { ...after, assets, shots, review: [] };
 }

@@ -58,7 +58,9 @@ test('setup wizard: owner, brand/channel/account, skip devices, finish', async (
   await page.getByRole('button', { name: 'Finish setup' }).click();
 
   await expect(page).toHaveURL('/');
-  await expect(page.getByRole('heading', { level: 1 })).toContainText('Hello, Vipul');
+  await expect(page.getByRole('heading', { level: 1 })).toContainText(
+    /(?:Hello|Good morning|Good afternoon|Good evening), Vipul/,
+  );
   expect(problems).toEqual([]);
 });
 
@@ -88,7 +90,9 @@ test('sign out, wrong password fails, correct password signs in', async ({ page 
 
   await page.getByLabel('Password').fill(OWNER.password);
   await page.getByRole('button', { name: 'Sign in' }).click();
-  await expect(page.getByRole('heading', { level: 1 })).toContainText('Hello');
+  await expect(page.getByRole('heading', { level: 1 })).toContainText(
+    /Hello|Good morning|Good afternoon|Good evening/,
+  );
 });
 
 test('protected pages redirect to login when signed out and return after sign-in', async ({ browser }) => {

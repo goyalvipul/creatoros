@@ -6,18 +6,25 @@ import {
   type Asset,
   type ImagePlan,
   campaignAssetUsage,
+  canonicalAnimationJson,
   hydrateImagePlans,
   imageDependencies,
   imageDependencyReady,
   imageAssetSnapshot,
   imagePlanTarget,
   replaceAssetFile,
+  reconcileAssetChanges,
   validateImageDependencies,
 } from '@creatoros/domain/ugc-model';
 import { type Ctx, type Db, type ServiceEnv, systemCtx, badRequest, conflict, notFound } from './types';
 import { createDraftProject } from './projects';
 import { createAgentTask, agentCreatorContext } from './mcp-agent-tasks';
-import { agentTaskInput, agentTaskResult, imageReviewAccepted } from './agent-task-contract';
+import {
+  agentTaskInput,
+  agentTaskResult,
+  imageReviewAccepted,
+  mandatoryAssetChecks,
+} from './agent-task-contract';
 import { resourceHeadroom, imageFingerprint } from './agent-p0';
 import { readAgentFileBytes } from './agent-file';
 import { importBinaryMedia } from './gateway-media';
@@ -123,7 +130,6 @@ export async function queueUgcAssets(ctx: Ctx, brandId: string, input: z.infer<t
     if (index < 0) throw notFound('Campaign');
     const c = hydrateImagePlans(w.campaigns[index]!);
     w.campaigns[index] = c;
-    if (!c.rightsConfirmed) throw badRequest('Confirm campaign usage rights first.');
     const locked = campaignAssetUsage(c).locked;
     const targets = c.assets.filter((a) =>
       input.assetId
@@ -167,9 +173,10 @@ export async function queueUgcAssets(ctx: Ctx, brandId: string, input: z.infer<t
     const queued: string[] = [];
     for (const a of targets) {
       const jobId = randomUUID();
+      const correction = await retryCorrection(scoped, brandId, c, a, input.correction);
       const result =
         await tx.execute(sql`insert into ugc_asset_jobs(id,org_id,brand_id,owner_id,campaign_id,asset_id,state,plan,correction,detail)
-   values(${jobId},${ctx.orgId},${brandId},${ctx.userId},${c.id},${a.id},'WAITING',${JSON.stringify({ imagePlan: a.imagePlan, target: imagePlanTarget(a) })}::jsonb,${input.correction},'Waiting for approved dependencies')
+   values(${jobId},${ctx.orgId},${brandId},${ctx.userId},${c.id},${a.id},'WAITING',${JSON.stringify({ imagePlan: a.imagePlan, target: imagePlanTarget(a) })}::jsonb,${correction},'Waiting for reference images')
    on conflict do nothing returning id`);
       if (result.rows.length) queued.push(jobId);
     }
@@ -177,6 +184,56 @@ export async function queueUgcAssets(ctx: Ctx, brandId: string, input: z.infer<t
     await persist(scoped, brandId, w);
     return { queued, revision: w.revision + 1 };
   });
+}
+// A retry is a deliberate user action, never an automatic extra paid generation.
+function reviewFeedback(raw: unknown, required: readonly string[] = []) {
+  const parsed = agentTaskResult.safeParse(raw);
+  if (!parsed.success || parsed.data.taskType !== 'IMAGE_REVIEW') return '';
+  const review = parsed.data;
+  const failures = review.checks.filter(
+    (c) =>
+      c.status === 'FAIL' ||
+      c.status === 'UNCERTAIN' ||
+      (required.includes(c.criterion) && c.status !== 'PASS'),
+  );
+  return [review.correction, ...failures.map((c) => c.criterion + ': ' + c.evidence)]
+    .filter(Boolean)
+    .join('\n')
+    .slice(0, 2000);
+}
+async function retryCorrection(ctx: Ctx, brandId: string, c: Campaign, a: Asset, correction: string) {
+  // Only reuse feedback for the latest rejected attempt with the same image plan.
+  // Do not resurrect stale corrections after a successful attempt or a prompt edit.
+  const prior = rows<{ state: string; plan: { imagePlan: ImagePlan }; result: unknown; input: unknown }>(
+    await ctx.db
+      .execute(sql`select j.state,j.plan,r.result,r.input from ugc_asset_jobs j left join agent_tasks r on r.id=j.review_task_id
+    where j.org_id=${ctx.orgId} and j.brand_id=${brandId} and j.owner_id=${ctx.userId} and j.campaign_id=${c.id} and j.asset_id=${a.id}
+    order by j.created_at desc,j.id desc limit 1`),
+  )[0];
+  const input = agentTaskInput.safeParse(prior?.input);
+  const required =
+    input.success && input.data.taskType === 'IMAGE_REVIEW'
+      ? [...mandatoryAssetChecks(input.data.role, input.data.faceless), ...input.data.requiredChecks]
+      : [];
+  const feedback =
+    prior?.state === 'REJECTED' &&
+    canonicalAnimationJson(prior.plan.imagePlan) === canonicalAnimationJson(a.imagePlan)
+      ? reviewFeedback(prior.result, required)
+      : '';
+  return [correction.trim(), feedback ? 'Previous image review: ' + feedback : '']
+    .filter(Boolean)
+    .join('\n')
+    .slice(0, 2000);
+}
+function sceneImageContext(c: Campaign, a: Asset) {
+  const shot = c.shots.find((s) => s.firstFrame === a.id);
+  if (!shot) return '';
+  return [
+    'This is the opening still of ' + shot.id + ', not the completed video or its end frame.',
+    'Freeze the exact physical state described by the image prompt BEFORE motion begins. The following video direction is context only; never override the still prompt with later actions:',
+    shot.prompt.slice(0, 1800),
+    'Leave the intended moving parts, hands, and product accessible for the next action.',
+  ].join('\n');
 }
 async function status(ctx: Ctx, j: Job, state: string, detail: string) {
   await ctx.db.execute(
@@ -210,20 +267,22 @@ async function bindCandidate(ctx: Ctx, j: Job, w: Workspace, c: Campaign, a: Ass
   }
   await imageFingerprint(ctx.db, ctx.orgId, fileId);
   for (const dep of imageDependencies(c, a)) await imageFingerprint(ctx.db, ctx.orgId, dep.fileId!);
-  c.assets = c.assets.map((x) => (x.id === a.id ? { ...replaceAssetFile(x, fileId), approved: false } : x));
+  Object.assign(
+    c,
+    reconcileAssetChanges(c, {
+      ...c,
+      assets: c.assets.map((x) => (x.id === a.id ? replaceAssetFile(x, fileId) : x)),
+    }),
+  );
   c.review = [];
   await persist(ctx, j.brand_id, w);
-  await status(ctx, j, 'READY', 'Image linked to exact asset. Inspect and approve before use.');
+  await status(ctx, j, 'READY', 'Image ready. Automatically linked to the requested asset.');
 }
 async function advance(ctx: Ctx, w: Workspace, j: Job) {
   const c = w.campaigns.find((c) => c.id === j.campaign_id),
     a = c?.assets.find((a) => a.id === j.asset_id);
   if (!c || !a || !c.projectId) {
     await status(ctx, j, 'STALE', 'Campaign or asset removed.');
-    return;
-  }
-  if (!c.rightsConfirmed) {
-    await status(ctx, j, 'FAILED', 'Campaign rights authorization was withdrawn.');
     return;
   }
   if (['QUEUED', 'RUNNING'].includes(w.run?.status ?? '')) {
@@ -244,12 +303,9 @@ async function advance(ctx: Ctx, w: Workspace, j: Job) {
         ctx,
         j,
         'WAITING',
-        'Approve required images: ' +
+        'Add missing reference images: ' +
           imageDependencies(c, a)
-            .filter(
-              (x) =>
-                !x.fileId || !x.approved || (x.imagePlan?.action === 'original' && !x.provenance?.confirmed),
-            )
+            .filter((x) => !x.fileId)
             .map((x) => x.id)
             .join(', '),
       );
@@ -297,7 +353,7 @@ async function advance(ctx: Ctx, w: Workspace, j: Job) {
     const { profile } = await agentCreatorContext(ctx, j.brand_id, false);
     const canonical = profile?.reference_file_ids ?? [];
     if (plan.role === 'scene' && !canonical.length)
-      throw badRequest('Set approved canonical creator references first.');
+      throw badRequest('Select the canonical creator reference first.');
     const deps = imageDependencies(c, a);
     if (deps.some((x) => x.kind === 'creator_reference' && !canonical.includes(x.fileId!)))
       throw badRequest('Select the current canonical creator reference from the saved profile.');
@@ -315,7 +371,12 @@ async function advance(ctx: Ctx, w: Workspace, j: Job) {
         ' ' +
         c.product +
         ').',
-      plan.prompt,
+      'Deliver exactly the requested aspect ratio: ' +
+        plan.aspect +
+        '. No borders, captions, extra panels or decorative effects.',
+      'Required still image (highest priority for the scene): ' + plan.prompt,
+      sceneImageContext(c, a),
+      'Reference priority: canonical creator for face and permanent tattoos only; genuine product photos for exact SKU, packaging, label and proportions; environment for room layout, lighting and camera perspective; earlier frames for continuity only, never duplicate their composition or action unless explicitly requested. Do not add people, objects or tattoos merely because they appear in a reference.',
       'Canonical references are identity-only. ' +
         (plan.role === 'environment'
           ? 'Do not depict any person or product.'
@@ -328,7 +389,11 @@ async function advance(ctx: Ctx, w: Workspace, j: Job) {
           dependencies: deps.map((x) => ({ assetId: x.id, fileId: x.fileId, role: x.kind })),
         }),
       'Do not recreate an original product packshot; preserve exact visible SKU, geometry and label from supplied reference. No collages or watermarks.',
-      'Correction: ' + j.correction,
+      j.correction
+        ? 'Correct these specific issues from the previous attempt while retaining all other requirements: ' +
+          j.correction
+        : '',
+      'Before generating, inspect every attached reference and reconcile the product, physical state, framing and intended action. Aim for a believable product-led smartphone still. Keep brand spelling legible when visible; never invent claims, labels or product variants. Correct hand anatomy, object contact, scale, reflections and shadows. Preserve the creator identity only where visible, and do not invent new tattoos. For a background plate, keep the intended placement area clear. Generate one final candidate only. Inspect the actual result before uploading; report defects honestly, not a fabricated success.',
     ].join('\n');
     await createAgentTask(
       ctx,
@@ -390,7 +455,16 @@ async function advance(ctx: Ctx, w: Workspace, j: Job) {
       if (input.taskType !== 'IMAGE_REVIEW' || result.taskType !== 'IMAGE_REVIEW')
         throw Error('Review receipt mismatch.');
       if (!imageReviewAccepted(input, result)) {
-        await status(ctx, j, 'REJECTED', 'Candidate needs correction: ' + result.correction);
+        await status(
+          ctx,
+          j,
+          'REJECTED',
+          'Image needs another attempt: ' +
+            (reviewFeedback(result, [
+              ...mandatoryAssetChecks(input.role, input.faceless),
+              ...input.requiredChecks,
+            ]) || 'The image did not pass the required quality checks.'),
+        );
         return;
       }
       await bindCandidate(ctx, j, w, c, a, j.file_id);
@@ -435,8 +509,12 @@ async function advance(ctx: Ctx, w: Workspace, j: Job) {
         role,
         requirements: (plan.prompt + '\n' + j.correction).slice(0, 6000),
         requiredChecks: checks,
-        instructions:
-          'Inspect the actual candidate and every assigned image. Equipment includes exact product packaging, readable branding, geometry and action. Mark uncertain honestly. Assess environment, relevant hands/anatomy, wardrobe, identity and visual artifacts. Do not claim to verify an original photo from appearance alone.',
+        instructions: [
+          'Inspect the actual candidate and every assigned image. Judge the specific requested still, not attractiveness. Compare reference roles and opening physical state against the original generation instructions below.',
+          'Equipment includes exact SKU, packaging, readable brand where visible, geometry, physical contact and correct action. Reject duplicated prior shots when a different angle or action was requested, wrong open/closed state, extra fingers, invented tattoos, inconsistent wardrobe, room geometry, shadows or obvious AI artifacts. Setting includes framing, required aspect and continuity. Mark irrelevant checks NOT_APPLICABLE; mark uncertainty honestly. Do not claim to authenticate product photography by appearance.',
+          'For every failed or uncertain check give a concise concrete reason and one actionable correction that can be passed directly to image generation. Do not require the user to diagnose or rewrite the prompt. Keep all correct aspects unchanged.',
+          gen.instructions.slice(0, 15000),
+        ].join('\n'),
       }),
       undefined,
       undefined,
@@ -538,7 +616,6 @@ export async function controlUgcAsset(
     if (
       !c ||
       !a ||
-      !c.rightsConfirmed ||
       ['QUEUED', 'RUNNING'].includes(w.run?.status ?? '') ||
       campaignAssetUsage(c).locked.has(a.id)
     )
@@ -551,8 +628,12 @@ export async function controlUgcAsset(
       ).length
     )
       throw badRequest('Candidate is no longer available.');
-    c.assets = c.assets.map((x) =>
-      x.id === a.id ? { ...replaceAssetFile(x, j.file_id!), approved: false } : x,
+    Object.assign(
+      c,
+      reconcileAssetChanges(c, {
+        ...c,
+        assets: c.assets.map((x) => (x.id === a.id ? replaceAssetFile(x, j.file_id!) : x)),
+      }),
     );
     c.review = [];
     validateImageDependencies(c.assets);

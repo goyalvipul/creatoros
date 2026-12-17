@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, it } from 'vitest';
-import { brands, devices, fileInstances, sql } from '@creatoros/db';
+import { brands, devices, fileInstances, generationJobs, sql } from '@creatoros/db';
 import { randomUUID } from 'node:crypto';
 import {
   getUgcWorkspace,
@@ -61,21 +61,22 @@ it('queues a dependency-aware UGC asset, creates assigned generation and review 
     return f!.id;
   }
   const original = await photo('original.png'),
-    candidate = await photo('candidate.png');
+    candidate = await photo('candidate.png'),
+    priorImage = await photo('prior.png'),
+    fixedImage = await photo('fixed.png');
   const c: Campaign = {
     id: 'fixture',
     brand: 'Product',
     product: 'Cream',
     creator: 'Mehak',
     duration: 5,
-    rightsConfirmed: true,
+    rightsConfirmed: false,
     source: {},
     assets: [
       {
         id: 'P',
         kind: 'original_product_photo',
         path: 'original.png',
-        fileId: original,
         approved: false,
         imagePlan: ugcImagePlanSchema.parse({
           action: 'original',
@@ -87,6 +88,7 @@ it('queues a dependency-aware UGC asset, creates assigned generation and review 
         id: 'S01',
         kind: 'generated_scene',
         path: 'scene.png',
+        fileId: priorImage,
         imagePlan: ugcImagePlanSchema.parse({
           action: 'generate',
           prompt: 'Show product only on counter',
@@ -120,6 +122,28 @@ it('queues a dependency-aware UGC asset, creates assigned generation and review 
   });
   expect(queued.queued).toHaveLength(1);
   let w = await getUgcWorkspace(ctx, brandId);
+  const historicalCampaign = JSON.parse(w.campaignsJson)[0] as Campaign;
+  const [historical] = await ctx.db
+    .insert(generationJobs)
+    .values({
+      orgId: ctx.orgId,
+      projectId: historicalCampaign.projectId!,
+      provider: 'comfyui-h3',
+      status: 'SUCCEEDED',
+      settings: {},
+      workflow: {},
+    })
+    .returning();
+  historicalCampaign.shots[0]!.job = historical!.id;
+  historicalCampaign.shots[0]!.references = [
+    { asset_id: 'S01', role: 'start', target: 'start_frame', order: 1 },
+  ];
+  historicalCampaign.shots[0]!.binding = 'i2v';
+  w = await saveUgcWorkspace(ctx, brandId, {
+    revision: w.revision,
+    campaignsJson: JSON.stringify([historicalCampaign]),
+  });
+
   await expect(
     startUgcRun(ctx, brandId, { revision: w.revision, campaignId: c.id, mode: 'audio' }),
   ).rejects.toThrow('pending image generation');
@@ -127,8 +151,10 @@ it('queues a dependency-aware UGC asset, creates assigned generation and review 
   let board = await ugcAssetJobs(ctx, brandId);
   expect(board.jobs[0]).toMatchObject({ state: 'WAITING', detail: expect.stringContaining('P') });
   let current = JSON.parse(w.campaignsJson)[0] as Campaign;
-  current.assets[0]!.approved = true;
-  current.assets[0]!.provenance = { confirmed: true, note: 'Own original photograph' };
+  // Already-linked legacy images must work without a provenance or approval action.
+  current.assets[0]!.fileId = original;
+  expect(current.assets[0]!.approved).toBe(false);
+  expect(current.assets[0]!.provenance).toBeUndefined();
   w = await saveUgcWorkspace(ctx, brandId, {
     revision: w.revision,
     campaignsJson: JSON.stringify([current]),
@@ -150,7 +176,7 @@ it('queues a dependency-aware UGC asset, creates assigned generation and review 
   expect(tasks.rows[0]?.input).toMatchObject({
     taskType: 'IMAGE_GENERATION',
     referenceFileIds: [original],
-    instructions: expect.stringContaining('S01'),
+    instructions: expect.stringContaining('opening still of S01'),
   });
   // Simulate an already verified external host receipt. Native gateway upload proof has its own tests;
   // no live ChatGPT request or real upload is performed in this isolated database.
@@ -175,17 +201,77 @@ it('queues a dependency-aware UGC asset, creates assigned generation and review 
       evidence: 'fixture',
     }),
   );
+  const badChecks = checks.map((k) =>
+    k.criterion === 'equipment' ? { ...k, status: 'FAIL', evidence: 'Label has the wrong spelling' } : k,
+  );
   await ctx.db.execute(
-    sql`update agent_tasks set state='COMPLETED',result=${JSON.stringify({ taskType: 'IMAGE_REVIEW', fileId: candidate, checks, correction: '' })}::jsonb where id=${reviewed.reviewTaskId}`,
+    sql`update agent_tasks set state='COMPLETED',result=${JSON.stringify({ taskType: 'IMAGE_REVIEW', fileId: candidate, checks: badChecks, correction: 'Match the original product label exactly.' })}::jsonb where id=${reviewed.reviewTaskId}`,
   );
   await runDueUgcAssetJobs(ctx.db, ctx.env);
   board = await ugcAssetJobs(ctx, brandId);
-  expect(board.jobs[0], JSON.stringify(board.jobs[0])).toMatchObject({ state: 'READY', fileId: candidate });
+  expect(board.jobs[0]).toMatchObject({
+    state: 'REJECTED',
+    fileId: candidate,
+    detail: expect.stringContaining('Label has the wrong spelling'),
+  });
+  w = await getUgcWorkspace(ctx, brandId);
+  expect(JSON.parse(w.campaignsJson)[0].assets[1].fileId).toBe(priorImage);
+  // A one-click retry uses persisted review feedback, even if the user supplies no correction.
+  const regenerated = await queueUgcAssets(ctx, brandId, {
+    revision: w.revision,
+    campaignId: c.id,
+    assetId: 'S01',
+    maxImages: 1,
+    correction: '',
+  });
+  await runDueUgcAssetJobs(ctx.db, ctx.env);
+  board = await ugcAssetJobs(ctx, brandId);
+  const next = board.jobs.find((j) => (j as { id: string }).id === regenerated.queued[0]) as typeof job;
+  expect(next).toMatchObject({ state: 'GENERATING', taskId: expect.any(String) });
+  const nextTask = await ctx.db.execute(
+    sql`select input,upload_request_id from agent_tasks where id=${next.taskId}`,
+  );
+  expect(nextTask.rows[0]?.input).toMatchObject({
+    instructions: expect.stringContaining('Match the original product label exactly.'),
+    referenceFileIds: [original],
+  });
+  await ctx.db.execute(
+    sql`update agent_tasks set state='COMPLETED',result=${JSON.stringify({ taskType: 'IMAGE_GENERATION', fileId: fixedImage, uploadRequestId: nextTask.rows[0]?.upload_request_id, evidence: 'fixture receipt' })}::jsonb where id=${next.taskId}`,
+  );
+  await runDueUgcAssetJobs(ctx.db, ctx.env);
+  await runDueUgcAssetJobs(ctx.db, ctx.env);
+  const nextReview = (await ugcAssetJobs(ctx, brandId)).jobs[0] as typeof job;
+  expect(nextReview).toMatchObject({
+    state: 'REVIEWING',
+    fileId: fixedImage,
+    reviewTaskId: expect.any(String),
+  });
+  await ctx.db.execute(
+    sql`update agent_tasks set state='COMPLETED',result=${JSON.stringify({ taskType: 'IMAGE_REVIEW', fileId: fixedImage, checks, correction: '' })}::jsonb where id=${nextReview.reviewTaskId}`,
+  );
+  await runDueUgcAssetJobs(ctx.db, ctx.env);
+  board = await ugcAssetJobs(ctx, brandId);
+  expect(board.jobs[0], JSON.stringify(board.jobs[0])).toMatchObject({ state: 'READY', fileId: fixedImage });
   w = await getUgcWorkspace(ctx, brandId);
   current = JSON.parse(w.campaignsJson)[0] as Campaign;
-  expect(current.assets[1]).toMatchObject({ id: 'S01', fileId: candidate, approved: false });
+  expect(current.assets[1]).toMatchObject({
+    id: 'S01',
+    fileId: fixedImage,
+    approved: true,
+    versions: [priorImage],
+  });
   expect(current.assets[0]?.fileId).toBe(original);
-  expect(current.shots).toEqual(c.shots);
+  expect(current.assets[0]?.provenance).toBeUndefined();
+  expect(current.rightsConfirmed).toBe(false);
+  expect(current.shots[0]).toMatchObject({
+    job: historical!.id,
+    imageDirty: true,
+    binding: 'i2v',
+    accepted: false,
+  });
+  const priorJob = await ctx.db.execute(sql`select status from generation_jobs where id=${historical!.id}`);
+  expect(priorJob.rows[0]?.status).toBe('SUCCEEDED');
+
   // User can queue a corrected take, cancel, and retain the selected file.
   const retry = await queueUgcAssets(ctx, brandId, {
     revision: w.revision,
@@ -196,5 +282,7 @@ it('queues a dependency-aware UGC asset, creates assigned generation and review 
   });
   await controlUgcAsset(ctx, brandId, { jobId: retry.queued[0]!, action: 'cancel' });
   expect((await ugcAssetJobs(ctx, brandId)).jobs[0]).toMatchObject({ state: 'CANCELLED' });
-  expect(JSON.parse((await getUgcWorkspace(ctx, brandId)).campaignsJson)[0].assets[1].fileId).toBe(candidate);
+  expect(JSON.parse((await getUgcWorkspace(ctx, brandId)).campaignsJson)[0].assets[1].fileId).toBe(
+    fixedImage,
+  );
 }, 60000);

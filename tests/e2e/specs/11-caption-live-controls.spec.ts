@@ -128,3 +128,92 @@ test('caption preview pins beside scrolling controls and stacks on narrow screen
   expect(narrowControls!.y).toBeGreaterThanOrEqual(narrowVideo!.y + narrowVideo!.height);
   await expect(video.getByRole('button', { name: 'Load preview' })).toBeVisible();
 });
+
+test('caption workflow saves source-specific transcript and submits real operation requests', async ({
+  page,
+}) => {
+  await signIn(page);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const id = '11111111-1111-4111-8111-111111111112';
+  let campaign: Record<string, unknown> = {
+    id: 'caption-workflow-fixture',
+    brand: 'Fixture',
+    product: 'Cream',
+    creator: 'Mehak',
+    duration: 5,
+    assets: [],
+    source: {},
+    shots: [
+      {
+        id: 'S01',
+        type: 'photo',
+        mode: 'nat',
+        startSec: 0,
+        endSec: 5,
+        durationSec: 5,
+        script: '',
+        prompt: '',
+        references: [],
+      },
+    ],
+  };
+  let revision = 1;
+  const requests: Record<string, unknown>[] = [];
+  const response = () => ({
+    revision,
+    campaignsJson: JSON.stringify([campaign]),
+    run: null,
+    exports: [
+      {
+        id,
+        campaignId: campaign.id,
+        createdAt: '2026-12-17T00:00:00Z',
+        byteSize: 1000000,
+        sourceRevision: 1,
+        editKind: 'original',
+        report: { durationSec: 5 },
+      },
+    ],
+  });
+  await page.route('**/api/v1/comfy/ugc/workspaces/*', async (route) => {
+    if (route.request().method() === 'PUT') {
+      campaign = JSON.parse(route.request().postDataJSON().campaignsJson)[0];
+      revision++;
+    }
+    await route.fulfill({ json: { data: response() } });
+  });
+  await page.route('**/api/v1/comfy/ugc/workspaces/*/start', async (route) => {
+    requests.push(route.request().postDataJSON());
+    await route.fulfill({ json: { data: response() } });
+  });
+  await page.route('**/api/v1/comfy/ugc/workspaces/*/asset-jobs', (route) =>
+    route.fulfill({ json: { data: { jobs: [], headroom: { images: 10, tasks: 20 } } } }),
+  );
+  await page.route('**/api/v1/comfy/ugc/templates/*', (route) =>
+    route.fulfill({ json: { data: { builtin: [], saved: [] } } }),
+  );
+  await page.goto('/comfy#ugc');
+  await page
+    .getByRole('navigation', { name: 'UGC workspace' })
+    .getByRole('button', { name: /Captions/ })
+    .click();
+  const root = page.getByTestId('ugc-captions');
+  await expect(root.getByText('Not transcribed', { exact: true })).toBeVisible();
+  await expect(root.getByRole('button', { name: 'Render captioned video', exact: true })).toBeDisabled();
+  await root.getByRole('button', { name: 'Generate captions', exact: true }).click();
+  await expect
+    .poll(() => requests.at(-1))
+    .toMatchObject({ mode: 'caption-transcribe', campaignId: campaign.id });
+  await root.getByRole('button', { name: 'Open transcript', exact: true }).click();
+  await root.locator('input[type=file][accept*=".srt"]').setInputFiles({
+    name: 'test.srt',
+    mimeType: 'text/plain',
+    buffer: Buffer.from('1\n00:00:00,000 --> 00:00:02,000\nHello world\n\n'),
+  });
+  await expect(root.getByText('2 timed words', { exact: true })).toBeVisible();
+  await root.getByRole('button', { name: 'Save draft', exact: true }).click();
+  await expect.poll(() => campaign.captionSourceId).toBe(id);
+  await expect.poll(() => JSON.stringify(campaign.captionDrafts)).toContain('Hello');
+  await root.getByRole('button', { name: 'Render captioned video', exact: true }).click();
+  await expect.poll(() => requests.at(-1)).toMatchObject({ mode: 'caption-render', campaignId: campaign.id });
+});

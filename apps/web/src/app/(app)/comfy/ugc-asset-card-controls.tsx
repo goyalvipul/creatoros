@@ -1,13 +1,15 @@
 'use client';
 import { useState } from 'react';
-import { Button, Input, Textarea } from '@/components/ui';
+import { Button, Textarea, Dialog } from '@/components/ui';
+import { CheckCircle2, ImageIcon, Upload, WandSparkles } from 'lucide-react';
+import { type StoryboardStatus } from './ugc-storyboard-ui';
+import styles from './ugc-assets.module.css';
 import { LibraryImage } from '@/components/library-image';
 import {
   type Asset,
   type Campaign,
   type ImagePlan,
   ugcImagePlanSchema,
-  ugcImageProvenanceSchema,
   imageDependencies,
   campaignAssetUsage,
 } from '@creatoros/domain/ugc-model';
@@ -28,6 +30,72 @@ export type AssetJobBoard = {
   jobs: AssetJob[];
   headroom: { tasks: number; images: number; renders: number; credits: number };
 };
+export function assetStatus(fileId: string | undefined, jobs: AssetJob[]): StoryboardStatus {
+  const active = jobs.find(activeAssetJob),
+    last = jobs[0];
+  if (active)
+    return {
+      label:
+        active.state === 'WAITING'
+          ? 'Waiting'
+          : active.state === 'REVIEWING'
+            ? 'Checking quality'
+            : 'Generating',
+      tone: active.state === 'WAITING' ? 'warning' : 'active',
+    };
+  if (last?.state === 'REJECTED' || last?.state === 'STALE') return { label: 'Needs retry', tone: 'warning' };
+  if (last?.state === 'FAILED') return { label: 'Failed', tone: 'error' };
+  if (last?.state === 'CANCELLED' && !fileId) return { label: 'Cancelled', tone: 'neutral' };
+  return fileId ? { label: 'Ready', tone: 'success' } : { label: 'Missing', tone: 'warning' };
+}
+export function AssetSelectionHistory({
+  asset,
+  fileId,
+  disabled,
+  onRestore,
+  onPreview,
+  onHistory,
+}: {
+  asset: Asset;
+  fileId?: string;
+  disabled: boolean;
+  onRestore: (id: string) => void;
+  onPreview: (id: string) => void;
+  onHistory?: () => void;
+}) {
+  const versions = [...new Set([...(fileId ? [fileId] : []), ...(asset.versions ?? []).slice().reverse()])];
+  if (!versions.length) return null;
+  return (
+    <div className="space-y-1.5">
+      <div className="flex flex-wrap items-center justify-between gap-1 text-xs">
+        <span className="font-medium text-muted">Selection history ({versions.length})</span>
+        {onHistory && (
+          <button type="button" className="text-accent underline" onClick={onHistory}>
+            All versions
+          </button>
+        )}
+      </div>
+      <div className={styles.history}>
+        {versions.slice(0, 3).map((id, i) => (
+          <button
+            key={id}
+            type="button"
+            className={styles.take}
+            aria-pressed={id === fileId}
+            aria-label={id === fileId ? 'View current image' : 'Restore previous image ' + i}
+            disabled={id !== fileId && disabled}
+            onClick={() => (id === fileId ? onPreview(id) : onRestore(id))}
+          >
+            <LibraryImage fileId={id} className="h-14 w-full rounded" contain compact />
+            <span className="block truncate px-1 py-1 text-center text-[11px]">
+              {id === fileId ? 'Current' : 'Restore'}
+            </span>
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
 export function AssetCardControls({
   asset,
   campaign,
@@ -40,6 +108,8 @@ export function AssetCardControls({
   onGenerate,
   onControl,
   onPreview,
+  onLibrary,
+  displayedFileId,
 }: {
   asset: Asset;
   campaign: Campaign;
@@ -52,27 +122,31 @@ export function AssetCardControls({
   onGenerate: (correction: string) => void;
   onControl: (id: string, action: 'cancel' | 'select') => void;
   onPreview: (id: string) => void;
+  onLibrary: () => void;
+  displayedFileId?: string;
 }) {
   const plan = asset.imagePlan;
+  const selectedFile = displayedFileId ?? asset.fileId;
   const [error, setError] = useState('');
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState<ImagePlan | undefined>(plan);
   const [correction, setCorrection] = useState('');
   const [upload, setUpload] = useState(false);
-  const [url, setUrl] = useState(asset.provenance?.sourceUrl ?? plan?.sources[0] ?? '');
-  const [note, setNote] = useState(asset.provenance?.note ?? '');
   const [history, setHistory] = useState(false);
   const locked = campaignAssetUsage(campaign).locked.has(asset.id);
   const relevant = jobs.filter((j) => j.assetId === asset.id && j.campaignId === campaign.id);
   const active = relevant.find(activeAssetJob);
+  const latest = relevant[0];
+  const rejected = !active && latest?.state === 'REJECTED';
+  const failed = !active && latest?.state === 'FAILED';
+  const stale = !active && latest?.state === 'STALE';
   const disabledEdit = disabled || locked || !!active;
   const original = asset.kind === 'original_product_photo' || plan?.action === 'original';
   const creator = asset.kind === 'creator_reference' || plan?.action === 'reuse';
-  const canGenerate = !!plan && ['generate', 'cutout', 'composite'].includes(plan.action);
+  const canGenerate =
+    !original && !creator && !!plan && ['generate', 'cutout', 'composite'].includes(plan.action);
   const dependencies = imageDependencies(campaign, asset);
-  const missing = dependencies.filter(
-    (a) => !a.fileId || !a.approved || (a.imagePlan?.action === 'original' && !a.provenance?.confirmed),
-  );
+  const missing = dependencies.filter((a) => !a.fileId);
   function update(p: Partial<Asset>) {
     try {
       onPatch(p);
@@ -82,26 +156,31 @@ export function AssetCardControls({
     }
   }
   return (
-    <section className="min-w-0 space-y-2" data-testid={'asset-actions-' + asset.id}>
+    <section className="min-w-0 space-y-3" data-testid={'asset-actions-' + asset.id}>
+      <AssetSelectionHistory
+        asset={asset}
+        fileId={selectedFile}
+        disabled={disabledEdit}
+        onRestore={onReplace}
+        onPreview={onPreview}
+        onHistory={relevant.length || asset.versions?.length ? () => setHistory(true) : undefined}
+      />
       {plan && (
-        <div className="rounded border border-border p-2 space-y-2">
+        <div className={styles.prompt + ' space-y-2'}>
           <p className="text-xs font-semibold">
             {original
-              ? 'Original product acquisition'
+              ? 'Original product / SKU prompt'
               : creator
-                ? 'Reuse canonical creator'
+                ? 'Creator identity prompt'
                 : plan.action === 'composite'
                   ? 'Original-photo composite'
                   : plan.action === 'cutout'
-                    ? 'Original-product background removal'
-                    : 'Image generation'}
+                    ? 'Product cutout prompt'
+                    : 'Image prompt'}
           </p>
           {original && (
             <>
-              <p className="text-xs text-muted">
-                Use real product photography only. Open the source gallery, select the exact SKU/angle and
-                upload the unchanged original. Do not generate packaging.
-              </p>
+              <p className="text-xs text-muted">Use the genuine product photo, not generated packaging.</p>
               {plan.sources.map((s) => (
                 <a
                   className="block break-all text-xs underline"
@@ -110,86 +189,59 @@ export function AssetCardControls({
                   target="_blank"
                   rel="noreferrer noopener"
                 >
-                  Open product source · {new URL(s).hostname}
+                  Product photos · {new URL(s).hostname}
                 </a>
               ))}
-              {asset.fileId && (
-                <div className="space-y-1">
-                  <label className="block text-xs">
-                    Actual source URL (optional for own photo)
-                    <Input
-                      value={url}
-                      disabled={disabled || !!active}
-                      onChange={(e) => setUrl(e.target.value)}
-                    />
-                  </label>
-                  <label className="block text-xs">
-                    Source / permission / SKU note
-                    <Textarea
-                      rows={2}
-                      value={note}
-                      disabled={disabled || !!active}
-                      onChange={(e) => setNote(e.target.value)}
-                      placeholder="Own photograph or authorized gallery, exact variant and angle"
-                    />
-                  </label>
-                  <Button
-                    size="sm"
-                    disabled={disabled || !!active || !note.trim()}
-                    onClick={() => {
-                      try {
-                        update({
-                          provenance: ugcImageProvenanceSchema.parse({
-                            sourceUrl: url.trim() || undefined,
-                            note: note.trim(),
-                            confirmed: true,
-                          }),
-                        });
-                      } catch (e) {
-                        setError(String(e));
-                      }
-                    }}
-                  >
-                    Confirm genuine photo and usage rights
-                  </Button>
-                  <p className="text-xs text-muted">
-                    {asset.provenance?.confirmed
-                      ? 'Owner-confirmed provenance (not independently authenticated).'
-                      : 'Confirm provenance before using as a generation reference.'}
-                  </p>
-                </div>
-              )}
             </>
           )}
-          {plan.prompt && (
-            <details>
-              <summary className="cursor-pointer text-xs">View saved prompt</summary>
-              <p className="max-h-52 overflow-y-auto whitespace-pre-wrap break-words text-xs">
+          {plan.prompt ? (
+            <>
+              <p className={styles.promptText + ' whitespace-pre-wrap text-xs leading-relaxed'}>
                 {plan.prompt}
               </p>
-            </details>
+              <details>
+                <summary className="cursor-pointer text-xs font-medium text-accent">Full prompt</summary>
+                <p className="max-h-64 overflow-y-auto whitespace-pre-wrap break-words text-sm leading-relaxed">
+                  {plan.prompt}
+                </p>
+              </details>
+            </>
+          ) : (
+            <p className="text-xs text-muted">
+              {original
+                ? 'No SKU notes saved.'
+                : creator
+                  ? 'Use the canonical creator image.'
+                  : 'No image prompt saved.'}
+            </p>
           )}
           {dependencies.length > 0 && (
-            <div className="flex flex-wrap gap-2">
-              {dependencies.map((a) => (
-                <button
-                  type="button"
-                  disabled={!a.fileId}
-                  key={a.id}
-                  onClick={() => a.fileId && onPreview(a.fileId)}
-                  className="flex items-center gap-1 rounded border border-border p-1 text-xs"
-                >
-                  {a.fileId && <LibraryImage fileId={a.fileId} className="size-8 rounded" contain />}
-                  {a.id} · {missing.some((x) => x.id === a.id) ? 'Waiting' : 'Ready'}
-                </button>
-              ))}
-            </div>
+            <details>
+              <summary className="cursor-pointer text-xs">
+                Reference images ({dependencies.length - missing.length}/{dependencies.length} ready)
+              </summary>
+              <div className="mt-2 flex flex-wrap gap-2">
+                {dependencies.map((a) => (
+                  <button
+                    type="button"
+                    disabled={!a.fileId}
+                    key={a.id}
+                    onClick={() => a.fileId && onPreview(a.fileId)}
+                    className="flex items-center gap-1 rounded border border-border p-1 text-xs"
+                  >
+                    {a.fileId && <LibraryImage fileId={a.fileId} className="size-8 rounded" contain />}
+                    {a.id} · {missing.some((x) => x.id === a.id) ? 'Waiting' : 'Ready'}
+                  </button>
+                ))}
+              </div>
+            </details>
           )}
           {!creator && (
             <Button
               size="sm"
               disabled={disabledEdit}
               onClick={() => {
+                setError('');
                 setDraft(structuredClone(plan));
                 setEditing(!editing);
               }}
@@ -198,90 +250,99 @@ export function AssetCardControls({
             </Button>
           )}
           {editing && draft && (
-            <div className="space-y-2">
-              <Textarea
-                aria-label="Image prompt"
-                rows={7}
-                value={draft.prompt}
-                onChange={(e) => setDraft({ ...draft, prompt: e.target.value })}
-                disabled={disabledEdit}
-              />
-              {!original && (
-                <>
-                  <label className="block text-xs">
-                    Aspect
-                    <select
-                      className="w-full min-w-0 rounded border border-border bg-panel2 p-2"
-                      value={draft.aspect}
-                      onChange={(e) => setDraft({ ...draft, aspect: e.target.value as ImagePlan['aspect'] })}
-                    >
-                      {['9:16', '1:1', '16:9', '4:5', '3:2', '2:3'].map((x) => (
-                        <option key={x}>{x}</option>
-                      ))}
-                    </select>
-                  </label>
-                  <label className="block text-xs">
-                    Review role
-                    <select
-                      className="w-full min-w-0 rounded border border-border bg-panel2 p-2"
-                      value={draft.role}
-                      onChange={(e) => setDraft({ ...draft, role: e.target.value as ImagePlan['role'] })}
-                    >
-                      {['scene', 'environment', 'product', 'detail'].map((x) => (
-                        <option key={x}>{x}</option>
-                      ))}
-                    </select>
-                  </label>
-                  <div className="max-h-44 overflow-y-auto space-y-1">
-                    {campaign.assets
-                      .filter((a) => a.id !== asset.id)
-                      .map((a) => (
-                        <label key={a.id} className="flex gap-1 text-xs">
-                          <input
-                            type="checkbox"
-                            checked={draft.references.includes(a.id)}
-                            onChange={(e) =>
-                              setDraft({
-                                ...draft,
-                                references: e.target.checked
-                                  ? [...draft.references, a.id]
-                                  : draft.references.filter((x) => x !== a.id),
-                              })
-                            }
-                          />
-                          {a.id}
-                        </label>
-                      ))}
-                  </div>
-                </>
-              )}
-              <Button
-                size="sm"
-                disabled={disabledEdit}
-                onClick={() => {
-                  try {
-                    onPatch({ imagePlan: ugcImagePlanSchema.parse(draft) });
-                    setEditing(false);
-                    setError('');
-                  } catch (e) {
-                    setError(String(e));
-                  }
-                }}
-              >
-                Save prompt
-              </Button>
-            </div>
+            <Dialog open={editing} onClose={() => setEditing(false)} title={'Edit prompt · ' + asset.id} wide>
+              <div className="min-w-0 space-y-3">
+                <Textarea
+                  aria-label="Image prompt"
+                  rows={7}
+                  value={draft.prompt}
+                  onChange={(e) => setDraft({ ...draft, prompt: e.target.value })}
+                  disabled={disabledEdit}
+                />
+                {!original && (
+                  <>
+                    <label className="block text-xs">
+                      Aspect
+                      <select
+                        className="w-full min-w-0 rounded border border-border bg-panel2 p-2"
+                        value={draft.aspect}
+                        onChange={(e) =>
+                          setDraft({ ...draft, aspect: e.target.value as ImagePlan['aspect'] })
+                        }
+                      >
+                        {['9:16', '1:1', '16:9', '4:5', '3:2', '2:3'].map((x) => (
+                          <option key={x}>{x}</option>
+                        ))}
+                      </select>
+                    </label>
+                    <label className="block text-xs">
+                      Review role
+                      <select
+                        className="w-full min-w-0 rounded border border-border bg-panel2 p-2"
+                        value={draft.role}
+                        onChange={(e) => setDraft({ ...draft, role: e.target.value as ImagePlan['role'] })}
+                      >
+                        {['scene', 'environment', 'product', 'detail'].map((x) => (
+                          <option key={x}>{x}</option>
+                        ))}
+                      </select>
+                    </label>
+                    <div className="max-h-44 overflow-y-auto space-y-1">
+                      {campaign.assets
+                        .filter((a) => a.id !== asset.id)
+                        .map((a) => (
+                          <label key={a.id} className="flex gap-1 text-xs">
+                            <input
+                              type="checkbox"
+                              checked={draft.references.includes(a.id)}
+                              onChange={(e) =>
+                                setDraft({
+                                  ...draft,
+                                  references: e.target.checked
+                                    ? [...draft.references, a.id]
+                                    : draft.references.filter((x) => x !== a.id),
+                                })
+                              }
+                            />
+                            {a.id}
+                          </label>
+                        ))}
+                    </div>
+                  </>
+                )}
+                <Button
+                  size="sm"
+                  disabled={disabledEdit}
+                  onClick={() => {
+                    try {
+                      onPatch({ imagePlan: ugcImagePlanSchema.parse(draft) });
+                      setEditing(false);
+                      setError('');
+                    } catch (e) {
+                      setError(String(e));
+                    }
+                  }}
+                >
+                  Save prompt
+                </Button>
+                {error && (
+                  <p role="alert" className="break-words text-xs text-bad">
+                    {error}
+                  </p>
+                )}
+              </div>
+            </Dialog>
           )}
           {canGenerate && (
             <>
               {missing.length > 0 && (
                 <p className="text-xs text-muted">
-                  Waiting for approval: {missing.map((a) => a.id).join(', ')}
+                  Missing reference images: {missing.map((a) => a.id).join(', ')}
                 </p>
               )}
               {(asset.fileId || relevant.length > 0) && (
-                <label className="block text-xs">
-                  Correction for new attempt
+                <details>
+                  <summary className="cursor-pointer text-xs">Add correction (optional)</summary>
                   <Textarea
                     rows={2}
                     disabled={disabledEdit}
@@ -289,20 +350,8 @@ export function AssetCardControls({
                     onChange={(e) => setCorrection(e.target.value)}
                     placeholder="Keep product label exact; fix grip or camera angle…"
                   />
-                </label>
+                </details>
               )}
-              <Button
-                disabled={disabledEdit || editing || (!plan.prompt.trim() && plan.action === 'generate')}
-                onClick={() => onGenerate(correction)}
-              >
-                {plan.action === 'composite'
-                  ? 'Create original-photo composite'
-                  : plan.action === 'cutout'
-                    ? 'Remove background'
-                    : asset.fileId
-                      ? 'Regenerate with ChatGPT'
-                      : 'Generate with ChatGPT'}
-              </Button>
             </>
           )}
         </div>
@@ -325,23 +374,112 @@ export function AssetCardControls({
         </Button>
       )}
       {active && (
-        <div role="status" className="space-y-1 rounded border border-border p-2 text-xs">
+        <div
+          role="status"
+          className={styles.status + ' space-y-2 text-xs'}
+          data-tone={active.state === 'WAITING' ? 'warning' : 'active'}
+        >
           <b>
-            {active.state} {active.taskState ?? ''}
+            {active.state === 'WAITING'
+              ? 'Waiting for images'
+              : active.state === 'REVIEWING'
+                ? 'Checking image quality'
+                : 'Generating image…'}
           </b>
-          <p>{active.progress || active.detail}</p>
+          <p className="break-words">
+            {active.state === 'WAITING' ? active.detail : active.progress || active.detail}
+          </p>
+          {selectedFile && (
+            <p className="text-muted">Current image remains selected until replacement is ready.</p>
+          )}
           <Button size="sm" disabled={disabled} onClick={() => onControl(active.id, 'cancel')}>
             Cancel request
           </Button>
         </div>
       )}
-      <div className="flex flex-wrap gap-1">
+      {!active && latest?.state === 'CANCELLED' && (
+        <div role="status" className={styles.status + ' text-xs text-muted'}>
+          <b>Request cancelled</b>
+          <p>{latest.detail}</p>
+          {selectedFile && <p>Current image remains selected.</p>}
+        </div>
+      )}
+      {!active && latest?.state === 'READY' && latest.fileId === asset.fileId && (
+        <p role="status" className="flex items-center gap-1 text-xs text-ok">
+          <CheckCircle2 size={14} aria-hidden="true" /> Image ready · automatically selected
+        </p>
+      )}
+      {(rejected || failed || stale) && latest && (
+        <div
+          role="alert"
+          className={styles.status + ' space-y-2 text-xs'}
+          data-tone={failed || rejected ? 'error' : 'warning'}
+        >
+          <b>
+            {rejected ? 'Image needs another attempt' : stale ? 'References changed' : 'Generation failed'}
+          </b>
+          {latest.fileId && (
+            <button
+              type="button"
+              className="w-full"
+              onClick={() => onPreview(latest.fileId!)}
+              aria-label="View unsuccessful image"
+            >
+              <LibraryImage fileId={latest.fileId} className="h-28 w-full rounded" contain />
+            </button>
+          )}
+          <p className="whitespace-pre-wrap break-words">{latest.detail}</p>
+          {asset.fileId && <p className="text-muted">Your previous image is still selected.</p>}
+          {canGenerate && (
+            <Button
+              disabled={disabledEdit || editing || (!plan.prompt.trim() && plan.action === 'generate')}
+              onClick={() => onGenerate(correction)}
+            >
+              {rejected ? 'Regenerate image' : 'Try again'}
+            </Button>
+          )}
+          {rejected && latest.review?.correction && (
+            <p className="text-muted">
+              The correction will be included automatically. No prompt editing needed.
+            </p>
+          )}
+        </div>
+      )}
+      <div className="flex flex-wrap items-center gap-2 border-t border-border pt-3">
+        {canGenerate && !active && !rejected && !failed && !stale && (
+          <Button
+            size="sm"
+            variant="primary"
+            disabled={disabledEdit || editing || (!plan.prompt.trim() && plan.action === 'generate')}
+            onClick={() => onGenerate(correction)}
+          >
+            <WandSparkles size={14} aria-hidden="true" />{' '}
+            {plan.action === 'composite'
+              ? 'Create original-photo composite'
+              : plan.action === 'cutout'
+                ? 'Remove background'
+                : asset.fileId
+                  ? 'Regenerate with ChatGPT'
+                  : 'Generate with ChatGPT'}
+          </Button>
+        )}
+
         <Button size="sm" disabled={disabledEdit} onClick={() => setUpload(!upload)}>
-          {upload ? 'Close upload' : asset.fileId ? 'Upload replacement' : 'Upload directly'}
+          <Upload size={14} aria-hidden="true" />
+          {upload
+            ? 'Close upload'
+            : selectedFile
+              ? 'Replace image'
+              : original
+                ? 'Upload original'
+                : 'Upload image'}
         </Button>
-        {(relevant.length > 0 || !!asset.versions?.length) && (
+        <Button size="sm" disabled={disabledEdit} onClick={onLibrary}>
+          <ImageIcon size={14} aria-hidden="true" /> Library
+        </Button>
+        {!selectedFile && (relevant.length > 0 || !!asset.versions?.length) && (
           <Button size="sm" onClick={() => setHistory(!history)}>
-            {history ? 'Hide versions' : 'Compare candidates / history'}
+            {history ? 'Hide versions' : 'Image history'}
           </Button>
         )}
       </div>
@@ -357,63 +495,87 @@ export function AssetCardControls({
         />
       )}
       {history && (
-        <div className="space-y-2">
-          {relevant.map((j) => (
-            <div key={j.id} className="rounded border border-border p-2 text-xs space-y-1">
-              {j.fileId && (
-                <button className="w-full" onClick={() => onPreview(j.fileId!)}>
-                  <LibraryImage fileId={j.fileId} className="h-32 w-full rounded" contain />
-                </button>
-              )}
-              <b>{j.state}</b>
-              <p>{j.detail}</p>
-              {j.review?.checks && (
-                <details>
-                  <summary>Review evidence</summary>
-                  {j.review.checks.map((k) => (
-                    <p key={k.criterion}>
-                      {k.criterion}: {k.status} — {k.evidence}
-                    </p>
-                  ))}
-                </details>
-              )}
-              {j.review?.correction && (
-                <Button size="sm" onClick={() => setCorrection(j.review!.correction!)}>
-                  Use review correction
-                </Button>
-              )}
-              {j.fileId && j.fileId !== asset.fileId && ['READY', 'REJECTED', 'STALE'].includes(j.state) && (
-                <Button
-                  size="sm"
-                  disabled={disabledEdit}
-                  onClick={() => {
-                    if (
-                      j.state === 'READY' ||
-                      window.confirm('Candidate did not pass current review. Select for manual inspection?')
-                    )
-                      onControl(j.id, 'select');
-                  }}
-                >
-                  Select candidate
-                </Button>
-              )}
-            </div>
-          ))}
-          {asset.versions
-            ?.filter((id) => id !== asset.fileId)
-            .map((id) => (
-              <div key={id} className="rounded border border-border p-2 space-y-1">
-                <button className="w-full" onClick={() => onPreview(id)}>
-                  <LibraryImage fileId={id} className="h-28 w-full" contain />
-                </button>
-                <Button size="sm" disabled={disabledEdit} onClick={() => onReplace(id)}>
-                  Restore previous image
-                </Button>
+        <Dialog open={history} onClose={() => setHistory(false)} title={'Image history · ' + asset.id} wide>
+          <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,220px),1fr))] gap-3">
+            {relevant.map((j) => (
+              <div key={j.id} className="rounded border border-border p-2 text-xs space-y-1">
+                {j.fileId && (
+                  <button
+                    type="button"
+                    className="w-full"
+                    onClick={() => {
+                      setHistory(false);
+                      onPreview(j.fileId!);
+                    }}
+                  >
+                    <LibraryImage fileId={j.fileId} className="h-32 w-full rounded" contain />
+                  </button>
+                )}
+                <b>{j.state}</b>
+                <p>{j.detail}</p>
+                {j.review?.checks && (
+                  <details>
+                    <summary>Review evidence</summary>
+                    {j.review.checks.map((k) => (
+                      <p key={k.criterion}>
+                        {k.criterion}: {k.status} — {k.evidence}
+                      </p>
+                    ))}
+                  </details>
+                )}
+                {j.fileId &&
+                  j.fileId !== asset.fileId &&
+                  ['READY', 'REJECTED', 'STALE'].includes(j.state) && (
+                    <Button
+                      size="sm"
+                      disabled={disabledEdit}
+                      onClick={() => {
+                        if (
+                          j.state === 'READY' ||
+                          window.confirm(
+                            'Candidate did not pass current review. Select for manual inspection?',
+                          )
+                        ) {
+                          onControl(j.id, 'select');
+                          setHistory(false);
+                        }
+                      }}
+                    >
+                      Select candidate
+                    </Button>
+                  )}
               </div>
             ))}
-        </div>
+            {asset.versions
+              ?.filter((id) => id !== asset.fileId)
+              .map((id) => (
+                <div key={id} className="rounded border border-border p-2 space-y-1">
+                  <button
+                    type="button"
+                    className="w-full"
+                    onClick={() => {
+                      setHistory(false);
+                      onPreview(id);
+                    }}
+                  >
+                    <LibraryImage fileId={id} className="h-28 w-full" contain />
+                  </button>
+                  <Button
+                    size="sm"
+                    disabled={disabledEdit}
+                    onClick={() => {
+                      onReplace(id);
+                      setHistory(false);
+                    }}
+                  >
+                    Restore previous image
+                  </Button>
+                </div>
+              ))}
+          </div>
+        </Dialog>
       )}
-      {error && (
+      {error && !editing && (
         <p role="alert" className="text-xs text-bad">
           {error}
         </p>

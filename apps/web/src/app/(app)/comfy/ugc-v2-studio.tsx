@@ -5,10 +5,39 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import type { SmartExport } from './ugc-smart-editor';
 import { UgcRunStatus, UgcMediaVideo } from './ugc-ux';
+import {
+  StoryboardInspector,
+  StatusPill,
+  shotStatus,
+  storyboardFailure,
+  ShotThumbnailFallback,
+} from './ugc-storyboard-ui';
+import storyboardStyles from './ugc-storyboard.module.css';
+import {
+  AlertCircle,
+  ArrowUpRight,
+  RefreshCw,
+  ImageIcon,
+  Upload,
+  WandSparkles,
+  Plus,
+  FolderOpen,
+} from 'lucide-react';
+import assetStyles from './ugc-assets.module.css';
+import audioStyles from './ugc-audio.module.css';
+import queueStyles from './ugc-queue.module.css';
+import postStyles from './ugc-post.module.css';
+import { queueStatus, finalAudioLabel, pendingQueueShot } from './ugc-queue-ui';
+import { RecordingPlayer, recordingIdentity, recordingStatus } from './ugc-audio-ui';
 import { api, post, useApi } from '@/lib/api';
 import { Button, Card, CardTitle, Input, Field, Select, Notice, Textarea, Dialog } from '@/components/ui';
 import { LibraryImage } from '@/components/library-image';
-import { AssetCardControls, activeAssetJob, type AssetJobBoard } from './ugc-asset-card-controls';
+import {
+  AssetCardControls,
+  activeAssetJob,
+  assetStatus,
+  type AssetJobBoard,
+} from './ugc-asset-card-controls';
 import { ProfileUpload, ProfileLibraryPicker } from '../settings/creator-production-assets';
 import {
   filename,
@@ -19,6 +48,7 @@ import {
   hydrateImagePlans,
   mergeImagePlans,
   replaceAssetFile,
+  reconcileAssetChanges,
   validateImageDependencies,
   campaignAssetUsage,
   isAnimationAsset,
@@ -35,6 +65,8 @@ import {
   speechFits,
   selectSpeechTake,
   resolveVoiceSelection,
+  defaultH3Worker,
+  mehakVoiceDefault,
   mergeLocalUgcCampaigns,
   assemblyIssues,
   audioDifferences,
@@ -120,6 +152,15 @@ export function UgcV2Studio({
   animationView?: boolean;
 }) {
   const key = 'cos-ugc-v2:' + brandId;
+  const [rememberedWorker, setRememberedWorker] = useState<string>();
+  useEffect(() => {
+    try {
+      setRememberedWorker(localStorage.getItem(key + ':preferred-h3') ?? undefined);
+    } catch {
+      setRememberedWorker(undefined);
+    }
+  }, [key]);
+
   const [campaigns, setCampaigns] = useState<Campaign[]>([]);
   const current = useRef<Campaign[]>([]);
   const [loaded, setLoaded] = useState(false);
@@ -130,6 +171,10 @@ export function UgcV2Studio({
     animationView ? 'Final edit' : 'Assets',
   );
   const [assetFilter, setAssetFilter] = useState('All');
+  const [audioCompare, setAudioCompare] = useState('');
+  const [audioFilter, setAudioFilter] = useState<'All' | 'Needs attention'>('All');
+  const [assetUploadOpen, setAssetUploadOpen] = useState(false);
+  const [animationLibraryOpen, setAnimationLibraryOpen] = useState(false);
   const [queueFilter, setQueueFilter] = useState('All');
   const [inspectorTab, setInspectorTab] = useState('Audio Mixer');
   const [pollError, setPollError] = useState('');
@@ -430,11 +475,11 @@ export function UgcV2Studio({
       setPreview('');
       p = { ...p, review: [] };
     }
-    save(current.current.map((c) => (c.id === id ? { ...c, ...p } : c)));
-  }
-  function confirmRights(id: string, value: boolean) {
-    const c = get(id);
-    patch(id, { rightsConfirmed: value, review: c.review ?? [] });
+    save(
+      current.current.map((c) =>
+        c.id === id ? (p.assets ? reconcileAssetChanges(c, { ...c, ...p }) : { ...c, ...p }) : c,
+      ),
+    );
   }
   function shot(id: string, sid: string, p: Partial<Shot>) {
     const changed = ['binding', 'references', 'prompt'].some((k) => k in p);
@@ -443,7 +488,15 @@ export function UgcV2Studio({
     patch(id, {
       ...(reviewOnly ? { review: c.review ?? [] } : {}),
       shots: c.shots.map((s) =>
-        s.id === sid ? { ...s, ...p, ...(changed && !p.pending ? { accepted: false } : {}) } : s,
+        s.id === sid
+          ? {
+              ...s,
+              ...p,
+              ...(changed && !p.pending
+                ? { accepted: false, ...(s.type === 'h3' && s.job ? { imageDirty: true } : {}) }
+                : {}),
+            }
+          : s,
       ),
     });
   }
@@ -463,7 +516,7 @@ export function UgcV2Studio({
   function asset(id: string, aid: string, fileId: string) {
     const c = get(id);
     if (campaignAssetUsage(c).locked.has(aid))
-      throw Error('Locked by rendered footage. Add a new image and replace the scene slot.');
+      throw Error('Reconcile the uncertain shot submission before changing this image.');
     patch(id, { assets: c.assets.map((a) => (a.id === aid ? replaceAssetFile(a, fileId) : a)) });
   }
   function patchAsset(id: string, aid: string, p: Partial<Campaign['assets'][number]>) {
@@ -483,7 +536,7 @@ export function UgcV2Studio({
       });
       adopt(await api<SharedWorkspace>(serverPath));
       await assetBoard.mutate();
-      setNote('Image request queued. Approve each returned image before dependent scenes proceed.');
+      setNote('Image request queued. Ready images are linked automatically.');
     });
   }
   async function controlAsset(jobId: string, action: 'cancel' | 'select') {
@@ -502,15 +555,10 @@ export function UgcV2Studio({
     patch(id, {
       assets: [
         ...c.assets,
-        { id: aid, kind, path: filename(name).slice(0, 500) || 'animation-image', fileId, approved: false },
+        { id: aid, kind, path: filename(name).slice(0, 500) || 'animation-image', fileId, approved: true },
       ],
     });
     return aid;
-  }
-  function approveAnimationAsset(id: string, aid: string) {
-    const c = get(id);
-    if (campaignAssetUsage(c).locked.has(aid)) throw Error('Asset is locked by generated footage.');
-    patch(id, { assets: c.assets.map((a) => (a.id === aid && a.fileId ? { ...a, approved: true } : a)) });
   }
   async function run(label: string, fn: () => Promise<void>) {
     if (lock.current || uploading) return;
@@ -532,8 +580,52 @@ export function UgcV2Studio({
       void projectJobs.mutate();
     }
   }
+  function defaultVoice(c: Campaign) {
+    return (
+      profile.data?.productionDefaults?.voiceStudio ??
+      mehakVoiceDefault(brandName, voices.data ?? []) ??
+      mehakVoiceDefault(c.creator, voices.data ?? [])
+    );
+  }
+  function effectiveWorker(c: Campaign) {
+    return h3.data?.ready ? defaultH3Worker(c.videoWorker, rememberedWorker, h3.data.workers) : undefined;
+  }
+  function chooseWorker(c: Campaign, id: string) {
+    patch(c.id, { videoWorker: id || undefined });
+    setRememberedWorker(id || undefined);
+    try {
+      if (id) localStorage.setItem(key + ':preferred-h3', id);
+      else localStorage.removeItem(key + ':preferred-h3');
+    } catch {}
+  }
+  function videoWorkerPicker(c: Campaign) {
+    const value = c.videoWorker || effectiveWorker(c) || '';
+    const workers = h3.data?.workers.filter((w) => w.enabled) ?? [];
+    return (
+      <Field label="H3 video worker">
+        <Select
+          aria-label="H3 video worker"
+          value={value}
+          disabled={disabled}
+          onChange={(e) => chooseWorker(c, e.target.value)}
+        >
+          <option value="">Choose H3 worker</option>
+          {!!value && !workers.some((w) => w.id === value) && (
+            <option value={value} disabled>
+              Previously selected worker unavailable
+            </option>
+          )}
+          {workers.map((w) => (
+            <option key={w.id} value={w.id}>
+              {w.label}
+            </option>
+          ))}
+        </Select>
+      </Field>
+    );
+  }
   function voice(c: Campaign, s?: Shot) {
-    const d = profile.data?.productionDefaults?.voiceStudio;
+    const d = defaultVoice(c);
     const selection = resolveVoiceSelection(c, s, d);
     const w = voices.data?.find((w) => w.id === selection?.workerId);
     const v = w?.profiles.find(
@@ -815,23 +907,19 @@ export function UgcV2Studio({
   }
   function preflight(c: Campaign) {
     const problems: string[] = [];
-    if (!c.rightsConfirmed) problems.push('Confirm usage rights once for this campaign.');
-    if (
-      c.shots.some((s) => s.type === 'h3') &&
-      (!h3.data?.ready || !h3.data.workers.some((w) => w.id === c.videoWorker && w.enabled))
-    )
+    if (c.shots.some((s) => s.type === 'h3') && !effectiveWorker(c))
       problems.push('Select an available H3 worker.');
-    if (!campaignAssetsReady(c)) problems.push('Approve and bind all campaign assets.');
+    if (!campaignAssetsReady(c)) problems.push('Add missing campaign images.');
     if (c.shots.some((s) => !ready(s))) problems.push('Complete speech recordings and duration checks.');
     for (const x of c.shots.filter((s) => s.type === 'remotion')) {
       if (
         !x.animation ||
         !animationClipSchema.safeParse(x.animation).success ||
         requiredAnimationSlots(x.animation.config).some(
-          (i) => !c.assets.some((a) => a.id === x.animation!.assets[i] && a.approved && a.fileId),
+          (i) => !c.assets.some((a) => a.id === x.animation!.assets[i] && a.fileId),
         )
       )
-        problems.push(x.id + ': approve animation configuration and image bindings.');
+        problems.push(x.id + ': save animation configuration and add missing images.');
     }
     for (const x of c.shots) {
       const issue = routingError(x);
@@ -839,7 +927,10 @@ export function UgcV2Studio({
     }
     if (c.projectPending) problems.push('Reconcile project creation in Settings.');
     for (const s of c.shots.filter(
-      (s) => s.type === 'h3' && (!s.job || (s.audioDirty && terminal(videoJob(s)))) && !s.pending,
+      (s) =>
+        s.type === 'h3' &&
+        (!s.job || ((s.audioDirty || s.imageDirty) && terminal(videoJob(s)))) &&
+        !s.pending,
     )) {
       try {
         renderReferences(c, { ...s, binding: defaultBinding(s) }, profile.data?.referenceFileIds?.[0]);
@@ -847,8 +938,8 @@ export function UgcV2Studio({
         problems.push(s.id + ': ' + String(e instanceof Error ? e.message : e));
       }
     }
-    if (c.shots.some((s) => s.audioDirty && s.job && !terminal(videoJob(s))))
-      problems.push('Wait for the previous take before rerendering changed audio.');
+    if (c.shots.some((s) => (s.audioDirty || s.imageDirty) && s.job && !terminal(videoJob(s))))
+      problems.push('Wait for the previous take before rerendering changed inputs.');
     if (c.shots.some((s) => s.pending))
       problems.push('A shot has uncertain admission; reconcile it before batch generation.');
     return problems;
@@ -908,7 +999,6 @@ export function UgcV2Studio({
     }
   }
   const c = campaigns.find((c) => c.id === activeId);
-  const rights = c?.rightsConfirmed === true;
   const selectedExportId = (shared?.exports ?? []).find(
     (e) => e.campaignId === c?.id && preview.endsWith('/' + e.id),
   )?.id;
@@ -916,14 +1006,15 @@ export function UgcV2Studio({
   const s = c?.shots.find((s) => s.id === shotId) ?? c?.shots[0];
   const disabled = !!busy || uploading || stopping || running || !!syncError || !shared;
   const blockers = c ? preflight(c) : [];
-  const assemblyBlockers = c ? assemblyIssues(c, rights, ready, (s) => videoJob(s)?.status) : [];
-  const approved = c?.assets.filter((a) => a.approved && a.fileId).length ?? 0;
+  const assemblyBlockers = c ? assemblyIssues(c, ready, (s) => videoJob(s)?.status) : [];
+  const readyAssets = c?.assets.filter((a) => a.fileId).length ?? 0;
   const audioReady = c?.shots.filter((s) => needsVoice(s) && ready(s)).length ?? 0;
   const h3Shots = c?.shots.filter((s) => s.type === 'h3') ?? [];
   const renderShots = c?.shots.filter((s) => s.type !== 'photo') ?? [];
   const finished = renderShots.filter(
     (s) =>
       !s.audioDirty &&
+      !s.imageDirty &&
       videoJob(s)?.status === 'SUCCEEDED' &&
       (s.type !== 'remotion' || s.animationRenderKey === animationRenderKey(c!, s)),
   ).length;
@@ -953,8 +1044,18 @@ export function UgcV2Studio({
     shotId?: string,
     downloadCaption = false,
   ) {
+    const campaign = get(id);
+    if (
+      ['complete', 'videos', 'shot'].includes(mode) &&
+      campaign.shots.some((s) => s.type === 'h3' && (mode !== 'shot' || s.id === shotId))
+    ) {
+      const worker = effectiveWorker(campaign);
+      if (!worker) throw Error('Select an available H3 worker.');
+      // Persist the resolved default before the server admits the run.
+      if (campaign.videoWorker !== worker) patch(id, { videoWorker: worker });
+    }
     await flush();
-    const d = profile.data?.productionDefaults?.voiceStudio;
+    const d = defaultVoice(get(id));
     const data = await post<SharedWorkspace>(serverPath + '/start', {
       revision: revision.current,
       campaignId: id,
@@ -975,8 +1076,9 @@ export function UgcV2Studio({
     if (['caption-transcribe', 'caption-render', 'caption-depth-preview'].includes(mode)) setTab('Captions');
     else if (mode === 'analyze' || mode === 'smart' || mode === 'assemble' || mode === 'creative')
       setTab('Final edit');
-    else if (mode === 'audio' || mode === 'retake') setTab('Audio');
-    else if (mode === 'shot') setTab('Storyboard');
+    else if (mode === 'audio' || mode === 'retake')
+      setTab(mode === 'retake' && tab === 'Queue' ? 'Queue' : 'Audio');
+    else if (mode === 'shot') setTab(tab === 'Queue' ? 'Queue' : 'Storyboard');
     else setTab('Queue');
     setNote('Server production queued. You can close this page; progress is shared across devices.');
   }
@@ -1041,113 +1143,147 @@ export function UgcV2Studio({
   }
   function voiceConsistency(c: Campaign) {
     const entries = c.shots
-      .filter((s) => s.voiceJob || s.audioReceipt?.voiceJob)
+      .filter((s) => needsVoice(s) || s.voiceJob)
       .map((s) => {
         const d = s.diagnosticJob === s.job ? s.diagnostic : undefined;
         const attached = d?.attachedVoiceJobId ?? s.audioReceipt?.voiceJob;
-        const rendered = s.type === 'h3' && s.job ? attached : undefined;
-        const selected = voiceJobById(s.voiceJob),
+        const rendered = s.type === 'h3' && videoJob(s)?.status === 'SUCCEEDED' ? attached : undefined;
+        const selected = audio(s),
           used = voiceJobById(rendered);
-        const playback = rendered ? used : selected;
-        return { s, selected, used, rendered, playback };
+        return { s, selected, rendered, used };
       });
-    const identity = (j?: Job) =>
-      j?.profileId && j.profileRevision && j.workerId && typeof j.speed === 'number'
-        ? JSON.stringify([j.workerId, j.profileId, j.profileRevision, j.speed])
-        : null;
-    const keys = new Set(entries.map((e) => identity(e.playback)).filter(Boolean));
-    const unknown = entries.filter((e) => !identity(e.playback)).length;
+    const identities = entries
+      .filter((e) => e.selected?.status === 'SUCCEEDED')
+      .map((e) => recordingIdentity(e.selected));
+    const keys = new Set(identities.filter(Boolean)),
+      known = identities.filter(Boolean).length;
+    const unknown = entries.length - known;
+    const mismatches = entries.filter((e) => e.rendered && e.rendered !== e.s.voiceJob);
+    const matched = entries.length > 0 && keys.size === 1 && !unknown && !mismatches.length;
     return (
-      <Card>
-        <CardTitle>Campaign voice consistency</CardTitle>
+      <section className={audioStyles.panel + ' space-y-3'} aria-label="Campaign voice consistency">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-sm font-semibold">Campaign consistency</h3>
+          <StatusPill
+            status={{
+              label: matched
+                ? entries.length + '/' + entries.length + ' matched'
+                : keys.size > 1
+                  ? 'Mixed voices'
+                  : unknown
+                    ? 'Incomplete'
+                    : mismatches.length
+                      ? 'Different rendered takes'
+                      : 'No recordings',
+              tone: matched ? 'success' : keys.size > 1 || mismatches.length ? 'warning' : 'neutral',
+            }}
+          />
+        </div>
         <p className="text-xs text-muted">
           {keys.size > 1
-            ? 'Different voice profile, worker, revision or speed detected across recordings.'
-            : unknown
-              ? 'Some recording identities are unverified.'
-              : keys.size === 1
-                ? 'Recorded metadata matches across these shots. Delivery and voice timbre can still vary.'
-                : 'No recordings to compare.'}
+            ? 'Selected recordings use different voice profiles, revisions, workers or speeds.'
+            : matched
+              ? 'Selected recordings share the same saved voice metadata.'
+              : unknown
+                ? 'Some recordings or their saved voice metadata are not available.'
+                : mismatches.length
+                  ? 'Some rendered shots use an older recording.'
+                  : 'No speech recordings to compare.'}
         </p>
         <div className="divide-y divide-border">
-          {entries.map(({ s, selected, used, rendered, playback }) => (
-            <div key={s.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
-              <div>
-                <b className="text-sm">
-                  {s.id} · {playback?.profileName ?? 'Profile unverified'}
+          {entries.map(({ s, selected, rendered, used }) => (
+            <div key={s.id} className="flex flex-wrap items-center justify-between gap-2 py-3">
+              <div className="min-w-0 flex-1">
+                <b className="break-words text-xs">
+                  {s.id} · {selected?.profileName ?? (selected?.profileId ? 'Saved profile' : 'Unverified')}
                 </b>
-                <p className="text-xs text-muted">
-                  {playback?.profileRevision?.slice(0, 12) ?? 'Revision unverified'} ·{' '}
-                  {voices.data?.find((w) => w.id === playback?.workerId)?.label ??
-                    playback?.workerId ??
-                    'Worker unverified'}{' '}
-                  · {playback?.speed ?? '—'}×
+                <p className="break-all font-mono text-[11px] text-muted">
+                  {selected?.profileRevision?.slice(0, 12) ?? 'No revision'} ·{' '}
+                  {typeof selected?.speed === 'number' ? selected.speed + '×' : 'Speed unknown'}
                 </p>
                 {rendered && rendered !== s.voiceJob && (
-                  <p className="text-xs text-warn">
-                    Render used a different recording than currently selected.
-                  </p>
+                  <p className="text-xs text-warn">Rendered take differs</p>
                 )}
-                {selected && used && identity(selected) !== identity(used) && (
-                  <p className="text-xs text-warn">Selected and rendered voice metadata differ.</p>
+                {rendered && used && recordingIdentity(selected) !== recordingIdentity(used) && (
+                  <p className="text-xs text-warn">Rendered voice metadata differs</p>
                 )}
               </div>
               <Button
                 size="sm"
-                onClick={() => {
-                  setShotId(s.id);
-                  setTab('Storyboard');
-                }}
+                disabled={
+                  !s.voiceJob && !rendered && !s.speechCandidate?.jobId && !s.previousVoiceJobs?.length
+                }
+                onClick={() => setAudioCompare(s.id)}
               >
-                Compare take
+                Compare
               </Button>
             </div>
           ))}
         </div>
         <p className="text-xs text-muted">
-          This compares recorded job metadata, not speaker recognition. Use Inspect audio to compare the
-          actual rendered waveform with its source.
+          Metadata matching is not a listening or speaker-recognition test.
         </p>
-      </Card>
+      </section>
     );
   }
-  function speechTakes(c: Campaign, x: Shot) {
+  function speechBlocked(x: Shot) {
+    return !!(
+      x.pending ||
+      (x.job && !terminal(videoJob(x))) ||
+      (x.voiceJob && !terminal(audio(x))) ||
+      (x.voiceRequest && !x.voiceJob)
+    );
+  }
+  function retakeDisabled(c: Campaign, x: Shot) {
+    const a = x.speechCandidate;
+    return (
+      disabled ||
+      speechBlocked(x) ||
+      !!(a?.jobId && !terminal(voiceJobById(a.jobId))) ||
+      !x.script.trim() ||
+      ((!a || !!a.jobId) && (!voice(c, x).w?.available || !voice(c, x).v))
+    );
+  }
+  function retakeButton(c: Campaign, x: Shot) {
+    const a = x.speechCandidate;
+    return (
+      <Button
+        size="sm"
+        disabled={retakeDisabled(c, x)}
+        onClick={() => void run('Generating speech ' + x.id, () => regenerateSpeech(c.id, x.id))}
+      >
+        <RefreshCw size={14} aria-hidden="true" />{' '}
+        {a && !a.jobId ? 'Retry submission' : x.voiceJob ? 'Regenerate' : 'Generate audio'}
+      </Button>
+    );
+  }
+  function speechTakes(c: Campaign, x: Shot, compact = false) {
     const alternate = x.speechCandidate,
       job = voiceJobById(alternate?.jobId);
-    const busyTake = !!alternate?.jobId && !terminal(job);
-    const blocked =
-      x.pending ||
-      (!!x.job && !terminal(videoJob(x))) ||
-      (!!x.voiceJob && !terminal(audio(x))) ||
-      (!!x.voiceRequest && !x.voiceJob);
+    const blocked = speechBlocked(x);
     if (!x.script.trim() && !x.voiceJob) return null;
     return (
       <div className="my-2 space-y-2">
-        {voiceProvenance(x.voiceJob)}
-        {voicePicker(c, x)}
-        <Button
-          size="sm"
-          disabled={
-            disabled ||
-            !rights ||
-            blocked ||
-            busyTake ||
-            !x.script.trim() ||
-            ((!alternate || !!alternate.jobId) && (!voice(c, x).w?.available || !voice(c, x).v))
-          }
-          onClick={() => void run('Regenerating speech ' + x.id, () => regenerateSpeech(c.id, x.id))}
-        >
-          {alternate && !alternate.jobId
-            ? 'Retry audio submission'
-            : x.voiceJob
-              ? 'Regenerate audio'
-              : 'Generate shot audio'}
-        </Button>
-        {!rights && (
-          <label className="flex items-start gap-2 text-xs">
-            <input type="checkbox" checked={false} onChange={(e) => confirmRights(c.id, e.target.checked)} />
-            Remember my usage rights for this campaign.
-          </label>
+        {compact ? (
+          <details className={audioStyles.metadata}>
+            <summary className="cursor-pointer break-words text-xs font-medium">
+              Voice override &amp; worker metadata{' '}
+              {audio(x)?.workerId
+                ? ' · ' + (voices.data?.find((w) => w.id === audio(x)?.workerId)?.label ?? audio(x)?.workerId)
+                : ''}{' '}
+              {typeof audio(x)?.speed === 'number' ? ' · ' + audio(x)?.speed + '×' : ''}
+            </summary>
+            <div className="mt-3 space-y-2">
+              {voiceProvenance(x.voiceJob)}
+              {voicePicker(c, x)}
+            </div>
+          </details>
+        ) : (
+          <>
+            {voiceProvenance(x.voiceJob)}
+            {voicePicker(c, x)}
+            {retakeButton(c, x)}
+          </>
         )}
         {blocked && (
           <p className="text-xs text-muted">Wait for the active shot or reconcile the original speech job.</p>
@@ -1192,7 +1328,7 @@ export function UgcV2Studio({
               Use this take
             </Button>
             <p className="text-xs text-muted">
-              Current recording stays selected until you approve a replacement.
+              Current recording stays selected until you choose another take.
             </p>
           </div>
         )}
@@ -1247,70 +1383,83 @@ export function UgcV2Studio({
         </Button>
       </div>
 
-      <label className="flex max-w-full flex-wrap items-center gap-2 text-xs text-muted">
-        Import JSON{' '}
-        <input
-          type="file"
-          className="min-w-0 max-w-full w-56 text-xs"
-          accept=".json,application/json"
-          disabled={disabled}
-          onChange={(e) => {
-            const f = e.target.files?.[0];
-            e.target.value = '';
-            if (f)
-              void run('Importing', async () => {
-                if (f.size > 5 * 1024 * 1024) throw Error('JSON too large');
-                const incoming = parseV2(JSON.parse(await f.text()));
-                save([
-                  ...current.current.map((c) => {
-                    const match = incoming.find((x) => x.id === c.id);
-                    return match ? mergeImagePlans(c, match) : c;
-                  }),
-                  ...incoming.filter((x) => !current.current.some((c) => c.id === x.id)),
-                ]);
-                liveJobs.current = [];
-                setActiveId(incoming[0]!.id);
-                setShotId('');
-                setPreview('');
-              });
-          }}
-        />
-      </label>
-      <div className="flex flex-wrap items-center gap-2 text-xs">
-        <span className={syncError ? 'text-bad' : 'text-muted'}>
-          {syncError
-            ? 'Not synced'
-            : saving
-              ? 'Saving changes…'
-              : shared
-                ? 'Saved to database · revision ' + shared.revision
-                : 'Connecting…'}
-        </span>
+      <details
+        open={!c || !!syncError ? true : undefined}
+        className="rounded-lg border border-border bg-panel p-3"
+      >
+        <summary className="cursor-pointer text-xs font-medium text-muted">
+          Import JSON &amp; recovery {shared ? ' · rev ' + shared.revision : ''}
+        </summary>
+        <div className="mt-3 space-y-2">
+          <label className="flex max-w-full flex-wrap items-center gap-2 text-xs text-muted">
+            Import JSON{' '}
+            <input
+              type="file"
+              className="min-w-0 max-w-full w-56 text-xs"
+              accept=".json,application/json"
+              disabled={disabled}
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                e.target.value = '';
+                if (f)
+                  void run('Importing', async () => {
+                    if (f.size > 5 * 1024 * 1024) throw Error('JSON too large');
+                    const incoming = parseV2(JSON.parse(await f.text()));
+                    save([
+                      ...current.current.map((c) => {
+                        const match = incoming.find((x) => x.id === c.id);
+                        return match ? mergeImagePlans(c, match) : c;
+                      }),
+                      ...incoming.filter((x) => !current.current.some((c) => c.id === x.id)),
+                    ]);
+                    liveJobs.current = [];
+                    setActiveId(incoming[0]!.id);
+                    setShotId('');
+                    setPreview('');
+                  });
+              }}
+            />
+          </label>
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <span className={syncError ? 'text-bad' : 'text-muted'}>
+              {syncError
+                ? 'Not synced'
+                : saving
+                  ? 'Saving changes…'
+                  : shared
+                    ? 'Saved to database · revision ' + shared.revision
+                    : 'Connecting…'}
+            </span>
 
-        {running && (
-          <Button size="sm" disabled={stopping} onClick={() => void stopServer()}>
-            Stop server scheduling
-          </Button>
-        )}
-        {syncError && (
-          <>
-            <span className="text-bad">{syncError}</span>
-            <Button size="sm" onClick={downloadRecovery}>
-              Download local recovery
-            </Button>
-            <Button size="sm" onClick={() => window.location.reload()}>
-              Reload shared copy
-            </Button>
-          </>
-        )}
-        {!syncError && (
-          <Button size="sm" onClick={downloadRecovery}>
-            Download recovery copy
-          </Button>
-        )}
-      </div>
+            {syncError && (
+              <>
+                <span className="text-bad">{syncError}</span>
+                <Button size="sm" onClick={downloadRecovery}>
+                  Download local recovery
+                </Button>
+                <Button size="sm" onClick={() => window.location.reload()}>
+                  Reload shared copy
+                </Button>
+              </>
+            )}
+            {!syncError && (
+              <Button size="sm" onClick={downloadRecovery}>
+                Download recovery copy
+              </Button>
+            )}
+          </div>
+        </div>
+      </details>
+      {running && (
+        <Button size="sm" disabled={stopping} onClick={() => void stopServer()}>
+          Stop server scheduling
+        </Button>
+      )}
       {error && (
-        <p role="alert" className="text-bad whitespace-pre-wrap">
+        <p
+          role="alert"
+          className="rounded-lg border border-bad/30 bg-red-500/10 p-3 text-sm text-bad whitespace-pre-wrap break-words"
+        >
           {error}
         </p>
       )}
@@ -1322,6 +1471,8 @@ export function UgcV2Studio({
         onChange={(e) => {
           liveJobs.current = [];
           setActiveId(e.target.value);
+          setAudioCompare('');
+          setAudioFilter('All');
           setShotId('');
           setPick('');
           setRefChoice('');
@@ -1345,7 +1496,7 @@ export function UgcV2Studio({
               </p>
               <div className="flex flex-wrap gap-2 text-xs">
                 <span className="rounded bg-emerald-500/15 px-2 py-1 text-text">
-                  {approved}/{c.assets.length} assets
+                  {readyAssets}/{c.assets.length} assets
                 </span>
                 <span className="rounded bg-sky-500/15 px-2 py-1 text-text">
                   {audioReady}/{c.shots.filter((s) => needsVoice(s)).length} speech
@@ -1356,7 +1507,8 @@ export function UgcV2Studio({
                 {failed > 0 && <span className="text-bad">{failed} need attention</span>}
               </div>
             </div>
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap items-end gap-2">
+              {h3Shots.length > 0 && <div className="min-w-0 w-full sm:w-48">{videoWorkerPicker(c)}</div>}
               <Button
                 size="sm"
                 disabled={disabled || saving}
@@ -1387,20 +1539,12 @@ export function UgcV2Studio({
                   disabled={disabled || !!blockers.length}
                   onClick={() => void run('Submitting videos', () => renderAll(c.id))}
                 >
-                  Generate missing / changed shots
-                </Button>
-              )}
-              {tab === 'Audio' && (
-                <Button
-                  disabled={disabled || !rights}
-                  onClick={() => void run('Submitting speech', () => generateAudio(c.id))}
-                >
-                  Generate audio
+                  Render missing / changed ({renderShots.length - finished})
                 </Button>
               )}
               {tab === 'Queue' && (
                 <Button
-                  disabled={disabled || !rights}
+                  disabled={disabled || !!assemblyBlockers.length}
                   onClick={() => {
                     setTab('Final edit');
                     void run('Assembling original preview', () => assemble(c.id));
@@ -1428,7 +1572,7 @@ export function UgcV2Studio({
               {(tab === 'Queue' || tab === 'Audio') && (
                 <Button
                   size="sm"
-                  disabled={disabled}
+                  disabled={disabled || !h3Shots.some((s) => videoJob(s)?.status === 'SUCCEEDED')}
                   onClick={() => {
                     setTab('Queue');
                     void run('Checking outputs', () => inspectAll(c.id));
@@ -1439,17 +1583,6 @@ export function UgcV2Studio({
               )}
             </div>
             {!!blockers.length && <p className="text-xs text-warn">{blockers.join(' · ')}</p>}
-            {!rights && (
-              <label className="flex gap-2 text-xs">
-                <input
-                  type="checkbox"
-                  disabled={disabled}
-                  checked={rights}
-                  onChange={(e) => confirmRights(c.id, e.target.checked)}
-                />
-                Confirm usage rights for this campaign
-              </label>
-            )}
             <nav aria-label="UGC workspace" className="flex flex-wrap gap-1 border-t border-border pt-2">
               {(['Assets', 'Audio', 'Storyboard', 'Queue', 'Final edit', 'Captions'] as const).map((t, i) => (
                 <Button
@@ -1457,6 +1590,16 @@ export function UgcV2Studio({
                   size="sm"
                   aria-current={tab === t ? 'step' : undefined}
                   variant={tab === t ? 'primary' : 'ghost'}
+                  className={
+                    tab !== t
+                      ? (t === 'Assets' && readyAssets === c.assets.length) ||
+                        (t === 'Audio' && audioReady === c.shots.filter(needsVoice).length)
+                        ? 'bg-emerald-500/10 text-ok'
+                        : t === 'Queue' && failed
+                          ? 'bg-red-500/10 text-bad'
+                          : ''
+                      : undefined
+                  }
                   disabled={uploading}
                   onClick={() => {
                     setPick('');
@@ -1477,9 +1620,9 @@ export function UgcV2Studio({
             <p className="text-xs text-muted">
               {
                 {
-                  Assets: 'Step 1 of 6 · Verify creator, product and shot references.',
+                  Assets: 'Step 1 of 6 · Add creator, product and shot references.',
                   Audio: 'Step 2 of 6 · Record and compare dialogue and narration.',
-                  Storyboard: 'Step 3 of 6 · Route audio, review footage and approve takes.',
+                  Storyboard: 'Step 3 of 6 · Route audio and review footage.',
                   Queue: 'Step 4 of 6 · Verify render receipts and resolve failed checks.',
                   'Final edit': 'Step 5 of 6 · Analyze, refine and export your advertisement.',
                   Captions: 'Step 6 of 6 · Transcribe once, style and export professional captions.',
@@ -1492,568 +1635,710 @@ export function UgcV2Studio({
           <fieldset disabled={disabled} className="min-w-0 w-full space-y-3">
             {tab === 'Storyboard' && (
               <>
-                <div className="grid min-w-0 grid-cols-1 items-start gap-3 xl:grid-cols-[minmax(155px,0.8fr)_minmax(230px,1.25fr)_minmax(260px,1.15fr)]">
-                  <Card className="min-w-0">
-                    <CardTitle>Shots</CardTitle>
-                    <div className="mt-2 flex min-w-0 max-w-full gap-2 overflow-x-auto pb-1 xl:block xl:space-y-2 xl:overflow-visible">
-                      {c.shots.map((x) => {
-                        const a = c.assets.find((a) => a.id === (x.firstFrame ?? x.photo));
-                        return (
-                          <div
-                            key={x.id}
-                            className={
-                              'min-w-[148px] shrink-0 rounded-lg border p-2 xl:min-w-0 ' +
-                              (x.id === s.id ? 'border-accent bg-panel2' : 'border-border')
-                            }
-                          >
+                <div className={storyboardStyles.shell} data-testid="ugc-storyboard">
+                  <div className={storyboardStyles.grid}>
+                    <section
+                      aria-label="Shots list"
+                      className={storyboardStyles.panel + ' ' + storyboardStyles.navigation}
+                    >
+                      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                        <h3 className="text-base font-semibold">Shots ({c.shots.length})</h3>
+                        <span className="font-mono text-xs text-muted">{c.duration}s total</span>
+                      </div>
+                      <div className={storyboardStyles.shots}>
+                        {c.shots.map((x) => {
+                          const a = c.assets.find(
+                            (a) => a.id === (x.firstFrame ?? x.photo ?? x.animation?.assets[0]),
+                          );
+                          const status = shotStatus(c, x, videoJob(x)?.status);
+                          return (
                             <button
+                              key={x.id}
                               type="button"
-                              className="flex w-full items-center gap-2 text-left"
+                              aria-pressed={x.id === s.id}
+                              data-tone={status.tone}
+                              className={storyboardStyles.shot}
                               onClick={() => {
                                 setShotId(x.id);
                                 setRefChoice('');
+                                setPick('');
                               }}
                             >
-                              {a?.fileId && (
+                              {a?.fileId ? (
                                 <LibraryImage
                                   fileId={a.fileId}
-                                  className="h-16 w-12 shrink-0 rounded"
+                                  className="h-16 w-11 shrink-0 rounded-md"
                                   contain
                                 />
+                              ) : (
+                                <ShotThumbnailFallback shot={x} />
                               )}
-                              <span className="min-w-0 flex-1">
-                                <b className="text-sm">
+                              <span className="min-w-0 flex-1 space-y-1">
+                                <span className="block text-sm font-semibold">
                                   {x.id} ·{' '}
                                   {x.type === 'remotion'
-                                    ? 'Remotion animation'
+                                    ? 'Remotion'
                                     : x.type === 'photo'
-                                      ? 'Product photo'
+                                      ? 'Photo'
                                       : x.mode === 'dialogue'
                                         ? 'Dialogue'
                                         : 'B-roll'}
-                                </b>
-                                <span className="block text-xs text-muted">
-                                  {x.startSec}–{x.endSec}s · {x.references.length} refs
                                 </span>
-                                <span className="block text-xs text-info">
-                                  {ready(x) ? 'Speech ready' : 'Speech pending'} ·{' '}
-                                  {x.type === 'remotion'
-                                    ? x.animationRenderKey === animationRenderKey(c, x)
-                                      ? (videoJob(x)?.status ?? 'Not queued')
-                                      : 'Needs render'
-                                    : x.type === 'photo'
-                                      ? 'Photo insert'
-                                      : (videoJob(x)?.status ?? (x.pending ? 'Uncertain' : 'Not queued'))}
+                                <span className="block font-mono text-[11px] text-muted">
+                                  {x.startSec}–{x.endSec}s
                                 </span>
-                                {x.type === 'h3' && x.job && (
-                                  <span className="block text-xs text-warn">
-                                    {x.audioDirty
-                                      ? 'Audio changed — rerender'
-                                      : dialogueVerified(x)
-                                        ? 'Audio route ready'
-                                        : 'Audio needs verification'}
+                                <StatusPill status={status} />
+                                {needsVoice(x) && (
+                                  <span
+                                    className={'block text-[11px] ' + (ready(x) ? 'text-ok' : 'text-warn')}
+                                  >
+                                    {ready(x) ? 'Speech ready' : 'Speech pending'}
                                   </span>
                                 )}
                               </span>
                             </button>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </Card>
-                  <Card className="min-w-0">
-                    <CardTitle>{s.id} · Preview</CardTitle>
-                    <div className="mt-2 flex min-h-48 items-center justify-center rounded-lg bg-black p-2">
-                      {s.type === 'remotion' &&
-                      s.animationJob &&
-                      s.animationRenderKey === animationRenderKey(c, s) &&
-                      videoJob(s)?.status === 'SUCCEEDED' ? (
-                        <UgcMediaVideo
-                          key={s.animationJob}
-                          className="max-h-[52vh] w-full object-contain"
-                          src={'/api/v1/comfy/animations/exports/' + s.animationJob}
-                        />
-                      ) : s.type === 'remotion' ? (
-                        <p className="text-xs text-white">
-                          Live animation preview in the scene editor below.
-                        </p>
-                      ) : videoJob(s)?.status === 'SUCCEEDED' ? (
-                        <UgcMediaVideo
-                          key={s.job}
-                          className="max-h-[52vh] w-full object-contain"
-                          src={'/api/v1/comfy/jobs/' + s.job + '/video'}
-                        />
-                      ) : c.assets.find((a) => a.id === (s.firstFrame ?? s.photo))?.fileId ? (
-                        <LibraryImage
-                          fileId={c.assets.find((a) => a.id === (s.firstFrame ?? s.photo))!.fileId!}
-                          className="h-[320px] w-full rounded"
-                          contain
-                        />
-                      ) : (
-                        <p className="text-muted">No preview</p>
-                      )}
-                    </div>
-                    <p className="mt-2 text-xs text-muted">
-                      {s.type === 'remotion'
-                        ? 'Remotion visual scene — VoiceStudio narration is mixed during assembly.'
-                        : videoJob(s)?.status === 'SUCCEEDED'
-                          ? 'Raw H3 output — post-production narration and music are not included.'
-                          : s.type === 'photo'
-                            ? 'Original photo — no H3 render required.'
-                            : 'Prepared reference image — not generated footage.'}
-                    </p>
-                    <div className="mt-2 flex flex-wrap gap-2">
-                      {s.type === 'remotion' && (
-                        <Button
-                          variant="primary"
-                          disabled={
-                            disabled ||
-                            !!blockers.length ||
-                            ['QUEUED', 'RUNNING'].includes(videoJob(s)?.status ?? '')
-                          }
-                          onClick={() => void run('Rendering ' + s.id, () => render(c.id, s.id))}
-                        >
-                          {s.animationJob ? 'Regenerate animation scene' : 'Generate animation scene'}
-                        </Button>
-                      )}
-                      {s.type === 'h3' && (
-                        <Button
-                          variant="primary"
-                          disabled={!!blockers.length || s.pending || (!!s.job && !terminal(videoJob(s)))}
-                          onClick={() => void run('Rendering ' + s.id, () => render(c.id, s.id))}
-                        >
-                          {s.job ? 'Regenerate shot' : 'Generate shot'}
-                        </Button>
-                      )}
-                      {s.job && (
-                        <Button
-                          disabled={s.pending}
-                          onClick={() =>
-                            void run('Inspecting ' + s.id, async () => {
-                              await inspect(c.id, s.id);
-                            })
-                          }
-                        >
-                          {inspection[c.id + ':' + s.id]?.state === 'running'
-                            ? 'Inspecting…'
-                            : 'Inspect audio'}
-                        </Button>
-                      )}
-                    </div>
-                    {inspectionResult(c, s)}
-                    {s.pending && (
-                      <Notice tone="warn">
-                        Admission uncertain; reconcile in job history before retrying.
-                      </Notice>
-                    )}
-                    {s.job && (
-                      <p className="break-all text-xs text-muted">
-                        Job {s.job} · {videoJob(s)?.status ?? 'Not in recent history'} {videoJob(s)?.error}
-                      </p>
-                    )}
-                    {videoJob(s)?.status === 'SUCCEEDED' &&
-                      (s.type !== 'remotion' || s.animationRenderKey === animationRenderKey(c, s)) && (
-                        <label className="mt-2 flex gap-2 text-xs">
-                          <input
-                            type="checkbox"
-                            checked={!!s.accepted && dialogueVerified(s)}
-                            disabled={!dialogueVerified(s)}
-                            onChange={(e) => shot(c.id, s.id, { accepted: e.target.checked })}
-                          />
-                          {s.type === 'remotion'
-                            ? 'Accept animation after product accuracy and playback review'
-                            : 'Accept take after playback and lip-sync/handling review'}
-                        </label>
-                      )}
-                  </Card>
-                  <Card className="min-w-0">
-                    <CardTitle>{s.id} · Audio routing</CardTitle>
-                    <p className="mt-2 text-sm">{s.script || 'No speech'}</p>
-                    {s.voiceJob && (
-                      <audio
-                        className="my-2 w-full"
-                        controls
-                        preload="metadata"
-                        key={s.voiceJob}
-                        src={'/api/v1/comfy/jobs/' + s.voiceJob + '/audio'}
+                          );
+                        })}
+                      </div>
+                    </section>
+                    <section aria-label="Shot preview" className={storyboardStyles.panel + ' space-y-3'}>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <h3 className="text-base font-semibold">{s.id} · Preview</h3>
+                        <span className="font-mono text-xs text-muted">9:16 · {s.durationSec}s</span>
+                      </div>
+                      <StatusPill
+                        status={{
+                          label:
+                            videoJob(s)?.status === 'SUCCEEDED' &&
+                            (s.type !== 'remotion' || s.animationRenderKey === animationRenderKey(c, s))
+                              ? 'Rendered take'
+                              : s.type === 'photo'
+                                ? 'Original photo'
+                                : s.type === 'remotion'
+                                  ? 'Animation preview'
+                                  : 'Reference frame',
+                          tone: 'neutral',
+                        }}
                       />
-                    )}
-                    <p className="text-xs text-muted">
-                      {audio(s)?.status ?? 'No recording'} · {audio(s)?.durationMs ?? '—'} ms /{' '}
-                      {s.durationSec * 1000} ms {audio(s)?.error}
-                    </p>
-                    {speechTakes(c, s)}
-                    {s.type === 'h3' && (
-                      <div className="mt-3 space-y-2 rounded-lg border border-border p-2">
-                        <div className="flex items-center justify-between">
-                          <b className="text-sm">H3 audio input</b>
-                          <span className="text-xs text-muted">Max 1 file</span>
+                      {videoJob(s)?.status === 'FAILED' && (
+                        <div role="alert" className={storyboardStyles.failure}>
+                          <div className="flex items-start gap-2">
+                            <AlertCircle size={18} className="shrink-0" aria-hidden="true" />
+                            <div className="min-w-0">
+                              <b className="text-sm">
+                                {s.id} · {storyboardFailure(videoJob(s)?.error).title}
+                              </b>
+                              <p className="mt-1 text-xs leading-relaxed">
+                                {storyboardFailure(videoJob(s)?.error).message}
+                              </p>
+                            </div>
+                          </div>
+                          <Button
+                            size="sm"
+                            variant="danger"
+                            className="mt-3 w-full bg-panel"
+                            disabled={disabled || !!blockers.length || s.pending}
+                            onClick={() => void run('Retrying ' + s.id, () => render(c.id, s.id))}
+                          >
+                            <RefreshCw size={14} aria-hidden="true" /> Retry {s.id}
+                          </Button>
+                          <details className="mt-3 text-xs">
+                            <summary className="cursor-pointer font-medium">View technical log</summary>
+                            <p className="mt-2 break-all font-mono">
+                              {s.job ?? s.animationJob} ·{' '}
+                              {videoJob(s)?.error ?? 'Worker returned a failed status.'}
+                            </p>
+                          </details>
                         </div>
-                        <fieldset
-                          disabled={s.pending || (!!s.job && !terminal(videoJob(s)))}
-                          className="space-y-2"
-                        >
-                          <Field label="Source">
-                            <Select
-                              value={audioRoute(s).source}
-                              onChange={(e) => {
-                                const source = e.target.value as AudioSource;
-                                changeRoute(c.id, s.id, {
-                                  audioSource: source,
-                                  audioLock: source !== 'native',
-                                  ...(source === 'voice' && s.mode === 'vo'
-                                    ? { editAudio: 'clip' as const }
-                                    : {}),
-                                });
-                              }}
-                            >
-                              <option value="native" disabled>
-                                Legacy native audio (new renders require locked audio)
-                              </option>
-                              <option value="voice">VoiceStudio recording</option>
-                              <option value="library">Media Library / upload</option>
-                            </Select>
-                          </Field>
-                          {audioRoute(s).source !== 'native' && (
-                            <label className="flex items-center gap-2 text-sm">
-                              <input type="checkbox" checked={audioRoute(s).lock} disabled />
-                              Audio Lock — required for new H3 renders
-                            </label>
-                          )}
-                          {(!audioRoute(s).lock ||
-                            audioRoute(s).source !== audioRoute(lockedH3Shot(s)).source) && (
-                            <Button
-                              size="sm"
-                              onClick={() => {
-                                const next = lockedH3Shot(s);
-                                changeRoute(c.id, s.id, {
-                                  audioSource: next.audioSource,
-                                  audioLock: true,
-                                  editAudio: next.editAudio,
-                                });
-                              }}
-                            >
-                              Use locked audio for next render
-                            </Button>
-                          )}
-                          {needsVoice(s) && !s.voiceJob && (
-                            <Field label="VoiceStudio script">
-                              <Textarea
-                                rows={3}
-                                value={s.script}
-                                disabled={!!s.voiceRequest}
-                                onChange={(e) =>
-                                  shot(c.id, s.id, { script: e.target.value, accepted: false })
-                                }
+                      )}
+                      <div className={storyboardStyles.preview}>
+                        {s.type === 'remotion' &&
+                        s.animationJob &&
+                        s.animationRenderKey === animationRenderKey(c, s) &&
+                        videoJob(s)?.status === 'SUCCEEDED' ? (
+                          <UgcMediaVideo
+                            key={s.animationJob}
+                            className="w-full max-h-[65vh] object-contain"
+                            src={'/api/v1/comfy/animations/exports/' + s.animationJob}
+                          />
+                        ) : s.type === 'remotion' ? (
+                          <p className="p-6 text-center text-xs text-muted">
+                            Live animation preview in the scene editor below.
+                          </p>
+                        ) : videoJob(s)?.status === 'SUCCEEDED' ? (
+                          <UgcMediaVideo
+                            key={s.job}
+                            className="w-full max-h-[65vh] object-contain"
+                            src={'/api/v1/comfy/jobs/' + s.job + '/video'}
+                          />
+                        ) : c.assets.find((a) => a.id === (s.firstFrame ?? s.photo))?.fileId ? (
+                          <LibraryImage
+                            fileId={c.assets.find((a) => a.id === (s.firstFrame ?? s.photo))!.fileId!}
+                            className={storyboardStyles.still}
+                            contain
+                          />
+                        ) : (
+                          <p className="p-6 text-center text-sm text-muted">No reference image yet</p>
+                        )}
+                      </div>
+                      <p className="text-xs text-muted">
+                        {s.type === 'remotion'
+                          ? 'Remotion visual scene — VoiceStudio narration is mixed during assembly.'
+                          : videoJob(s)?.status === 'SUCCEEDED'
+                            ? 'Raw H3 output — post-production narration and music are not included.'
+                            : s.type === 'photo'
+                              ? 'Original photo — no H3 render required.'
+                              : 'Prepared reference image — not generated footage.'}
+                      </p>
+                      {s.imageDirty && (
+                        <Notice tone="warn">
+                          Reference images changed. This is the previous take. Regenerate the shot to use the
+                          new images.
+                        </Notice>
+                      )}
+                      <div className="mt-2 flex flex-wrap gap-2">
+                        {s.type === 'remotion' && videoJob(s)?.status !== 'FAILED' && (
+                          <Button
+                            variant="primary"
+                            disabled={
+                              disabled ||
+                              !!blockers.length ||
+                              ['QUEUED', 'RUNNING'].includes(videoJob(s)?.status ?? '')
+                            }
+                            onClick={() => void run('Rendering ' + s.id, () => render(c.id, s.id))}
+                          >
+                            {s.animationJob ? 'Regenerate animation scene' : 'Generate animation scene'}
+                          </Button>
+                        )}
+                        {s.type === 'h3' && videoJob(s)?.status !== 'FAILED' && (
+                          <Button
+                            variant="primary"
+                            disabled={!!blockers.length || s.pending || (!!s.job && !terminal(videoJob(s)))}
+                            onClick={() => void run('Rendering ' + s.id, () => render(c.id, s.id))}
+                          >
+                            <RefreshCw size={14} aria-hidden="true" />{' '}
+                            {videoJob(s)?.status === 'FAILED'
+                              ? 'Retry ' + s.id
+                              : s.job
+                                ? 'Regenerate shot'
+                                : 'Generate shot'}
+                          </Button>
+                        )}
+                        {s.job && videoJob(s)?.status === 'SUCCEEDED' && (
+                          <Button
+                            disabled={s.pending}
+                            onClick={() =>
+                              void run('Inspecting ' + s.id, async () => {
+                                await inspect(c.id, s.id);
+                              })
+                            }
+                          >
+                            {inspection[c.id + ':' + s.id]?.state === 'running'
+                              ? 'Inspecting…'
+                              : 'Inspect audio'}
+                          </Button>
+                        )}
+                      </div>
+                      {videoJob(s)?.status === 'SUCCEEDED' &&
+                        !s.imageDirty &&
+                        !s.audioDirty &&
+                        dialogueVerified(s) &&
+                        (s.type !== 'remotion' || s.animationRenderKey === animationRenderKey(c, s)) && (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => shot(c.id, s.id, { accepted: !s.accepted })}
+                          >
+                            {s.accepted ? 'Reviewed · undo' : 'Mark take reviewed (optional)'}
+                          </Button>
+                        )}
+                      {s.pending && (
+                        <Notice tone="warn">
+                          Admission uncertain; reconcile in job history before retrying.
+                        </Notice>
+                      )}
+                      <Button
+                        size="sm"
+                        disabled={disabled || saving}
+                        onClick={() =>
+                          void run('Opening shared editor', async () => {
+                            await flush();
+                            window.location.hash =
+                              (animationView ? 'ugc' : 'animation') +
+                              '?campaign=' +
+                              encodeURIComponent(c.id) +
+                              (animationView ? '&edit=1' : '');
+                          })
+                        }
+                      >
+                        <ArrowUpRight size={14} aria-hidden="true" />{' '}
+                        {animationView ? 'UGC Studio' : 'Animation Studio'}
+                      </Button>
+                    </section>
+                    <StoryboardInspector
+                      key={c.id + ':' + s.id}
+                      shot={s}
+                      status={shotStatus(c, s, videoJob(s)?.status)}
+                      audio={
+                        <>
+                          <div className="rounded-lg border border-border bg-panel2 p-3">
+                            <span className="text-[11px] font-semibold uppercase tracking-wide text-muted">
+                              Script line
+                            </span>
+                            <p className="mt-1 text-sm leading-relaxed">{s.script || 'No speech'}</p>
+                          </div>
+                          <div className="min-w-0 rounded-lg border border-border p-3 space-y-2">
+                            {s.voiceJob && (
+                              <audio
+                                className="my-2 w-full"
+                                controls
+                                preload="metadata"
+                                key={s.voiceJob}
+                                src={'/api/v1/comfy/jobs/' + s.voiceJob + '/audio'}
                               />
-                            </Field>
-                          )}
-                          <Field label="Audio purpose">
-                            <Select
-                              value={audioRoute(s).purpose}
-                              onChange={(e) =>
-                                changeRoute(c.id, s.id, { audioPurpose: e.target.value as AudioPurpose })
-                              }
-                            >
-                              <option value="dialogue">On-camera dialogue</option>
-                              <option value="narration">Off-screen narration</option>
-                              <option value="music">Music</option>
-                              <option value="reference">Natural sound / reference</option>
-                            </Select>
-                          </Field>
-                          {audioRoute(s).source === 'library' && (
-                            <>
-                              <Button size="sm" onClick={() => setPick('shot-audio:' + s.id)}>
-                                Choose audio file
-                              </Button>
-                              {s.audioLibraryId && (
-                                <audio
-                                  controls
-                                  className="w-full"
-                                  src={'/api/v1/files/' + s.audioLibraryId + '/stream'}
+                            )}
+                            <p className="text-xs text-muted">
+                              {audio(s)?.status ?? 'No recording'} · {audio(s)?.durationMs ?? '—'} ms /{' '}
+                              {s.durationSec * 1000} ms {audio(s)?.error}
+                            </p>
+                            {speechTakes(c, s)}
+                            {s.type !== 'h3' && needsVoice(s) && !s.voiceJob && (
+                              <Field label="VoiceStudio script">
+                                <Textarea
+                                  rows={3}
+                                  value={s.script}
+                                  disabled={!!s.voiceRequest}
+                                  onChange={(e) =>
+                                    shot(c.id, s.id, { script: e.target.value, accepted: false })
+                                  }
                                 />
-                              )}
-                              {pick === 'shot-audio:' + s.id && (
-                                <div className="space-y-2">
-                                  <Button size="sm" onClick={() => setPick('')}>
-                                    Close picker
+                              </Field>
+                            )}
+                          </div>
+                          {s.type === 'h3' && (
+                            <div className="space-y-3 rounded-lg border border-border p-3">
+                              <div className="flex items-center justify-between">
+                                <b className="text-sm">H3 audio input</b>
+                                <span className="text-xs text-muted">Max 1 file</span>
+                              </div>
+                              <fieldset
+                                disabled={s.pending || (!!s.job && !terminal(videoJob(s)))}
+                                className="space-y-2"
+                              >
+                                <Field label="Source">
+                                  <Select
+                                    value={audioRoute(s).source}
+                                    onChange={(e) => {
+                                      const source = e.target.value as AudioSource;
+                                      changeRoute(c.id, s.id, {
+                                        audioSource: source,
+                                        audioLock: source !== 'native',
+                                        ...(source === 'voice' && s.mode === 'vo'
+                                          ? { editAudio: 'clip' as const }
+                                          : {}),
+                                      });
+                                    }}
+                                  >
+                                    <option value="native" disabled>
+                                      Legacy native audio (new renders require locked audio)
+                                    </option>
+                                    <option value="voice">VoiceStudio recording</option>
+                                    <option value="library">Media Library / upload</option>
+                                  </Select>
+                                </Field>
+                                {audioRoute(s).source !== 'native' && (
+                                  <p className="rounded-md bg-emerald-500/10 px-3 py-2 text-xs text-ok">
+                                    Audio {audioRoute(s).lock ? 'locked' : 'not locked'} · new H3 renders
+                                    require locked audio
+                                  </p>
+                                )}
+                                {(!audioRoute(s).lock ||
+                                  audioRoute(s).source !== audioRoute(lockedH3Shot(s)).source) && (
+                                  <Button
+                                    size="sm"
+                                    onClick={() => {
+                                      const next = lockedH3Shot(s);
+                                      changeRoute(c.id, s.id, {
+                                        audioSource: next.audioSource,
+                                        audioLock: true,
+                                        editAudio: next.editAudio,
+                                      });
+                                    }}
+                                  >
+                                    Use locked audio for next render
                                   </Button>
-                                  <ProfileLibraryPicker
-                                    kind="AUDIO"
-                                    selectedIds={[]}
-                                    disabled={false}
-                                    onAdded={(id) => {
-                                      changeRoute(c.id, s.id, { audioLibraryId: id });
-                                      setPick('');
-                                    }}
-                                  />
-                                  <ProfileUpload
-                                    brandId={brandId}
-                                    kind="AUDIO"
-                                    maxFiles={1}
-                                    disabled={false}
-                                    onBusyChange={setUploading}
-                                    onAdded={(id) => {
-                                      changeRoute(c.id, s.id, { audioLibraryId: id });
-                                      setPick('');
-                                    }}
-                                    attachmentHint="One audio file used as H3 input."
-                                  />
+                                )}
+                                {needsVoice(s) && !s.voiceJob && (
+                                  <Field label="VoiceStudio script">
+                                    <Textarea
+                                      rows={3}
+                                      value={s.script}
+                                      disabled={!!s.voiceRequest}
+                                      onChange={(e) =>
+                                        shot(c.id, s.id, { script: e.target.value, accepted: false })
+                                      }
+                                    />
+                                  </Field>
+                                )}
+                                <Field label="Audio purpose">
+                                  <Select
+                                    value={audioRoute(s).purpose}
+                                    onChange={(e) =>
+                                      changeRoute(c.id, s.id, {
+                                        audioPurpose: e.target.value as AudioPurpose,
+                                      })
+                                    }
+                                  >
+                                    <option value="dialogue">On-camera dialogue</option>
+                                    <option value="narration">Off-screen narration</option>
+                                    <option value="music">Music</option>
+                                    <option value="reference">Natural sound / reference</option>
+                                  </Select>
+                                </Field>
+                                {audioRoute(s).source === 'library' && (
+                                  <>
+                                    <Button size="sm" onClick={() => setPick('shot-audio:' + s.id)}>
+                                      Choose audio file
+                                    </Button>
+                                    {s.audioLibraryId && (
+                                      <audio
+                                        controls
+                                        className="w-full"
+                                        src={'/api/v1/files/' + s.audioLibraryId + '/stream'}
+                                      />
+                                    )}
+                                    {pick === 'shot-audio:' + s.id && (
+                                      <div className="space-y-2">
+                                        <Button size="sm" onClick={() => setPick('')}>
+                                          Close picker
+                                        </Button>
+                                        <ProfileLibraryPicker
+                                          kind="AUDIO"
+                                          selectedIds={[]}
+                                          disabled={false}
+                                          onAdded={(id) => {
+                                            changeRoute(c.id, s.id, { audioLibraryId: id });
+                                            setPick('');
+                                          }}
+                                        />
+                                        <ProfileUpload
+                                          brandId={brandId}
+                                          kind="AUDIO"
+                                          maxFiles={1}
+                                          disabled={false}
+                                          onBusyChange={setUploading}
+                                          onAdded={(id) => {
+                                            changeRoute(c.id, s.id, { audioLibraryId: id });
+                                            setPick('');
+                                          }}
+                                          attachmentHint="One audio file used as H3 input."
+                                        />
+                                      </div>
+                                    )}
+                                  </>
+                                )}
+                              </fieldset>
+                              <p className="text-xs text-muted">
+                                {audioRoute(s).source === 'native'
+                                  ? 'H3 generates its own soundtrack.'
+                                  : audioRoute(s).lock
+                                    ? 'Locked audio conditioning; verify the actual rendered output.'
+                                    : 'Unlocked reference; H3 may generate different speech or sounds.'}
+                              </p>
+                              {s.audioDirty && (
+                                <Notice tone="warn">
+                                  Audio settings changed.{' '}
+                                  {audioDifferences(s).join(' · ') ||
+                                    'Inspect audio to recover the original settings.'}{' '}
+                                  Existing take and speech are retained.
+                                </Notice>
+                              )}
+                              {restoreRenderedRoute(s) && (
+                                <Button
+                                  size="sm"
+                                  onClick={() => {
+                                    const p = restoreRenderedRoute(s);
+                                    if (p) {
+                                      shot(c.id, s.id, p);
+                                      setNote(
+                                        s.id +
+                                          ' restored verified rendered audio settings. Review existing take.',
+                                      );
+                                    }
+                                  }}
+                                >
+                                  Revert to rendered audio
+                                </Button>
+                              )}
+                              {routingError(s) && <p className="text-xs text-bad">{routingError(s)}</p>}
+                            </div>
+                          )}
+                        </>
+                      }
+                      diagnostics={
+                        <>
+                          {videoJob(s)?.status !== 'SUCCEEDED' && s.type === 'h3' && (
+                            <p className="rounded-lg bg-panel2 p-3 text-xs text-muted">
+                              Rendered audio checks become available after a successful video render.
+                            </p>
+                          )}
+                          <AudioRoute shot={s} ready={ready(s)} />
+                          {s.diagnosticJob === s.job && s.diagnostic?.attachedVoiceJobId && (
+                            <div className="mt-2 rounded-md border border-border p-2">
+                              <b className="text-xs">Recording actually attached to this H3 take</b>
+                              <audio
+                                controls
+                                preload="metadata"
+                                className="w-full"
+                                src={'/api/v1/comfy/jobs/' + s.diagnostic.attachedVoiceJobId + '/audio'}
+                              />
+                              {voiceProvenance(s.diagnostic.attachedVoiceJobId)}
+                            </div>
+                          )}
+                          {inspectionResult(c, s)}
+                          {(s.job || s.animationJob) && (
+                            <details className="rounded-lg border border-border p-3 text-xs">
+                              <summary className="cursor-pointer font-medium">
+                                Worker receipt and technical log
+                              </summary>
+                              <p className="mt-2 break-all font-mono text-muted">
+                                {s.job ?? s.animationJob} · {videoJob(s)?.status ?? 'Status unavailable'}{' '}
+                                {videoJob(s)?.error}
+                              </p>
+                            </details>
+                          )}
+                        </>
+                      }
+                      refs={
+                        <>
+                          {s.type === 'h3' && (
+                            <div className="space-y-3">
+                              <div className="space-y-3">
+                                {' '}
+                                <Field label="H3 binding (automatic by default)">
+                                  <Select
+                                    value={defaultBinding(s)}
+                                    disabled={s.pending || (!!s.job && !terminal(videoJob(s)))}
+                                    onChange={(e) =>
+                                      shot(c.id, s.id, {
+                                        binding:
+                                          e.target.value === 'ref'
+                                            ? 'ref'
+                                            : e.target.value === 'i2v'
+                                              ? 'i2v'
+                                              : undefined,
+                                      })
+                                    }
+                                  >
+                                    <option value="ref">
+                                      All model references (start image is guide only)
+                                    </option>
+                                    <option value="i2v">
+                                      One literal start image (other model refs not attached)
+                                    </option>
+                                  </Select>
+                                </Field>
+                                <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,145px),1fr))] gap-2">
+                                  {s.references.map((r, i) => {
+                                    const a = c.assets.find((a) => a.id === r.asset_id);
+                                    return (
+                                      <div
+                                        key={i}
+                                        className="min-w-0 space-y-2 rounded-lg border border-border bg-panel2 p-3"
+                                      >
+                                        <p className="break-words text-xs">
+                                          {r.order} · {r.asset_id} · {r.role} · {r.target}
+                                        </p>
+                                        {a?.fileId && (
+                                          <LibraryImage fileId={a.fileId} className="h-20 w-full" contain />
+                                        )}
+                                        <p className="text-xs">{a?.fileId ? 'Ready' : 'Missing'}</p>
+                                        {!s.pending &&
+                                          (!s.job || terminal(videoJob(s))) &&
+                                          r.target !== 'start_frame' && (
+                                            <div className="space-y-1">
+                                              <Select
+                                                value={r.target}
+                                                onChange={(e) =>
+                                                  shot(c.id, s.id, {
+                                                    references: s.references.map((x, j) =>
+                                                      j === i ? { ...x, target: e.target.value } : x,
+                                                    ),
+                                                  })
+                                                }
+                                              >
+                                                <option value="model_reference">Model reference</option>
+                                                <option value="image_generation_only">
+                                                  Image generation only
+                                                </option>
+                                                <option value="qa_only">QA only</option>
+                                                <option value="edit_source">Edit source</option>
+                                              </Select>
+                                              <Input
+                                                value={r.role}
+                                                onChange={(e) =>
+                                                  shot(c.id, s.id, {
+                                                    references: s.references.map((x, j) =>
+                                                      j === i ? { ...x, role: e.target.value } : x,
+                                                    ),
+                                                  })
+                                                }
+                                              />
+                                              <div className="flex gap-1">
+                                                <Button
+                                                  size="sm"
+                                                  disabled={i <= 1}
+                                                  onClick={() => {
+                                                    const refs = [...s.references];
+                                                    [refs[i - 1], refs[i]] = [refs[i]!, refs[i - 1]!];
+                                                    shot(c.id, s.id, {
+                                                      references: refs.map((x, j) => ({
+                                                        ...x,
+                                                        order: j + 1,
+                                                      })),
+                                                    });
+                                                  }}
+                                                >
+                                                  Up
+                                                </Button>
+                                                <Button
+                                                  size="sm"
+                                                  onClick={() =>
+                                                    shot(c.id, s.id, {
+                                                      references: s.references
+                                                        .filter((_, j) => j !== i)
+                                                        .map((x, j) => ({ ...x, order: j + 1 })),
+                                                    })
+                                                  }
+                                                >
+                                                  Remove
+                                                </Button>
+                                              </div>
+                                            </div>
+                                          )}
+                                      </div>
+                                    );
+                                  })}
                                 </div>
+                                {!s.pending && (!s.job || terminal(videoJob(s))) && (
+                                  <div className="flex flex-wrap gap-2">
+                                    <Select
+                                      className="min-w-0 flex-1"
+                                      value={refChoice}
+                                      onChange={(e) => setRefChoice(e.target.value)}
+                                    >
+                                      <option value="">Select another registered asset</option>
+                                      {c.assets
+                                        .filter((a) => !s.references.some((r) => r.asset_id === a.id))
+                                        .map((a) => (
+                                          <option key={a.id} value={a.id}>
+                                            {filename(a.path)}
+                                          </option>
+                                        ))}
+                                    </Select>
+                                    <Button
+                                      disabled={
+                                        !refChoice ||
+                                        !c.assets.some((a) => a.id === refChoice) ||
+                                        s.references.some((r) => r.asset_id === refChoice)
+                                      }
+                                      onClick={() => {
+                                        shot(c.id, s.id, {
+                                          references: [
+                                            ...s.references,
+                                            {
+                                              asset_id: refChoice,
+                                              role: 'additional reference',
+                                              target: 'model_reference',
+                                              order: s.references.length + 1,
+                                            },
+                                          ],
+                                        });
+                                        setRefChoice('');
+                                      }}
+                                    >
+                                      Add reference
+                                    </Button>
+                                  </div>
+                                )}
+                                <Field label="H3 prompt">
+                                  <Textarea
+                                    rows={7}
+                                    value={s.prompt}
+                                    disabled={s.pending || (!!s.job && !terminal(videoJob(s)))}
+                                    onChange={(e) => shot(c.id, s.id, { prompt: e.target.value })}
+                                  />
+                                </Field>
+                              </div>
+                            </div>
+                          )}
+                          {s.type === 'photo' && (
+                            <>
+                              <Button
+                                size="sm"
+                                disabled={disabled || !s.photo}
+                                onClick={() => {
+                                  const promoted = promotePhotoAnimations(c),
+                                    converted = promoted.shots.find((x) => x.id === s.id);
+                                  if (converted?.type === 'remotion') {
+                                    patch(c.id, {
+                                      shots: promoted.shots,
+                                      animationPlan: promoted.animationPlan,
+                                    });
+                                    return;
+                                  }
+                                  const config = structuredClone(animationPresets[0]!.config);
+                                  const assets = [s.photo!];
+                                  const animation = animationClipSchema.parse({
+                                    id: crypto.randomUUID(),
+                                    startFrame: Math.round(s.startSec * 30),
+                                    endFrame: Math.round(s.endSec * 30),
+                                    mode: 'replace',
+                                    config,
+                                    assets,
+                                  });
+                                  if (
+                                    c.animationPlan?.some(
+                                      (a) =>
+                                        a.startFrame < animation.endFrame &&
+                                        a.endFrame > animation.startFrame,
+                                    )
+                                  ) {
+                                    setError(
+                                      'An existing research animation overlaps this shot. Resolve the plan in Final Edit first.',
+                                    );
+                                    return;
+                                  }
+                                  shot(c.id, s.id, { type: 'remotion', animation, accepted: false });
+                                }}
+                              >
+                                Animate this product photo
+                              </Button>
+                              <p className="mt-2 text-xs text-muted">
+                                Original photo insert · {s.effect}. Narration is added in Final edit.
+                              </p>
+                              {needsVoice(s) && !s.voiceJob && (
+                                <Field label="VoiceStudio script">
+                                  <Textarea
+                                    rows={3}
+                                    value={s.script}
+                                    disabled={!!s.voiceRequest}
+                                    onChange={(e) => shot(c.id, s.id, { script: e.target.value })}
+                                  />
+                                </Field>
                               )}
                             </>
                           )}
-                        </fieldset>
-                        <p className="text-xs text-muted">
-                          {audioRoute(s).source === 'native'
-                            ? 'H3 generates its own soundtrack.'
-                            : audioRoute(s).lock
-                              ? 'Locked audio conditioning; verify the actual rendered output.'
-                              : 'Unlocked reference; H3 may generate different speech or sounds.'}
-                        </p>
-                        {s.audioDirty && (
-                          <Notice tone="warn">
-                            Audio settings changed.{' '}
-                            {audioDifferences(s).join(' · ') ||
-                              'Inspect audio to recover the original settings.'}{' '}
-                            Existing take and speech are retained.
-                          </Notice>
-                        )}
-                        {restoreRenderedRoute(s) && (
-                          <Button
-                            size="sm"
-                            onClick={() => {
-                              const p = restoreRenderedRoute(s);
-                              if (p) {
-                                shot(c.id, s.id, p);
-                                setNote(
-                                  s.id + ' restored verified rendered audio settings. Review existing take.',
-                                );
-                              }
-                            }}
-                          >
-                            Revert to rendered audio
-                          </Button>
-                        )}
-                        {routingError(s) && <p className="text-xs text-bad">{routingError(s)}</p>}
-                      </div>
-                    )}
-                    <AudioRoute shot={s} ready={ready(s)} />
-                    {s.diagnosticJob === s.job && s.diagnostic?.attachedVoiceJobId && (
-                      <div className="mt-2 rounded-md border border-border p-2">
-                        <b className="text-xs">Recording actually attached to this H3 take</b>
-                        <audio
-                          controls
-                          preload="metadata"
-                          className="w-full"
-                          src={'/api/v1/comfy/jobs/' + s.diagnostic.attachedVoiceJobId + '/audio'}
-                        />
-                        {voiceProvenance(s.diagnostic.attachedVoiceJobId)}
-                      </div>
-                    )}
-                    {s.type === 'h3' && (
-                      <details className="mt-3 rounded-lg border border-border p-2">
-                        <summary className="cursor-pointer text-sm font-medium">
-                          Advanced shot settings · {s.references.length} refs
-                        </summary>
-                        <div className="mt-3 space-y-2">
-                          {' '}
-                          <Field label="H3 binding (automatic by default)">
-                            <Select
-                              value={defaultBinding(s)}
-                              disabled={s.pending || (!!s.job && !terminal(videoJob(s)))}
-                              onChange={(e) =>
-                                shot(c.id, s.id, {
-                                  binding:
-                                    e.target.value === 'ref'
-                                      ? 'ref'
-                                      : e.target.value === 'i2v'
-                                        ? 'i2v'
-                                        : undefined,
-                                })
-                              }
-                            >
-                              <option value="ref">All model references (start image is guide only)</option>
-                              <option value="i2v">
-                                One literal start image (other model refs not attached)
-                              </option>
-                            </Select>
-                          </Field>
-                          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                            {s.references.map((r, i) => {
-                              const a = c.assets.find((a) => a.id === r.asset_id);
-                              return (
-                                <div key={i} className="border border-border rounded p-2">
-                                  <p className="text-xs">
-                                    {r.order} · {r.asset_id} · {r.role} · {r.target}
-                                  </p>
-                                  {a?.fileId && (
-                                    <LibraryImage fileId={a.fileId} className="h-20 w-full" contain />
-                                  )}
-                                  <p className="text-xs">{a?.approved ? 'Approved' : 'Needs approval'}</p>
-                                  {!s.pending &&
-                                    (!s.job || terminal(videoJob(s))) &&
-                                    r.target !== 'start_frame' && (
-                                      <div className="space-y-1">
-                                        <Select
-                                          value={r.target}
-                                          onChange={(e) =>
-                                            shot(c.id, s.id, {
-                                              references: s.references.map((x, j) =>
-                                                j === i ? { ...x, target: e.target.value } : x,
-                                              ),
-                                            })
-                                          }
-                                        >
-                                          <option value="model_reference">Model reference</option>
-                                          <option value="image_generation_only">Image generation only</option>
-                                          <option value="qa_only">QA only</option>
-                                          <option value="edit_source">Edit source</option>
-                                        </Select>
-                                        <Input
-                                          value={r.role}
-                                          onChange={(e) =>
-                                            shot(c.id, s.id, {
-                                              references: s.references.map((x, j) =>
-                                                j === i ? { ...x, role: e.target.value } : x,
-                                              ),
-                                            })
-                                          }
-                                        />
-                                        <div className="flex gap-1">
-                                          <Button
-                                            size="sm"
-                                            disabled={i <= 1}
-                                            onClick={() => {
-                                              const refs = [...s.references];
-                                              [refs[i - 1], refs[i]] = [refs[i]!, refs[i - 1]!];
-                                              shot(c.id, s.id, {
-                                                references: refs.map((x, j) => ({ ...x, order: j + 1 })),
-                                              });
-                                            }}
-                                          >
-                                            Up
-                                          </Button>
-                                          <Button
-                                            size="sm"
-                                            onClick={() =>
-                                              shot(c.id, s.id, {
-                                                references: s.references
-                                                  .filter((_, j) => j !== i)
-                                                  .map((x, j) => ({ ...x, order: j + 1 })),
-                                              })
-                                            }
-                                          >
-                                            Remove
-                                          </Button>
-                                        </div>
-                                      </div>
-                                    )}
-                                </div>
-                              );
-                            })}
-                          </div>
-                          {!s.pending && (!s.job || terminal(videoJob(s))) && (
-                            <div className="flex gap-2">
-                              <Select value={refChoice} onChange={(e) => setRefChoice(e.target.value)}>
-                                <option value="">Select another registered asset</option>
-                                {c.assets
-                                  .filter((a) => !s.references.some((r) => r.asset_id === a.id))
-                                  .map((a) => (
-                                    <option key={a.id} value={a.id}>
-                                      {filename(a.path)}
-                                    </option>
-                                  ))}
-                              </Select>
-                              <Button
-                                disabled={
-                                  !refChoice ||
-                                  !c.assets.some((a) => a.id === refChoice) ||
-                                  s.references.some((r) => r.asset_id === refChoice)
-                                }
-                                onClick={() => {
-                                  shot(c.id, s.id, {
-                                    references: [
-                                      ...s.references,
-                                      {
-                                        asset_id: refChoice,
-                                        role: 'additional reference',
-                                        target: 'model_reference',
-                                        order: s.references.length + 1,
-                                      },
-                                    ],
-                                  });
-                                  setRefChoice('');
-                                }}
-                              >
-                                Add reference
-                              </Button>
-                            </div>
+                          {s.type === 'remotion' && (
+                            <p className="rounded-lg bg-panel2 p-3 text-sm text-muted">
+                              Use the scene animation editor below to change layers, images and animation
+                              settings.
+                            </p>
                           )}
-                          <Field label="H3 prompt">
-                            <Textarea
-                              rows={7}
-                              value={s.prompt}
-                              disabled={s.pending || (!!s.job && !terminal(videoJob(s)))}
-                              onChange={(e) => shot(c.id, s.id, { prompt: e.target.value })}
-                            />
-                          </Field>
-                        </div>
-                      </details>
-                    )}
-                    {s.type === 'photo' && (
-                      <>
-                        <Button
-                          size="sm"
-                          disabled={disabled || !s.photo}
-                          onClick={() => {
-                            const promoted = promotePhotoAnimations(c),
-                              converted = promoted.shots.find((x) => x.id === s.id);
-                            if (converted?.type === 'remotion') {
-                              patch(c.id, { shots: promoted.shots, animationPlan: promoted.animationPlan });
-                              return;
-                            }
-                            const config = structuredClone(animationPresets[0]!.config);
-                            const assets = [s.photo!];
-                            const animation = animationClipSchema.parse({
-                              id: crypto.randomUUID(),
-                              startFrame: Math.round(s.startSec * 30),
-                              endFrame: Math.round(s.endSec * 30),
-                              mode: 'replace',
-                              config,
-                              assets,
-                            });
-                            if (
-                              c.animationPlan?.some(
-                                (a) => a.startFrame < animation.endFrame && a.endFrame > animation.startFrame,
-                              )
-                            ) {
-                              setError(
-                                'An existing research animation overlaps this shot. Resolve the plan in Final Edit first.',
-                              );
-                              return;
-                            }
-                            shot(c.id, s.id, { type: 'remotion', animation, accepted: false });
-                          }}
-                        >
-                          Animate this product photo
-                        </Button>
-                        <p className="mt-2 text-xs text-muted">
-                          Original photo insert · {s.effect}. Narration is added in Final edit.
-                        </p>
-                        {needsVoice(s) && !s.voiceJob && (
-                          <Field label="VoiceStudio script">
-                            <Textarea
-                              rows={3}
-                              value={s.script}
-                              disabled={!!s.voiceRequest}
-                              onChange={(e) => shot(c.id, s.id, { script: e.target.value })}
-                            />
-                          </Field>
-                        )}
-                      </>
-                    )}
-                  </Card>
+                        </>
+                      }
+                    />
+                  </div>
                 </div>
                 {s.type === 'remotion' && s.animation && (
                   <SceneAnimationEditor
@@ -2064,7 +2349,6 @@ export function UgcV2Studio({
                     disabled={disabled}
                     onBusyChange={setUploading}
                     onAddAsset={(fileId, name, kind) => addAnimationAsset(c.id, fileId, name, kind)}
-                    onApproveAsset={(aid) => approveAnimationAsset(c.id, aid)}
                     onSave={(animation) => shot(c.id, s.id, { animation, accepted: false })}
                     canRegenerate={
                       !blockers.length && !['QUEUED', 'RUNNING'].includes(videoJob(s)?.status ?? '')
@@ -2075,524 +2359,1174 @@ export function UgcV2Studio({
                     }}
                   />
                 )}
-                <Timeline campaign={c} selected={s.id} onSelect={setShotId} />
+                <Timeline
+                  campaign={c}
+                  selected={s.id}
+                  onSelect={setShotId}
+                  statusFor={(x) => shotStatus(c, x, videoJob(x)?.status)}
+                />
               </>
             )}
             {tab === 'Assets' && (
-              <>
-                {' '}
+              <div className={assetStyles.registry + ' space-y-4'} data-testid="ugc-assets-registry">
                 <Card>
-                  <CardTitle>Asset registry</CardTitle>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Button
-                      size="sm"
-                      disabled={disabled}
-                      onClick={() =>
-                        void run('Recovering image prompts', async () => {
-                          const recovered = hydrateImagePlans(get(c.id));
-                          patch(c.id, { assets: recovered.assets });
-                          setNote(
-                            'Recovered saved image prompts and dependencies without changing linked assets.',
-                          );
-                        })
-                      }
-                    >
-                      Recover prompts from imported JSON
-                    </Button>
-                    <Button
-                      disabled={
-                        disabled ||
-                        !c.assets.some(
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <h3 className="text-lg font-semibold">Asset Registry</h3>
+                      <p className="mt-1 text-sm text-muted">
+                        {readyAssets}/{c.assets.length} images linked · {c.assets.length - readyAssets}{' '}
+                        missing. Uploaded images are ready immediately.
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      <Button
+                        size="sm"
+                        disabled={disabled}
+                        onClick={() => setAssetUploadOpen((v) => !v)}
+                        aria-expanded={assetUploadOpen}
+                      >
+                        <Upload size={14} aria-hidden="true" />{' '}
+                        {assetUploadOpen ? 'Close uploads' : 'Upload assets'}
+                      </Button>
+                      {(() => {
+                        const targets = c.assets.filter(
                           (a) =>
                             !a.fileId &&
                             ['generate', 'cutout', 'composite'].includes(a.imagePlan?.action ?? ''),
-                        )
-                      }
-                      onClick={() => {
-                        if (
-                          window.confirm(
-                            'Queue missing generated images and product cutouts? Each generated image uses one image task and a review task. Requests wait for approved dependencies. No paid API fallback.',
-                          )
-                        )
-                          void queueAsset(c.id);
-                      }}
-                    >
-                      Generate missing images
-                    </Button>
+                        );
+                        const missing = targets.filter(
+                          (a) =>
+                            !assetBoard.data?.jobs.some(
+                              (j) => j.campaignId === c.id && j.assetId === a.id && activeAssetJob(j),
+                            ),
+                        );
+                        const blocked =
+                          targets.length > 20 ||
+                          targets.some(
+                            (a) =>
+                              campaignAssetUsage(c).locked.has(a.id) ||
+                              (a.imagePlan?.action === 'generate' && !a.imagePlan.prompt.trim()),
+                          );
+                        return (
+                          <div className="min-w-0">
+                            <Button
+                              size="sm"
+                              variant="primary"
+                              disabled={disabled || !missing.length || blocked || !!assetBoard.error}
+                              onClick={() => void queueAsset(c.id)}
+                            >
+                              <WandSparkles size={14} aria-hidden="true" /> Generate missing ({missing.length}
+                              )
+                            </Button>
+                            {blocked && (
+                              <p className="mt-1 max-w-xs text-xs text-warn">
+                                Batch unavailable: resolve missing prompts, uncertain submissions or the
+                                20-image batch limit. Individual generation is available.
+                              </p>
+                            )}
+                          </div>
+                        );
+                      })()}
+                    </div>
+                  </div>
+                  <div className="mt-3 space-y-2">
                     {assetBoard.data && (
                       <p className="text-xs text-muted">
-                        Daily available: {Math.max(0, assetBoard.data.headroom.images)} image tasks ·{' '}
-                        {Math.max(0, assetBoard.data.headroom.tasks)} total tasks.{' '}
+                        {Math.max(0, assetBoard.data.headroom.images)} image tasks ·{' '}
+                        {Math.max(0, assetBoard.data.headroom.tasks)} total tasks available today ·{' '}
                         {
                           assetBoard.data.jobs.filter((j) => j.campaignId === c.id && activeAssetJob(j))
                             .length
                         }{' '}
-                        active asset requests.
+                        active requests
                       </p>
                     )}
                     {assetBoard.error && (
-                      <p className="text-xs text-bad">Image queue unavailable: {assetBoard.error.message}</p>
+                      <Notice tone="bad">Image queue unavailable: {assetBoard.error.message}</Notice>
                     )}
-                  </div>
+                    {assetUploadOpen && (
+                      <ProfileUpload
+                        brandId={brandId}
+                        kind="IMAGE"
+                        disabled={disabled || !!assetBoard.error}
+                        onBusyChange={setUploading}
+                        onAdded={() => {}}
+                        onUploaded={(id, name) => {
+                          const matches = get(c.id).assets.filter(
+                            (a) => !a.fileId && filename(a.path).toLowerCase() === name.toLowerCase(),
+                          );
+                          if (
+                            matches.length === 1 &&
+                            !campaignAssetUsage(get(c.id)).locked.has(matches[0]!.id) &&
+                            !assetBoard.data?.jobs.some(
+                              (j) =>
+                                j.campaignId === c.id && j.assetId === matches[0]!.id && activeAssetJob(j),
+                            )
+                          )
+                            asset(c.id, matches[0]!.id, id);
+                          else addAnimationAsset(c.id, id, name, 'animation_detail');
+                        }}
+                        attachmentHint="Unmatched images are registered as additional animation assets. Ready to use immediately."
+                      />
+                    )}
 
-                  <p className="text-xs text-muted">
-                    Exact filename matches only. Review each thumbnail before approval. Existing creator
-                    reference is inherited when selected.
-                  </p>
-                  {!running && !syncError && (
-                    <ProfileUpload
-                      brandId={brandId}
-                      kind="IMAGE"
-                      disabled={disabled}
-                      onBusyChange={setUploading}
-                      onAdded={() => {}}
-                      onUploaded={(id, name) => {
-                        const matches = get(c.id).assets.filter(
-                          (a) => !a.fileId && filename(a.path).toLowerCase() === name.toLowerCase(),
-                        );
-                        if (matches.length === 1 && !campaignAssetUsage(get(c.id)).locked.has(matches[0]!.id))
-                          asset(c.id, matches[0]!.id, id);
-                        else addAnimationAsset(c.id, id, name, 'animation_detail');
-                      }}
-                      attachmentHint="Unmatched images are registered as additional animation assets. Approve them before use."
-                    />
-                  )}
-                  <div className="my-3 flex flex-wrap gap-1" aria-label="Filter assets">
-                    {['All', 'Creator', 'Product', 'Shot frames'].map((f) => {
-                      const match = (a: Campaign['assets'][number]) =>
-                        f === 'All' ||
-                        (f === 'Creator'
-                          ? a.kind === 'creator_reference'
-                          : f === 'Product'
-                            ? a.kind.includes('product')
-                            : a.kind !== 'creator_reference' && !a.kind.includes('product'));
-                      return (
+                    <details className="rounded-lg border border-border bg-panel2 p-3">
+                      <summary className="cursor-pointer text-xs font-medium">
+                        <FolderOpen size={14} className="mr-1 inline" aria-hidden="true" /> Asset tools ·
+                        recover prompts, match filenames, add slots
+                      </summary>
+                      <div className="mt-3 space-y-3">
                         <Button
-                          key={f}
                           size="sm"
-                          variant={assetFilter === f ? 'primary' : 'ghost'}
-                          onClick={() => setAssetFilter(f)}
+                          disabled={disabled}
+                          onClick={() =>
+                            void run('Recovering image prompts', async () => {
+                              const recovered = hydrateImagePlans(get(c.id));
+                              patch(c.id, { assets: recovered.assets });
+                              setNote(
+                                'Recovered saved image prompts and dependencies without changing linked assets.',
+                              );
+                            })
+                          }
                         >
-                          {f} ({c.assets.filter(match).length})
+                          Recover prompts from imported JSON
                         </Button>
-                      );
-                    })}
+                        <ExistingMatches
+                          campaign={c}
+                          disabled={disabled}
+                          activeIds={
+                            assetBoard.data?.jobs
+                              .filter((j) => j.campaignId === c.id && activeAssetJob(j))
+                              .map((j) => j.assetId) ?? []
+                          }
+                          onMatch={(a, id) => asset(c.id, a, id)}
+                        />
+                        {c.assets.length < 200 && (
+                          <div className="flex flex-wrap gap-2">
+                            <Input
+                              className="min-w-0 flex-1"
+                              value={newAsset}
+                              placeholder="Additional reference filename"
+                              onChange={(e) => setNewAsset(e.target.value)}
+                            />
+                            <Button
+                              disabled={disabled || !newAsset.trim()}
+                              onClick={() => {
+                                const name = filename(newAsset.trim());
+                                if (
+                                  c.assets.some((a) => filename(a.path).toLowerCase() === name.toLowerCase())
+                                ) {
+                                  setError('Asset filename already exists.');
+                                  return;
+                                }
+                                const id = crypto.randomUUID();
+                                patch(c.id, {
+                                  assets: [...c.assets, { id, kind: 'generated_scene', path: name }],
+                                });
+                                setNewAsset('');
+                                setPick(id);
+                              }}
+                            >
+                              Add asset
+                            </Button>
+                          </div>
+                        )}
+                      </div>
+                    </details>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-1" aria-label="Filter assets">
+                        {['All', 'Creator', 'Product', 'Shot frames', 'Needs attention'].map((f) => {
+                          const match = (a: Campaign['assets'][number]) =>
+                            f === 'All' ||
+                            (f === 'Needs attention'
+                              ? assetStatus(
+                                  a.fileId,
+                                  assetBoard.data?.jobs.filter(
+                                    (j) => j.campaignId === c.id && j.assetId === a.id,
+                                  ) ?? [],
+                                ).tone !== 'success'
+                              : f === 'Creator'
+                                ? a.kind === 'creator_reference'
+                                : f === 'Product'
+                                  ? a.kind.includes('product')
+                                  : a.kind !== 'creator_reference' && !a.kind.includes('product'));
+                          return (
+                            <Button
+                              key={f}
+                              size="sm"
+                              variant={assetFilter === f ? 'primary' : 'ghost'}
+                              aria-pressed={assetFilter === f}
+                              className="rounded-full"
+                              onClick={() => setAssetFilter(f)}
+                            >
+                              {f} ({c.assets.filter(match).length})
+                            </Button>
+                          );
+                        })}
+                      </div>
+
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        disabled={disabled || c.assets.length >= 200}
+                        onClick={() => setAnimationLibraryOpen(true)}
+                      >
+                        <Plus size={14} aria-hidden="true" /> Add animation images from Library
+                      </Button>
+                    </div>
                   </div>
-                  <div className="grid min-w-0 gap-3 sm:grid-cols-2 xl:grid-cols-3">
-                    {c.assets
-                      .filter(
-                        (a) =>
-                          assetFilter === 'All' ||
-                          (assetFilter === 'Creator'
+                </Card>
+                <div className={assetStyles.grid} aria-label="Asset cards">
+                  {c.assets
+                    .filter(
+                      (a) =>
+                        assetFilter === 'All' ||
+                        (assetFilter === 'Needs attention'
+                          ? assetStatus(
+                              a.fileId,
+                              assetBoard.data?.jobs.filter(
+                                (j) => j.campaignId === c.id && j.assetId === a.id,
+                              ) ?? [],
+                            ).tone !== 'success'
+                          : assetFilter === 'Creator'
                             ? a.kind === 'creator_reference'
                             : assetFilter === 'Product'
                               ? a.kind.includes('product')
                               : a.kind !== 'creator_reference' && !a.kind.includes('product')),
-                      )
-                      .map((a) => {
-                        const id =
-                          a.fileId ||
-                          (a.kind === 'creator_reference' ? profile.data?.referenceFileIds?.[0] : undefined);
-                        return (
-                          <div
-                            key={a.id}
-                            className="min-w-0 rounded-lg border border-border bg-panel2/40 p-3 space-y-2"
-                          >
-                            <div className="flex flex-wrap items-center justify-between gap-1 text-xs">
-                              <b>
-                                {a.id} · {a.kind.replaceAll('_', ' ')}
-                              </b>
-                              <span className="text-muted">
-                                {a.approved && id ? 'Approved' : id ? 'Review' : 'Missing'}
+                    )
+                    .map((a) => {
+                      const id =
+                        a.fileId ||
+                        (a.kind === 'creator_reference' ? profile.data?.referenceFileIds?.[0] : undefined);
+                      const jobs =
+                        assetBoard.data?.jobs.filter((j) => j.campaignId === c.id && j.assetId === a.id) ??
+                        [];
+                      const status = assetStatus(id, jobs);
+                      const activeJob = jobs.find(activeAssetJob);
+                      return (
+                        <article key={a.id} className={assetStyles.card} data-testid={'ugc-asset-' + a.id}>
+                          <div className="flex flex-wrap items-start justify-between gap-2">
+                            <div className="min-w-0 flex-1">
+                              <h3 className="break-all text-sm font-semibold">{a.id}</h3>
+                              <p className="text-xs text-muted">{a.kind.replaceAll('_', ' ')}</p>
+                              <p className="break-all font-mono text-[11px] text-muted">{filename(a.path)}</p>
+                            </div>
+                            <StatusPill status={status} />
+                          </div>
+                          {id ? (
+                            <div
+                              className={
+                                assetStyles.media +
+                                (a.imagePlan?.action === 'cutout' ? ' ' + assetStyles.alpha : '')
+                              }
+                            >
+                              <button
+                                type="button"
+                                className="h-full w-full"
+                                onClick={() => setExpandedAsset(id)}
+                                aria-label={'Preview ' + a.id}
+                              >
+                                <LibraryImage fileId={id} className="h-full w-full" contain />
+                              </button>
+                            </div>
+                          ) : (
+                            <div
+                              className={
+                                assetStyles.media +
+                                ' flex flex-col items-center justify-center gap-2 p-4 text-center text-muted'
+                              }
+                            >
+                              <ImageIcon size={30} aria-hidden="true" />
+                              <b className="text-sm">Missing image</b>
+                              <span className="text-xs">
+                                {a.kind === 'original_product_photo'
+                                  ? 'Upload the genuine product photo.'
+                                  : a.kind === 'creator_reference'
+                                    ? 'Choose the canonical creator image.'
+                                    : 'Generate or upload this image.'}
                               </span>
                             </div>
-                            {id ? (
-                              <button type="button" className="w-full" onClick={() => setExpandedAsset(id)}>
-                                <LibraryImage fileId={id} className="aspect-video w-full rounded" contain />
-                              </button>
-                            ) : (
-                              <div className="flex aspect-video items-center justify-center rounded bg-panel2 text-sm text-muted">
-                                Missing image
-                              </div>
-                            )}
-                            <p className="break-all font-mono text-xs text-muted">{filename(a.path)}</p>
-                            {isAnimationAsset(a) && !campaignAssetUsage(c).used.has(a.id) && (
-                              <Button
-                                size="sm"
-                                disabled={
-                                  disabled ||
-                                  campaignAssetUsage(c).used.has(a.id) ||
-                                  campaignAssetUsage(c).locked.has(a.id)
-                                }
-                                onClick={() => {
-                                  const latest = get(c.id);
-                                  if (
-                                    campaignAssetUsage(latest).used.has(a.id) ||
-                                    campaignAssetUsage(latest).locked.has(a.id)
+                          )}
+                          {isAnimationAsset(a) && !campaignAssetUsage(c).used.has(a.id) && (
+                            <Button
+                              size="sm"
+                              disabled={
+                                disabled ||
+                                !!activeJob ||
+                                campaignAssetUsage(c).used.has(a.id) ||
+                                campaignAssetUsage(c).locked.has(a.id)
+                              }
+                              onClick={() => {
+                                const latest = get(c.id);
+                                if (
+                                  campaignAssetUsage(latest).used.has(a.id) ||
+                                  campaignAssetUsage(latest).locked.has(a.id)
+                                )
+                                  return;
+                                if (
+                                  window.confirm(
+                                    'Remove this unused asset from the campaign? The Library file will remain.',
                                   )
-                                    return;
-                                  if (
-                                    window.confirm(
-                                      'Remove this unused asset from the campaign? The Library file will remain.',
-                                    )
-                                  )
-                                    patch(c.id, { assets: latest.assets.filter((x) => x.id !== a.id) });
-                                }}
-                              >
-                                Remove unused animation asset
-                              </Button>
-                            )}
-                            {isAnimationAsset(a) && campaignAssetUsage(c).used.has(a.id) && (
-                              <p className="text-xs text-muted">
-                                Used by{' '}
-                                {c.shots
-                                  .filter(
-                                    (s) =>
-                                      s.animation?.assets.includes(a.id) ||
-                                      s.photo === a.id ||
-                                      s.references.some((r) => r.asset_id === a.id),
-                                  )
-                                  .map((s) => s.id)
-                                  .join(', ') || 'saved edit or image dependency'}{' '}
-                                · cannot remove while referenced.
-                              </p>
-                            )}
-                            {campaignAssetUsage(c).locked.has(a.id) && (
-                              <p className="text-xs text-muted">Locked by rendered footage or saved edit</p>
-                            )}
-                            <AssetCardControls
-                              key={a.id + ':' + (a.fileId ?? 'missing')}
-                              asset={a}
-                              campaign={c}
-                              brandId={brandId}
-                              jobs={assetBoard.data?.jobs ?? []}
-                              disabled={disabled}
-                              onPatch={(p) => patchAsset(c.id, a.id, p)}
-                              onReplace={(fileId) => asset(c.id, a.id, fileId)}
-                              onUploadBusy={setUploading}
-                              onGenerate={(correction) => void queueAsset(c.id, a.id, correction)}
-                              onControl={(jobId, action) => void controlAsset(jobId, action)}
-                              onPreview={setExpandedAsset}
-                            />
+                                )
+                                  patch(c.id, { assets: latest.assets.filter((x) => x.id !== a.id) });
+                              }}
+                            >
+                              Remove unused animation asset
+                            </Button>
+                          )}
+                          {isAnimationAsset(a) && campaignAssetUsage(c).used.has(a.id) && (
+                            <p className="text-xs text-muted">
+                              Used by{' '}
+                              {c.shots
+                                .filter(
+                                  (s) =>
+                                    s.animation?.assets.includes(a.id) ||
+                                    s.photo === a.id ||
+                                    s.references.some((r) => r.asset_id === a.id),
+                                )
+                                .map((s) => s.id)
+                                .join(', ') || 'saved edit or image dependency'}{' '}
+                              · cannot remove while referenced.
+                            </p>
+                          )}
+                          {campaignAssetUsage(c).locked.has(a.id) && (
+                            <p className="text-xs text-muted">
+                              Temporarily locked by uncertain shot submission
+                            </p>
+                          )}
+                          <AssetCardControls
+                            key={a.id + ':' + (a.fileId ?? 'missing')}
+                            asset={a}
+                            campaign={c}
+                            brandId={brandId}
+                            jobs={jobs}
+                            disabled={disabled}
+                            onPatch={(p) => patchAsset(c.id, a.id, p)}
+                            onReplace={(fileId) => asset(c.id, a.id, fileId)}
+                            onUploadBusy={setUploading}
+                            onGenerate={(correction) => void queueAsset(c.id, a.id, correction)}
+                            onControl={(jobId, action) => void controlAsset(jobId, action)}
+                            onPreview={setExpandedAsset}
+                            displayedFileId={id}
+                            onLibrary={() => setPick(a.id)}
+                          />
+                        </article>
+                      );
+                    })}
+                </div>
 
-                            <div className="flex flex-wrap items-center justify-between gap-2">
-                              <Button
-                                size="sm"
-                                disabled={
-                                  disabled ||
-                                  campaignAssetUsage(c).locked.has(a.id) ||
-                                  !!assetBoard.data?.jobs.some(
-                                    (j) => j.campaignId === c.id && j.assetId === a.id && activeAssetJob(j),
-                                  )
-                                }
-                                onClick={() => setPick(a.id)}
-                              >
-                                Library
-                              </Button>
-                              {id && (
-                                <label className="flex gap-1 text-xs">
-                                  <input
-                                    type="checkbox"
-                                    checked={!!a.approved}
-                                    disabled={
-                                      disabled ||
-                                      campaignAssetUsage(c).locked.has(a.id) ||
-                                      (!!a.imagePlan &&
-                                        a.imagePlan.action === 'original' &&
-                                        !a.provenance?.confirmed)
-                                    }
-                                    onChange={(e) =>
-                                      patch(c.id, {
-                                        assets: get(c.id).assets.map((x) =>
-                                          x.id === a.id
-                                            ? { ...x, fileId: id, approved: e.target.checked }
-                                            : x,
-                                        ),
-                                      })
-                                    }
-                                  />
-                                  Approve reference
-                                </label>
-                              )}
-                            </div>
-                          </div>
-                        );
-                      })}
-                  </div>
-                  {pick && c.assets.some((a) => a.id === pick) && (
-                    <div>
-                      <Button size="sm" onClick={() => setPick('')}>
-                        Close picker
-                      </Button>
-                      <ProfileLibraryPicker
-                        kind="IMAGE"
-                        selectedIds={[]}
-                        disabled={
-                          disabled ||
-                          campaignAssetUsage(c).locked.has(pick) ||
-                          !!assetBoard.data?.jobs.some(
-                            (j) => j.campaignId === c.id && j.assetId === pick && activeAssetJob(j),
-                          )
-                        }
-                        onAdded={(id) => {
-                          asset(c.id, pick, id);
-                          setPick('');
-                        }}
-                      />
-                    </div>
-                  )}
-                  <details className="rounded border border-border p-3">
-                    <summary className="cursor-pointer text-sm font-semibold">
-                      Add animation images from Library
-                    </summary>
+                {pick && c.assets.some((a) => a.id === pick) && (
+                  <Dialog open wide onClose={() => setPick('')} title={'Choose image · ' + pick}>
+                    <ProfileLibraryPicker
+                      kind="IMAGE"
+                      selectedIds={[]}
+                      disabled={
+                        disabled ||
+                        campaignAssetUsage(c).locked.has(pick) ||
+                        !!assetBoard.data?.jobs.some(
+                          (j) => j.campaignId === c.id && j.assetId === pick && activeAssetJob(j),
+                        )
+                      }
+                      onAdded={(id) => {
+                        asset(c.id, pick, id);
+                        setPick('');
+                      }}
+                    />
+                  </Dialog>
+                )}
+
+                {animationLibraryOpen && (
+                  <Dialog
+                    open
+                    wide
+                    title="Add animation images from Library"
+                    onClose={() => setAnimationLibraryOpen(false)}
+                  >
                     <ProfileLibraryPicker
                       kind="IMAGE"
                       selectedIds={c.assets.map((a) => a.fileId).filter((v): v is string => !!v)}
                       disabled={disabled || c.assets.length >= 200}
                       onAdded={(id, name) => addAnimationAsset(c.id, id, name, 'animation_detail')}
                     />
-                  </details>
-                  <ExistingMatches campaign={c} onMatch={(a, id) => asset(c.id, a, id)} />
-                  {!c.shots.some((s) => s.job || s.pending) && (
-                    <div className="flex gap-2">
-                      <Input
-                        value={newAsset}
-                        placeholder="Additional reference filename"
-                        onChange={(e) => setNewAsset(e.target.value)}
-                      />
-                      <Button
-                        disabled={!newAsset.trim()}
-                        onClick={() => {
-                          const name = filename(newAsset.trim());
-                          if (c.assets.some((a) => filename(a.path).toLowerCase() === name.toLowerCase())) {
-                            setError('Asset filename already exists.');
-                            return;
-                          }
-                          const id = crypto.randomUUID();
-                          patch(c.id, { assets: [...c.assets, { id, kind: 'generated_scene', path: name }] });
-                          setNewAsset('');
-                          setPick(id);
-                        }}
-                      >
-                        Add asset
-                      </Button>
-                    </div>
-                  )}
-                </Card>
-              </>
+                  </Dialog>
+                )}
+              </div>
             )}
             {tab === 'Audio' && (
-              <div className="grid min-w-0 grid-cols-1 items-start gap-3 xl:grid-cols-[minmax(240px,0.8fr)_minmax(0,2fr)]">
-                <div className="min-w-0 space-y-3">
-                  <Card>
-                    <CardTitle>VoiceStudio identity</CardTitle>
-                    <div className="my-2 space-y-2">
-                      {voicePicker(c)}
-                      <p className="mt-1 text-xs text-muted">
-                        Choose the campaign voice here or override it for an individual shot. Existing
-                        recordings are unchanged.
-                      </p>
-                    </div>
-                  </Card>
-                  {voiceConsistency(c)}
-                </div>
-                <Card>
-                  <CardTitle>VoiceStudio recordings</CardTitle>
-                  <p className="text-xs text-muted">
-                    Each H3 shot has one optional audio input. Lock and purpose are independent; choose the
-                    route in Storyboard. Final Edit controls whether clip audio or additional narration is
-                    retained.
-                  </p>
-                  <div className="divide-y divide-border">
-                    {c.shots.map((x) => (
-                      <div
-                        key={x.id}
-                        className="grid min-w-0 gap-3 py-3 2xl:grid-cols-[minmax(0,1fr)_minmax(220px,0.8fr)]"
-                      >
-                        <div>
-                          <b>{x.id}</b>
-                          <p className="text-xs text-muted">
-                            {x.mode} · {x.durationSec}s
-                          </p>
-                          <p className="mt-2 text-sm">{x.script}</p>
-                        </div>
-                        <div className="min-w-0">
-                          {x.voiceJob && (
-                            <audio
-                              controls
-                              preload="none"
-                              className="w-full"
-                              src={'/api/v1/comfy/jobs/' + x.voiceJob + '/audio'}
-                            />
-                          )}
-                          <p className="text-xs">
-                            {audio(x)?.status ?? (!needsVoice(x) ? 'Not required' : 'Missing')} ·{' '}
-                            {audio(x)?.durationMs ?? '—'} ms
-                          </p>
-                          {speechTakes(c, x)}
-                        </div>
+              <div className={audioStyles.shell} data-testid="ugc-audio-studio" data-ugc-audio-scope>
+                <div className={audioStyles.grid}>
+                  <aside aria-label="VoiceStudio identity and consistency" className="min-w-0 space-y-4">
+                    <section className={audioStyles.panel + ' space-y-3'}>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <h3 className="text-sm font-semibold">VoiceStudio identity</h3>
+                        <StatusPill
+                          status={{
+                            label:
+                              voice(c).w?.available && voice(c).v
+                                ? 'Available'
+                                : voices.error
+                                  ? 'Connection error'
+                                  : !voices.data
+                                    ? 'Loading'
+                                    : 'Unavailable',
+                            tone: voice(c).w?.available && voice(c).v ? 'success' : 'warning',
+                          }}
+                        />
                       </div>
-                    ))}
-                  </div>
-                </Card>
+                      {voicePicker(c)}
+                      {voices.error && (
+                        <Notice tone="bad">Voice workers unavailable: {voices.error.message}</Notice>
+                      )}
+                      <p className="text-xs text-muted">
+                        Changing the default affects new recordings only. Existing takes stay unchanged.
+                      </p>
+                    </section>
+                    {voiceConsistency(c)}
+                  </aside>
+                  <section aria-label="VoiceStudio recordings" className="min-w-0 space-y-3">
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div>
+                        <h3 className="text-lg font-semibold">
+                          VoiceStudio recordings ({c.shots.length} shots)
+                        </h3>
+                        <p className="mt-1 text-xs text-muted">
+                          {audioReady}/{c.shots.filter(needsVoice).length} required recordings ready
+                        </p>
+                      </div>
+                      <Button
+                        size="sm"
+                        variant="primary"
+                        disabled={
+                          disabled ||
+                          !c.shots.some((x) => needsVoice(x) && !x.voiceJob && x.script.trim()) ||
+                          c.shots
+                            .filter(needsVoice)
+                            .some(
+                              (x) =>
+                                (x.voiceJob && !ready(x)) ||
+                                !x.script.trim() ||
+                                (!x.voiceJob && (!voice(c, x).w?.available || !voice(c, x).v)) ||
+                                !!(x.speechCandidate && !x.speechCandidate.jobId) ||
+                                !!(x.voiceRequest && !x.voiceJob && !x.voiceAdmission),
+                            )
+                        }
+                        onClick={() => void run('Generating missing speech', () => generateAudio(c.id))}
+                      >
+                        <RefreshCw size={14} aria-hidden="true" /> Generate missing audio
+                      </Button>
+                    </div>
+                    <p className="text-xs text-muted">
+                      Generate missing speech without replacing existing recordings. Use Regenerate on a shot
+                      to compare a new take.
+                    </p>
+                    {speech.error && (
+                      <Notice tone="bad">Recording status unavailable: {speech.error.message}</Notice>
+                    )}
+                    <div className="flex flex-wrap gap-1" aria-label="Filter recordings">
+                      {(['All', 'Needs attention'] as const).map((f) => (
+                        <Button
+                          key={f}
+                          size="sm"
+                          variant={audioFilter === f ? 'primary' : 'ghost'}
+                          aria-pressed={audioFilter === f}
+                          onClick={() => setAudioFilter(f)}
+                        >
+                          {f} (
+                          {f === 'All'
+                            ? c.shots.length
+                            : c.shots.filter(
+                                (x) => (needsVoice(x) && !ready(x)) || !!x.speechCandidate || !!x.audioDirty,
+                              ).length}
+                          )
+                        </Button>
+                      ))}
+                    </div>
+                    {c.shots
+                      .filter(
+                        (x) =>
+                          audioFilter === 'All' ||
+                          (needsVoice(x) && !ready(x)) ||
+                          !!x.speechCandidate ||
+                          !!x.audioDirty,
+                      )
+                      .map((x) => {
+                        const j = audio(x),
+                          status = recordingStatus(x, j),
+                          route = audioRoute(x);
+                        return (
+                          <article
+                            key={x.id}
+                            className={audioStyles.panel + ' space-y-3'}
+                            data-testid={'audio-shot-' + x.id}
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <b className="text-sm">{x.id}</b>
+                                <span className="rounded bg-panel2 px-2 py-1 text-xs text-muted">
+                                  {x.mode === 'dialogue'
+                                    ? 'Dialogue'
+                                    : x.mode === 'vo'
+                                      ? 'Voiceover'
+                                      : 'Natural audio'}{' '}
+                                  · {x.durationSec}s
+                                </span>
+                                <StatusPill status={status} />
+                              </div>
+                              {(needsVoice(x) || !!x.voiceJob || !!x.script.trim()) && retakeButton(c, x)}
+                            </div>
+                            <p className="whitespace-pre-wrap break-words text-sm leading-relaxed">
+                              {x.script || 'No spoken line.'}
+                            </p>
+                            {!x.voiceJob && !x.voiceRequest && needsVoice(x) && (
+                              <details className={audioStyles.metadata}>
+                                <summary className="cursor-pointer text-xs font-medium">Edit script</summary>
+                                <Textarea
+                                  aria-label={'Script for ' + x.id}
+                                  className="mt-2"
+                                  rows={3}
+                                  value={x.script}
+                                  disabled={disabled || !!x.speechCandidate}
+                                  onChange={(e) =>
+                                    shot(c.id, x.id, { script: e.target.value, accepted: false })
+                                  }
+                                />
+                              </details>
+                            )}
+                            {j?.status === 'SUCCEEDED' && x.voiceJob && (
+                              <RecordingPlayer
+                                key={x.voiceJob}
+                                jobId={x.voiceJob}
+                                label={x.id + ' recording'}
+                                durationMs={j.durationMs}
+                              />
+                            )}
+                            {status.tone === 'error' || status.tone === 'warning' ? (
+                              <div
+                                role="status"
+                                className={audioStyles.message + ' space-y-1 text-xs'}
+                                data-tone={status.tone}
+                              >
+                                {status.label === 'Too long' ? (
+                                  <p>
+                                    Recording is {(j!.durationMs! / 1000).toFixed(2)}s; shot allows{' '}
+                                    {x.durationSec}s. Generate a shorter take before rendering.
+                                  </p>
+                                ) : status.label === 'Duration unverified' ? (
+                                  <p>
+                                    Duration is missing or invalid. Generate a new take or check the saved
+                                    recording.
+                                  </p>
+                                ) : status.label === 'Recording failed' ? (
+                                  <p>
+                                    {j?.error || 'VoiceStudio did not complete the recording.'} Regenerate
+                                    this shot when the worker is available.
+                                  </p>
+                                ) : status.label === 'Submission uncertain' ? (
+                                  <p>
+                                    Resolve the original submission before generating again to avoid duplicate
+                                    jobs.
+                                  </p>
+                                ) : status.label === 'Script missing' ? (
+                                  <p>Enter a spoken line in Edit script.</p>
+                                ) : status.label === 'Status unavailable' ? (
+                                  <p>
+                                    A recording is linked, but its job status has not been retrieved. Check
+                                    the worker or refresh.
+                                  </p>
+                                ) : status.label === 'Cancelled' ? (
+                                  <p>This recording was cancelled. Generate another take.</p>
+                                ) : (
+                                  <p>No recording yet. Generate this shot or use Generate missing audio.</p>
+                                )}
+                              </div>
+                            ) : null}
+                            {x.audioDirty && (
+                              <Notice tone="warn">
+                                Selected audio changed. Regenerate the affected H3 shot to use this recording.
+                              </Notice>
+                            )}
+                            {!needsVoice(x) && !x.voiceJob && (
+                              <p className="text-xs text-muted">
+                                No VoiceStudio recording is required for the current audio route (
+                                {route.source === 'library'
+                                  ? 'Library audio'
+                                  : route.edit === 'mute'
+                                    ? 'Muted'
+                                    : 'Natural audio'}
+                                ).
+                              </p>
+                            )}
+                            {speechTakes(c, x, true)}
+                            {x.voiceJob && j?.status === 'SUCCEEDED' && (
+                              <p className="text-xs text-muted">
+                                Recording duration:{' '}
+                                {typeof j.durationMs === 'number'
+                                  ? (j.durationMs / 1000).toFixed(2) + 's'
+                                  : 'Unknown'}{' '}
+                                / {x.durationSec}s
+                              </p>
+                            )}
+                          </article>
+                        );
+                      })}
+                    {audioFilter === 'Needs attention' &&
+                      !c.shots.some(
+                        (x) => (needsVoice(x) && !ready(x)) || !!x.speechCandidate || !!x.audioDirty,
+                      ) && (
+                        <div className={audioStyles.panel + ' text-sm text-muted'}>
+                          No recordings need attention.
+                        </div>
+                      )}
+                  </section>
+                </div>
+                {audioCompare &&
+                  c.shots.some((x) => x.id === audioCompare) &&
+                  (() => {
+                    const x = c.shots.find((s) => s.id === audioCompare)!;
+                    const rendered =
+                      videoJob(x)?.status === 'SUCCEEDED'
+                        ? ((x.diagnosticJob === x.job ? x.diagnostic?.attachedVoiceJobId : undefined) ??
+                          x.audioReceipt?.voiceJob)
+                        : undefined;
+                    const takes = [
+                      ...new Set(
+                        [
+                          x.voiceJob,
+                          rendered,
+                          x.speechCandidate?.jobId,
+                          ...(x.previousVoiceJobs ?? []),
+                        ].filter((id): id is string => !!id),
+                      ),
+                    ];
+                    return (
+                      <Dialog
+                        open
+                        wide
+                        title={'Compare recordings · ' + x.id}
+                        onClose={() => setAudioCompare('')}
+                      >
+                        <div className="space-y-3" data-ugc-audio-scope>
+                          <p className="text-sm text-muted">
+                            Listen to the actual recordings. Selecting a different take preserves the previous
+                            one.
+                          </p>
+                          {takes.map((id) => {
+                            const j = voiceJobById(id);
+                            return (
+                              <div key={id} className={audioStyles.panel + ' space-y-2'}>
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <b className="text-sm">
+                                    {id === x.voiceJob
+                                      ? 'Current recording'
+                                      : id === rendered
+                                        ? 'Used by rendered video'
+                                        : id === x.speechCandidate?.jobId
+                                          ? 'New take'
+                                          : 'Previous take'}
+                                  </b>
+                                  <span className="text-xs text-muted">
+                                    {j?.status ?? 'Status unavailable'}
+                                  </span>
+                                </div>
+                                {voiceProvenance(id)}
+                                {j?.status === 'SUCCEEDED' && (
+                                  <RecordingPlayer
+                                    jobId={id}
+                                    label={id === x.voiceJob ? 'current take' : id.slice(0, 8) + ' take'}
+                                    durationMs={j.durationMs}
+                                  />
+                                )}
+                                {id !== x.voiceJob &&
+                                  (x.previousVoiceJobs?.includes(id) || x.speechCandidate?.jobId === id) && (
+                                    <Button
+                                      size="sm"
+                                      disabled={disabled || speechBlocked(x) || !speechFits(j, x.durationSec)}
+                                      onClick={() => {
+                                        chooseSpeechTake(c.id, x.id, id);
+                                        setAudioCompare('');
+                                      }}
+                                    >
+                                      Use this take
+                                    </Button>
+                                  )}
+                              </div>
+                            );
+                          })}
+                          {videoJob(x)?.status === 'SUCCEEDED' && x.type === 'h3' && (
+                            <Button
+                              size="sm"
+                              onClick={() => {
+                                setAudioCompare('');
+                                setShotId(x.id);
+                                setTab('Storyboard');
+                              }}
+                            >
+                              Open rendered shot
+                            </Button>
+                          )}
+                        </div>
+                      </Dialog>
+                    );
+                  })()}
               </div>
             )}
             {tab === 'Queue' && (
-              <Card>
-                <CardTitle>Render queue and diagnostics</CardTitle>
-                <p className="text-xs text-muted">
-                  Actual H3 and Remotion job receipts. Audio signal is not proof of correct words or lip-sync.
-                </p>
+              <div
+                data-testid="ugc-render-queue"
+                className={queueStyles.shell + ' space-y-4'}
+                data-ugc-audio-scope
+              >
                 {c.shots
-                  .filter((s) => s.type === 'remotion')
-                  .map((x) => (
-                    <div key={x.id} className="my-2 rounded border border-border p-3 space-y-2">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <b className="flex-1 text-sm">
-                          {x.id} · Remotion ·{' '}
-                          {x.animationRenderKey === animationRenderKey(c, x)
-                            ? (animationJob(x)?.status ?? 'Not queued')
-                            : 'Needs render'}
-                        </b>
-                        <Button
-                          size="sm"
-                          onClick={() => {
-                            setShotId(x.id);
-                            setTab('Storyboard');
-                          }}
-                        >
-                          Open animation scene
-                        </Button>
-                        {x.animationJob &&
-                          ['QUEUED', 'RUNNING'].includes(animationJob(x)?.status ?? '') &&
-                          !running && (
+                  .filter((x) => x.type === 'remotion')
+                  .map((x) => {
+                    const j = videoJob(x),
+                      status = queueStatus(c, x, j?.status),
+                      narration = audioRoute(x).edit === 'narration',
+                      v = audio(x),
+                      active = ['QUEUED', 'RUNNING'].includes(j?.status ?? '');
+                    return (
+                      <article
+                        key={x.id}
+                        data-testid={'queue-shot-' + x.id}
+                        className={queueStyles.card}
+                        data-tone={status.tone}
+                      >
+                        <div className="flex flex-wrap items-start justify-between gap-3">
+                          <div className="min-w-0 space-y-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <h3 className="text-base font-semibold">{x.id} · Remotion animation scene</h3>
+                              <StatusPill status={status} />
+                            </div>
+                            <p className="break-words text-xs text-muted">
+                              {x.animation?.config.name} · {x.durationSec}s · {x.startSec}–{x.endSec}s
+                            </p>
+                          </div>
+                          <div className="flex flex-wrap gap-2">
                             <Button
                               size="sm"
-                              onClick={() =>
-                                void run('Stopping animation', async () => {
-                                  await post(
-                                    '/comfy/animations/' + brandId + '/jobs/' + x.animationJob + '/stop',
-                                  );
-                                  setNote('Animation cancellation requested.');
-                                })
-                              }
+                              onClick={() => {
+                                setShotId(x.id);
+                                setTab('Storyboard');
+                              }}
                             >
-                              Stop animation
+                              Open animation scene
                             </Button>
-                          )}
-                      </div>
-                      <p className="text-xs text-muted">
-                        {x.animation?.config.name} · {x.durationSec}s ·{' '}
-                        {animationJob(x)?.detail ?? 'Narration mixed separately in assembly.'}
-                      </p>
-                      {x.animationJob &&
-                        x.animationRenderKey === animationRenderKey(c, x) &&
-                        animationJob(x)?.status === 'READY' && (
-                          <UgcMediaVideo
-                            className="max-h-48 w-full object-contain"
-                            src={'/api/v1/comfy/animations/exports/' + x.animationJob}
-                          />
-                        )}
-                    </div>
-                  ))}
-                <div className="my-3 flex flex-wrap gap-1" aria-label="Filter renders">
-                  {['All', 'Needs review', 'Verified'].map((f) => (
-                    <Button
-                      key={f}
-                      size="sm"
-                      variant={queueFilter === f ? 'primary' : 'ghost'}
-                      onClick={() => setQueueFilter(f)}
-                    >
-                      {f} (
-                      {
-                        h3Shots.filter(
-                          (x) =>
-                            f === 'All' ||
-                            (f === 'Verified'
-                              ? videoJob(x)?.status === 'SUCCEEDED' && !x.audioDirty && dialogueVerified(x)
-                              : !(
-                                  videoJob(x)?.status === 'SUCCEEDED' &&
-                                  !x.audioDirty &&
-                                  dialogueVerified(x)
-                                )),
-                        ).length
-                      }
-                      )
-                    </Button>
-                  ))}
-                </div>
-                {h3Shots
-                  .filter(
-                    (x) =>
-                      queueFilter === 'All' ||
-                      (queueFilter === 'Verified'
-                        ? videoJob(x)?.status === 'SUCCEEDED' && !x.audioDirty && dialogueVerified(x)
-                        : !(videoJob(x)?.status === 'SUCCEEDED' && !x.audioDirty && dialogueVerified(x))),
-                  )
-                  .map((x) => (
-                    <div
-                      key={x.id}
-                      className={
-                        'my-2 rounded-lg border p-3 ' +
-                        (videoJob(x)?.status === 'SUCCEEDED' && !x.audioDirty && dialogueVerified(x)
-                          ? 'border-border'
-                          : 'border-amber-500/60 bg-amber-500/5')
-                      }
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <b>
-                          {x.id} ·{' '}
-                          {videoJob(x)?.status ?? (x.pending ? 'Admission uncertain' : 'Not submitted')}
-                        </b>
-                        <div className="flex gap-2">
-                          <Button
-                            size="sm"
-                            disabled={!x.job || x.pending}
-                            onClick={() =>
-                              void run('Inspecting ' + x.id, async () => {
-                                await inspect(c.id, x.id);
-                              })
-                            }
-                          >
-                            Inspect audio
-                          </Button>
-                          <Button
-                            size="sm"
-                            onClick={() => {
-                              setShotId(x.id);
-                              setTab('Storyboard');
-                            }}
-                          >
-                            Open shot
-                          </Button>
+                            {active ? (
+                              <Button
+                                size="sm"
+                                disabled={running || disabled}
+                                onClick={() =>
+                                  void run('Stopping animation', async () => {
+                                    await post(
+                                      '/comfy/animations/' + brandId + '/jobs/' + x.animationJob + '/stop',
+                                    );
+                                    setNote('Animation cancellation requested.');
+                                  })
+                                }
+                              >
+                                Stop animation
+                              </Button>
+                            ) : (
+                              <Button
+                                size="sm"
+                                variant="primary"
+                                disabled={disabled || !!blockers.length}
+                                onClick={() => void run('Rendering ' + x.id, () => render(c.id, x.id))}
+                              >
+                                {status.tone === 'error'
+                                  ? 'Retry ' + x.id
+                                  : status.tone === 'success'
+                                    ? 'Regenerate animation'
+                                    : 'Render animation'}
+                              </Button>
+                            )}
+                          </div>
                         </div>
+                        {status.tone === 'error' && (
+                          <div role="alert" className={queueStyles.failure + ' text-sm'}>
+                            <b>{storyboardFailure(j?.error).title}</b>
+                            <p className="mt-1">{storyboardFailure(j?.error).message}</p>
+                            <details className="mt-2">
+                              <summary className="cursor-pointer text-xs">Technical details</summary>
+                              <p className="break-all text-xs">{j?.error}</p>
+                            </details>
+                          </div>
+                        )}
+                        {active && (
+                          <p className="text-xs text-muted">
+                            {animationJob(x)?.detail ?? 'Animation worker is processing the scene.'}
+                          </p>
+                        )}
+                        <div className={queueStyles.audio}>
+                          <div className="min-w-0 space-y-2">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <b className="text-sm">Scene audio</b>
+                              <StatusPill
+                                status={
+                                  narration
+                                    ? recordingStatus(x, v)
+                                    : { label: 'No narration', tone: 'neutral' }
+                                }
+                              />
+                            </div>
+                            <Field label="Audio in final video">
+                              <Select
+                                disabled={
+                                  disabled ||
+                                  speechBlocked(x) ||
+                                  !!(x.speechCandidate && !x.speechCandidate.jobId)
+                                }
+                                value={narration ? 'narration' : 'mute'}
+                                onChange={(e) =>
+                                  shot(c.id, x.id, {
+                                    mode: e.target.value === 'narration' ? 'vo' : 'nat',
+                                    editAudio: e.target.value as EditAudio,
+                                    audioPurpose: e.target.value === 'narration' ? 'narration' : 'reference',
+                                    accepted: false,
+                                  })
+                                }
+                              >
+                                <option value="narration">Campaign voice narration</option>
+                                <option value="mute">No narration (campaign soundtrack continues)</option>
+                              </Select>
+                            </Field>
+                            {narration ? (
+                              <>
+                                <Field label="Narration script">
+                                  <Textarea
+                                    aria-label={'Narration script for ' + x.id}
+                                    rows={3}
+                                    value={x.script}
+                                    disabled={
+                                      disabled || !!x.voiceJob || !!x.voiceRequest || !!x.speechCandidate
+                                    }
+                                    onChange={(e) =>
+                                      shot(c.id, x.id, { script: e.target.value, accepted: false })
+                                    }
+                                  />
+                                </Field>
+                                {!x.script.trim() && (
+                                  <p className="text-xs text-warn">
+                                    Add a short line that connects the previous and next shots.
+                                  </p>
+                                )}
+                                {v?.status === 'SUCCEEDED' && x.voiceJob && (
+                                  <RecordingPlayer
+                                    key={x.voiceJob}
+                                    jobId={x.voiceJob}
+                                    label={x.id + ' narration'}
+                                    durationMs={v.durationMs}
+                                  />
+                                )}
+                                {v?.status === 'FAILED' && (
+                                  <p role="alert" className="break-words text-xs text-bad">
+                                    {v.error ?? 'Narration generation failed.'}
+                                  </p>
+                                )}
+                                {v?.status === 'SUCCEEDED' && !ready(x) && (
+                                  <p className="text-xs text-warn">
+                                    Narration is too long or duration is unverified. Generate another take.
+                                  </p>
+                                )}
+                                <div className="flex flex-wrap items-center gap-2">
+                                  {retakeButton(c, x)}
+                                  <Button
+                                    size="sm"
+                                    onClick={() => {
+                                      setShotId(x.id);
+                                      setTab('Audio');
+                                    }}
+                                  >
+                                    Open Audio &amp; Voice
+                                  </Button>
+                                </div>
+                                {speechTakes(c, x, true)}
+                                <fieldset disabled={disabled}>
+                                  <Gain
+                                    label="Narration volume"
+                                    value={x.narrationGain ?? 1}
+                                    onChange={(value) => shot(c.id, x.id, { narrationGain: value })}
+                                  />
+                                </fieldset>
+                                <p className="text-xs text-muted">
+                                  Narration is mixed at this scene’s exact position during final assembly. The
+                                  existing animation does not need to be regenerated for an audio-only change.
+                                </p>
+                              </>
+                            ) : (
+                              <p className="text-xs text-muted">
+                                No spoken line. Add narration for a natural transition, or use campaign music
+                                and ambience.
+                              </p>
+                            )}
+                          </div>
+                          <div className="min-w-0 space-y-2">
+                            <b className="text-sm">Continuity</b>
+                            <div className={queueStyles.details + ' space-y-2 text-xs'}>
+                              {(() => {
+                                const i = c.shots.findIndex((s) => s.id === x.id);
+                                return (
+                                  <>
+                                    {c.shots[i - 1] && (
+                                      <p className="break-words">
+                                        <b>Previous · {c.shots[i - 1]!.id}</b>
+                                        <br />
+                                        {c.shots[i - 1]!.script || 'No spoken line'}
+                                      </p>
+                                    )}
+                                    {c.shots[i + 1] && (
+                                      <p className="break-words">
+                                        <b>Next · {c.shots[i + 1]!.id}</b>
+                                        <br />
+                                        {c.shots[i + 1]!.script || 'No spoken line'}
+                                      </p>
+                                    )}
+                                  </>
+                                );
+                              })()}
+                              <p className="text-muted">
+                                Campaign music: {c.music ? 'Selected' : 'Not selected'} · Ambience:{' '}
+                                {c.roomtone ? 'Selected' : 'Not selected'}
+                              </p>
+                              <Button
+                                size="sm"
+                                onClick={() => {
+                                  setShotId(x.id);
+                                  setInspectorTab('Audio Mixer');
+                                  setTab('Final edit');
+                                }}
+                              >
+                                Soundtrack &amp; ambience
+                              </Button>
+                            </div>
+                            {x.animationJob && status.tone === 'success' && (
+                              <details className={queueStyles.details}>
+                                <summary className="cursor-pointer text-xs font-medium">
+                                  Preview animation (visual only)
+                                </summary>
+                                <UgcMediaVideo
+                                  className="mt-2 max-h-48 w-full object-contain"
+                                  src={'/api/v1/comfy/animations/exports/' + x.animationJob}
+                                />
+                              </details>
+                            )}
+                          </div>
+                        </div>
+                      </article>
+                    );
+                  })}
+                {(() => {
+                  const filters = [
+                    'All',
+                    'Failed',
+                    'Not submitted',
+                    'In progress',
+                    'Needs review',
+                    'Verified',
+                  ];
+                  const matches = (x: Shot, f: string) => {
+                    const status = queueStatus(c, x, videoJob(x)?.status);
+                    return (
+                      f === 'All' ||
+                      (f === 'Failed'
+                        ? status.tone === 'error' || status.label === 'Cancelled'
+                        : f === 'Not submitted'
+                          ? status.label === 'Not submitted'
+                          : f === 'In progress'
+                            ? status.tone === 'active'
+                            : f === 'Verified'
+                              ? status.label === 'Verified'
+                              : status.tone === 'warning' && status.label !== 'Cancelled')
+                    );
+                  };
+                  const pending = renderShots.filter((x) =>
+                    pendingQueueShot(c, x, videoJob(x)?.status),
+                  ).length;
+                  return (
+                    <section aria-label="H3 render jobs" className="min-w-0 space-y-3">
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div>
+                          <h3 className="text-base font-semibold">H3 render jobs</h3>
+                          <p className="text-xs text-muted">
+                            Pending H3 and Remotion scenes; failed takes can be retried individually.
+                          </p>
+                        </div>
+                        <Button
+                          size="sm"
+                          variant="primary"
+                          disabled={disabled || !pending || !!blockers.length}
+                          onClick={() => void run('Submitting pending renders', () => renderAll(c.id))}
+                        >
+                          Submit all pending ({pending})
+                        </Button>
                       </div>
-                      <p className="break-all text-xs text-muted">
-                        {x.job} {videoJob(x)?.error}
-                      </p>
-                      {inspectionResult(c, x)}
-                      <AudioRoute shot={x} ready={ready(x)} />
-                      {!!x.previousJobs?.length && (
-                        <details>
-                          <summary className="text-xs cursor-pointer">
-                            Previous takes ({x.previousJobs.length})
-                          </summary>
-                          {x.previousJobs.map((j) => (
-                            <a
-                              key={j}
-                              className="block break-all text-xs text-accent"
-                              href={'/api/v1/comfy/jobs/' + j + '/video'}
-                              target="_blank"
-                              rel="noreferrer"
+                      <div aria-label="Filter renders" className="flex flex-wrap gap-1">
+                        {filters.map((f) => (
+                          <Button
+                            key={f}
+                            size="sm"
+                            variant={queueFilter === f ? 'primary' : 'ghost'}
+                            aria-pressed={queueFilter === f}
+                            onClick={() => setQueueFilter(f)}
+                          >
+                            {f === 'All' ? 'All H3 jobs' : f} ({h3Shots.filter((x) => matches(x, f)).length})
+                          </Button>
+                        ))}
+                      </div>
+                      {h3Shots
+                        .filter((x) => matches(x, queueFilter))
+                        .map((x) => {
+                          const j = videoJob(x),
+                            status = queueStatus(c, x, j?.status),
+                            route = audioRoute(x),
+                            active = ['QUEUED', 'RUNNING'].includes(j?.status ?? '');
+                          return (
+                            <article
+                              key={x.id}
+                              data-testid={'queue-shot-' + x.id}
+                              className={queueStyles.card}
+                              data-tone={status.tone}
                             >
-                              {j}
-                            </a>
-                          ))}
-                        </details>
+                              <div className="flex flex-wrap items-start justify-between gap-2">
+                                <div className="min-w-0 flex-1 space-y-1">
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <h4 className="text-base font-semibold">{x.id}</h4>
+                                    <StatusPill status={status} />
+                                  </div>
+                                  <p className="text-xs text-muted">
+                                    Final edit: {finalAudioLabel(x)} · {x.durationSec}s
+                                  </p>
+                                </div>
+                                <div className="flex flex-wrap gap-2">
+                                  <Button
+                                    size="sm"
+                                    onClick={() => {
+                                      setShotId(x.id);
+                                      setTab('Storyboard');
+                                    }}
+                                  >
+                                    Open shot
+                                  </Button>
+                                  {j?.status === 'SUCCEEDED' && (
+                                    <Button
+                                      size="sm"
+                                      disabled={disabled || x.pending}
+                                      onClick={() =>
+                                        void run('Inspecting ' + x.id, async () => {
+                                          await inspect(c.id, x.id);
+                                        })
+                                      }
+                                    >
+                                      Inspect audio
+                                    </Button>
+                                  )}
+                                  {!active && status.label !== 'Verified' && (
+                                    <Button
+                                      size="sm"
+                                      variant="primary"
+                                      disabled={
+                                        disabled ||
+                                        !!blockers.length ||
+                                        x.pending ||
+                                        !!(x.job && !terminal(j))
+                                      }
+                                      onClick={() => void run('Rendering ' + x.id, () => render(c.id, x.id))}
+                                    >
+                                      {j?.status === 'FAILED' || j?.status === 'CANCELLED'
+                                        ? 'Retry ' + x.id
+                                        : x.job
+                                          ? 'Regenerate ' + x.id
+                                          : 'Submit ' + x.id}
+                                    </Button>
+                                  )}
+                                </div>
+                              </div>
+                              {status.tone === 'error' && (
+                                <div role="alert" className={queueStyles.failure + ' text-sm'}>
+                                  <b>{storyboardFailure(j?.error).title}</b>
+                                  <p className="mt-1">{storyboardFailure(j?.error).message}</p>
+                                </div>
+                              )}
+                              {status.label === 'Submission uncertain' && (
+                                <p className="text-xs text-warn">
+                                  Open shot to reconcile its submission before retrying.
+                                </p>
+                              )}
+                              {status.label === 'Status unavailable' && (
+                                <p className="text-xs text-warn">
+                                  A take is linked but the job status has not loaded. Check the receipt before
+                                  resubmitting.
+                                </p>
+                              )}
+                              {status.label === 'Audio check needed' && (
+                                <p className="text-xs text-warn">
+                                  Video rendered successfully. Check the saved input and output audio before
+                                  assembly.
+                                </p>
+                              )}
+                              <div className="flex flex-wrap gap-2">
+                                <StatusPill
+                                  status={{
+                                    label: !needsVoice(x)
+                                      ? 'VoiceStudio not required'
+                                      : ready(x)
+                                        ? 'VoiceStudio ready'
+                                        : 'VoiceStudio not ready',
+                                    tone: !needsVoice(x) ? 'neutral' : ready(x) ? 'success' : 'warning',
+                                  }}
+                                />
+                                <StatusPill
+                                  status={{
+                                    label: 'Audio lock: ' + (route.lock ? 'ON' : 'OFF'),
+                                    tone: route.lock ? 'success' : 'warning',
+                                  }}
+                                />
+                              </div>
+                              {j?.status === 'SUCCEEDED' && inspectionResult(c, x)}
+                              <details className={queueStyles.details}>
+                                <summary className="cursor-pointer text-xs font-medium">
+                                  Verification checks &amp; job receipt{' '}
+                                  {x.job ? '(' + x.job.slice(0, 8) + '…)' : ''}
+                                </summary>
+                                {!x.job ? (
+                                  <p className="mt-2 text-xs text-muted">Checks populate after submission.</p>
+                                ) : (
+                                  <>
+                                    <p className="mt-2 break-all text-xs text-muted">
+                                      {x.job} · {j?.error ?? j?.status ?? 'Status unavailable'}
+                                    </p>
+                                    <AudioRoute shot={x} ready={ready(x)} />
+                                  </>
+                                )}
+                                {!!x.previousJobs?.length && (
+                                  <div className="mt-2 space-y-1">
+                                    <b className="text-xs">Previous takes ({x.previousJobs.length})</b>
+                                    {x.previousJobs.map((id) => (
+                                      <a
+                                        key={id}
+                                        className="block break-all text-xs text-accent"
+                                        href={'/api/v1/comfy/jobs/' + id + '/video'}
+                                        target="_blank"
+                                        rel="noreferrer"
+                                      >
+                                        {id}
+                                      </a>
+                                    ))}
+                                  </div>
+                                )}
+                              </details>
+                            </article>
+                          );
+                        })}
+                      {!h3Shots.some((x) => matches(x, queueFilter)) && (
+                        <div className={queueStyles.card + ' text-sm text-muted'}>
+                          No H3 shots in this filter.
+                        </div>
                       )}
-                    </div>
-                  ))}
-              </Card>
+                    </section>
+                  );
+                })()}
+              </div>
             )}
             {tab === 'Final edit' && (
               <>
@@ -2607,11 +3541,27 @@ export function UgcV2Studio({
                   onAnalyze={() => void run('Queueing footage analysis', () => startServer(c.id, 'analyze'))}
                   onApply={() => void run('Queueing smart assembly', () => startServer(c.id, 'smart'))}
                   onIssue={showIssue}
+                  onAssemble={() => void run('Assembling original preview', () => assemble(c.id))}
+                  statusFor={(x) =>
+                    x.type === 'photo'
+                      ? shotStatus(c, x, videoJob(x)?.status)
+                      : queueStatus(c, x, videoJob(x)?.status)
+                  }
+                  onShot={(id) => {
+                    setShotId(id);
+                    setTab('Storyboard');
+                  }}
+
                   timeline={
                     <>
                       {' '}
                       <Timeline
                         edit
+                        statusFor={(x) =>
+                          x.type === 'photo'
+                            ? shotStatus(c, x, videoJob(x)?.status)
+                            : queueStatus(c, x, videoJob(x)?.status)
+                        }
                         campaign={c}
                         selected={s.id}
                         onSelect={(id) => {
@@ -2639,7 +3589,7 @@ export function UgcV2Studio({
                           clip audio, not add the same recording twice. Mixing native sound under narration
                           retains the entire generated soundtrack, including any unexpected speech.
                         </p>
-                        <div className="my-2 xl:hidden">
+                        <div className="my-3">
                           <Field label="Shot to mix">
                             <Select value={s.id} onChange={(e) => setShotId(e.target.value)}>
                               {c.shots.map((x) => (
@@ -2650,20 +3600,22 @@ export function UgcV2Studio({
                             </Select>
                           </Field>
                         </div>
-                        <div className="divide-y divide-border">
+                        <div className="space-y-2">
                           {c.shots.map((x) => (
                             <div
                               key={x.id}
-                              className={
-                                'min-w-0 grid-cols-2 gap-2 py-2 ' +
-                                (x.id === s.id ? 'grid border-l-2 border-accent pl-2' : 'hidden xl:grid')
-                              }
+                              className={postStyles.mixerCard + ' space-y-2'}
+                              data-selected={x.id === s.id}
                             >
-                              <div>
-                                <b>{x.id}</b>
-                                <p className="text-xs text-muted">{x.durationSec}s</p>
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <b className="text-sm">
+                                  {x.id} · {x.durationSec}s
+                                </b>
+                                <span className="text-xs text-muted">
+                                  {x.type === 'remotion' ? 'Remotion' : x.type === 'photo' ? 'Photo' : 'H3'}
+                                </span>
                               </div>
-                              <Field label="Final audio">
+                              <Field label={x.id + ' final audio'}>
                                 <Select
                                   value={audioRoute(x).edit}
                                   onChange={(e) =>
@@ -2676,93 +3628,120 @@ export function UgcV2Studio({
                                   <option value="mute">Mute clip</option>
                                 </Select>
                               </Field>
-                              <Gain
-                                label="Clip volume"
-                                value={x.clipGain ?? 1}
-                                onChange={(v) => shot(c.id, x.id, { clipGain: v })}
-                              />
-                              <Gain
-                                label="Narration volume"
-                                value={x.narrationGain ?? 1}
-                                onChange={(v) => shot(c.id, x.id, { narrationGain: v })}
-                              />
+                              <div className={postStyles.gains}>
+                                {x.type === 'h3' && ['clip', 'mix'].includes(audioRoute(x).edit) && (
+                                  <Gain
+                                    label={x.id + ' clip volume'}
+                                    value={x.clipGain ?? 1}
+                                    onChange={(v) => shot(c.id, x.id, { clipGain: v })}
+                                  />
+                                )}
+                                {['narration', 'mix'].includes(audioRoute(x).edit) && (
+                                  <Gain
+                                    label={x.id + ' narration volume'}
+                                    value={x.narrationGain ?? 1}
+                                    onChange={(v) => shot(c.id, x.id, { narrationGain: v })}
+                                  />
+                                )}
+                              </div>
+                              {['narration', 'mix'].includes(audioRoute(x).edit) && !ready(x) && (
+                                <p className="text-xs text-warn">
+                                  Narration missing or not ready.{' '}
+                                  <Button
+                                    size="sm"
+                                    onClick={() => {
+                                      setShotId(x.id);
+                                      setTab(x.type === 'remotion' ? 'Queue' : 'Audio');
+                                    }}
+                                  >
+                                    Open audio
+                                  </Button>
+                                </p>
+                              )}
                               {routingError(x) && (
                                 <p className="text-xs text-bad col-span-2">{routingError(x)}</p>
                               )}
                             </div>
                           ))}
                         </div>
-                        {(['music', 'roomtone', 'sfx'] as const).map((k) => (
-                          <div key={k}>
-                            <p>
-                              {k} {c[k] ? 'selected' : 'not selected'}
-                            </p>
-                            <Button size="sm" onClick={() => setPick('audio:' + k)}>
-                              Choose audio
-                            </Button>
-                            {c[k] && (
-                              <>
-                                <audio controls src={'/api/v1/files/' + c[k] + '/stream'} />
-                                <Gain
-                                  label="Track volume"
-                                  fallback={k === 'music' ? 0.12 : k === 'roomtone' ? 0.05 : 0.35}
-                                  value={
-                                    c[
-                                      k === 'music'
-                                        ? 'musicGain'
-                                        : k === 'roomtone'
-                                          ? 'roomtoneGain'
-                                          : 'sfxGain'
-                                    ] ?? (k === 'music' ? 0.12 : k === 'roomtone' ? 0.05 : 0.35)
-                                  }
-                                  onChange={(v) =>
-                                    patch(c.id, {
-                                      [k === 'music'
-                                        ? 'musicGain'
-                                        : k === 'roomtone'
-                                          ? 'roomtoneGain'
-                                          : 'sfxGain']: v,
-                                    })
-                                  }
-                                />
-                                <Button size="sm" onClick={() => patch(c.id, { [k]: undefined })}>
-                                  Remove
+                        <details className="mt-3 rounded-lg border border-border bg-panel2 p-3">
+                          <summary className="cursor-pointer text-sm font-medium">
+                            Campaign music, room tone &amp; SFX
+                          </summary>
+                          <div className="mt-3 space-y-3">
+                            {(['music', 'roomtone', 'sfx'] as const).map((k) => (
+                              <div key={k}>
+                                <p>
+                                  {k} {c[k] ? 'selected' : 'not selected'}
+                                </p>
+                                <Button size="sm" onClick={() => setPick('audio:' + k)}>
+                                  Choose audio
                                 </Button>
-                              </>
+                                {c[k] && (
+                                  <>
+                                    <audio
+                                      className="w-full"
+                                      controls
+                                      src={'/api/v1/files/' + c[k] + '/stream'}
+                                    />
+                                    <Gain
+                                      label="Track volume"
+                                      fallback={k === 'music' ? 0.12 : k === 'roomtone' ? 0.05 : 0.35}
+                                      value={
+                                        c[
+                                          k === 'music'
+                                            ? 'musicGain'
+                                            : k === 'roomtone'
+                                              ? 'roomtoneGain'
+                                              : 'sfxGain'
+                                        ] ?? (k === 'music' ? 0.12 : k === 'roomtone' ? 0.05 : 0.35)
+                                      }
+                                      onChange={(v) =>
+                                        patch(c.id, {
+                                          [k === 'music'
+                                            ? 'musicGain'
+                                            : k === 'roomtone'
+                                              ? 'roomtoneGain'
+                                              : 'sfxGain']: v,
+                                        })
+                                      }
+                                    />
+                                    <Button size="sm" onClick={() => patch(c.id, { [k]: undefined })}>
+                                      Remove
+                                    </Button>
+                                  </>
+                                )}
+                              </div>
+                            ))}
+                            {pick.startsWith('audio:') && (
+                              <Dialog open wide title="Choose soundtrack audio" onClose={() => setPick('')}>
+                                <ProfileLibraryPicker
+                                  kind="AUDIO"
+                                  selectedIds={[]}
+                                  disabled={disabled}
+                                  onAdded={(id) => {
+                                    const k = pick.slice(6);
+                                    if (['music', 'roomtone', 'sfx'].includes(k)) patch(c.id, { [k]: id });
+                                    setPick('');
+                                  }}
+                                />
+                              </Dialog>
                             )}
+                            <Field label="SFX position (seconds; align with accepted footage)">
+                              <Input
+                                type="number"
+                                min={0}
+                                max={c.duration}
+                                step={0.1}
+                                value={c.sfxAt ?? sfxAt}
+                                onChange={(e) => {
+                                  setSfxAt(Number(e.target.value));
+                                  patch(c.id, { sfxAt: Number(e.target.value) });
+                                }}
+                              />
+                            </Field>
                           </div>
-                        ))}
-                        {pick.startsWith('audio:') && (
-                          <ProfileLibraryPicker
-                            kind="AUDIO"
-                            selectedIds={[]}
-                            disabled={false}
-                            onAdded={(id) => {
-                              const k = pick.slice(6);
-                              if (['music', 'roomtone', 'sfx'].includes(k)) patch(c.id, { [k]: id });
-                              setPick('');
-                            }}
-                          />
-                        )}
-                        <Field label="SFX position (seconds; align with accepted footage)">
-                          <Input
-                            type="number"
-                            min={0}
-                            max={c.duration}
-                            step={0.1}
-                            value={c.sfxAt ?? sfxAt}
-                            onChange={(e) => {
-                              setSfxAt(Number(e.target.value));
-                              patch(c.id, { sfxAt: Number(e.target.value) });
-                            }}
-                          />
-                        </Field>
-                        <Button
-                          disabled={!rights || disabled}
-                          onClick={() => void run('Assembling final MP4', () => assemble(c.id))}
-                        >
-                          Assemble original preview
-                        </Button>
+                        </details>
                       </Card>
                     </>
                   }
@@ -2805,7 +3784,7 @@ export function UgcV2Studio({
                         {!(shared?.exports ?? []).some((e) => e.campaignId === c.id) && (
                           <p className="text-xs text-muted">No saved exports yet.</p>
                         )}
-                        {preview && (
+                        {preview && selectedExportId && (
                           <>
                             <UgcMediaVideo
                               key={preview}
@@ -2815,29 +3794,40 @@ export function UgcV2Studio({
                             <a className="text-accent" href={preview} download={c.id + '.mp4'}>
                               Download assembled MP4
                             </a>
-                            {selectedExportId &&
-                              checks.map((check) => (
-                                <label key={check} className="flex gap-2">
-                                  <input
-                                    type="checkbox"
-                                    checked={exportReview.includes(check)}
-                                    onChange={(e) => {
-                                      const review = e.target.checked
-                                        ? [...exportReview, check]
-                                        : exportReview.filter((x) => x !== check);
-                                      patch(c.id, {
-                                        review,
-                                        exportReviews: { ...c.exportReviews, [selectedExportId]: review },
-                                      });
-                                    }}
-                                  />
-                                  {check}
-                                </label>
-                              ))}
+                            <details className="rounded-lg border border-border bg-panel2 p-3">
+                              <summary className="cursor-pointer text-sm font-medium">
+                                Optional manual quality review ({exportReview.length}/{checks.length})
+                              </summary>
+                              <div className="mt-2 space-y-2">
+                                {checks.map((check) => (
+                                  <div
+                                    key={check}
+                                    className="flex flex-wrap items-center justify-between gap-2 text-xs"
+                                  >
+                                    <span className="min-w-0 flex-1">{check}</span>
+                                    <Button
+                                      size="sm"
+                                      aria-pressed={exportReview.includes(check)}
+                                      onClick={() => {
+                                        const review = exportReview.includes(check)
+                                          ? exportReview.filter((x) => x !== check)
+                                          : [...exportReview, check];
+                                        patch(c.id, {
+                                          review,
+                                          exportReviews: { ...c.exportReviews, [selectedExportId]: review },
+                                        });
+                                      }}
+                                    >
+                                      {exportReview.includes(check) ? 'Reviewed · undo' : 'Mark reviewed'}
+                                    </Button>
+                                  </div>
+                                ))}
+                              </div>
+                            </details>
                             <p>
                               {exportReview.length === checks.length
                                 ? 'Manual review complete for this export'
-                                : 'Not yet approved'}
+                                : 'Manual review not completed (optional)'}
                             </p>
                           </>
                         )}
@@ -2845,20 +3835,27 @@ export function UgcV2Studio({
                     </>
                   }
                 />
-                <CreativeEditor
-                  key={c.id}
-                  campaign={c}
-                  brandId={brandId}
-                  exports={shared?.exports ?? []}
-                  disabled={disabled}
-                  onSave={(spec) => patch(c.id, { creative: spec })}
-                  onRender={(spec) =>
-                    void run('Queueing creative render', async () => {
-                      patch(c.id, { creative: spec });
-                      await startServer(c.id, 'creative');
-                    })
-                  }
-                />
+                <details className="rounded-xl border border-border bg-panel p-3">
+                  <summary className="cursor-pointer text-sm font-semibold">
+                    Creative post-production · Remotion, overlays &amp; animation
+                  </summary>
+                  <div className="mt-3 min-w-0">
+                    <CreativeEditor
+                      key={c.id}
+                      campaign={c}
+                      brandId={brandId}
+                      exports={shared?.exports ?? []}
+                      disabled={disabled}
+                      onSave={(spec) => patch(c.id, { creative: spec })}
+                      onRender={(spec) =>
+                        void run('Queueing creative render', async () => {
+                          patch(c.id, { creative: spec });
+                          await startServer(c.id, 'creative');
+                        })
+                      }
+                    />
+                  </div>
+                </details>
               </>
             )}
           </fieldset>
@@ -2868,7 +3865,7 @@ export function UgcV2Studio({
               campaign={c}
               brandId={brandId}
               exports={shared?.exports ?? []}
-              disabled={disabled || !rights}
+              disabled={disabled}
               running={
                 !!running &&
                 shared?.run?.campaignId === c.id &&
@@ -2902,20 +3899,21 @@ export function UgcV2Studio({
                 )
               }
               onStop={() => void stopServer()}
+              onOpenFinalEdit={() => setTab('Final edit')}
+              processingStatus={
+                shared?.run?.campaignId === c.id &&
+                ['caption-render', 'caption-transcribe', 'caption-depth-preview'].includes(
+                  shared.run.mode ?? '',
+                )
+                  ? shared.run.status
+                  : undefined
+              }
             />
           )}
           {settingsOpen && (
             <Dialog open onClose={() => setSettingsOpen(false)} title="Campaign settings">
               <fieldset disabled={disabled}>
                 <div className="space-y-3">
-                  <label className="flex gap-2">
-                    <input
-                      type="checkbox"
-                      checked={rights}
-                      onChange={(e) => confirmRights(c.id, e.target.checked)}
-                    />
-                    I have rights to use these assets, voice and soundtrack.
-                  </label>
                   <Field label="Production project (created on first generation)">
                     <Select
                       value={c.projectId ?? ''}
@@ -2937,21 +3935,7 @@ export function UgcV2Studio({
                       Project admission uncertain; select existing project to reconcile.
                     </Notice>
                   )}
-                  <Field label="Video worker">
-                    <Select
-                      value={c.videoWorker ?? ''}
-                      onChange={(e) => patch(c.id, { videoWorker: e.target.value })}
-                    >
-                      <option value="">Choose H3 worker</option>
-                      {h3.data?.workers
-                        .filter((w) => w.enabled)
-                        .map((w) => (
-                          <option key={w.id} value={w.id}>
-                            {w.label}
-                          </option>
-                        ))}
-                    </Select>
-                  </Field>
+                  {videoWorkerPicker(c)}
                   {voicePicker(c)}
                 </div>
               </fieldset>
@@ -2970,8 +3954,12 @@ export function UgcV2Studio({
 function ExistingMatches({
   campaign,
   onMatch,
+  disabled,
+  activeIds,
 }: {
   campaign: Campaign;
+  disabled: boolean;
+  activeIds: string[];
   onMatch: (a: string, id: string) => void;
 }) {
   const [query, setQuery] = useState('');
@@ -2980,10 +3968,9 @@ function ExistingMatches({
     keepPreviousData: false,
   });
   const matched = campaign.assets
-    .filter((a) => !a.fileId && !campaignAssetUsage(campaign).locked.has(a.id))
+    .filter((a) => !a.fileId && !activeIds.includes(a.id) && !campaignAssetUsage(campaign).locked.has(a.id))
     .map((a) => ({ a, id: matchAsset(a, library.data?.items ?? []) }))
     .filter((x) => !!x.id);
-  if (campaign.shots.some((s) => s.job || s.pending)) return null;
   return (
     <div className="space-y-2">
       <Input
@@ -2992,7 +3979,7 @@ function ExistingMatches({
         onChange={(e) => setQuery(e.target.value)}
       />
       <Button
-        disabled={!matched.length || !!library.data?.nextCursor}
+        disabled={disabled || !matched.length || !!library.data?.nextCursor}
         onClick={() => {
           for (const m of matched) onMatch(m.a.id, m.id!);
         }}
@@ -3179,11 +4166,13 @@ function Timeline({
   selected,
   onSelect,
   edit = false,
+  statusFor,
 }: {
   campaign: Campaign;
   selected: string;
   onSelect: (id: string) => void;
   edit?: boolean;
+  statusFor?: (s: Shot) => ReturnType<typeof shotStatus>;
 }) {
   const plan = edit && c.smartPlan && !smartPlanIssues(c.smartPlan, c).length ? c.smartPlan : undefined;
   const length = (s: Shot) => {
@@ -3194,13 +4183,15 @@ function Timeline({
     {
       label: 'Video',
       value: (s) =>
-        s.id +
-        ' · ' +
-        (s.type === 'remotion' ? 'Remotion' : s.type === 'photo' ? 'Photo' : 'H3') +
-        ' · ' +
-        Number(length(s).toFixed(2)) +
-        's',
-      color: 'bg-violet-500/40',
+        statusFor?.(s).tone === 'error'
+          ? s.id + ' · Failed'
+          : s.id +
+            ' · ' +
+            (s.type === 'remotion' ? 'Remotion' : s.type === 'photo' ? 'Photo' : 'H3') +
+            ' · ' +
+            Number(length(s).toFixed(2)) +
+            's',
+      color: 'bg-panel2',
     },
   ];
   if (edit) {
@@ -3211,7 +4202,7 @@ function Timeline({
           s.type === 'h3' && ['clip', 'mix'].includes(audioRoute(s).edit)
             ? s.id + ' · ' + Math.round((s.clipGain ?? 1) * 100) + '%'
             : '',
-        color: 'bg-sky-500/40',
+        color: 'bg-teal-500/20 text-ok',
       },
       {
         label: 'Narration',
@@ -3219,7 +4210,7 @@ function Timeline({
           ['narration', 'mix'].includes(audioRoute(s).edit)
             ? s.id + ' · ' + Math.round((s.narrationGain ?? 1) * 100) + '%'
             : '',
-        color: 'bg-cyan-500/30',
+        color: 'bg-emerald-500/15 text-ok',
       },
     );
   } else
@@ -3255,14 +4246,24 @@ function Timeline({
                     key={s.id}
                     type="button"
                     onClick={() => onSelect(s.id)}
+                    aria-label={row.label + ' · ' + s.id + ' · ' + (row.value(s) || 'No audio')}
+                    aria-pressed={selected === s.id}
                     style={{ flex: length(s) }}
                     className={
                       'min-w-0 truncate rounded px-1 py-2 text-xs ' +
-                      (row.value(s)
-                        ? s.type === 'photo' && row.label === 'Video'
-                          ? 'bg-amber-500/30'
-                          : row.color
-                        : 'bg-panel2 text-muted') +
+                      (row.label === 'Video' && statusFor?.(s).tone === 'error'
+                        ? 'bg-red-500/15 text-bad border border-bad/40'
+                        : row.label === 'Video' && statusFor?.(s).tone === 'success'
+                          ? 'bg-emerald-500/15 text-ok'
+                          : row.label === 'Video' && s.type === 'remotion'
+                            ? 'bg-blue-500/20 text-info'
+                            : row.label === 'H3 audio' && s.type === 'h3' && audioRoute(s).lock
+                              ? 'bg-teal-500/15 text-ok'
+                              : row.value(s)
+                                ? s.type === 'photo' && row.label === 'Video'
+                                  ? 'bg-amber-500/30'
+                                  : row.color
+                                : 'bg-panel2 text-muted') +
                       (selected === s.id ? ' ring-1 ring-accent' : '')
                     }
                   >

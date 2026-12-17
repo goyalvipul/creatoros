@@ -59,7 +59,7 @@ export function CreativeEditor({
     draft ??
     c.creative ??
     (initial ? newCreativeComposition(initial.id, Math.round(initial.report!.durationSec * 30)) : null);
-  const photos = c.assets.filter((a) => a.approved && a.fileId);
+  const photos = c.assets.filter((a) => a.fileId);
   const photoUrls = Object.fromEntries(
     photos.map((a) => [
       a.id,

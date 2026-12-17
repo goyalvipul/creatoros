@@ -38,6 +38,7 @@ import {
   renderReferences,
   dialogueVerified,
   speechFits,
+  selectSpeechTake,
   resolveVoiceSelection,
   smartFingerprint,
   animationRenderKey,
@@ -47,6 +48,7 @@ import {
   promotePhotoAnimations,
   campaignAssetsReady,
   animationAssetEditIssues,
+  reconcileAssetChanges,
   smartPlanIssues,
   type SmartPlan,
   type SmartReport,
@@ -121,6 +123,7 @@ const shot = z
     voiceRequest: uuid.optional(),
     pending: z.boolean().optional(),
     audioDirty: z.boolean().optional(),
+    imageDirty: z.boolean().optional(),
     accepted: z.boolean().optional(),
     audioLibraryId: uuid.optional(),
     audioSource: z.enum(['native', 'voice', 'library']).optional(),
@@ -254,6 +257,7 @@ type Run = {
   shotId?: string;
   submitted?: boolean;
   checkedJobs?: string[];
+  skippedShots?: string[];
   status: 'QUEUED' | 'RUNNING' | 'SUCCEEDED' | 'FAILED' | 'STOPPED';
   detail: string;
   defaultVoice?: VoiceSelection & { speed: number };
@@ -420,28 +424,11 @@ export async function saveUgcWorkspace(ctx: Ctx, brandId: string, input: z.infer
       if (old) {
         const errors = animationAssetEditIssues(old, c);
         if (errors.length) throw badRequest(errors[0]!);
+        Object.assign(c, reconcileAssetChanges(old, c));
       }
     }
   }
   for (const c of cs) {
-    const old = previous?.campaigns.find((x) => x.id === c.id);
-    for (const a of c.assets) {
-      const before = old?.assets.find((x) => x.id === a.id);
-      if (
-        a.imagePlan?.action === 'original' &&
-        a.approved &&
-        !a.provenance?.confirmed &&
-        (!before?.approved || before.fileId !== a.fileId)
-      )
-        throw badRequest('Confirm genuine product photo provenance for ' + a.id);
-      if (
-        a.fileId !== before?.fileId &&
-        a.provenance &&
-        before?.provenance &&
-        JSON.stringify(a.provenance) === JSON.stringify(before.provenance)
-      )
-        throw badRequest('Replacement original needs fresh provenance.');
-    }
     const existing = new Set(c.assets.map((a) => a.id));
     // Drafts and animation bindings must never point to a removed asset. H3 historical
     // references are checked above rather than changing legacy import semantics.
@@ -516,7 +503,7 @@ export async function startUgcRun(ctx: Ctx, brandId: string, input: z.infer<type
     if (pendingAssets.rows.length)
       throw conflict('Finish or cancel pending image generation before rendering.');
     const c = w.campaigns.find((x) => x.id === input.campaignId);
-    if (!c || !c.rightsConfirmed) throw badRequest('Select a campaign and confirm usage rights.');
+    if (!c) throw badRequest('Select a campaign.');
     if (['complete', 'videos'].includes(input.mode)) {
       const promoted = promotePhotoAnimations(c);
       Object.assign(c, promoted);
@@ -545,7 +532,8 @@ export async function startUgcRun(ctx: Ctx, brandId: string, input: z.infer<type
       throw badRequest('Resolve missing assets or uncertain jobs first.');
     if (['complete', 'videos', 'shot'].includes(input.mode)) {
       c.shots = c.shots.map((s) =>
-        s.type === 'h3' && (input.mode === 'shot' ? s.id === input.shotId : !s.job || s.audioDirty)
+        s.type === 'h3' &&
+        (input.mode === 'shot' ? s.id === input.shotId : !s.job || s.audioDirty || s.imageDirty)
           ? lockedH3Shot(s)
           : s,
       );
@@ -613,10 +601,9 @@ async function exportFile(
     c.shots.map(async (s) => {
       const a = c.assets.find((a) => a.id === s.photo),
         route = audioRoute(s);
-      if (s.type === 'h3' && (!s.job || s.audioDirty || !dialogueVerified(s)))
+      if (s.type === 'h3' && (!s.job || s.audioDirty || s.imageDirty || !dialogueVerified(s)))
         throw badRequest(s.id + ' needs validated footage.');
-      if (s.type === 'photo' && (!a?.fileId || !a.approved))
-        throw badRequest('Approve original photo ' + s.id);
+      if (s.type === 'photo' && !a?.fileId) throw badRequest('Add original photo ' + s.id);
       if (s.type === 'remotion' && !(await readySceneAnimation(ctx, brandId, c, s)))
         throw badRequest(s.id + ' requires the current Remotion scene render.');
 
@@ -802,8 +789,8 @@ function recipeFor(c: Campaign, mode: Run['mode'] = 'creative'): CreativeRecipe 
     ]),
   ];
   const photos = ids.map((assetId) => {
-    const a = c.assets.find((a) => a.id === assetId && a.approved && a.fileId);
-    if (!a?.fileId) throw badRequest('Approve the product photo before creative rendering: ' + assetId);
+    const a = c.assets.find((a) => a.id === assetId && a.fileId);
+    if (!a?.fileId) throw badRequest('Add the product photo before creative rendering: ' + assetId);
     return { assetId, fileId: a.fileId };
   });
   return creativeRecipeSchema.parse({ composition: c.creative, photos });
@@ -811,9 +798,9 @@ function recipeFor(c: Campaign, mode: Run['mode'] = 'creative'): CreativeRecipe 
 export async function openCreativePhoto(ctx: Ctx, brandId: string, campaignId: string, assetId: string) {
   await brandCheck(ctx, brandId);
   const w = await workspace(ctx, brandId);
-  const c = w.campaigns.find((c) => c.id === campaignId && c.rightsConfirmed);
-  const a = c?.assets.find((a) => a.id === assetId && a.approved && a.fileId);
-  if (!a?.fileId) throw notFound('Approved product photo');
+  const c = w.campaigns.find((c) => c.id === campaignId);
+  const a = c?.assets.find((a) => a.id === assetId && a.fileId);
+  if (!a?.fileId) throw notFound('Product photo');
   const media = await readAgentFileBytes(ctx.db, ctx.env, ctx.orgId, a.fileId, 20 * 1024 * 1024);
   if (!['image/jpeg', 'image/png', 'image/webp'].includes(media.mime))
     throw badRequest('Unsupported product photo.');
@@ -959,8 +946,8 @@ function sceneAnimationInput(c: Campaign, s: Shot) {
     projectId: c.projectId,
     bindings: a.assets.map((assetId, i) => {
       if (!requiredAnimationSlots(a.config).includes(i)) return null;
-      const asset = c.assets.find((x) => x.id === assetId && x.approved && x.fileId);
-      if (!asset?.fileId) throw badRequest('Approve animation asset ' + assetId);
+      const asset = c.assets.find((x) => x.id === assetId && x.fileId);
+      if (!asset?.fileId) throw badRequest('Add animation asset ' + assetId);
       return asset.fileId;
     }),
     rightsConfirmed: true,
@@ -991,6 +978,10 @@ async function advanceSceneAnimations(ctx: Ctx, brandId: string, c: Campaign, ru
     (s) => s.type === 'remotion' && (run.mode !== 'shot' || run.shotId === s.id),
   )) {
     const old = await currentSceneAnimation(ctx, brandId, c, s);
+    if (run.mode === 'videos' && old && ['FAILED', 'STOPPED'].includes(old.status)) {
+      run.skippedShots = [...new Set([...(run.skippedShots ?? []), s.id])];
+      continue;
+    }
     if (old && (old.status === 'QUEUED' || old.status === 'RUNNING')) {
       if (run.mode === 'shot') run.submitted = true;
       run.detail = s.id + ' Remotion: ' + old.detail;
@@ -1035,7 +1026,7 @@ async function advance(ctx: Ctx, brandId: string, w: Workspace) {
     return;
   }
   const c = w.campaigns.find((c) => c.id === run.campaignId);
-  if (!c || !c.rightsConfirmed) throw badRequest('Campaign or rights confirmation missing.');
+  if (!c) throw badRequest('Campaign missing.');
   run.status = 'RUNNING';
   if (run.finalizingAnimation && run.animationExportId) {
     const sub = { ...run, id: run.animationExportId, mode: 'creative' as const };
@@ -1110,6 +1101,11 @@ async function advance(ctx: Ctx, brandId: string, w: Workspace) {
     if (j.status !== 'SUCCEEDED')
       throw badRequest('Alternate speech ' + j.status + '; original recording retained.');
     run.status = 'SUCCEEDED';
+    if (s.type === 'remotion' && !s.voiceJob && speechFits(j, s.durationSec) && s.speechCandidate?.jobId) {
+      Object.assign(s, selectSpeechTake(s, s.speechCandidate.jobId));
+      run.detail = 'First animation narration ready and selected. Visual render unchanged.';
+      return;
+    }
     run.detail = speechFits(j, s.durationSec)
       ? 'Alternate recording ready to preview and select.'
       : 'Alternate recording exceeds duration or is unverified; original retained.';
@@ -1164,7 +1160,13 @@ async function advance(ctx: Ctx, brandId: string, w: Workspace) {
     return;
   }
   for (const s of c.shots.filter((s) => s.type === 'h3' && (run.mode !== 'shot' || s.id === run.shotId))) {
-    if (!s.job || s.audioDirty || (run.mode === 'shot' && !run.submitted)) {
+    if (run.mode === 'videos' && s.job && ['FAILED', 'CANCELLED'].includes(job(s.job)?.status ?? '')) {
+      run.skippedShots = [...new Set([...(run.skippedShots ?? []), s.id])];
+      continue;
+    }
+    if (run.mode === 'videos' && run.skippedShots?.includes(s.id)) continue;
+
+    if (!s.job || s.audioDirty || s.imageDirty || (run.mode === 'shot' && !run.submitted)) {
       if (['assemble', 'analyze', 'smart'].includes(run.mode)) throw badRequest(s.id + ' needs a render.');
       if (s.job && !terminal(job(s.job))) {
         run.detail = 'Waiting for prior ' + s.id + ' take';
@@ -1251,6 +1253,7 @@ async function advance(ctx: Ctx, brandId: string, w: Workspace) {
         audioLock: route.lock,
         audioPurpose: route.purpose,
         audioDirty: undefined,
+        imageDirty: undefined,
         accepted: false,
         diagnostic: undefined,
         diagnosticJob: undefined,
@@ -1279,12 +1282,22 @@ async function advance(ctx: Ctx, brandId: string, w: Workspace) {
       run.detail = s.id + ' audio inspected';
       return;
     }
-    if (!dialogueVerified(s)) throw badRequest(s.id + ' audio validation failed; inspect or regenerate.');
+    if (!dialogueVerified(s)) {
+      if (run.mode === 'videos') {
+        run.skippedShots = [...new Set([...(run.skippedShots ?? []), s.id])];
+        continue;
+      }
+      throw badRequest(s.id + ' audio validation failed; inspect or regenerate.');
+    }
   }
   if (!(await advanceSceneAnimations(ctx, brandId, c, run))) return;
   if (run.mode === 'videos' || run.mode === 'shot') {
-    run.status = 'SUCCEEDED';
-    run.detail = 'Selected footage rendered and checked. Review playback before final assembly.';
+    run.status = run.skippedShots?.length ? 'FAILED' : 'SUCCEEDED';
+    run.detail = run.skippedShots?.length
+      ? 'Pending render pass finished. Needs individual attention: ' +
+        run.skippedShots.join(', ') +
+        '. Existing takes retained.'
+      : 'Selected footage rendered and checked. Review playback before final assembly.';
     return;
   }
   if (run.mode === 'complete' && (!run.originalExportId || run.exportId !== run.originalExportId)) {

@@ -4,6 +4,9 @@ import type { PlayerRef } from '@remotion/player';
 import { DeferredUgcPreview, SamplePreview, useUgcPreviewPolicy } from './ugc-preview';
 import { CaptionTimeline } from './ugc-caption-timeline';
 import { Button, Card, Notice } from '@/components/ui';
+import { StatusPill } from './ugc-storyboard-ui';
+import styles from './ugc-post.module.css';
+import { Captions, Film, FileText, Download } from 'lucide-react';
 import { post, put, useApi } from '@/lib/api';
 import {
   captionFonts,
@@ -120,6 +123,8 @@ export function CaptionStudio({
   onStop,
   running,
   progress,
+  onOpenFinalEdit,
+  processingStatus,
 }: {
   campaign: Campaign;
   brandId: string;
@@ -134,6 +139,8 @@ export function CaptionStudio({
   onStop: () => void;
   running: boolean;
   progress?: string;
+  onOpenFinalEdit: () => void;
+  processingStatus?: string;
 }) {
   const [selected, setSelected] = useState(c.captionSourceId ?? '');
   const [draft, setDraft] = useState<CreativeComposition | null>(null);
@@ -594,9 +601,9 @@ export function CaptionStudio({
           <h3 className="font-semibold">Animated caption styles</h3>
           <p className="text-xs text-muted">Select to apply instantly. Play a sample only when needed.</p>
         </div>
-        <span className="text-xs text-muted">17 presets</span>
+        <span className="text-xs text-muted">{captionPresets.length} presets</span>
       </div>
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+      <div className={styles.gallery}>
         {captionPresets.map((p) => {
           const play = policy.visible && sample === p.id;
           return (
@@ -651,10 +658,10 @@ export function CaptionStudio({
     </div>
   );
   return (
-    <Card className="min-w-0 space-y-4">
+    <Card className={styles.shell + ' min-w-0 space-y-4'} data-testid="ugc-captions">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-3">
         <div>
-          <p className="text-xs font-semibold uppercase tracking-[.18em] text-accent">Post-production / 06</p>
+          <p className="text-xs font-medium text-muted">06 · Post-production</p>
           <h2 className="mt-1 text-xl font-bold">Caption Studio</h2>
           <p className="mt-1 text-sm text-muted">
             Transcribe once. Style, preview and export without regenerating footage.
@@ -672,32 +679,105 @@ export function CaptionStudio({
           >
             Render captioned video
           </Button>
-          <Button
-            variant="primary"
-            disabled={blocked || !hasEdits(spec)}
-            onClick={() => run('caption-render', true)}
-          >
-            Render &amp; Download
+          <Button disabled={blocked || !hasEdits(spec)} onClick={() => run('caption-render', true)}>
+            <Download size={14} aria-hidden="true" /> Render &amp; Download
           </Button>
         </div>
       </div>
       {running && <Notice tone="info">{progress || 'Caption processing in progress…'}</Notice>}
-      {!spec || !source ? (
-        <Notice tone="info">
-          Create an Original or Smart Edit export in Final Edit first. Choose an uncaptioned source to avoid
-          burning captions twice.
+      {!running && processingStatus === 'FAILED' && (
+        <Notice tone="bad">
+          Caption processing failed. {progress} Your existing footage and saved draft remain available. Retry
+          the failed operation.
         </Notice>
+      )}
+      {!running && processingStatus === 'STOPPED' && (
+        <Notice tone="warn">
+          Caption processing stopped. You can resume by requesting the operation again.
+        </Notice>
+      )}
+      {!spec || !source ? (
+        <div
+          className="rounded-xl border border-border bg-panel2 p-6 space-y-3"
+          aria-label="Caption source missing"
+        >
+          <Film size={26} className="text-muted" aria-hidden="true" />
+          <h3 className="font-semibold">Create a source video first</h3>
+          <p className="text-sm text-muted">
+            Assemble an original or Smart Edit export in Final Edit. Captions are applied to an uncaptioned
+            source, without regenerating footage.
+          </p>
+          <Button variant="primary" onClick={onOpenFinalEdit}>
+            Open Final Edit
+          </Button>
+        </div>
       ) : (
         <>
-          <div className="flex flex-wrap items-center gap-3 rounded-lg border border-border bg-panel2 p-2 text-xs">
-            <b>{spec.words.length} timed words</b>
-            <span className="text-muted">
-              {groups.length} phrases · {stamp(spec.durationFrames)} · 30 fps
-            </span>
-            <span className="ml-auto text-muted">{message || 'Source-specific draft'}</span>
+          <div className={styles.metrics} aria-label="Caption workflow status">
+            <div>
+              <p className="text-xs text-muted">Source video</p>
+              <StatusPill status={{ label: 'Selected', tone: 'success' }} />
+              <p className="mt-1 font-mono text-xs">{stamp(spec.durationFrames)} · 30 fps</p>
+            </div>
+            <div>
+              <p className="text-xs text-muted">Transcript</p>
+              <StatusPill
+                status={{
+                  label: spec.words.length ? spec.words.length + ' timed words' : 'Not transcribed',
+                  tone: spec.words.length ? 'success' : 'warning',
+                }}
+              />
+              <p className="mt-1 text-xs text-muted">{groups.length} phrases</p>
+            </div>
+            <div>
+              <p className="text-xs text-muted">Caption exports</p>
+              <b className="font-mono text-sm">{results.length}</b>
+              <p className="mt-1 break-words text-xs text-muted">{message || 'Source-specific draft'}</p>
+            </div>
           </div>
           {error && <Notice tone="warn">{error}</Notice>}
-          <div className="grid min-w-0 items-start gap-4 xl:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+          <div className={styles.sourceBar + ' rounded-xl border border-border bg-panel p-3'}>
+            <label className={label + ' min-w-0'}>
+              Source video
+              <select
+                className={field}
+                disabled={blocked}
+                value={source.id}
+                onChange={(e) => selectSource(e.target.value)}
+              >
+                {available.map((e) => (
+                  <option key={e.id} value={e.id}>
+                    {e.editKind === 'optimized'
+                      ? 'Smart optimized'
+                      : e.editKind === 'creative'
+                        ? 'Creative export'
+                        : 'Original'}{' '}
+                    · {new Date(e.createdAt).toLocaleString()} · {e.report?.durationSec.toFixed(2)}s
+                  </option>
+                ))}
+              </select>
+            </label>
+            <div className="flex min-w-0 flex-wrap items-end gap-2">
+              <label className={label}>
+                Speech language
+                <select
+                  className={field}
+                  disabled={blocked}
+                  value={design.language}
+                  onChange={(e) => style({ language: e.target.value as CaptionDesign['language'] })}
+                >
+                  <option value="auto">Auto detect</option>
+                  <option value="en">English</option>
+                  <option value="hi">Hindi</option>
+                  <option value="pa">Punjabi</option>
+                </select>
+              </label>
+              <Button variant="primary" disabled={blocked} onClick={() => run('caption-transcribe')}>
+                {spec.words.length ? 'Regenerate captions' : 'Generate captions'}
+              </Button>
+            </div>
+          </div>
+          <div className={styles.captionGrid}>
             <section
               aria-label="Live preview"
               data-testid="caption-preview-panel"
@@ -726,7 +806,7 @@ export function CaptionStudio({
                   </Button>
                 </div>
               </div>
-              <div className="shrink-0 overflow-hidden rounded-xl border border-border bg-black p-2">
+              <div className={styles.stage}>
                 <div
                   ref={stage}
                   onPointerDownCapture={beginDrag}
@@ -772,59 +852,18 @@ export function CaptionStudio({
               </p>
             </section>
             <div className="min-w-0 space-y-3">
-              <div className="flex flex-wrap items-end justify-between gap-3 rounded-xl border border-border p-3">
-                <label className={label + ' min-w-0 flex-[1_1_200px]'}>
-                  Source video
-                  <select
-                    className={field}
-                    disabled={blocked}
-                    value={source.id}
-                    onChange={(e) => selectSource(e.target.value)}
-                  >
-                    {available.map((e) => (
-                      <option key={e.id} value={e.id}>
-                        {e.editKind === 'optimized'
-                          ? 'Smart optimized'
-                          : e.editKind === 'creative'
-                            ? 'Creative export'
-                            : 'Original'}{' '}
-                        · {new Date(e.createdAt).toLocaleString()} · {e.report?.durationSec.toFixed(2)}s
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <div className="flex min-w-0 flex-wrap items-end gap-2">
-                  <label className={label}>
-                    Speech language
-                    <select
-                      className={field}
-                      disabled={blocked}
-                      value={design.language}
-                      onChange={(e) => style({ language: e.target.value as CaptionDesign['language'] })}
-                    >
-                      <option value="auto">Auto detect</option>
-                      <option value="en">English</option>
-                      <option value="hi">Hindi</option>
-                      <option value="pa">Punjabi</option>
-                    </select>
-                  </label>
-                  <Button disabled={blocked} onClick={() => run('caption-transcribe')}>
-                    {spec.words.length ? 'Regenerate captions' : 'Generate captions'}
-                  </Button>
-                </div>
-              </div>
               <fieldset
                 disabled={blocked}
                 aria-label="Caption editing controls"
                 className="min-w-0 space-y-3 rounded-xl border border-border p-3"
               >
-                <div className="flex shrink-0 flex-wrap gap-1 rounded-lg border border-border bg-panel2 p-1">
+                <div className={styles.captionTabs}>
                   {(['styles', 'type', 'words', 'language', 'advanced', 'timeline'] as const).map((t) => (
                     <button
                       key={t}
                       type="button"
                       className={
-                        'flex-1 whitespace-nowrap rounded-md px-2 py-2 text-xs font-medium ' +
+                        'rounded-md px-2 py-2 text-xs font-medium ' +
                         (t === tab ? 'bg-accent text-white shadow-sm' : 'text-muted')
                       }
                       aria-pressed={t === tab}
@@ -845,6 +884,21 @@ export function CaptionStudio({
                   ))}
                 </div>
                 <div className="min-w-0 space-y-3">
+                  {!spec.words.length && tab === 'styles' && (
+                    <div className="rounded-lg border border-border bg-panel2 p-3 text-xs">
+                      <div className="flex items-center gap-2">
+                        <Captions size={16} aria-hidden="true" />
+                        <b>Choose a style, then add speech timings</b>
+                      </div>
+                      <p className="mt-1 text-muted">
+                        Generate captions from the existing soundtrack or import an SRT. Style changes never
+                        regenerate the video.
+                      </p>
+                      <Button size="sm" className="mt-2" onClick={() => setTab('words')}>
+                        <FileText size={14} aria-hidden="true" /> Open transcript
+                      </Button>
+                    </div>
+                  )}
                   {tab === 'timeline' && (
                     <CaptionTimeline
                       spec={spec}
@@ -857,7 +911,7 @@ export function CaptionStudio({
                   {tab === 'styles' && (
                     <>
                       {gallery}
-                      <div className="grid grid-cols-2 gap-3">
+                      <div className={styles.gains}>
                         <Range
                           name="Animation speed"
                           value={design.speed}
@@ -958,7 +1012,7 @@ export function CaptionStudio({
                   {tab === 'type' && (
                     <>
                       <h3 className="font-semibold">Typography & finish</h3>
-                      <div className="grid grid-cols-2 gap-3">
+                      <div className={styles.gains}>
                         <div className="col-span-2 space-y-2 rounded-lg border border-border p-3">
                           <h4 className="font-semibold text-sm">Licensed custom font</h4>
                           <p className="text-xs text-muted">
@@ -1284,7 +1338,7 @@ export function CaptionStudio({
                                   Remove
                                 </Button>
                               </div>
-                              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                              <div className={styles.gains}>
                                 <label className={label}>
                                   Start frame
                                   <input
@@ -1908,7 +1962,7 @@ export function CaptionStudio({
               </fieldset>
               {results.length > 0 && (
                 <div className="border-t border-border pt-3">
-                  <h3 className="font-semibold">Captioned exports</h3>
+                  <h3 className="font-semibold">Captioned exports ({results.length})</h3>
                   {results.map((e) => (
                     <div
                       className="flex flex-wrap items-center gap-3 py-2 border-b border-border text-xs"

@@ -88,10 +88,10 @@ describe('V2 production contract', () => {
     s.binding = 'i2v';
     expect(renderReferences(c, s).map((r) => r.fileId)).toEqual(['A05']);
   });
-  it('blocks missing approvals, duplicate filename matches and timeline gaps', () => {
+  it('blocks missing images, duplicate filename matches and timeline gaps', () => {
     const c = parseV2(fixture())[0]!;
     c.shots[0]!.binding = 'ref';
-    expect(() => renderReferences(c, c.shots[0]!)).toThrow('Approve');
+    expect(() => renderReferences(c, c.shots[0]!)).toThrow('Add image');
     const a = c.assets[0]!;
     expect(
       matchAsset(a, [
@@ -281,7 +281,6 @@ describe('Assembly preflight and audio recovery', () => {
     const c = { ...parseV2(fixture())[0]!, projectId: 'project' };
     const issues = assemblyIssues(
       c,
-      true,
       () => true,
       () => undefined,
     );
@@ -354,6 +353,31 @@ describe('research-driven native Remotion scenes', () => {
     expect(animationProtected(c, s)).toBe(true);
     expect(promotePhotoAnimations(c)).toEqual(c);
   });
+  it('imports a Remotion insert without audio and allows narration later without changing the visual render key', () => {
+    const f = fixture();
+    Object.assign(f.campaigns[0]!.edit_inserts[0]!, {
+      type: 'remotion',
+      animation: clip,
+      audio_mode: undefined,
+      audio_script: undefined,
+    });
+    const c = parseV2(f)[0]!,
+      s = c.shots[1]!;
+    expect(s.mode).toBe('nat');
+    expect(needsVoice(s)).toBe(false);
+    const narrated = {
+      ...s,
+      mode: 'vo' as const,
+      editAudio: 'narration' as const,
+      script: 'The next benefit.',
+    };
+    expect(needsVoice(narrated)).toBe(true);
+    expect(routingError(narrated)).toBeNull();
+    expect(animationRenderKey(c, narrated)).toBe(animationRenderKey(c, s));
+    expect(routingError({ ...narrated, script: '' })).toContain('script');
+    Object.assign(f.campaigns[0]!.edit_inserts[0]!, { audio_mode: 'vo', audio_script: undefined });
+    expect(parseV2(f)[0]!.shots[1]!.script).toBe('');
+  });
   it('imports explicit native scene and rejects unknown assets or mismatched intervals', () => {
     const f = fixture();
     const c = f.campaigns[0]!;
@@ -396,7 +420,12 @@ describe('research-driven native Remotion scenes', () => {
   });
 });
 
-import { campaignAssetUsage, campaignAssetsReady, animationAssetEditIssues } from './ugc-v2-model';
+import {
+  campaignAssetUsage,
+  campaignAssetsReady,
+  animationAssetEditIssues,
+  reconcileAssetChanges,
+} from './ugc-v2-model';
 describe('animation-only campaign image edits', () => {
   it('adds pending optional images without changing footage or narration and blocks only when bound', () => {
     const c = parseV2(fixture())[0]!;
@@ -426,9 +455,11 @@ describe('animation-only campaign image edits', () => {
       config,
       assets: ['A02', 'new-bg'],
     };
-    expect(campaignAssetsReady(c)).toBe(false);
+    expect(campaignAssetsReady(c)).toBe(true);
     expect(campaignAssetUsage(c).used.has('new-bg')).toBe(true);
-    c.assets.at(-1)!.approved = true;
+    c.assets.at(-1)!.fileId = undefined;
+    expect(campaignAssetsReady(c)).toBe(false);
+    c.assets.at(-1)!.fileId = 'bg-file';
     expect(campaignAssetsReady(c)).toBe(true);
     const bound = structuredClone(c);
     const key = animationRenderKey(c, photo);
@@ -440,15 +471,46 @@ describe('animation-only campaign image edits', () => {
       'Asset bedroom.png is used by a scene or saved edit.',
     );
   });
-  it('protects original inputs and allows new animation slot bindings without touching another scene', () => {
+  it('allows original inputs to be replaced after rendering and protects only uncertain submissions', () => {
     const c = parseV2(fixture())[0]!;
     c.shots[0]!.job = 'old-job';
     c.assets = c.assets.map((a) => ({ ...a, fileId: a.id, approved: true }));
     const next = structuredClone(c);
     next.assets[0]!.fileId = 'replaced';
-    expect(animationAssetEditIssues(c, next)).toEqual([
-      expect.stringContaining('locked by generated footage'),
+    expect(animationAssetEditIssues(c, next)).toEqual([]);
+    expect(reconcileAssetChanges(c, next).shots).toEqual(c.shots);
+    next.assets.find((a) => a.id === 'A05')!.fileId = 'new-start';
+    c.shots[0]!.voiceJob = 'old-voice';
+    next.shots[0]!.voiceJob = 'old-voice';
+    const changed = reconcileAssetChanges(c, next);
+    expect(changed.shots[0]).toMatchObject({
+      job: 'old-job',
+      voiceJob: 'old-voice',
+      imageDirty: true,
+      accepted: false,
+    });
+    expect(changed.shots.slice(1)).toEqual(c.shots.slice(1));
+    expect(changed.assets.find((a) => a.id === 'A05')?.versions).toEqual(['A05']);
+    expect(renderReferences(changed, { ...changed.shots[0]!, binding: 'ref' })[0]?.fileId).toBe('new-start');
+    expect(
+      assemblyIssues(
+        changed,
+        () => true,
+        () => 'SUCCEEDED',
+      ),
+    ).toContainEqual(
+      expect.objectContaining({
+        shotId: 'S01',
+        action: 'render',
+        message: expect.stringContaining('Reference images changed'),
+      }),
+    );
+    const pending = structuredClone(c);
+    pending.shots[0]!.pending = true;
+    expect(animationAssetEditIssues(pending, next)).toEqual([
+      expect.stringContaining('uncertain submission'),
     ]);
+
     const safe = structuredClone(c);
     safe.assets.push({
       id: 'a',
@@ -498,12 +560,13 @@ describe('executable image plans and pre-render replacement', () => {
     expect(hydrated.shots).toEqual(old.shots);
     expect(hydrated.projectId).toBe('existing');
     expect(hydrated.assets[4]!.fileId).toBe('A05');
-    expect(imageDependencyReady(hydrated, hydrated.assets[4]!)).toBe(false);
-    hydrated.assets[2]!.provenance = { note: 'Own original', confirmed: true };
+    hydrated.assets[2]!.approved = false;
     expect(imageDependencyReady(hydrated, hydrated.assets[4]!)).toBe(true);
+    expect(hydrated.assets[2]!.provenance).toBeUndefined();
     const oldKey = imageAssetSnapshot(hydrated, hydrated.assets[4]!);
     hydrated.assets[3] = replaceAssetFile(hydrated.assets[3]!, 'new-bg');
     expect(hydrated.assets[3]!.versions).toEqual(['A04']);
+    expect(hydrated.assets[3]!.approved).toBe(true);
     expect(imageAssetSnapshot(hydrated, hydrated.assets[4]!)).not.toBe(oldKey);
   });
   it('rejects cycles, unknown dependencies and generation of original packshots', () => {
@@ -528,7 +591,7 @@ describe('executable image plans and pre-render replacement', () => {
     };
     expect(() => validateImageDependencies([a, b])).toThrow('cycle');
   });
-  it('replaces a bound Remotion image before rendering, but protects a rendered reference', () => {
+  it('replaces a bound Remotion image before and after rendering, preserving its previous render', () => {
     const c = parseV2(fixture())[0]!,
       photo = c.shots.find((s) => s.type === 'photo')!;
     c.assets.push({ id: 'bg', kind: 'animation_background', path: 'bg.png', fileId: 'old', approved: true });
@@ -548,6 +611,56 @@ describe('executable image plans and pre-render replacement', () => {
     expect(animationAssetEditIssues(before, c)).toEqual([]);
     expect(c.assets.at(-1)?.versions).toEqual(['old']);
     before.shots.find((s) => s.id === photo.id)!.animationJob = 'rendered';
-    expect(animationAssetEditIssues(before, c)).toEqual([expect.stringContaining('locked')]);
+    c.shots.find((s) => s.id === photo.id)!.animationJob = 'rendered';
+    expect(animationAssetEditIssues(before, c)).toEqual([]);
+    const replaced = reconcileAssetChanges(before, c);
+    expect(replaced.shots.find((s) => s.id === photo.id)?.animationJob).toBe('rendered');
+    expect(
+      animationRenderKey(
+        before,
+        before.shots.find((s) => s.id === photo.id)!,
+      ),
+    ).not.toBe(
+      animationRenderKey(
+        replaced,
+        replaced.shots.find((s) => s.id === photo.id)!,
+      ),
+    );
+  });
+});
+
+import { defaultH3Worker, mehakVoiceDefault } from './ugc-v2-model';
+describe('campaign production defaults', () => {
+  const workers = [
+    { id: '3090', label: 'RTX 3090', enabled: true },
+    { id: '3060', label: 'RTX 3060', enabled: true },
+  ];
+  it('prefers RTX 3090 and remembers explicit overrides without rerouting a disabled choice', () => {
+    expect(defaultH3Worker(undefined, undefined, workers)).toBe('3090');
+    expect(defaultH3Worker(undefined, '3060', workers)).toBe('3060');
+    expect(defaultH3Worker('3090', '3060', workers)).toBe('3090');
+    expect(defaultH3Worker('offline', '3060', workers)).toBeUndefined();
+    expect(defaultH3Worker(undefined, undefined, [workers[1]!])).toBe('3060');
+    expect(
+      defaultH3Worker(undefined, undefined, [
+        { id: 'a', label: 'A', enabled: true },
+        { id: 'b', label: 'B', enabled: true },
+      ]),
+    ).toBeUndefined();
+  });
+  it('uses only the pinned Mehak voice on the available RTX 3060', () => {
+    const voice = { id: 'voice', name: 'mehak-sound', revision: 'fa5658dc0000' };
+    const voices = [{ id: '3060', label: 'RTX 3060', available: true, profiles: [voice] }];
+    expect(mehakVoiceDefault('Mehak', voices)).toEqual({
+      workerId: '3060',
+      profileId: 'voice',
+      profileRevision: voice.revision,
+      speed: 1,
+    });
+    expect(mehakVoiceDefault('Ananya', voices)).toBeUndefined();
+    expect(mehakVoiceDefault('Mehak', [{ ...voices[0]!, available: false }])).toBeUndefined();
+    expect(
+      mehakVoiceDefault('Mehak', [{ ...voices[0]!, profiles: [{ ...voice, revision: 'different' }] }]),
+    ).toBeUndefined();
   });
 });

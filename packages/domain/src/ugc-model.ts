@@ -662,6 +662,41 @@ export function selectSpeechTake(s: Shot, jobId: string): Partial<Shot> {
   };
 }
 
+/** Prefer an explicit campaign choice, then a remembered enabled worker, then the
+ * requested RTX 3090 default. Never silently reroute an explicitly selected worker. */
+export function defaultH3Worker(
+  explicit: string | undefined,
+  remembered: string | undefined,
+  workers: readonly { id: string; label: string; enabled: boolean }[],
+): string | undefined {
+  const enabled = workers.filter((w) => w.enabled);
+  if (explicit) return enabled.find((w) => w.id === explicit)?.id;
+  if (remembered && enabled.some((w) => w.id === remembered)) return remembered;
+  const preferred = enabled.filter((w) => /\bRTX\s*3090\b/i.test(w.label));
+  return preferred.length === 1 ? preferred[0]!.id : enabled.length === 1 ? enabled[0]!.id : undefined;
+}
+/** Only Mehak gets this fallback, and only an exact known voice revision. Creator
+ * production defaults and per-campaign/per-shot overrides take precedence. */
+export function mehakVoiceDefault(
+  creator: string,
+  workers: readonly {
+    id: string;
+    label: string;
+    available: boolean;
+    profiles: readonly { id: string; name: string; revision: string }[];
+  }[],
+): (VoiceSelection & { speed: number }) | undefined {
+  if (!/^mehak(?:\s|$)/i.test(creator.trim())) return undefined;
+  const matches = workers
+    .filter((w) => w.available && /\bRTX\s*3060\b/i.test(w.label))
+    .flatMap((w) =>
+      w.profiles
+        .filter((v) => v.name === 'mehak-sound' && v.revision.startsWith('fa5658dc'))
+        .map((v) => ({ workerId: w.id, profileId: v.id, profileRevision: v.revision, speed: 1 })),
+    );
+  return matches.length === 1 ? matches[0] : undefined;
+}
+
 /** A shot override is an exact worker/profile/revision tuple, never a name match. */
 export function resolveVoiceSelection(
   c: Campaign,

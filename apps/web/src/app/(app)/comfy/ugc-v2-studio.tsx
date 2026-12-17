@@ -35,6 +35,8 @@ import {
   speechFits,
   selectSpeechTake,
   resolveVoiceSelection,
+  defaultH3Worker,
+  mehakVoiceDefault,
   mergeLocalUgcCampaigns,
   assemblyIssues,
   audioDifferences,
@@ -120,6 +122,15 @@ export function UgcV2Studio({
   animationView?: boolean;
 }) {
   const key = 'cos-ugc-v2:' + brandId;
+  const [rememberedWorker, setRememberedWorker] = useState<string>();
+  useEffect(() => {
+    try {
+      setRememberedWorker(localStorage.getItem(key + ':preferred-h3') ?? undefined);
+    } catch {
+      setRememberedWorker(undefined);
+    }
+  }, [key]);
+
   const [campaigns, setCampaigns] = useState<Campaign[]>([]);
   const current = useRef<Campaign[]>([]);
   const [loaded, setLoaded] = useState(false);
@@ -523,8 +534,52 @@ export function UgcV2Studio({
       void projectJobs.mutate();
     }
   }
+  function defaultVoice(c: Campaign) {
+    return (
+      profile.data?.productionDefaults?.voiceStudio ??
+      mehakVoiceDefault(brandName, voices.data ?? []) ??
+      mehakVoiceDefault(c.creator, voices.data ?? [])
+    );
+  }
+  function effectiveWorker(c: Campaign) {
+    return h3.data?.ready ? defaultH3Worker(c.videoWorker, rememberedWorker, h3.data.workers) : undefined;
+  }
+  function chooseWorker(c: Campaign, id: string) {
+    patch(c.id, { videoWorker: id || undefined });
+    setRememberedWorker(id || undefined);
+    try {
+      if (id) localStorage.setItem(key + ':preferred-h3', id);
+      else localStorage.removeItem(key + ':preferred-h3');
+    } catch {}
+  }
+  function videoWorkerPicker(c: Campaign) {
+    const value = c.videoWorker || effectiveWorker(c) || '';
+    const workers = h3.data?.workers.filter((w) => w.enabled) ?? [];
+    return (
+      <Field label="H3 video worker">
+        <Select
+          aria-label="H3 video worker"
+          value={value}
+          disabled={disabled}
+          onChange={(e) => chooseWorker(c, e.target.value)}
+        >
+          <option value="">Choose H3 worker</option>
+          {!!value && !workers.some((w) => w.id === value) && (
+            <option value={value} disabled>
+              Previously selected worker unavailable
+            </option>
+          )}
+          {workers.map((w) => (
+            <option key={w.id} value={w.id}>
+              {w.label}
+            </option>
+          ))}
+        </Select>
+      </Field>
+    );
+  }
   function voice(c: Campaign, s?: Shot) {
-    const d = profile.data?.productionDefaults?.voiceStudio;
+    const d = defaultVoice(c);
     const selection = resolveVoiceSelection(c, s, d);
     const w = voices.data?.find((w) => w.id === selection?.workerId);
     const v = w?.profiles.find(
@@ -806,10 +861,7 @@ export function UgcV2Studio({
   }
   function preflight(c: Campaign) {
     const problems: string[] = [];
-    if (
-      c.shots.some((s) => s.type === 'h3') &&
-      (!h3.data?.ready || !h3.data.workers.some((w) => w.id === c.videoWorker && w.enabled))
-    )
+    if (c.shots.some((s) => s.type === 'h3') && !effectiveWorker(c))
       problems.push('Select an available H3 worker.');
     if (!campaignAssetsReady(c)) problems.push('Add missing campaign images.');
     if (c.shots.some((s) => !ready(s))) problems.push('Complete speech recordings and duration checks.');
@@ -942,8 +994,18 @@ export function UgcV2Studio({
     shotId?: string,
     downloadCaption = false,
   ) {
+    const campaign = get(id);
+    if (
+      ['complete', 'videos', 'shot'].includes(mode) &&
+      campaign.shots.some((s) => s.type === 'h3' && (mode !== 'shot' || s.id === shotId))
+    ) {
+      const worker = effectiveWorker(campaign);
+      if (!worker) throw Error('Select an available H3 worker.');
+      // Persist the resolved default before the server admits the run.
+      if (campaign.videoWorker !== worker) patch(id, { videoWorker: worker });
+    }
     await flush();
-    const d = profile.data?.productionDefaults?.voiceStudio;
+    const d = defaultVoice(get(id));
     const data = await post<SharedWorkspace>(serverPath + '/start', {
       revision: revision.current,
       campaignId: id,
@@ -1338,7 +1400,8 @@ export function UgcV2Studio({
                 {failed > 0 && <span className="text-bad">{failed} need attention</span>}
               </div>
             </div>
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap items-end gap-2">
+              {h3Shots.length > 0 && <div className="min-w-0 w-full sm:w-48">{videoWorkerPicker(c)}</div>}
               <Button
                 size="sm"
                 disabled={disabled || saving}
@@ -2892,21 +2955,7 @@ export function UgcV2Studio({
                       Project admission uncertain; select existing project to reconcile.
                     </Notice>
                   )}
-                  <Field label="Video worker">
-                    <Select
-                      value={c.videoWorker ?? ''}
-                      onChange={(e) => patch(c.id, { videoWorker: e.target.value })}
-                    >
-                      <option value="">Choose H3 worker</option>
-                      {h3.data?.workers
-                        .filter((w) => w.enabled)
-                        .map((w) => (
-                          <option key={w.id} value={w.id}>
-                            {w.label}
-                          </option>
-                        ))}
-                    </Select>
-                  </Field>
+                  {videoWorkerPicker(c)}
                   {voicePicker(c)}
                 </div>
               </fieldset>

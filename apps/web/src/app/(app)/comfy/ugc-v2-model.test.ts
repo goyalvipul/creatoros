@@ -553,3 +553,39 @@ describe('executable image plans and pre-render replacement', () => {
     expect(animationAssetEditIssues(before, c)).toEqual([expect.stringContaining('locked')]);
   });
 });
+
+import { defaultH3Worker, mehakVoiceDefault } from './ugc-v2-model';
+describe('campaign production defaults', () => {
+  const workers = [
+    { id: '3090', label: 'RTX 3090', enabled: true },
+    { id: '3060', label: 'RTX 3060', enabled: true },
+  ];
+  it('prefers RTX 3090 and remembers explicit overrides without rerouting a disabled choice', () => {
+    expect(defaultH3Worker(undefined, undefined, workers)).toBe('3090');
+    expect(defaultH3Worker(undefined, '3060', workers)).toBe('3060');
+    expect(defaultH3Worker('3090', '3060', workers)).toBe('3090');
+    expect(defaultH3Worker('offline', '3060', workers)).toBeUndefined();
+    expect(defaultH3Worker(undefined, undefined, [workers[1]!])).toBe('3060');
+    expect(
+      defaultH3Worker(undefined, undefined, [
+        { id: 'a', label: 'A', enabled: true },
+        { id: 'b', label: 'B', enabled: true },
+      ]),
+    ).toBeUndefined();
+  });
+  it('uses only the pinned Mehak voice on the available RTX 3060', () => {
+    const voice = { id: 'voice', name: 'mehak-sound', revision: 'fa5658dc0000' };
+    const voices = [{ id: '3060', label: 'RTX 3060', available: true, profiles: [voice] }];
+    expect(mehakVoiceDefault('Mehak', voices)).toEqual({
+      workerId: '3060',
+      profileId: 'voice',
+      profileRevision: voice.revision,
+      speed: 1,
+    });
+    expect(mehakVoiceDefault('Ananya', voices)).toBeUndefined();
+    expect(mehakVoiceDefault('Mehak', [{ ...voices[0]!, available: false }])).toBeUndefined();
+    expect(
+      mehakVoiceDefault('Mehak', [{ ...voices[0]!, profiles: [{ ...voice, revision: 'different' }] }]),
+    ).toBeUndefined();
+  });
+});

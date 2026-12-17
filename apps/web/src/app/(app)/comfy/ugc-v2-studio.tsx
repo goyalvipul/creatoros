@@ -5,6 +5,15 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import type { SmartExport } from './ugc-smart-editor';
 import { UgcRunStatus, UgcMediaVideo } from './ugc-ux';
+import {
+  StoryboardInspector,
+  StatusPill,
+  shotStatus,
+  storyboardFailure,
+  ShotThumbnailFallback,
+} from './ugc-storyboard-ui';
+import storyboardStyles from './ugc-storyboard.module.css';
+import { AlertCircle, ArrowUpRight, RefreshCw } from 'lucide-react';
 import { api, post, useApi } from '@/lib/api';
 import { Button, Card, CardTitle, Input, Field, Select, Notice, Textarea, Dialog } from '@/components/ui';
 import { LibraryImage } from '@/components/library-image';
@@ -455,7 +464,15 @@ export function UgcV2Studio({
     patch(id, {
       ...(reviewOnly ? { review: c.review ?? [] } : {}),
       shots: c.shots.map((s) =>
-        s.id === sid ? { ...s, ...p, ...(changed && !p.pending ? { accepted: false } : {}) } : s,
+        s.id === sid
+          ? {
+              ...s,
+              ...p,
+              ...(changed && !p.pending
+                ? { accepted: false, ...(s.type === 'h3' && s.job ? { imageDirty: true } : {}) }
+                : {}),
+            }
+          : s,
       ),
     });
   }
@@ -1441,7 +1458,7 @@ export function UgcV2Studio({
                   disabled={disabled || !!blockers.length}
                   onClick={() => void run('Submitting videos', () => renderAll(c.id))}
                 >
-                  Generate missing / changed shots
+                  Render missing / changed ({renderShots.length - finished})
                 </Button>
               )}
               {tab === 'Audio' && (
@@ -1500,6 +1517,16 @@ export function UgcV2Studio({
                   size="sm"
                   aria-current={tab === t ? 'step' : undefined}
                   variant={tab === t ? 'primary' : 'ghost'}
+                  className={
+                    tab !== t
+                      ? (t === 'Assets' && readyAssets === c.assets.length) ||
+                        (t === 'Audio' && audioReady === c.shots.filter(needsVoice).length)
+                        ? 'bg-emerald-500/10 text-ok'
+                        : t === 'Queue' && failed
+                          ? 'bg-red-500/10 text-bad'
+                          : ''
+                      : undefined
+                  }
                   disabled={uploading}
                   onClick={() => {
                     setPick('');
@@ -1535,578 +1562,710 @@ export function UgcV2Studio({
           <fieldset disabled={disabled} className="min-w-0 w-full space-y-3">
             {tab === 'Storyboard' && (
               <>
-                <div className="grid min-w-0 grid-cols-1 items-start gap-3 xl:grid-cols-[minmax(155px,0.8fr)_minmax(230px,1.25fr)_minmax(260px,1.15fr)]">
-                  <Card className="min-w-0">
-                    <CardTitle>Shots</CardTitle>
-                    <div className="mt-2 flex min-w-0 max-w-full gap-2 overflow-x-auto pb-1 xl:block xl:space-y-2 xl:overflow-visible">
-                      {c.shots.map((x) => {
-                        const a = c.assets.find((a) => a.id === (x.firstFrame ?? x.photo));
-                        return (
-                          <div
-                            key={x.id}
-                            className={
-                              'min-w-[148px] shrink-0 rounded-lg border p-2 xl:min-w-0 ' +
-                              (x.id === s.id ? 'border-accent bg-panel2' : 'border-border')
-                            }
-                          >
+                <div className={storyboardStyles.shell} data-testid="ugc-storyboard">
+                  <div className={storyboardStyles.grid}>
+                    <section
+                      aria-label="Shots list"
+                      className={storyboardStyles.panel + ' ' + storyboardStyles.navigation}
+                    >
+                      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                        <h3 className="text-base font-semibold">Shots ({c.shots.length})</h3>
+                        <span className="font-mono text-xs text-muted">{c.duration}s total</span>
+                      </div>
+                      <div className={storyboardStyles.shots}>
+                        {c.shots.map((x) => {
+                          const a = c.assets.find(
+                            (a) => a.id === (x.firstFrame ?? x.photo ?? x.animation?.assets[0]),
+                          );
+                          const status = shotStatus(c, x, videoJob(x)?.status);
+                          return (
                             <button
+                              key={x.id}
                               type="button"
-                              className="flex w-full items-center gap-2 text-left"
+                              aria-pressed={x.id === s.id}
+                              data-tone={status.tone}
+                              className={storyboardStyles.shot}
                               onClick={() => {
                                 setShotId(x.id);
                                 setRefChoice('');
+                                setPick('');
                               }}
                             >
-                              {a?.fileId && (
+                              {a?.fileId ? (
                                 <LibraryImage
                                   fileId={a.fileId}
-                                  className="h-16 w-12 shrink-0 rounded"
+                                  className="h-16 w-11 shrink-0 rounded-md"
                                   contain
                                 />
+                              ) : (
+                                <ShotThumbnailFallback shot={x} />
                               )}
-                              <span className="min-w-0 flex-1">
-                                <b className="text-sm">
+                              <span className="min-w-0 flex-1 space-y-1">
+                                <span className="block text-sm font-semibold">
                                   {x.id} ·{' '}
                                   {x.type === 'remotion'
-                                    ? 'Remotion animation'
+                                    ? 'Remotion'
                                     : x.type === 'photo'
-                                      ? 'Product photo'
+                                      ? 'Photo'
                                       : x.mode === 'dialogue'
                                         ? 'Dialogue'
                                         : 'B-roll'}
-                                </b>
-                                <span className="block text-xs text-muted">
-                                  {x.startSec}–{x.endSec}s · {x.references.length} refs
                                 </span>
-                                <span className="block text-xs text-info">
-                                  {ready(x) ? 'Speech ready' : 'Speech pending'} ·{' '}
-                                  {x.type === 'remotion'
-                                    ? x.animationRenderKey === animationRenderKey(c, x)
-                                      ? (videoJob(x)?.status ?? 'Not queued')
-                                      : 'Needs render'
-                                    : x.type === 'photo'
-                                      ? 'Photo insert'
-                                      : (videoJob(x)?.status ?? (x.pending ? 'Uncertain' : 'Not queued'))}
+                                <span className="block font-mono text-[11px] text-muted">
+                                  {x.startSec}–{x.endSec}s
                                 </span>
-                                {x.type === 'h3' &&
-                                  x.job &&
-                                  (x.imageDirty || x.audioDirty || videoJob(x)?.status === 'SUCCEEDED') && (
-                                    <span className="block text-xs text-warn">
-                                      {x.imageDirty
-                                        ? 'Images changed — rerender'
-                                        : x.audioDirty
-                                          ? 'Audio changed — rerender'
-                                          : dialogueVerified(x)
-                                            ? 'Audio route ready'
-                                            : 'Audio needs verification'}
-                                    </span>
-                                  )}
+                                <StatusPill status={status} />
+                                {needsVoice(x) && (
+                                  <span
+                                    className={'block text-[11px] ' + (ready(x) ? 'text-ok' : 'text-warn')}
+                                  >
+                                    {ready(x) ? 'Speech ready' : 'Speech pending'}
+                                  </span>
+                                )}
                               </span>
                             </button>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </Card>
-                  <Card className="min-w-0">
-                    <CardTitle>{s.id} · Preview</CardTitle>
-                    <div className="mt-2 flex min-h-48 items-center justify-center rounded-lg bg-black p-2">
-                      {s.type === 'remotion' &&
-                      s.animationJob &&
-                      s.animationRenderKey === animationRenderKey(c, s) &&
-                      videoJob(s)?.status === 'SUCCEEDED' ? (
-                        <UgcMediaVideo
-                          key={s.animationJob}
-                          className="max-h-[52vh] w-full object-contain"
-                          src={'/api/v1/comfy/animations/exports/' + s.animationJob}
-                        />
-                      ) : s.type === 'remotion' ? (
-                        <p className="text-xs text-white">
-                          Live animation preview in the scene editor below.
-                        </p>
-                      ) : videoJob(s)?.status === 'SUCCEEDED' ? (
-                        <UgcMediaVideo
-                          key={s.job}
-                          className="max-h-[52vh] w-full object-contain"
-                          src={'/api/v1/comfy/jobs/' + s.job + '/video'}
-                        />
-                      ) : c.assets.find((a) => a.id === (s.firstFrame ?? s.photo))?.fileId ? (
-                        <LibraryImage
-                          fileId={c.assets.find((a) => a.id === (s.firstFrame ?? s.photo))!.fileId!}
-                          className="h-[320px] w-full rounded"
-                          contain
-                        />
-                      ) : (
-                        <p className="text-muted">No preview</p>
-                      )}
-                    </div>
-                    <p className="mt-2 text-xs text-muted">
-                      {s.type === 'remotion'
-                        ? 'Remotion visual scene — VoiceStudio narration is mixed during assembly.'
-                        : videoJob(s)?.status === 'SUCCEEDED'
-                          ? 'Raw H3 output — post-production narration and music are not included.'
-                          : s.type === 'photo'
-                            ? 'Original photo — no H3 render required.'
-                            : 'Prepared reference image — not generated footage.'}
-                    </p>
-                    {s.imageDirty && (
-                      <Notice tone="warn">
-                        Reference images changed. This is the previous take. Regenerate the shot to use the
-                        new images.
-                      </Notice>
-                    )}
-                    <div className="mt-2 flex flex-wrap gap-2">
-                      {s.type === 'remotion' && (
-                        <Button
-                          variant="primary"
-                          disabled={
-                            disabled ||
-                            !!blockers.length ||
-                            ['QUEUED', 'RUNNING'].includes(videoJob(s)?.status ?? '')
-                          }
-                          onClick={() => void run('Rendering ' + s.id, () => render(c.id, s.id))}
-                        >
-                          {s.animationJob ? 'Regenerate animation scene' : 'Generate animation scene'}
-                        </Button>
-                      )}
-                      {s.type === 'h3' && (
-                        <Button
-                          variant="primary"
-                          disabled={!!blockers.length || s.pending || (!!s.job && !terminal(videoJob(s)))}
-                          onClick={() => void run('Rendering ' + s.id, () => render(c.id, s.id))}
-                        >
-                          {s.job ? 'Regenerate shot' : 'Generate shot'}
-                        </Button>
-                      )}
-                      {s.job && videoJob(s)?.status === 'SUCCEEDED' && (
-                        <Button
-                          disabled={s.pending}
-                          onClick={() =>
-                            void run('Inspecting ' + s.id, async () => {
-                              await inspect(c.id, s.id);
-                            })
-                          }
-                        >
-                          {inspection[c.id + ':' + s.id]?.state === 'running'
-                            ? 'Inspecting…'
-                            : 'Inspect audio'}
-                        </Button>
-                      )}
-                    </div>
-                    {inspectionResult(c, s)}
-                    {s.pending && (
-                      <Notice tone="warn">
-                        Admission uncertain; reconcile in job history before retrying.
-                      </Notice>
-                    )}
-                    {s.job && (
-                      <p className="break-all text-xs text-muted">
-                        Job {s.job} · {videoJob(s)?.status ?? 'Not in recent history'} {videoJob(s)?.error}
-                      </p>
-                    )}
-                    {videoJob(s)?.status === 'SUCCEEDED' &&
-                      (s.type !== 'remotion' || s.animationRenderKey === animationRenderKey(c, s)) && (
-                        <label className="mt-2 flex gap-2 text-xs">
-                          <input
-                            type="checkbox"
-                            checked={!!s.accepted && dialogueVerified(s)}
-                            disabled={!dialogueVerified(s)}
-                            onChange={(e) => shot(c.id, s.id, { accepted: e.target.checked })}
-                          />
-                          {s.type === 'remotion'
-                            ? 'Accept animation after product accuracy and playback review'
-                            : 'Accept take after playback and lip-sync/handling review'}
-                        </label>
-                      )}
-                  </Card>
-                  <Card className="min-w-0">
-                    <CardTitle>{s.id} · Audio routing</CardTitle>
-                    <p className="mt-2 text-sm">{s.script || 'No speech'}</p>
-                    {s.voiceJob && (
-                      <audio
-                        className="my-2 w-full"
-                        controls
-                        preload="metadata"
-                        key={s.voiceJob}
-                        src={'/api/v1/comfy/jobs/' + s.voiceJob + '/audio'}
+                          );
+                        })}
+                      </div>
+                    </section>
+                    <section aria-label="Shot preview" className={storyboardStyles.panel + ' space-y-3'}>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <h3 className="text-base font-semibold">{s.id} · Preview</h3>
+                        <span className="font-mono text-xs text-muted">9:16 · {s.durationSec}s</span>
+                      </div>
+                      <StatusPill
+                        status={{
+                          label:
+                            videoJob(s)?.status === 'SUCCEEDED' &&
+                            (s.type !== 'remotion' || s.animationRenderKey === animationRenderKey(c, s))
+                              ? 'Rendered take'
+                              : s.type === 'photo'
+                                ? 'Original photo'
+                                : s.type === 'remotion'
+                                  ? 'Animation preview'
+                                  : 'Reference frame',
+                          tone: 'neutral',
+                        }}
                       />
-                    )}
-                    <p className="text-xs text-muted">
-                      {audio(s)?.status ?? 'No recording'} · {audio(s)?.durationMs ?? '—'} ms /{' '}
-                      {s.durationSec * 1000} ms {audio(s)?.error}
-                    </p>
-                    {speechTakes(c, s)}
-                    {s.type === 'h3' && (
-                      <div className="mt-3 space-y-2 rounded-lg border border-border p-2">
-                        <div className="flex items-center justify-between">
-                          <b className="text-sm">H3 audio input</b>
-                          <span className="text-xs text-muted">Max 1 file</span>
+                      {videoJob(s)?.status === 'FAILED' && (
+                        <div role="alert" className={storyboardStyles.failure}>
+                          <div className="flex items-start gap-2">
+                            <AlertCircle size={18} className="shrink-0" aria-hidden="true" />
+                            <div className="min-w-0">
+                              <b className="text-sm">
+                                {s.id} · {storyboardFailure(videoJob(s)?.error).title}
+                              </b>
+                              <p className="mt-1 text-xs leading-relaxed">
+                                {storyboardFailure(videoJob(s)?.error).message}
+                              </p>
+                            </div>
+                          </div>
+                          <Button
+                            size="sm"
+                            variant="danger"
+                            className="mt-3 w-full bg-panel"
+                            disabled={disabled || !!blockers.length || s.pending}
+                            onClick={() => void run('Retrying ' + s.id, () => render(c.id, s.id))}
+                          >
+                            <RefreshCw size={14} aria-hidden="true" /> Retry {s.id}
+                          </Button>
+                          <details className="mt-3 text-xs">
+                            <summary className="cursor-pointer font-medium">View technical log</summary>
+                            <p className="mt-2 break-all font-mono">
+                              {s.job ?? s.animationJob} ·{' '}
+                              {videoJob(s)?.error ?? 'Worker returned a failed status.'}
+                            </p>
+                          </details>
                         </div>
-                        <fieldset
-                          disabled={s.pending || (!!s.job && !terminal(videoJob(s)))}
-                          className="space-y-2"
-                        >
-                          <Field label="Source">
-                            <Select
-                              value={audioRoute(s).source}
-                              onChange={(e) => {
-                                const source = e.target.value as AudioSource;
-                                changeRoute(c.id, s.id, {
-                                  audioSource: source,
-                                  audioLock: source !== 'native',
-                                  ...(source === 'voice' && s.mode === 'vo'
-                                    ? { editAudio: 'clip' as const }
-                                    : {}),
-                                });
-                              }}
-                            >
-                              <option value="native" disabled>
-                                Legacy native audio (new renders require locked audio)
-                              </option>
-                              <option value="voice">VoiceStudio recording</option>
-                              <option value="library">Media Library / upload</option>
-                            </Select>
-                          </Field>
-                          {audioRoute(s).source !== 'native' && (
-                            <label className="flex items-center gap-2 text-sm">
-                              <input type="checkbox" checked={audioRoute(s).lock} disabled />
-                              Audio Lock — required for new H3 renders
-                            </label>
-                          )}
-                          {(!audioRoute(s).lock ||
-                            audioRoute(s).source !== audioRoute(lockedH3Shot(s)).source) && (
-                            <Button
-                              size="sm"
-                              onClick={() => {
-                                const next = lockedH3Shot(s);
-                                changeRoute(c.id, s.id, {
-                                  audioSource: next.audioSource,
-                                  audioLock: true,
-                                  editAudio: next.editAudio,
-                                });
-                              }}
-                            >
-                              Use locked audio for next render
-                            </Button>
-                          )}
-                          {needsVoice(s) && !s.voiceJob && (
-                            <Field label="VoiceStudio script">
-                              <Textarea
-                                rows={3}
-                                value={s.script}
-                                disabled={!!s.voiceRequest}
-                                onChange={(e) =>
-                                  shot(c.id, s.id, { script: e.target.value, accepted: false })
-                                }
+                      )}
+                      <div className={storyboardStyles.preview}>
+                        {s.type === 'remotion' &&
+                        s.animationJob &&
+                        s.animationRenderKey === animationRenderKey(c, s) &&
+                        videoJob(s)?.status === 'SUCCEEDED' ? (
+                          <UgcMediaVideo
+                            key={s.animationJob}
+                            className="w-full max-h-[65vh] object-contain"
+                            src={'/api/v1/comfy/animations/exports/' + s.animationJob}
+                          />
+                        ) : s.type === 'remotion' ? (
+                          <p className="p-6 text-center text-xs text-muted">
+                            Live animation preview in the scene editor below.
+                          </p>
+                        ) : videoJob(s)?.status === 'SUCCEEDED' ? (
+                          <UgcMediaVideo
+                            key={s.job}
+                            className="w-full max-h-[65vh] object-contain"
+                            src={'/api/v1/comfy/jobs/' + s.job + '/video'}
+                          />
+                        ) : c.assets.find((a) => a.id === (s.firstFrame ?? s.photo))?.fileId ? (
+                          <LibraryImage
+                            fileId={c.assets.find((a) => a.id === (s.firstFrame ?? s.photo))!.fileId!}
+                            className={storyboardStyles.still}
+                            contain
+                          />
+                        ) : (
+                          <p className="p-6 text-center text-sm text-muted">No reference image yet</p>
+                        )}
+                      </div>
+                      <p className="text-xs text-muted">
+                        {s.type === 'remotion'
+                          ? 'Remotion visual scene — VoiceStudio narration is mixed during assembly.'
+                          : videoJob(s)?.status === 'SUCCEEDED'
+                            ? 'Raw H3 output — post-production narration and music are not included.'
+                            : s.type === 'photo'
+                              ? 'Original photo — no H3 render required.'
+                              : 'Prepared reference image — not generated footage.'}
+                      </p>
+                      {s.imageDirty && (
+                        <Notice tone="warn">
+                          Reference images changed. This is the previous take. Regenerate the shot to use the
+                          new images.
+                        </Notice>
+                      )}
+                      <div className="mt-2 flex flex-wrap gap-2">
+                        {s.type === 'remotion' && videoJob(s)?.status !== 'FAILED' && (
+                          <Button
+                            variant="primary"
+                            disabled={
+                              disabled ||
+                              !!blockers.length ||
+                              ['QUEUED', 'RUNNING'].includes(videoJob(s)?.status ?? '')
+                            }
+                            onClick={() => void run('Rendering ' + s.id, () => render(c.id, s.id))}
+                          >
+                            {s.animationJob ? 'Regenerate animation scene' : 'Generate animation scene'}
+                          </Button>
+                        )}
+                        {s.type === 'h3' && videoJob(s)?.status !== 'FAILED' && (
+                          <Button
+                            variant="primary"
+                            disabled={!!blockers.length || s.pending || (!!s.job && !terminal(videoJob(s)))}
+                            onClick={() => void run('Rendering ' + s.id, () => render(c.id, s.id))}
+                          >
+                            <RefreshCw size={14} aria-hidden="true" />{' '}
+                            {videoJob(s)?.status === 'FAILED'
+                              ? 'Retry ' + s.id
+                              : s.job
+                                ? 'Regenerate shot'
+                                : 'Generate shot'}
+                          </Button>
+                        )}
+                        {s.job && videoJob(s)?.status === 'SUCCEEDED' && (
+                          <Button
+                            disabled={s.pending}
+                            onClick={() =>
+                              void run('Inspecting ' + s.id, async () => {
+                                await inspect(c.id, s.id);
+                              })
+                            }
+                          >
+                            {inspection[c.id + ':' + s.id]?.state === 'running'
+                              ? 'Inspecting…'
+                              : 'Inspect audio'}
+                          </Button>
+                        )}
+                      </div>
+                      {videoJob(s)?.status === 'SUCCEEDED' &&
+                        !s.imageDirty &&
+                        !s.audioDirty &&
+                        dialogueVerified(s) &&
+                        (s.type !== 'remotion' || s.animationRenderKey === animationRenderKey(c, s)) && (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => shot(c.id, s.id, { accepted: !s.accepted })}
+                          >
+                            {s.accepted ? 'Reviewed · undo' : 'Mark take reviewed (optional)'}
+                          </Button>
+                        )}
+                      {s.pending && (
+                        <Notice tone="warn">
+                          Admission uncertain; reconcile in job history before retrying.
+                        </Notice>
+                      )}
+                      <Button
+                        size="sm"
+                        disabled={disabled || saving}
+                        onClick={() =>
+                          void run('Opening shared editor', async () => {
+                            await flush();
+                            window.location.hash =
+                              (animationView ? 'ugc' : 'animation') +
+                              '?campaign=' +
+                              encodeURIComponent(c.id) +
+                              (animationView ? '&edit=1' : '');
+                          })
+                        }
+                      >
+                        <ArrowUpRight size={14} aria-hidden="true" />{' '}
+                        {animationView ? 'UGC Studio' : 'Animation Studio'}
+                      </Button>
+                    </section>
+                    <StoryboardInspector
+                      key={c.id + ':' + s.id}
+                      shot={s}
+                      status={shotStatus(c, s, videoJob(s)?.status)}
+                      audio={
+                        <>
+                          <div className="rounded-lg border border-border bg-panel2 p-3">
+                            <span className="text-[11px] font-semibold uppercase tracking-wide text-muted">
+                              Script line
+                            </span>
+                            <p className="mt-1 text-sm leading-relaxed">{s.script || 'No speech'}</p>
+                          </div>
+                          <div className="min-w-0 rounded-lg border border-border p-3 space-y-2">
+                            {s.voiceJob && (
+                              <audio
+                                className="my-2 w-full"
+                                controls
+                                preload="metadata"
+                                key={s.voiceJob}
+                                src={'/api/v1/comfy/jobs/' + s.voiceJob + '/audio'}
                               />
-                            </Field>
-                          )}
-                          <Field label="Audio purpose">
-                            <Select
-                              value={audioRoute(s).purpose}
-                              onChange={(e) =>
-                                changeRoute(c.id, s.id, { audioPurpose: e.target.value as AudioPurpose })
-                              }
-                            >
-                              <option value="dialogue">On-camera dialogue</option>
-                              <option value="narration">Off-screen narration</option>
-                              <option value="music">Music</option>
-                              <option value="reference">Natural sound / reference</option>
-                            </Select>
-                          </Field>
-                          {audioRoute(s).source === 'library' && (
-                            <>
-                              <Button size="sm" onClick={() => setPick('shot-audio:' + s.id)}>
-                                Choose audio file
-                              </Button>
-                              {s.audioLibraryId && (
-                                <audio
-                                  controls
-                                  className="w-full"
-                                  src={'/api/v1/files/' + s.audioLibraryId + '/stream'}
+                            )}
+                            <p className="text-xs text-muted">
+                              {audio(s)?.status ?? 'No recording'} · {audio(s)?.durationMs ?? '—'} ms /{' '}
+                              {s.durationSec * 1000} ms {audio(s)?.error}
+                            </p>
+                            {speechTakes(c, s)}
+                            {s.type !== 'h3' && needsVoice(s) && !s.voiceJob && (
+                              <Field label="VoiceStudio script">
+                                <Textarea
+                                  rows={3}
+                                  value={s.script}
+                                  disabled={!!s.voiceRequest}
+                                  onChange={(e) =>
+                                    shot(c.id, s.id, { script: e.target.value, accepted: false })
+                                  }
                                 />
-                              )}
-                              {pick === 'shot-audio:' + s.id && (
-                                <div className="space-y-2">
-                                  <Button size="sm" onClick={() => setPick('')}>
-                                    Close picker
+                              </Field>
+                            )}
+                          </div>
+                          {s.type === 'h3' && (
+                            <div className="space-y-3 rounded-lg border border-border p-3">
+                              <div className="flex items-center justify-between">
+                                <b className="text-sm">H3 audio input</b>
+                                <span className="text-xs text-muted">Max 1 file</span>
+                              </div>
+                              <fieldset
+                                disabled={s.pending || (!!s.job && !terminal(videoJob(s)))}
+                                className="space-y-2"
+                              >
+                                <Field label="Source">
+                                  <Select
+                                    value={audioRoute(s).source}
+                                    onChange={(e) => {
+                                      const source = e.target.value as AudioSource;
+                                      changeRoute(c.id, s.id, {
+                                        audioSource: source,
+                                        audioLock: source !== 'native',
+                                        ...(source === 'voice' && s.mode === 'vo'
+                                          ? { editAudio: 'clip' as const }
+                                          : {}),
+                                      });
+                                    }}
+                                  >
+                                    <option value="native" disabled>
+                                      Legacy native audio (new renders require locked audio)
+                                    </option>
+                                    <option value="voice">VoiceStudio recording</option>
+                                    <option value="library">Media Library / upload</option>
+                                  </Select>
+                                </Field>
+                                {audioRoute(s).source !== 'native' && (
+                                  <p className="rounded-md bg-emerald-500/10 px-3 py-2 text-xs text-ok">
+                                    Audio {audioRoute(s).lock ? 'locked' : 'not locked'} · new H3 renders
+                                    require locked audio
+                                  </p>
+                                )}
+                                {(!audioRoute(s).lock ||
+                                  audioRoute(s).source !== audioRoute(lockedH3Shot(s)).source) && (
+                                  <Button
+                                    size="sm"
+                                    onClick={() => {
+                                      const next = lockedH3Shot(s);
+                                      changeRoute(c.id, s.id, {
+                                        audioSource: next.audioSource,
+                                        audioLock: true,
+                                        editAudio: next.editAudio,
+                                      });
+                                    }}
+                                  >
+                                    Use locked audio for next render
                                   </Button>
-                                  <ProfileLibraryPicker
-                                    kind="AUDIO"
-                                    selectedIds={[]}
-                                    disabled={false}
-                                    onAdded={(id) => {
-                                      changeRoute(c.id, s.id, { audioLibraryId: id });
-                                      setPick('');
-                                    }}
-                                  />
-                                  <ProfileUpload
-                                    brandId={brandId}
-                                    kind="AUDIO"
-                                    maxFiles={1}
-                                    disabled={false}
-                                    onBusyChange={setUploading}
-                                    onAdded={(id) => {
-                                      changeRoute(c.id, s.id, { audioLibraryId: id });
-                                      setPick('');
-                                    }}
-                                    attachmentHint="One audio file used as H3 input."
-                                  />
+                                )}
+                                {needsVoice(s) && !s.voiceJob && (
+                                  <Field label="VoiceStudio script">
+                                    <Textarea
+                                      rows={3}
+                                      value={s.script}
+                                      disabled={!!s.voiceRequest}
+                                      onChange={(e) =>
+                                        shot(c.id, s.id, { script: e.target.value, accepted: false })
+                                      }
+                                    />
+                                  </Field>
+                                )}
+                                <Field label="Audio purpose">
+                                  <Select
+                                    value={audioRoute(s).purpose}
+                                    onChange={(e) =>
+                                      changeRoute(c.id, s.id, {
+                                        audioPurpose: e.target.value as AudioPurpose,
+                                      })
+                                    }
+                                  >
+                                    <option value="dialogue">On-camera dialogue</option>
+                                    <option value="narration">Off-screen narration</option>
+                                    <option value="music">Music</option>
+                                    <option value="reference">Natural sound / reference</option>
+                                  </Select>
+                                </Field>
+                                {audioRoute(s).source === 'library' && (
+                                  <>
+                                    <Button size="sm" onClick={() => setPick('shot-audio:' + s.id)}>
+                                      Choose audio file
+                                    </Button>
+                                    {s.audioLibraryId && (
+                                      <audio
+                                        controls
+                                        className="w-full"
+                                        src={'/api/v1/files/' + s.audioLibraryId + '/stream'}
+                                      />
+                                    )}
+                                    {pick === 'shot-audio:' + s.id && (
+                                      <div className="space-y-2">
+                                        <Button size="sm" onClick={() => setPick('')}>
+                                          Close picker
+                                        </Button>
+                                        <ProfileLibraryPicker
+                                          kind="AUDIO"
+                                          selectedIds={[]}
+                                          disabled={false}
+                                          onAdded={(id) => {
+                                            changeRoute(c.id, s.id, { audioLibraryId: id });
+                                            setPick('');
+                                          }}
+                                        />
+                                        <ProfileUpload
+                                          brandId={brandId}
+                                          kind="AUDIO"
+                                          maxFiles={1}
+                                          disabled={false}
+                                          onBusyChange={setUploading}
+                                          onAdded={(id) => {
+                                            changeRoute(c.id, s.id, { audioLibraryId: id });
+                                            setPick('');
+                                          }}
+                                          attachmentHint="One audio file used as H3 input."
+                                        />
+                                      </div>
+                                    )}
+                                  </>
+                                )}
+                              </fieldset>
+                              <p className="text-xs text-muted">
+                                {audioRoute(s).source === 'native'
+                                  ? 'H3 generates its own soundtrack.'
+                                  : audioRoute(s).lock
+                                    ? 'Locked audio conditioning; verify the actual rendered output.'
+                                    : 'Unlocked reference; H3 may generate different speech or sounds.'}
+                              </p>
+                              {s.audioDirty && (
+                                <Notice tone="warn">
+                                  Audio settings changed.{' '}
+                                  {audioDifferences(s).join(' · ') ||
+                                    'Inspect audio to recover the original settings.'}{' '}
+                                  Existing take and speech are retained.
+                                </Notice>
+                              )}
+                              {restoreRenderedRoute(s) && (
+                                <Button
+                                  size="sm"
+                                  onClick={() => {
+                                    const p = restoreRenderedRoute(s);
+                                    if (p) {
+                                      shot(c.id, s.id, p);
+                                      setNote(
+                                        s.id +
+                                          ' restored verified rendered audio settings. Review existing take.',
+                                      );
+                                    }
+                                  }}
+                                >
+                                  Revert to rendered audio
+                                </Button>
+                              )}
+                              {routingError(s) && <p className="text-xs text-bad">{routingError(s)}</p>}
+                            </div>
+                          )}
+                        </>
+                      }
+                      diagnostics={
+                        <>
+                          {videoJob(s)?.status !== 'SUCCEEDED' && s.type === 'h3' && (
+                            <p className="rounded-lg bg-panel2 p-3 text-xs text-muted">
+                              Rendered audio checks become available after a successful video render.
+                            </p>
+                          )}
+                          <AudioRoute shot={s} ready={ready(s)} />
+                          {s.diagnosticJob === s.job && s.diagnostic?.attachedVoiceJobId && (
+                            <div className="mt-2 rounded-md border border-border p-2">
+                              <b className="text-xs">Recording actually attached to this H3 take</b>
+                              <audio
+                                controls
+                                preload="metadata"
+                                className="w-full"
+                                src={'/api/v1/comfy/jobs/' + s.diagnostic.attachedVoiceJobId + '/audio'}
+                              />
+                              {voiceProvenance(s.diagnostic.attachedVoiceJobId)}
+                            </div>
+                          )}
+                          {inspectionResult(c, s)}
+                          {(s.job || s.animationJob) && (
+                            <details className="rounded-lg border border-border p-3 text-xs">
+                              <summary className="cursor-pointer font-medium">
+                                Worker receipt and technical log
+                              </summary>
+                              <p className="mt-2 break-all font-mono text-muted">
+                                {s.job ?? s.animationJob} · {videoJob(s)?.status ?? 'Status unavailable'}{' '}
+                                {videoJob(s)?.error}
+                              </p>
+                            </details>
+                          )}
+                        </>
+                      }
+                      refs={
+                        <>
+                          {s.type === 'h3' && (
+                            <div className="space-y-3">
+                              <div className="space-y-3">
+                                {' '}
+                                <Field label="H3 binding (automatic by default)">
+                                  <Select
+                                    value={defaultBinding(s)}
+                                    disabled={s.pending || (!!s.job && !terminal(videoJob(s)))}
+                                    onChange={(e) =>
+                                      shot(c.id, s.id, {
+                                        binding:
+                                          e.target.value === 'ref'
+                                            ? 'ref'
+                                            : e.target.value === 'i2v'
+                                              ? 'i2v'
+                                              : undefined,
+                                      })
+                                    }
+                                  >
+                                    <option value="ref">
+                                      All model references (start image is guide only)
+                                    </option>
+                                    <option value="i2v">
+                                      One literal start image (other model refs not attached)
+                                    </option>
+                                  </Select>
+                                </Field>
+                                <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,145px),1fr))] gap-2">
+                                  {s.references.map((r, i) => {
+                                    const a = c.assets.find((a) => a.id === r.asset_id);
+                                    return (
+                                      <div
+                                        key={i}
+                                        className="min-w-0 space-y-2 rounded-lg border border-border bg-panel2 p-3"
+                                      >
+                                        <p className="break-words text-xs">
+                                          {r.order} · {r.asset_id} · {r.role} · {r.target}
+                                        </p>
+                                        {a?.fileId && (
+                                          <LibraryImage fileId={a.fileId} className="h-20 w-full" contain />
+                                        )}
+                                        <p className="text-xs">{a?.fileId ? 'Ready' : 'Missing'}</p>
+                                        {!s.pending &&
+                                          (!s.job || terminal(videoJob(s))) &&
+                                          r.target !== 'start_frame' && (
+                                            <div className="space-y-1">
+                                              <Select
+                                                value={r.target}
+                                                onChange={(e) =>
+                                                  shot(c.id, s.id, {
+                                                    references: s.references.map((x, j) =>
+                                                      j === i ? { ...x, target: e.target.value } : x,
+                                                    ),
+                                                  })
+                                                }
+                                              >
+                                                <option value="model_reference">Model reference</option>
+                                                <option value="image_generation_only">
+                                                  Image generation only
+                                                </option>
+                                                <option value="qa_only">QA only</option>
+                                                <option value="edit_source">Edit source</option>
+                                              </Select>
+                                              <Input
+                                                value={r.role}
+                                                onChange={(e) =>
+                                                  shot(c.id, s.id, {
+                                                    references: s.references.map((x, j) =>
+                                                      j === i ? { ...x, role: e.target.value } : x,
+                                                    ),
+                                                  })
+                                                }
+                                              />
+                                              <div className="flex gap-1">
+                                                <Button
+                                                  size="sm"
+                                                  disabled={i <= 1}
+                                                  onClick={() => {
+                                                    const refs = [...s.references];
+                                                    [refs[i - 1], refs[i]] = [refs[i]!, refs[i - 1]!];
+                                                    shot(c.id, s.id, {
+                                                      references: refs.map((x, j) => ({
+                                                        ...x,
+                                                        order: j + 1,
+                                                      })),
+                                                    });
+                                                  }}
+                                                >
+                                                  Up
+                                                </Button>
+                                                <Button
+                                                  size="sm"
+                                                  onClick={() =>
+                                                    shot(c.id, s.id, {
+                                                      references: s.references
+                                                        .filter((_, j) => j !== i)
+                                                        .map((x, j) => ({ ...x, order: j + 1 })),
+                                                    })
+                                                  }
+                                                >
+                                                  Remove
+                                                </Button>
+                                              </div>
+                                            </div>
+                                          )}
+                                      </div>
+                                    );
+                                  })}
                                 </div>
+                                {!s.pending && (!s.job || terminal(videoJob(s))) && (
+                                  <div className="flex flex-wrap gap-2">
+                                    <Select
+                                      className="min-w-0 flex-1"
+                                      value={refChoice}
+                                      onChange={(e) => setRefChoice(e.target.value)}
+                                    >
+                                      <option value="">Select another registered asset</option>
+                                      {c.assets
+                                        .filter((a) => !s.references.some((r) => r.asset_id === a.id))
+                                        .map((a) => (
+                                          <option key={a.id} value={a.id}>
+                                            {filename(a.path)}
+                                          </option>
+                                        ))}
+                                    </Select>
+                                    <Button
+                                      disabled={
+                                        !refChoice ||
+                                        !c.assets.some((a) => a.id === refChoice) ||
+                                        s.references.some((r) => r.asset_id === refChoice)
+                                      }
+                                      onClick={() => {
+                                        shot(c.id, s.id, {
+                                          references: [
+                                            ...s.references,
+                                            {
+                                              asset_id: refChoice,
+                                              role: 'additional reference',
+                                              target: 'model_reference',
+                                              order: s.references.length + 1,
+                                            },
+                                          ],
+                                        });
+                                        setRefChoice('');
+                                      }}
+                                    >
+                                      Add reference
+                                    </Button>
+                                  </div>
+                                )}
+                                <Field label="H3 prompt">
+                                  <Textarea
+                                    rows={7}
+                                    value={s.prompt}
+                                    disabled={s.pending || (!!s.job && !terminal(videoJob(s)))}
+                                    onChange={(e) => shot(c.id, s.id, { prompt: e.target.value })}
+                                  />
+                                </Field>
+                              </div>
+                            </div>
+                          )}
+                          {s.type === 'photo' && (
+                            <>
+                              <Button
+                                size="sm"
+                                disabled={disabled || !s.photo}
+                                onClick={() => {
+                                  const promoted = promotePhotoAnimations(c),
+                                    converted = promoted.shots.find((x) => x.id === s.id);
+                                  if (converted?.type === 'remotion') {
+                                    patch(c.id, {
+                                      shots: promoted.shots,
+                                      animationPlan: promoted.animationPlan,
+                                    });
+                                    return;
+                                  }
+                                  const config = structuredClone(animationPresets[0]!.config);
+                                  const assets = [s.photo!];
+                                  const animation = animationClipSchema.parse({
+                                    id: crypto.randomUUID(),
+                                    startFrame: Math.round(s.startSec * 30),
+                                    endFrame: Math.round(s.endSec * 30),
+                                    mode: 'replace',
+                                    config,
+                                    assets,
+                                  });
+                                  if (
+                                    c.animationPlan?.some(
+                                      (a) =>
+                                        a.startFrame < animation.endFrame &&
+                                        a.endFrame > animation.startFrame,
+                                    )
+                                  ) {
+                                    setError(
+                                      'An existing research animation overlaps this shot. Resolve the plan in Final Edit first.',
+                                    );
+                                    return;
+                                  }
+                                  shot(c.id, s.id, { type: 'remotion', animation, accepted: false });
+                                }}
+                              >
+                                Animate this product photo
+                              </Button>
+                              <p className="mt-2 text-xs text-muted">
+                                Original photo insert · {s.effect}. Narration is added in Final edit.
+                              </p>
+                              {needsVoice(s) && !s.voiceJob && (
+                                <Field label="VoiceStudio script">
+                                  <Textarea
+                                    rows={3}
+                                    value={s.script}
+                                    disabled={!!s.voiceRequest}
+                                    onChange={(e) => shot(c.id, s.id, { script: e.target.value })}
+                                  />
+                                </Field>
                               )}
                             </>
                           )}
-                        </fieldset>
-                        <p className="text-xs text-muted">
-                          {audioRoute(s).source === 'native'
-                            ? 'H3 generates its own soundtrack.'
-                            : audioRoute(s).lock
-                              ? 'Locked audio conditioning; verify the actual rendered output.'
-                              : 'Unlocked reference; H3 may generate different speech or sounds.'}
-                        </p>
-                        {s.audioDirty && (
-                          <Notice tone="warn">
-                            Audio settings changed.{' '}
-                            {audioDifferences(s).join(' · ') ||
-                              'Inspect audio to recover the original settings.'}{' '}
-                            Existing take and speech are retained.
-                          </Notice>
-                        )}
-                        {restoreRenderedRoute(s) && (
-                          <Button
-                            size="sm"
-                            onClick={() => {
-                              const p = restoreRenderedRoute(s);
-                              if (p) {
-                                shot(c.id, s.id, p);
-                                setNote(
-                                  s.id + ' restored verified rendered audio settings. Review existing take.',
-                                );
-                              }
-                            }}
-                          >
-                            Revert to rendered audio
-                          </Button>
-                        )}
-                        {routingError(s) && <p className="text-xs text-bad">{routingError(s)}</p>}
-                      </div>
-                    )}
-                    <AudioRoute shot={s} ready={ready(s)} />
-                    {s.diagnosticJob === s.job && s.diagnostic?.attachedVoiceJobId && (
-                      <div className="mt-2 rounded-md border border-border p-2">
-                        <b className="text-xs">Recording actually attached to this H3 take</b>
-                        <audio
-                          controls
-                          preload="metadata"
-                          className="w-full"
-                          src={'/api/v1/comfy/jobs/' + s.diagnostic.attachedVoiceJobId + '/audio'}
-                        />
-                        {voiceProvenance(s.diagnostic.attachedVoiceJobId)}
-                      </div>
-                    )}
-                    {s.type === 'h3' && (
-                      <details className="mt-3 rounded-lg border border-border p-2">
-                        <summary className="cursor-pointer text-sm font-medium">
-                          Advanced shot settings · {s.references.length} refs
-                        </summary>
-                        <div className="mt-3 space-y-2">
-                          {' '}
-                          <Field label="H3 binding (automatic by default)">
-                            <Select
-                              value={defaultBinding(s)}
-                              disabled={s.pending || (!!s.job && !terminal(videoJob(s)))}
-                              onChange={(e) =>
-                                shot(c.id, s.id, {
-                                  binding:
-                                    e.target.value === 'ref'
-                                      ? 'ref'
-                                      : e.target.value === 'i2v'
-                                        ? 'i2v'
-                                        : undefined,
-                                })
-                              }
-                            >
-                              <option value="ref">All model references (start image is guide only)</option>
-                              <option value="i2v">
-                                One literal start image (other model refs not attached)
-                              </option>
-                            </Select>
-                          </Field>
-                          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                            {s.references.map((r, i) => {
-                              const a = c.assets.find((a) => a.id === r.asset_id);
-                              return (
-                                <div key={i} className="border border-border rounded p-2">
-                                  <p className="text-xs">
-                                    {r.order} · {r.asset_id} · {r.role} · {r.target}
-                                  </p>
-                                  {a?.fileId && (
-                                    <LibraryImage fileId={a.fileId} className="h-20 w-full" contain />
-                                  )}
-                                  <p className="text-xs">{a?.fileId ? 'Ready' : 'Missing'}</p>
-                                  {!s.pending &&
-                                    (!s.job || terminal(videoJob(s))) &&
-                                    r.target !== 'start_frame' && (
-                                      <div className="space-y-1">
-                                        <Select
-                                          value={r.target}
-                                          onChange={(e) =>
-                                            shot(c.id, s.id, {
-                                              references: s.references.map((x, j) =>
-                                                j === i ? { ...x, target: e.target.value } : x,
-                                              ),
-                                            })
-                                          }
-                                        >
-                                          <option value="model_reference">Model reference</option>
-                                          <option value="image_generation_only">Image generation only</option>
-                                          <option value="qa_only">QA only</option>
-                                          <option value="edit_source">Edit source</option>
-                                        </Select>
-                                        <Input
-                                          value={r.role}
-                                          onChange={(e) =>
-                                            shot(c.id, s.id, {
-                                              references: s.references.map((x, j) =>
-                                                j === i ? { ...x, role: e.target.value } : x,
-                                              ),
-                                            })
-                                          }
-                                        />
-                                        <div className="flex gap-1">
-                                          <Button
-                                            size="sm"
-                                            disabled={i <= 1}
-                                            onClick={() => {
-                                              const refs = [...s.references];
-                                              [refs[i - 1], refs[i]] = [refs[i]!, refs[i - 1]!];
-                                              shot(c.id, s.id, {
-                                                references: refs.map((x, j) => ({ ...x, order: j + 1 })),
-                                              });
-                                            }}
-                                          >
-                                            Up
-                                          </Button>
-                                          <Button
-                                            size="sm"
-                                            onClick={() =>
-                                              shot(c.id, s.id, {
-                                                references: s.references
-                                                  .filter((_, j) => j !== i)
-                                                  .map((x, j) => ({ ...x, order: j + 1 })),
-                                              })
-                                            }
-                                          >
-                                            Remove
-                                          </Button>
-                                        </div>
-                                      </div>
-                                    )}
-                                </div>
-                              );
-                            })}
-                          </div>
-                          {!s.pending && (!s.job || terminal(videoJob(s))) && (
-                            <div className="flex gap-2">
-                              <Select value={refChoice} onChange={(e) => setRefChoice(e.target.value)}>
-                                <option value="">Select another registered asset</option>
-                                {c.assets
-                                  .filter((a) => !s.references.some((r) => r.asset_id === a.id))
-                                  .map((a) => (
-                                    <option key={a.id} value={a.id}>
-                                      {filename(a.path)}
-                                    </option>
-                                  ))}
-                              </Select>
-                              <Button
-                                disabled={
-                                  !refChoice ||
-                                  !c.assets.some((a) => a.id === refChoice) ||
-                                  s.references.some((r) => r.asset_id === refChoice)
-                                }
-                                onClick={() => {
-                                  shot(c.id, s.id, {
-                                    references: [
-                                      ...s.references,
-                                      {
-                                        asset_id: refChoice,
-                                        role: 'additional reference',
-                                        target: 'model_reference',
-                                        order: s.references.length + 1,
-                                      },
-                                    ],
-                                  });
-                                  setRefChoice('');
-                                }}
-                              >
-                                Add reference
-                              </Button>
-                            </div>
+                          {s.type === 'remotion' && (
+                            <p className="rounded-lg bg-panel2 p-3 text-sm text-muted">
+                              Use the scene animation editor below to change layers, images and animation
+                              settings.
+                            </p>
                           )}
-                          <Field label="H3 prompt">
-                            <Textarea
-                              rows={7}
-                              value={s.prompt}
-                              disabled={s.pending || (!!s.job && !terminal(videoJob(s)))}
-                              onChange={(e) => shot(c.id, s.id, { prompt: e.target.value })}
-                            />
-                          </Field>
-                        </div>
-                      </details>
-                    )}
-                    {s.type === 'photo' && (
-                      <>
-                        <Button
-                          size="sm"
-                          disabled={disabled || !s.photo}
-                          onClick={() => {
-                            const promoted = promotePhotoAnimations(c),
-                              converted = promoted.shots.find((x) => x.id === s.id);
-                            if (converted?.type === 'remotion') {
-                              patch(c.id, { shots: promoted.shots, animationPlan: promoted.animationPlan });
-                              return;
-                            }
-                            const config = structuredClone(animationPresets[0]!.config);
-                            const assets = [s.photo!];
-                            const animation = animationClipSchema.parse({
-                              id: crypto.randomUUID(),
-                              startFrame: Math.round(s.startSec * 30),
-                              endFrame: Math.round(s.endSec * 30),
-                              mode: 'replace',
-                              config,
-                              assets,
-                            });
-                            if (
-                              c.animationPlan?.some(
-                                (a) => a.startFrame < animation.endFrame && a.endFrame > animation.startFrame,
-                              )
-                            ) {
-                              setError(
-                                'An existing research animation overlaps this shot. Resolve the plan in Final Edit first.',
-                              );
-                              return;
-                            }
-                            shot(c.id, s.id, { type: 'remotion', animation, accepted: false });
-                          }}
-                        >
-                          Animate this product photo
-                        </Button>
-                        <p className="mt-2 text-xs text-muted">
-                          Original photo insert · {s.effect}. Narration is added in Final edit.
-                        </p>
-                        {needsVoice(s) && !s.voiceJob && (
-                          <Field label="VoiceStudio script">
-                            <Textarea
-                              rows={3}
-                              value={s.script}
-                              disabled={!!s.voiceRequest}
-                              onChange={(e) => shot(c.id, s.id, { script: e.target.value })}
-                            />
-                          </Field>
-                        )}
-                      </>
-                    )}
-                  </Card>
+                        </>
+                      }
+                    />
+                  </div>
                 </div>
                 {s.type === 'remotion' && s.animation && (
                   <SceneAnimationEditor
@@ -2127,7 +2286,12 @@ export function UgcV2Studio({
                     }}
                   />
                 )}
-                <Timeline campaign={c} selected={s.id} onSelect={setShotId} />
+                <Timeline
+                  campaign={c}
+                  selected={s.id}
+                  onSelect={setShotId}
+                  statusFor={(x) => shotStatus(c, x, videoJob(x)?.status)}
+                />
               </>
             )}
             {tab === 'Assets' && (
@@ -3219,11 +3383,13 @@ function Timeline({
   selected,
   onSelect,
   edit = false,
+  statusFor,
 }: {
   campaign: Campaign;
   selected: string;
   onSelect: (id: string) => void;
   edit?: boolean;
+  statusFor?: (s: Shot) => ReturnType<typeof shotStatus>;
 }) {
   const plan = edit && c.smartPlan && !smartPlanIssues(c.smartPlan, c).length ? c.smartPlan : undefined;
   const length = (s: Shot) => {
@@ -3234,12 +3400,14 @@ function Timeline({
     {
       label: 'Video',
       value: (s) =>
-        s.id +
-        ' · ' +
-        (s.type === 'remotion' ? 'Remotion' : s.type === 'photo' ? 'Photo' : 'H3') +
-        ' · ' +
-        Number(length(s).toFixed(2)) +
-        's',
+        statusFor?.(s).tone === 'error'
+          ? s.id + ' · Failed'
+          : s.id +
+            ' · ' +
+            (s.type === 'remotion' ? 'Remotion' : s.type === 'photo' ? 'Photo' : 'H3') +
+            ' · ' +
+            Number(length(s).toFixed(2)) +
+            's',
       color: 'bg-violet-500/40',
     },
   ];
@@ -3298,11 +3466,19 @@ function Timeline({
                     style={{ flex: length(s) }}
                     className={
                       'min-w-0 truncate rounded px-1 py-2 text-xs ' +
-                      (row.value(s)
-                        ? s.type === 'photo' && row.label === 'Video'
-                          ? 'bg-amber-500/30'
-                          : row.color
-                        : 'bg-panel2 text-muted') +
+                      (row.label === 'Video' && statusFor?.(s).tone === 'error'
+                        ? 'bg-red-500/15 text-bad border border-bad/40'
+                        : row.label === 'Video' && statusFor?.(s).tone === 'success'
+                          ? 'bg-emerald-500/15 text-ok'
+                          : row.label === 'Video' && s.type === 'remotion'
+                            ? 'bg-blue-500/20 text-info'
+                            : row.label === 'H3 audio' && s.type === 'h3' && audioRoute(s).lock
+                              ? 'bg-teal-500/15 text-ok'
+                              : row.value(s)
+                                ? s.type === 'photo' && row.label === 'Video'
+                                  ? 'bg-amber-500/30'
+                                  : row.color
+                                : 'bg-panel2 text-muted') +
                       (selected === s.id ? ' ring-1 ring-accent' : '')
                     }
                   >

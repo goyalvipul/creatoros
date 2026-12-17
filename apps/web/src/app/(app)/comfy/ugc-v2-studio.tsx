@@ -2163,6 +2163,26 @@ export function UgcV2Studio({
                         const id =
                           a.fileId ||
                           (a.kind === 'creator_reference' ? profile.data?.referenceFileIds?.[0] : undefined);
+                        const jobs =
+                          assetBoard.data?.jobs.filter((j) => j.campaignId === c.id && j.assetId === a.id) ??
+                          [];
+                        const activeJob = jobs.find(activeAssetJob);
+                        const latest = jobs[0];
+                        const label = activeJob
+                          ? activeJob.state === 'WAITING'
+                            ? 'Waiting'
+                            : activeJob.state === 'REVIEWING'
+                              ? 'Checking'
+                              : 'Generating'
+                          : latest?.state === 'REJECTED'
+                            ? 'Needs retry'
+                            : latest?.state === 'FAILED'
+                              ? 'Failed'
+                              : latest?.state === 'STALE'
+                                ? 'Needs retry'
+                                : id
+                                  ? 'Ready'
+                                  : 'Missing';
                         return (
                           <div
                             key={a.id}
@@ -2172,7 +2192,7 @@ export function UgcV2Studio({
                               <b>
                                 {a.id} · {a.kind.replaceAll('_', ' ')}
                               </b>
-                              <span className="text-muted">{id ? 'Ready' : 'Missing'}</span>
+                              <span className="text-muted">{label}</span>
                             </div>
                             {id ? (
                               <button type="button" className="w-full" onClick={() => setExpandedAsset(id)}>
@@ -2233,7 +2253,7 @@ export function UgcV2Studio({
                               asset={a}
                               campaign={c}
                               brandId={brandId}
-                              jobs={assetBoard.data?.jobs ?? []}
+                              jobs={jobs}
                               disabled={disabled}
                               onPatch={(p) => patchAsset(c.id, a.id, p)}
                               onReplace={(fileId) => asset(c.id, a.id, fileId)}

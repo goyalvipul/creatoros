@@ -62,6 +62,10 @@ export function AssetCardControls({
   const locked = campaignAssetUsage(campaign).locked.has(asset.id);
   const relevant = jobs.filter((j) => j.assetId === asset.id && j.campaignId === campaign.id);
   const active = relevant.find(activeAssetJob);
+  const latest = relevant[0];
+  const rejected = !active && latest?.state === 'REJECTED';
+  const failed = !active && latest?.state === 'FAILED';
+  const stale = !active && latest?.state === 'STALE';
   const disabledEdit = disabled || locked || !!active;
   const original = asset.kind === 'original_product_photo' || plan?.action === 'original';
   const creator = asset.kind === 'creator_reference' || plan?.action === 'reuse';
@@ -242,18 +246,20 @@ export function AssetCardControls({
                   />
                 </details>
               )}
-              <Button
-                disabled={disabledEdit || editing || (!plan.prompt.trim() && plan.action === 'generate')}
-                onClick={() => onGenerate(correction)}
-              >
-                {plan.action === 'composite'
-                  ? 'Create original-photo composite'
-                  : plan.action === 'cutout'
-                    ? 'Remove background'
-                    : asset.fileId
-                      ? 'Regenerate with ChatGPT'
-                      : 'Generate with ChatGPT'}
-              </Button>
+              {!active && !rejected && !failed && !stale && (
+                <Button
+                  disabled={disabledEdit || editing || (!plan.prompt.trim() && plan.action === 'generate')}
+                  onClick={() => onGenerate(correction)}
+                >
+                  {plan.action === 'composite'
+                    ? 'Create original-photo composite'
+                    : plan.action === 'cutout'
+                      ? 'Remove background'
+                      : asset.fileId
+                        ? 'Regenerate with ChatGPT'
+                        : 'Generate with ChatGPT'}
+                </Button>
+              )}
             </>
           )}
         </div>
@@ -278,12 +284,53 @@ export function AssetCardControls({
       {active && (
         <div role="status" className="space-y-1 rounded border border-border p-2 text-xs">
           <b>
-            {active.state} {active.taskState ?? ''}
+            {active.state === 'WAITING'
+              ? 'Waiting for images'
+              : active.state === 'REVIEWING'
+                ? 'Checking image quality'
+                : 'Generating image…'}
           </b>
-          <p>{active.progress || active.detail}</p>
+          {active.state === 'WAITING' && <p>{active.detail}</p>}
           <Button size="sm" disabled={disabled} onClick={() => onControl(active.id, 'cancel')}>
             Cancel request
           </Button>
+        </div>
+      )}
+      {!active && latest?.state === 'READY' && latest.fileId === asset.fileId && (
+        <p role="status" className="text-xs text-good">
+          Image ready · automatically selected
+        </p>
+      )}
+      {(rejected || failed || stale) && latest && (
+        <div role="alert" className="space-y-2 rounded border border-border p-2 text-xs">
+          <b>
+            {rejected ? 'Image needs another attempt' : stale ? 'References changed' : 'Generation failed'}
+          </b>
+          {latest.fileId && (
+            <button
+              type="button"
+              className="w-full"
+              onClick={() => onPreview(latest.fileId!)}
+              aria-label="View unsuccessful image"
+            >
+              <LibraryImage fileId={latest.fileId} className="h-28 w-full rounded" contain />
+            </button>
+          )}
+          <p className="whitespace-pre-wrap break-words">{latest.detail}</p>
+          {asset.fileId && <p className="text-muted">Your previous image is still selected.</p>}
+          {canGenerate && (
+            <Button
+              disabled={disabledEdit || editing || (!plan.prompt.trim() && plan.action === 'generate')}
+              onClick={() => onGenerate(correction)}
+            >
+              {rejected ? 'Regenerate image' : 'Try again'}
+            </Button>
+          )}
+          {rejected && latest.review?.correction && (
+            <p className="text-muted">
+              The correction will be included automatically. No prompt editing needed.
+            </p>
+          )}
         </div>
       )}
       <div className="flex flex-wrap gap-1">
@@ -292,7 +339,7 @@ export function AssetCardControls({
         </Button>
         {(relevant.length > 0 || !!asset.versions?.length) && (
           <Button size="sm" onClick={() => setHistory(!history)}>
-            {history ? 'Hide versions' : 'Compare candidates / history'}
+            {history ? 'Hide versions' : 'Image history'}
           </Button>
         )}
       </div>
@@ -327,11 +374,6 @@ export function AssetCardControls({
                     </p>
                   ))}
                 </details>
-              )}
-              {j.review?.correction && (
-                <Button size="sm" onClick={() => setCorrection(j.review!.correction!)}>
-                  Use review correction
-                </Button>
               )}
               {j.fileId && j.fileId !== asset.fileId && ['READY', 'REJECTED', 'STALE'].includes(j.state) && (
                 <Button

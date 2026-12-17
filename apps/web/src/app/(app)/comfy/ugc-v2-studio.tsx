@@ -13,11 +13,26 @@ import {
   ShotThumbnailFallback,
 } from './ugc-storyboard-ui';
 import storyboardStyles from './ugc-storyboard.module.css';
-import { AlertCircle, ArrowUpRight, RefreshCw } from 'lucide-react';
+import {
+  AlertCircle,
+  ArrowUpRight,
+  RefreshCw,
+  ImageIcon,
+  Upload,
+  WandSparkles,
+  Plus,
+  FolderOpen,
+} from 'lucide-react';
+import assetStyles from './ugc-assets.module.css';
 import { api, post, useApi } from '@/lib/api';
 import { Button, Card, CardTitle, Input, Field, Select, Notice, Textarea, Dialog } from '@/components/ui';
 import { LibraryImage } from '@/components/library-image';
-import { AssetCardControls, activeAssetJob, type AssetJobBoard } from './ugc-asset-card-controls';
+import {
+  AssetCardControls,
+  activeAssetJob,
+  assetStatus,
+  type AssetJobBoard,
+} from './ugc-asset-card-controls';
 import { ProfileUpload, ProfileLibraryPicker } from '../settings/creator-production-assets';
 import {
   filename,
@@ -151,6 +166,8 @@ export function UgcV2Studio({
     animationView ? 'Final edit' : 'Assets',
   );
   const [assetFilter, setAssetFilter] = useState('All');
+  const [assetUploadOpen, setAssetUploadOpen] = useState(false);
+  const [animationLibraryOpen, setAnimationLibraryOpen] = useState(false);
   const [queueFilter, setQueueFilter] = useState('All');
   const [inspectorTab, setInspectorTab] = useState('Audio Mixer');
   const [pollError, setPollError] = useState('');
@@ -1317,70 +1334,83 @@ export function UgcV2Studio({
         </Button>
       </div>
 
-      <label className="flex max-w-full flex-wrap items-center gap-2 text-xs text-muted">
-        Import JSON{' '}
-        <input
-          type="file"
-          className="min-w-0 max-w-full w-56 text-xs"
-          accept=".json,application/json"
-          disabled={disabled}
-          onChange={(e) => {
-            const f = e.target.files?.[0];
-            e.target.value = '';
-            if (f)
-              void run('Importing', async () => {
-                if (f.size > 5 * 1024 * 1024) throw Error('JSON too large');
-                const incoming = parseV2(JSON.parse(await f.text()));
-                save([
-                  ...current.current.map((c) => {
-                    const match = incoming.find((x) => x.id === c.id);
-                    return match ? mergeImagePlans(c, match) : c;
-                  }),
-                  ...incoming.filter((x) => !current.current.some((c) => c.id === x.id)),
-                ]);
-                liveJobs.current = [];
-                setActiveId(incoming[0]!.id);
-                setShotId('');
-                setPreview('');
-              });
-          }}
-        />
-      </label>
-      <div className="flex flex-wrap items-center gap-2 text-xs">
-        <span className={syncError ? 'text-bad' : 'text-muted'}>
-          {syncError
-            ? 'Not synced'
-            : saving
-              ? 'Saving changes…'
-              : shared
-                ? 'Saved to database · revision ' + shared.revision
-                : 'Connecting…'}
-        </span>
+      <details
+        open={!c || !!syncError ? true : undefined}
+        className="rounded-lg border border-border bg-panel p-3"
+      >
+        <summary className="cursor-pointer text-xs font-medium text-muted">
+          Import JSON &amp; recovery {shared ? ' · rev ' + shared.revision : ''}
+        </summary>
+        <div className="mt-3 space-y-2">
+          <label className="flex max-w-full flex-wrap items-center gap-2 text-xs text-muted">
+            Import JSON{' '}
+            <input
+              type="file"
+              className="min-w-0 max-w-full w-56 text-xs"
+              accept=".json,application/json"
+              disabled={disabled}
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                e.target.value = '';
+                if (f)
+                  void run('Importing', async () => {
+                    if (f.size > 5 * 1024 * 1024) throw Error('JSON too large');
+                    const incoming = parseV2(JSON.parse(await f.text()));
+                    save([
+                      ...current.current.map((c) => {
+                        const match = incoming.find((x) => x.id === c.id);
+                        return match ? mergeImagePlans(c, match) : c;
+                      }),
+                      ...incoming.filter((x) => !current.current.some((c) => c.id === x.id)),
+                    ]);
+                    liveJobs.current = [];
+                    setActiveId(incoming[0]!.id);
+                    setShotId('');
+                    setPreview('');
+                  });
+              }}
+            />
+          </label>
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <span className={syncError ? 'text-bad' : 'text-muted'}>
+              {syncError
+                ? 'Not synced'
+                : saving
+                  ? 'Saving changes…'
+                  : shared
+                    ? 'Saved to database · revision ' + shared.revision
+                    : 'Connecting…'}
+            </span>
 
-        {running && (
-          <Button size="sm" disabled={stopping} onClick={() => void stopServer()}>
-            Stop server scheduling
-          </Button>
-        )}
-        {syncError && (
-          <>
-            <span className="text-bad">{syncError}</span>
-            <Button size="sm" onClick={downloadRecovery}>
-              Download local recovery
-            </Button>
-            <Button size="sm" onClick={() => window.location.reload()}>
-              Reload shared copy
-            </Button>
-          </>
-        )}
-        {!syncError && (
-          <Button size="sm" onClick={downloadRecovery}>
-            Download recovery copy
-          </Button>
-        )}
-      </div>
+            {syncError && (
+              <>
+                <span className="text-bad">{syncError}</span>
+                <Button size="sm" onClick={downloadRecovery}>
+                  Download local recovery
+                </Button>
+                <Button size="sm" onClick={() => window.location.reload()}>
+                  Reload shared copy
+                </Button>
+              </>
+            )}
+            {!syncError && (
+              <Button size="sm" onClick={downloadRecovery}>
+                Download recovery copy
+              </Button>
+            )}
+          </div>
+        </div>
+      </details>
+      {running && (
+        <Button size="sm" disabled={stopping} onClick={() => void stopServer()}>
+          Stop server scheduling
+        </Button>
+      )}
       {error && (
-        <p role="alert" className="text-bad whitespace-pre-wrap">
+        <p
+          role="alert"
+          className="rounded-lg border border-bad/30 bg-red-500/10 p-3 text-sm text-bad whitespace-pre-wrap break-words"
+        >
           {error}
         </p>
       )}
@@ -2295,302 +2325,389 @@ export function UgcV2Studio({
               </>
             )}
             {tab === 'Assets' && (
-              <>
-                {' '}
+              <div className={assetStyles.registry + ' space-y-4'} data-testid="ugc-assets-registry">
                 <Card>
-                  <CardTitle>Asset registry</CardTitle>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Button
-                      size="sm"
-                      disabled={disabled}
-                      onClick={() =>
-                        void run('Recovering image prompts', async () => {
-                          const recovered = hydrateImagePlans(get(c.id));
-                          patch(c.id, { assets: recovered.assets });
-                          setNote(
-                            'Recovered saved image prompts and dependencies without changing linked assets.',
-                          );
-                        })
-                      }
-                    >
-                      Recover prompts from imported JSON
-                    </Button>
-                    <Button
-                      disabled={
-                        disabled ||
-                        !c.assets.some(
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <h3 className="text-lg font-semibold">Asset Registry</h3>
+                      <p className="mt-1 text-sm text-muted">
+                        {readyAssets}/{c.assets.length} images linked · {c.assets.length - readyAssets}{' '}
+                        missing. Uploaded images are ready immediately.
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      <Button
+                        size="sm"
+                        disabled={disabled}
+                        onClick={() => setAssetUploadOpen((v) => !v)}
+                        aria-expanded={assetUploadOpen}
+                      >
+                        <Upload size={14} aria-hidden="true" />{' '}
+                        {assetUploadOpen ? 'Close uploads' : 'Upload assets'}
+                      </Button>
+                      {(() => {
+                        const targets = c.assets.filter(
                           (a) =>
                             !a.fileId &&
                             ['generate', 'cutout', 'composite'].includes(a.imagePlan?.action ?? ''),
-                        )
-                      }
-                      onClick={() => {
-                        if (
-                          window.confirm(
-                            'Queue missing generated images and product cutouts? Each generated image uses one image task and a review task. Requests wait only for missing reference images. No paid API fallback.',
-                          )
-                        )
-                          void queueAsset(c.id);
-                      }}
-                    >
-                      Generate missing images
-                    </Button>
+                        );
+                        const missing = targets.filter(
+                          (a) =>
+                            !assetBoard.data?.jobs.some(
+                              (j) => j.campaignId === c.id && j.assetId === a.id && activeAssetJob(j),
+                            ),
+                        );
+                        const blocked =
+                          targets.length > 20 ||
+                          targets.some(
+                            (a) =>
+                              campaignAssetUsage(c).locked.has(a.id) ||
+                              (a.imagePlan?.action === 'generate' && !a.imagePlan.prompt.trim()),
+                          );
+                        return (
+                          <div className="min-w-0">
+                            <Button
+                              size="sm"
+                              variant="primary"
+                              disabled={disabled || !missing.length || blocked || !!assetBoard.error}
+                              onClick={() => void queueAsset(c.id)}
+                            >
+                              <WandSparkles size={14} aria-hidden="true" /> Generate missing ({missing.length}
+                              )
+                            </Button>
+                            {blocked && (
+                              <p className="mt-1 max-w-xs text-xs text-warn">
+                                Batch unavailable: resolve missing prompts, uncertain submissions or the
+                                20-image batch limit. Individual generation is available.
+                              </p>
+                            )}
+                          </div>
+                        );
+                      })()}
+                    </div>
+                  </div>
+                  <div className="mt-3 space-y-2">
                     {assetBoard.data && (
                       <p className="text-xs text-muted">
-                        Daily available: {Math.max(0, assetBoard.data.headroom.images)} image tasks ·{' '}
-                        {Math.max(0, assetBoard.data.headroom.tasks)} total tasks.{' '}
+                        {Math.max(0, assetBoard.data.headroom.images)} image tasks ·{' '}
+                        {Math.max(0, assetBoard.data.headroom.tasks)} total tasks available today ·{' '}
                         {
                           assetBoard.data.jobs.filter((j) => j.campaignId === c.id && activeAssetJob(j))
                             .length
                         }{' '}
-                        active asset requests.
+                        active requests
                       </p>
                     )}
                     {assetBoard.error && (
-                      <p className="text-xs text-bad">Image queue unavailable: {assetBoard.error.message}</p>
+                      <Notice tone="bad">Image queue unavailable: {assetBoard.error.message}</Notice>
                     )}
-                  </div>
+                    {assetUploadOpen && (
+                      <ProfileUpload
+                        brandId={brandId}
+                        kind="IMAGE"
+                        disabled={disabled || !!assetBoard.error}
+                        onBusyChange={setUploading}
+                        onAdded={() => {}}
+                        onUploaded={(id, name) => {
+                          const matches = get(c.id).assets.filter(
+                            (a) => !a.fileId && filename(a.path).toLowerCase() === name.toLowerCase(),
+                          );
+                          if (
+                            matches.length === 1 &&
+                            !campaignAssetUsage(get(c.id)).locked.has(matches[0]!.id) &&
+                            !assetBoard.data?.jobs.some(
+                              (j) =>
+                                j.campaignId === c.id && j.assetId === matches[0]!.id && activeAssetJob(j),
+                            )
+                          )
+                            asset(c.id, matches[0]!.id, id);
+                          else addAnimationAsset(c.id, id, name, 'animation_detail');
+                        }}
+                        attachmentHint="Unmatched images are registered as additional animation assets. Ready to use immediately."
+                      />
+                    )}
 
-                  <p className="text-xs text-muted">
-                    Exact filename matches only. Uploaded and selected images are ready immediately. Existing
-                    creator reference is inherited when selected.
-                  </p>
-                  {!running && !syncError && (
-                    <ProfileUpload
-                      brandId={brandId}
-                      kind="IMAGE"
-                      disabled={disabled}
-                      onBusyChange={setUploading}
-                      onAdded={() => {}}
-                      onUploaded={(id, name) => {
-                        const matches = get(c.id).assets.filter(
-                          (a) => !a.fileId && filename(a.path).toLowerCase() === name.toLowerCase(),
-                        );
-                        if (matches.length === 1 && !campaignAssetUsage(get(c.id)).locked.has(matches[0]!.id))
-                          asset(c.id, matches[0]!.id, id);
-                        else addAnimationAsset(c.id, id, name, 'animation_detail');
-                      }}
-                      attachmentHint="Unmatched images are registered as additional animation assets. Ready to use immediately."
-                    />
-                  )}
-                  <div className="my-3 flex flex-wrap gap-1" aria-label="Filter assets">
-                    {['All', 'Creator', 'Product', 'Shot frames'].map((f) => {
-                      const match = (a: Campaign['assets'][number]) =>
-                        f === 'All' ||
-                        (f === 'Creator'
-                          ? a.kind === 'creator_reference'
-                          : f === 'Product'
-                            ? a.kind.includes('product')
-                            : a.kind !== 'creator_reference' && !a.kind.includes('product'));
-                      return (
+                    <details className="rounded-lg border border-border bg-panel2 p-3">
+                      <summary className="cursor-pointer text-xs font-medium">
+                        <FolderOpen size={14} className="mr-1 inline" aria-hidden="true" /> Asset tools ·
+                        recover prompts, match filenames, add slots
+                      </summary>
+                      <div className="mt-3 space-y-3">
                         <Button
-                          key={f}
                           size="sm"
-                          variant={assetFilter === f ? 'primary' : 'ghost'}
-                          onClick={() => setAssetFilter(f)}
+                          disabled={disabled}
+                          onClick={() =>
+                            void run('Recovering image prompts', async () => {
+                              const recovered = hydrateImagePlans(get(c.id));
+                              patch(c.id, { assets: recovered.assets });
+                              setNote(
+                                'Recovered saved image prompts and dependencies without changing linked assets.',
+                              );
+                            })
+                          }
                         >
-                          {f} ({c.assets.filter(match).length})
+                          Recover prompts from imported JSON
                         </Button>
-                      );
-                    })}
+                        <ExistingMatches
+                          campaign={c}
+                          disabled={disabled}
+                          activeIds={
+                            assetBoard.data?.jobs
+                              .filter((j) => j.campaignId === c.id && activeAssetJob(j))
+                              .map((j) => j.assetId) ?? []
+                          }
+                          onMatch={(a, id) => asset(c.id, a, id)}
+                        />
+                        {c.assets.length < 200 && (
+                          <div className="flex flex-wrap gap-2">
+                            <Input
+                              className="min-w-0 flex-1"
+                              value={newAsset}
+                              placeholder="Additional reference filename"
+                              onChange={(e) => setNewAsset(e.target.value)}
+                            />
+                            <Button
+                              disabled={disabled || !newAsset.trim()}
+                              onClick={() => {
+                                const name = filename(newAsset.trim());
+                                if (
+                                  c.assets.some((a) => filename(a.path).toLowerCase() === name.toLowerCase())
+                                ) {
+                                  setError('Asset filename already exists.');
+                                  return;
+                                }
+                                const id = crypto.randomUUID();
+                                patch(c.id, {
+                                  assets: [...c.assets, { id, kind: 'generated_scene', path: name }],
+                                });
+                                setNewAsset('');
+                                setPick(id);
+                              }}
+                            >
+                              Add asset
+                            </Button>
+                          </div>
+                        )}
+                      </div>
+                    </details>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-1" aria-label="Filter assets">
+                        {['All', 'Creator', 'Product', 'Shot frames', 'Needs attention'].map((f) => {
+                          const match = (a: Campaign['assets'][number]) =>
+                            f === 'All' ||
+                            (f === 'Needs attention'
+                              ? assetStatus(
+                                  a.fileId,
+                                  assetBoard.data?.jobs.filter(
+                                    (j) => j.campaignId === c.id && j.assetId === a.id,
+                                  ) ?? [],
+                                ).tone !== 'success'
+                              : f === 'Creator'
+                                ? a.kind === 'creator_reference'
+                                : f === 'Product'
+                                  ? a.kind.includes('product')
+                                  : a.kind !== 'creator_reference' && !a.kind.includes('product'));
+                          return (
+                            <Button
+                              key={f}
+                              size="sm"
+                              variant={assetFilter === f ? 'primary' : 'ghost'}
+                              aria-pressed={assetFilter === f}
+                              className="rounded-full"
+                              onClick={() => setAssetFilter(f)}
+                            >
+                              {f} ({c.assets.filter(match).length})
+                            </Button>
+                          );
+                        })}
+                      </div>
+
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        disabled={disabled || c.assets.length >= 200}
+                        onClick={() => setAnimationLibraryOpen(true)}
+                      >
+                        <Plus size={14} aria-hidden="true" /> Add animation images from Library
+                      </Button>
+                    </div>
                   </div>
-                  <div className="grid min-w-0 gap-3 sm:grid-cols-2 xl:grid-cols-3">
-                    {c.assets
-                      .filter(
-                        (a) =>
-                          assetFilter === 'All' ||
-                          (assetFilter === 'Creator'
+                </Card>
+                <div className={assetStyles.grid} aria-label="Asset cards">
+                  {c.assets
+                    .filter(
+                      (a) =>
+                        assetFilter === 'All' ||
+                        (assetFilter === 'Needs attention'
+                          ? assetStatus(
+                              a.fileId,
+                              assetBoard.data?.jobs.filter(
+                                (j) => j.campaignId === c.id && j.assetId === a.id,
+                              ) ?? [],
+                            ).tone !== 'success'
+                          : assetFilter === 'Creator'
                             ? a.kind === 'creator_reference'
                             : assetFilter === 'Product'
                               ? a.kind.includes('product')
                               : a.kind !== 'creator_reference' && !a.kind.includes('product')),
-                      )
-                      .map((a) => {
-                        const id =
-                          a.fileId ||
-                          (a.kind === 'creator_reference' ? profile.data?.referenceFileIds?.[0] : undefined);
-                        const jobs =
-                          assetBoard.data?.jobs.filter((j) => j.campaignId === c.id && j.assetId === a.id) ??
-                          [];
-                        const activeJob = jobs.find(activeAssetJob);
-                        const latest = jobs[0];
-                        const label = activeJob
-                          ? activeJob.state === 'WAITING'
-                            ? 'Waiting'
-                            : activeJob.state === 'REVIEWING'
-                              ? 'Checking'
-                              : 'Generating'
-                          : latest?.state === 'REJECTED'
-                            ? 'Needs retry'
-                            : latest?.state === 'FAILED'
-                              ? 'Failed'
-                              : latest?.state === 'STALE'
-                                ? 'Needs retry'
-                                : id
-                                  ? 'Ready'
-                                  : 'Missing';
-                        return (
-                          <div
-                            key={a.id}
-                            className="min-w-0 rounded-lg border border-border bg-panel2/40 p-3 space-y-2"
-                          >
-                            <div className="flex flex-wrap items-center justify-between gap-1 text-xs">
-                              <b>
-                                {a.id} · {a.kind.replaceAll('_', ' ')}
-                              </b>
-                              <span className="text-muted">{label}</span>
+                    )
+                    .map((a) => {
+                      const id =
+                        a.fileId ||
+                        (a.kind === 'creator_reference' ? profile.data?.referenceFileIds?.[0] : undefined);
+                      const jobs =
+                        assetBoard.data?.jobs.filter((j) => j.campaignId === c.id && j.assetId === a.id) ??
+                        [];
+                      const status = assetStatus(id, jobs);
+                      const activeJob = jobs.find(activeAssetJob);
+                      return (
+                        <article key={a.id} className={assetStyles.card} data-testid={'ugc-asset-' + a.id}>
+                          <div className="flex flex-wrap items-start justify-between gap-2">
+                            <div className="min-w-0 flex-1">
+                              <h3 className="break-all text-sm font-semibold">{a.id}</h3>
+                              <p className="text-xs text-muted">{a.kind.replaceAll('_', ' ')}</p>
+                              <p className="break-all font-mono text-[11px] text-muted">{filename(a.path)}</p>
                             </div>
-                            {id ? (
-                              <button type="button" className="w-full" onClick={() => setExpandedAsset(id)}>
-                                <LibraryImage fileId={id} className="aspect-video w-full rounded" contain />
-                              </button>
-                            ) : (
-                              <div className="flex aspect-video items-center justify-center rounded bg-panel2 text-sm text-muted">
-                                Missing image
-                              </div>
-                            )}
-                            <p className="break-all font-mono text-xs text-muted">{filename(a.path)}</p>
-                            {isAnimationAsset(a) && !campaignAssetUsage(c).used.has(a.id) && (
-                              <Button
-                                size="sm"
-                                disabled={
-                                  disabled ||
-                                  campaignAssetUsage(c).used.has(a.id) ||
-                                  campaignAssetUsage(c).locked.has(a.id)
-                                }
-                                onClick={() => {
-                                  const latest = get(c.id);
-                                  if (
-                                    campaignAssetUsage(latest).used.has(a.id) ||
-                                    campaignAssetUsage(latest).locked.has(a.id)
-                                  )
-                                    return;
-                                  if (
-                                    window.confirm(
-                                      'Remove this unused asset from the campaign? The Library file will remain.',
-                                    )
-                                  )
-                                    patch(c.id, { assets: latest.assets.filter((x) => x.id !== a.id) });
-                                }}
-                              >
-                                Remove unused animation asset
-                              </Button>
-                            )}
-                            {isAnimationAsset(a) && campaignAssetUsage(c).used.has(a.id) && (
-                              <p className="text-xs text-muted">
-                                Used by{' '}
-                                {c.shots
-                                  .filter(
-                                    (s) =>
-                                      s.animation?.assets.includes(a.id) ||
-                                      s.photo === a.id ||
-                                      s.references.some((r) => r.asset_id === a.id),
-                                  )
-                                  .map((s) => s.id)
-                                  .join(', ') || 'saved edit or image dependency'}{' '}
-                                · cannot remove while referenced.
-                              </p>
-                            )}
-                            {campaignAssetUsage(c).locked.has(a.id) && (
-                              <p className="text-xs text-muted">
-                                Temporarily locked by uncertain shot submission
-                              </p>
-                            )}
-                            <AssetCardControls
-                              key={a.id + ':' + (a.fileId ?? 'missing')}
-                              asset={a}
-                              campaign={c}
-                              brandId={brandId}
-                              jobs={jobs}
-                              disabled={disabled}
-                              onPatch={(p) => patchAsset(c.id, a.id, p)}
-                              onReplace={(fileId) => asset(c.id, a.id, fileId)}
-                              onUploadBusy={setUploading}
-                              onGenerate={(correction) => void queueAsset(c.id, a.id, correction)}
-                              onControl={(jobId, action) => void controlAsset(jobId, action)}
-                              onPreview={setExpandedAsset}
-                            />
-
-                            <div className="flex flex-wrap items-center justify-between gap-2">
-                              <Button
-                                size="sm"
-                                disabled={
-                                  disabled ||
-                                  campaignAssetUsage(c).locked.has(a.id) ||
-                                  !!assetBoard.data?.jobs.some(
-                                    (j) => j.campaignId === c.id && j.assetId === a.id && activeAssetJob(j),
-                                  )
-                                }
-                                onClick={() => setPick(a.id)}
-                              >
-                                Library
-                              </Button>
-                            </div>
+                            <StatusPill status={status} />
                           </div>
-                        );
-                      })}
-                  </div>
-                  {pick && c.assets.some((a) => a.id === pick) && (
-                    <div>
-                      <Button size="sm" onClick={() => setPick('')}>
-                        Close picker
-                      </Button>
-                      <ProfileLibraryPicker
-                        kind="IMAGE"
-                        selectedIds={[]}
-                        disabled={
-                          disabled ||
-                          campaignAssetUsage(c).locked.has(pick) ||
-                          !!assetBoard.data?.jobs.some(
-                            (j) => j.campaignId === c.id && j.assetId === pick && activeAssetJob(j),
-                          )
-                        }
-                        onAdded={(id) => {
-                          asset(c.id, pick, id);
-                          setPick('');
-                        }}
-                      />
-                    </div>
-                  )}
-                  <details className="rounded border border-border p-3">
-                    <summary className="cursor-pointer text-sm font-semibold">
-                      Add animation images from Library
-                    </summary>
+                          {id ? (
+                            <div
+                              className={
+                                assetStyles.media +
+                                (a.imagePlan?.action === 'cutout' ? ' ' + assetStyles.alpha : '')
+                              }
+                            >
+                              <button
+                                type="button"
+                                className="h-full w-full"
+                                onClick={() => setExpandedAsset(id)}
+                                aria-label={'Preview ' + a.id}
+                              >
+                                <LibraryImage fileId={id} className="h-full w-full" contain />
+                              </button>
+                            </div>
+                          ) : (
+                            <div
+                              className={
+                                assetStyles.media +
+                                ' flex flex-col items-center justify-center gap-2 p-4 text-center text-muted'
+                              }
+                            >
+                              <ImageIcon size={30} aria-hidden="true" />
+                              <b className="text-sm">Missing image</b>
+                              <span className="text-xs">
+                                {a.kind === 'original_product_photo'
+                                  ? 'Upload the genuine product photo.'
+                                  : a.kind === 'creator_reference'
+                                    ? 'Choose the canonical creator image.'
+                                    : 'Generate or upload this image.'}
+                              </span>
+                            </div>
+                          )}
+                          {isAnimationAsset(a) && !campaignAssetUsage(c).used.has(a.id) && (
+                            <Button
+                              size="sm"
+                              disabled={
+                                disabled ||
+                                !!activeJob ||
+                                campaignAssetUsage(c).used.has(a.id) ||
+                                campaignAssetUsage(c).locked.has(a.id)
+                              }
+                              onClick={() => {
+                                const latest = get(c.id);
+                                if (
+                                  campaignAssetUsage(latest).used.has(a.id) ||
+                                  campaignAssetUsage(latest).locked.has(a.id)
+                                )
+                                  return;
+                                if (
+                                  window.confirm(
+                                    'Remove this unused asset from the campaign? The Library file will remain.',
+                                  )
+                                )
+                                  patch(c.id, { assets: latest.assets.filter((x) => x.id !== a.id) });
+                              }}
+                            >
+                              Remove unused animation asset
+                            </Button>
+                          )}
+                          {isAnimationAsset(a) && campaignAssetUsage(c).used.has(a.id) && (
+                            <p className="text-xs text-muted">
+                              Used by{' '}
+                              {c.shots
+                                .filter(
+                                  (s) =>
+                                    s.animation?.assets.includes(a.id) ||
+                                    s.photo === a.id ||
+                                    s.references.some((r) => r.asset_id === a.id),
+                                )
+                                .map((s) => s.id)
+                                .join(', ') || 'saved edit or image dependency'}{' '}
+                              · cannot remove while referenced.
+                            </p>
+                          )}
+                          {campaignAssetUsage(c).locked.has(a.id) && (
+                            <p className="text-xs text-muted">
+                              Temporarily locked by uncertain shot submission
+                            </p>
+                          )}
+                          <AssetCardControls
+                            key={a.id + ':' + (a.fileId ?? 'missing')}
+                            asset={a}
+                            campaign={c}
+                            brandId={brandId}
+                            jobs={jobs}
+                            disabled={disabled}
+                            onPatch={(p) => patchAsset(c.id, a.id, p)}
+                            onReplace={(fileId) => asset(c.id, a.id, fileId)}
+                            onUploadBusy={setUploading}
+                            onGenerate={(correction) => void queueAsset(c.id, a.id, correction)}
+                            onControl={(jobId, action) => void controlAsset(jobId, action)}
+                            onPreview={setExpandedAsset}
+                            displayedFileId={id}
+                            onLibrary={() => setPick(a.id)}
+                          />
+                        </article>
+                      );
+                    })}
+                </div>
+
+                {pick && c.assets.some((a) => a.id === pick) && (
+                  <Dialog open wide onClose={() => setPick('')} title={'Choose image · ' + pick}>
+                    <ProfileLibraryPicker
+                      kind="IMAGE"
+                      selectedIds={[]}
+                      disabled={
+                        disabled ||
+                        campaignAssetUsage(c).locked.has(pick) ||
+                        !!assetBoard.data?.jobs.some(
+                          (j) => j.campaignId === c.id && j.assetId === pick && activeAssetJob(j),
+                        )
+                      }
+                      onAdded={(id) => {
+                        asset(c.id, pick, id);
+                        setPick('');
+                      }}
+                    />
+                  </Dialog>
+                )}
+
+                {animationLibraryOpen && (
+                  <Dialog
+                    open
+                    wide
+                    title="Add animation images from Library"
+                    onClose={() => setAnimationLibraryOpen(false)}
+                  >
                     <ProfileLibraryPicker
                       kind="IMAGE"
                       selectedIds={c.assets.map((a) => a.fileId).filter((v): v is string => !!v)}
                       disabled={disabled || c.assets.length >= 200}
                       onAdded={(id, name) => addAnimationAsset(c.id, id, name, 'animation_detail')}
                     />
-                  </details>
-                  <ExistingMatches campaign={c} onMatch={(a, id) => asset(c.id, a, id)} />
-                  {!c.shots.some((s) => s.job || s.pending) && (
-                    <div className="flex gap-2">
-                      <Input
-                        value={newAsset}
-                        placeholder="Additional reference filename"
-                        onChange={(e) => setNewAsset(e.target.value)}
-                      />
-                      <Button
-                        disabled={!newAsset.trim()}
-                        onClick={() => {
-                          const name = filename(newAsset.trim());
-                          if (c.assets.some((a) => filename(a.path).toLowerCase() === name.toLowerCase())) {
-                            setError('Asset filename already exists.');
-                            return;
-                          }
-                          const id = crypto.randomUUID();
-                          patch(c.id, { assets: [...c.assets, { id, kind: 'generated_scene', path: name }] });
-                          setNewAsset('');
-                          setPick(id);
-                        }}
-                      >
-                        Add asset
-                      </Button>
-                    </div>
-                  )}
-                </Card>
-              </>
+                  </Dialog>
+                )}
+              </div>
             )}
             {tab === 'Audio' && (
               <div className="grid min-w-0 grid-cols-1 items-start gap-3 xl:grid-cols-[minmax(240px,0.8fr)_minmax(0,2fr)]">
@@ -3174,8 +3291,12 @@ export function UgcV2Studio({
 function ExistingMatches({
   campaign,
   onMatch,
+  disabled,
+  activeIds,
 }: {
   campaign: Campaign;
+  disabled: boolean;
+  activeIds: string[];
   onMatch: (a: string, id: string) => void;
 }) {
   const [query, setQuery] = useState('');
@@ -3184,10 +3305,9 @@ function ExistingMatches({
     keepPreviousData: false,
   });
   const matched = campaign.assets
-    .filter((a) => !a.fileId && !campaignAssetUsage(campaign).locked.has(a.id))
+    .filter((a) => !a.fileId && !activeIds.includes(a.id) && !campaignAssetUsage(campaign).locked.has(a.id))
     .map((a) => ({ a, id: matchAsset(a, library.data?.items ?? []) }))
     .filter((x) => !!x.id);
-  if (campaign.shots.some((s) => s.job || s.pending)) return null;
   return (
     <div className="space-y-2">
       <Input
@@ -3196,7 +3316,7 @@ function ExistingMatches({
         onChange={(e) => setQuery(e.target.value)}
       />
       <Button
-        disabled={!matched.length || !!library.data?.nextCursor}
+        disabled={disabled || !matched.length || !!library.data?.nextCursor}
         onClick={() => {
           for (const m of matched) onMatch(m.a.id, m.id!);
         }}

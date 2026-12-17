@@ -205,13 +205,11 @@ test('caption workflow saves source-specific transcript and submits real operati
     .poll(() => requests.at(-1))
     .toMatchObject({ mode: 'caption-transcribe', campaignId: campaign.id });
   await root.getByRole('button', { name: 'Open transcript', exact: true }).click();
-  await root
-    .locator('input[type=file][accept*=".srt"]')
-    .setInputFiles({
-      name: 'test.srt',
-      mimeType: 'text/plain',
-      buffer: Buffer.from('1\n00:00:00,000 --> 00:00:02,000\nHello world\n\n'),
-    });
+  await root.locator('input[type=file][accept*=".srt"]').setInputFiles({
+    name: 'test.srt',
+    mimeType: 'text/plain',
+    buffer: Buffer.from('1\n00:00:00,000 --> 00:00:02,000\nHello world\n\n'),
+  });
   await expect(root.getByText('2 timed words', { exact: true })).toBeVisible();
   await root.getByRole('button', { name: 'Save draft', exact: true }).click();
   await expect.poll(() => campaign.captionSourceId).toBe(id);

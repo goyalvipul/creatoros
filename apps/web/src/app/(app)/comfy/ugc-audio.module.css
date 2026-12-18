@@ -20,7 +20,8 @@
   align-items: center;
   gap: 12px;
   border-radius: 8px;
-  background: var(--panel-2);
+  background: var(--ugc-control, var(--panel-2));
+  border: 1px solid var(--ugc-divider, var(--border));
   padding: 10px;
   min-width: 0;
 }

@@ -2,6 +2,28 @@
 .shell {
   container: ugc-storyboard / inline-size;
   min-width: 0;
+  /* A single neutral tonal scale, derived from the current light/dark theme. */
+  --story-navigation: color-mix(in srgb, var(--text) 7%, var(--panel));
+  --story-inspector: color-mix(in srgb, var(--text) 3%, var(--panel));
+  --story-dialogue: var(--panel);
+  --story-photo: color-mix(in srgb, var(--text) 4%, var(--panel));
+  --story-broll: color-mix(in srgb, var(--text) 11%, var(--panel));
+  --story-remotion: color-mix(in srgb, var(--text) 17%, var(--panel));
+  --story-script: color-mix(in srgb, var(--text) 13%, var(--panel));
+  --story-recording: var(--panel);
+  --story-routing: color-mix(in srgb, var(--text) 8%, var(--panel));
+  --story-divider: color-mix(in srgb, var(--text) 14%, var(--border));
+  --story-muted: color-mix(in srgb, var(--text) 80%, var(--panel));
+}
+/* Tinted backgrounds need stronger metadata contrast than the global pale muted ink. */
+.shell :global(.text-muted) {
+  color: var(--story-muted);
+}
+.shot :global(.text-ok) {
+  color: color-mix(in srgb, var(--ok) 65%, var(--text));
+}
+.shot :global(.text-warn) {
+  color: color-mix(in srgb, var(--warn) 65%, var(--text));
 }
 .grid {
   display: grid;
@@ -11,10 +33,19 @@
 }
 .panel {
   min-width: 0;
-  border: 1px solid var(--border);
+  border: 1px solid var(--story-divider);
   border-radius: 12px;
   padding: 16px;
   background: var(--panel);
+}
+.navigation {
+  background: var(--story-navigation);
+}
+.previewPanel {
+  background: var(--panel);
+}
+.inspector {
+  background: var(--story-inspector);
 }
 .shots {
   display: flex;
@@ -29,21 +60,33 @@
   align-items: center;
   gap: 10px;
   text-align: left;
-  border: 1px solid var(--border);
+  --shot-surface: var(--story-dialogue);
+  border: 1px solid var(--story-divider);
   border-radius: 8px;
   padding: 10px;
+  background: var(--shot-surface);
+}
+.shot[data-shot-kind='photo'] {
+  --shot-surface: var(--story-photo);
+}
+.shot[data-shot-kind='broll'] {
+  --shot-surface: var(--story-broll);
+}
+.shot[data-shot-kind='remotion'] {
+  --shot-surface: var(--story-remotion);
 }
 .shot:hover {
-  background: var(--panel-2);
+  background: color-mix(in srgb, var(--text) 4%, var(--shot-surface));
+  border-color: color-mix(in srgb, var(--text) 30%, var(--border));
 }
 .shot[aria-pressed='true'] {
   border-color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 7%, var(--panel));
+  background: color-mix(in srgb, var(--accent) 9%, var(--shot-surface));
   box-shadow: inset 0 0 0 1px var(--accent);
 }
 .shot[data-tone='error'][aria-pressed='true'] {
   border-color: var(--bad);
-  background: color-mix(in srgb, var(--bad) 8%, var(--panel));
+  background: color-mix(in srgb, var(--bad) 9%, var(--shot-surface));
   box-shadow: inset 0 0 0 1px var(--bad);
 }
 .pill {
@@ -57,7 +100,7 @@
   font-weight: 650;
   max-width: 100%;
   overflow-wrap: anywhere;
-  color: var(--muted);
+  color: var(--story-muted, var(--muted));
   background: var(--panel-2);
 }
 .pill svg {
@@ -102,6 +145,26 @@
   padding: 12px;
   color: var(--bad);
 }
+.inspectorCard {
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--story-divider);
+  border-radius: 10px;
+  background: var(--story-recording);
+}
+.inspectorCard[data-surface='script'] {
+  background: var(--story-script);
+}
+.inspectorCard[data-surface='routing'],
+.inspectorCard[data-surface='prompt'] {
+  background: var(--story-routing);
+}
+.inspectorCard[data-surface='reference'] {
+  background: var(--story-photo);
+}
+.inspectorCard[data-surface='receipt'] {
+  background: var(--story-routing);
+}
 .inspectorTabs {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -118,7 +181,7 @@
   border-radius: 6px;
   font-size: 12px;
   line-height: 16px;
-  color: var(--muted);
+  color: var(--story-muted, var(--muted));
   overflow-wrap: anywhere;
 }
 .inspectorTabs button[aria-selected='true'] {

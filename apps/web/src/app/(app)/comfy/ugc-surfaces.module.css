@@ -1,0 +1,52 @@
+/* Shared tonal hierarchy for the UGC working surfaces. Colors carry no job-state meaning. */
+.scope {
+  --ugc-paper: var(--panel);
+  --ugc-subtle: color-mix(in srgb, var(--text) 3%, var(--panel));
+  --ugc-rail: color-mix(in srgb, var(--text) 7%, var(--panel));
+  --ugc-control: color-mix(in srgb, var(--text) 11%, var(--panel));
+  --ugc-script: color-mix(in srgb, var(--text) 13%, var(--panel));
+  --ugc-deep: color-mix(in srgb, var(--text) 17%, var(--panel));
+  --ugc-divider: color-mix(in srgb, var(--text) 14%, var(--border));
+  --ugc-muted: color-mix(in srgb, var(--text) 80%, var(--panel));
+}
+.scope [data-ugc-surface] {
+  border-color: var(--ugc-divider);
+}
+.scope [data-ugc-surface='paper'] {
+  background: var(--ugc-paper);
+}
+.scope [data-ugc-surface='subtle'] {
+  background: var(--ugc-subtle);
+}
+.scope [data-ugc-surface='rail'] {
+  background: var(--ugc-rail);
+}
+.scope [data-ugc-surface='controls'] {
+  background: var(--ugc-control);
+}
+.scope [data-ugc-surface='script'] {
+  background: var(--ugc-script);
+}
+.scope [data-ugc-surface='deep'] {
+  background: var(--ugc-deep);
+}
+/* Structural shading must not replace state colors or focus outlines. */
+.scope [data-ugc-surface][data-tone='error'] {
+  border-color: var(--bad);
+}
+.scope [data-ugc-surface][data-selected='true'],
+.scope [data-ugc-surface]:focus-within[data-ugc-interactive] {
+  border-color: var(--accent);
+}
+.scope [data-ugc-surface] :global(.text-muted) {
+  color: var(--ugc-muted);
+}
+/* Inactive navigation/filter actions must inherit readable ink, not a stale button theme. */
+.scope [aria-label='UGC workspace'] button:not([aria-current]):not(:global(.text-ok)):not(:global(.text-bad)),
+.scope [aria-label='Filter assets'] button[aria-pressed='false'],
+.scope [aria-label='Filter recordings'] button[aria-pressed='false'],
+.scope [aria-label='Filter renders'] button[aria-pressed='false'],
+.scope [aria-label='Preview mode'] button[aria-pressed='false'],
+.scope [aria-label='Final edit inspector'] button[aria-pressed='false'] {
+  color: var(--text);
+}

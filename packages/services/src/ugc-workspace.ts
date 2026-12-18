@@ -25,6 +25,9 @@ import { sql } from '@creatoros/db';
 import { z } from 'zod';
 import {
   type Campaign,
+  canEditUgcVisualDraft,
+  canEditUgcNextVoice,
+  ugcVisualDraft,
   ugcImagePlanSchema,
   ugcImageProvenanceSchema,
   validateImageDependencies,
@@ -203,9 +206,29 @@ const campaignsSchema = z
       .passthrough(),
   )
   .max(100);
-export const ugcSaveInput = z
-  .object({ revision: z.number().int().min(0), campaignsJson: z.string().max(5000000) })
+const nextVoice = z
+  .object({
+    workerId: uuid,
+    profileId: z.string().min(1).max(200),
+    profileRevision: z.string().min(1).max(300),
+  })
   .strict();
+const visualDraft = shot.pick({ prompt: true, references: true, binding: true }).strict();
+export const ugcSaveInput = z
+  .object({
+    revision: z.number().int().min(0),
+    campaignsJson: z.string().max(5000000),
+    visualEdit: z
+      .object({ campaignId: id, shotId: id, before: visualDraft, after: visualDraft })
+      .strict()
+      .optional(),
+    voiceEdit: z
+      .object({ campaignId: id, shotId: id, before: nextVoice.optional(), after: nextVoice.optional() })
+      .strict()
+      .optional(),
+  })
+  .strict()
+  .refine((input) => !(input.visualEdit && input.voiceEdit), 'Select one scoped edit.');
 export const ugcStartInput = z
   .object({
     revision: z.number().int().positive(),
@@ -406,6 +429,55 @@ export async function getUgcWorkspace(ctx: Ctx, brandId: string) {
 }
 export async function saveUgcWorkspace(ctx: Ctx, brandId: string, input: z.infer<typeof ugcSaveInput>) {
   await brandCheck(ctx, brandId);
+  if (input.visualEdit || input.voiceEdit) {
+    const edit = (input.visualEdit ?? input.voiceEdit)!;
+    return ctx.db.transaction(async (tx) => {
+      const scoped = { ...ctx, db: tx };
+      const w = await workspace(scoped, brandId, true);
+      const c = w.campaigns.find((x) => x.id === edit.campaignId);
+      const target = c?.shots.find((x) => x.id === edit.shotId);
+      if (!c || !target) throw conflict('The shot is no longer available.');
+      if (input.visualEdit) {
+        const { before, after } = input.visualEdit;
+        if (!canEditUgcVisualDraft(w.run, c, target))
+          throw conflict(
+            'This shot is already admitted or locked by production. Your draft was not applied.',
+          );
+        if (canonicalAnimationJson(ugcVisualDraft(target)) !== canonicalAnimationJson(before))
+          throw conflict('The shot draft changed on another device. Reload before editing.');
+        if (after.references.some((r) => !c.assets.some((a) => a.id === r.asset_id)))
+          throw badRequest('Shot references must belong to its campaign.');
+        Object.assign(target, after, { binding: after.binding, accepted: false });
+        c.review = [];
+      } else if (input.voiceEdit) {
+        const { before, after } = input.voiceEdit;
+        if (!canEditUgcNextVoice(w.run, c, target))
+          throw conflict('This recording preference is currently locked.');
+        if (canonicalAnimationJson(target.voiceOverride) !== canonicalAnimationJson(before))
+          throw conflict('The next recording preference changed on another device.');
+        target.voiceOverride = after;
+      }
+      // Patch only the permitted fields on the current locked row; never copy stale job IDs
+      // or snapshots supplied by the browser over worker-owned receipts.
+      return saveUgcWorkspaceSnapshot(
+        scoped,
+        brandId,
+        {
+          revision: w.revision,
+          campaignsJson: JSON.stringify(w.campaigns),
+        },
+        true,
+      );
+    });
+  }
+  return saveUgcWorkspaceSnapshot(ctx, brandId, input);
+}
+async function saveUgcWorkspaceSnapshot(
+  ctx: Ctx,
+  brandId: string,
+  input: z.infer<typeof ugcSaveInput>,
+  allowActive = false,
+) {
   const cs = parseCampaigns(input.campaignsJson);
   for (const c of cs) {
     try {
@@ -480,7 +552,7 @@ export async function saveUgcWorkspace(ctx: Ctx, brandId: string, input: z.infer
           sql`insert into ugc_workspaces(org_id,brand_id,campaigns) values(${ctx.orgId},${brandId},${data}::jsonb) on conflict do nothing returning revision,campaigns,run`,
         )
       : await ctx.db.execute(
-          sql`update ugc_workspaces set campaigns=${data}::jsonb,revision=revision+1,updated_at=now() where org_id=${ctx.orgId} and brand_id=${brandId} and revision=${input.revision} and coalesce(run->>'status','') not in ('QUEUED','RUNNING') returning revision,campaigns,run`,
+          sql`update ugc_workspaces set campaigns=${data}::jsonb,revision=revision+1,updated_at=now() where org_id=${ctx.orgId} and brand_id=${brandId} and revision=${input.revision} and (${allowActive} or coalesce(run->>'status','') not in ('QUEUED','RUNNING')) returning revision,campaigns,run`,
         );
   if (!r.rows.length)
     throw conflict(

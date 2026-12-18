@@ -97,7 +97,10 @@ export function StoryboardInspector({
   const buttons = useRef<(HTMLButtonElement | null)[]>([]);
   const labels = ['Audio', 'Refs & prompt (' + shot.references.length + ')', 'Diagnostics'];
   return (
-    <section aria-label="Shot inspector" className={styles.panel + ' min-w-0 space-y-4'}>
+    <section
+      aria-label="Shot inspector"
+      className={styles.panel + ' ' + styles.inspector + ' min-w-0 space-y-4'}
+    >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="text-base font-semibold">{shot.id} · Inspector</h3>
         <StatusPill status={status} />

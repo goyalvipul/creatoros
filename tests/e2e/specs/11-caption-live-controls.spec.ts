@@ -1,3 +1,4 @@
+import { checkUgcSurfaces } from './ugc-surface-check';
 import { expect, test } from '@playwright/test';
 import { signIn } from './helpers';
 
@@ -70,6 +71,7 @@ test('caption preview pins beside scrolling controls and stacks on narrow screen
   await expect(gallery).toBeVisible();
   await expect(gallery.getByRole('button', { name: /^Animate / })).toHaveCount(17);
   const pinned = page.getByTestId('caption-preview-panel');
+  await checkUgcSurfaces(page, 'captions', [pinned, controls, page.getByTestId('ugc-captions')]);
   // Exercise the production v5 Studio wrapper even when CI builds the legacy shell.
   await pinned.evaluate((panel) => {
     if (!panel.closest('.studio-wrap')) {

@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { signIn } from './helpers';
+import { animationPresets } from '../../../packages/domain/src/animation';
 import type { Campaign } from '../../../packages/domain/src/ugc-model';
 
 test('storyboard uses live shot state, accessible inspector tabs and responsive layout', async ({ page }) => {
@@ -11,12 +12,14 @@ test('storyboard uses live shot state, accessible inspector tabs and responsive 
     workerId = '55555555-5555-4555-8555-555555555555';
   let revision = 1,
     submitted: unknown;
+  let active: { id: string; campaignId: string; mode: string; status: string; detail: string } | null = null;
+  let lastVisualEdit: unknown;
   const campaign: Campaign = {
     id: 'storyboard-fixture',
     brand: 'Fixture',
     product: 'Cream',
     creator: 'Mehak',
-    duration: 12,
+    duration: 30,
     projectId,
     videoWorker: workerId,
     source: {},
@@ -50,6 +53,55 @@ test('storyboard uses live shot state, accessible inspector tabs and responsive 
         photo: 'START',
         references: [],
       },
+      {
+        id: 'S03',
+        type: 'h3',
+        mode: 'dialogue',
+        startSec: 12,
+        endSec: 18,
+        durationSec: 6,
+        script: 'Next line',
+        prompt: 'Next shot',
+        firstFrame: 'START',
+        references: [{ asset_id: 'START', role: 'Opening frame', target: 'start_frame', order: 1 }],
+        voiceJob: voiceId,
+        audioSource: 'voice',
+        audioLock: true,
+      },
+      {
+        id: 'S04',
+        type: 'h3',
+        mode: 'vo',
+        startSec: 18,
+        endSec: 24,
+        durationSec: 6,
+        script: 'B-roll narration',
+        prompt: 'Product detail',
+        firstFrame: 'START',
+        references: [{ asset_id: 'START', role: 'Opening frame', target: 'start_frame', order: 1 }],
+        voiceJob: voiceId,
+        audioSource: 'voice',
+        audioLock: true,
+      },
+      {
+        id: 'S05',
+        type: 'remotion',
+        mode: 'nat',
+        startSec: 24,
+        endSec: 30,
+        durationSec: 6,
+        script: '',
+        prompt: '',
+        references: [],
+        animation: {
+          id: 'animation',
+          startFrame: 720,
+          endFrame: 900,
+          mode: 'replace',
+          config: structuredClone(animationPresets[0]!.config),
+          assets: ['START'],
+        },
+      },
     ],
   };
   const jobs = [
@@ -65,12 +117,13 @@ test('storyboard uses live shot state, accessible inspector tabs and responsive 
   const reply = () => ({
     revision,
     campaignsJson: JSON.stringify([campaign]),
-    run: null,
+    run: active,
     exports: [],
     animationJobs: [],
   });
   await page.route('**/api/v1/comfy/ugc/workspaces/*', async (route) => {
     if (route.request().method() === 'PUT') {
+      lastVisualEdit = route.request().postDataJSON().visualEdit;
       Object.assign(campaign, JSON.parse(route.request().postDataJSON().campaignsJson)[0]);
       revision++;
     }
@@ -122,6 +175,45 @@ test('storyboard uses live shot state, accessible inspector tabs and responsive 
   await expect(preview.getByText('S01 · Render blocked by Windows security policy')).toBeVisible();
   await expect(preview.getByRole('button', { name: 'Inspect audio' })).toHaveCount(0);
   await expect(inspector.getByText('A natural recommendation.')).toBeVisible();
+
+  // Check the actual production shell palette in both themes, even when CI builds legacy UI.
+  const originalTheme = await page.evaluate(() => ({
+    ux: document.documentElement.dataset.ux,
+    theme: document.documentElement.dataset.theme,
+  }));
+  const background = (locator: ReturnType<typeof page.locator>) =>
+    locator.evaluate((el) => getComputedStyle(el).backgroundColor);
+  const shotList = root.getByRole('region', { name: 'Shots list' });
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  for (const theme of ['light', 'dark']) {
+    await page.evaluate((mode) => {
+      document.documentElement.dataset.ux = 'v5';
+      document.documentElement.dataset.theme = mode;
+    }, theme);
+    const columnColors = await Promise.all([shotList, preview, inspector].map(background));
+    expect(new Set(columnColors).size).toBe(3);
+    const cardColors = await Promise.all(
+      ['dialogue', 'photo', 'broll', 'remotion'].map((kind) =>
+        background(shotList.locator('[data-shot-kind="' + kind + '"][aria-pressed="false"]').first()),
+      ),
+    );
+    expect(new Set(cardColors).size).toBe(4);
+    const audioCards = await Promise.all(
+      ['Script line', 'Voice recording', 'H3 audio input'].map((name) =>
+        background(inspector.getByRole('region', { name, exact: true })),
+      ),
+    );
+    expect(new Set(audioCards).size).toBe(3);
+    expect(await background(shotList.locator('[aria-pressed="true"]'))).not.toBe(cardColors[0]);
+    await page.screenshot({ path: '/tmp/ugc-storyboard-shading-' + theme + '.png', fullPage: true });
+  }
+  await page.evaluate((original) => {
+    for (const key of ['ux', 'theme'] as const) {
+      if (original[key] === undefined) delete document.documentElement.dataset[key];
+      else document.documentElement.dataset[key] = original[key];
+    }
+  }, originalTheme);
+
   await preview.getByText('View technical log').click();
   await expect(preview.getByText(/cuda_utils/)).toBeVisible();
   await inspector.getByRole('tab', { name: /Refs & prompt/ }).click();
@@ -151,6 +243,40 @@ test('storyboard uses live shot state, accessible inspector tabs and responsive 
     .getByRole('region', { name: 'Shots list' })
     .getByRole('button', { name: /S01 · Dialogue/ })
     .click();
+  active = {
+    id: 'running',
+    campaignId: campaign.id,
+    mode: 'videos',
+    status: 'RUNNING',
+    detail: 'Waiting for S01 video',
+  };
+  revision++;
+  await expect(preview.getByRole('button', { name: 'Retry S01' })).toBeDisabled();
+  await inspector.getByRole('tab', { name: 'Audio' }).click();
+  await expect(inspector.getByLabel('Voice for this shot’s next recording')).toBeEnabled();
+  await expect(inspector.getByRole('button', { name: 'Regenerate' })).toBeDisabled();
+  await inspector.getByRole('tab', { name: /Refs & prompt/ }).click();
+  await expect(inspector.getByLabel('H3 prompt')).toBeDisabled();
+  await root
+    .getByRole('region', { name: 'Shots list' })
+    .getByRole('button', { name: /S03 · Dialogue/ })
+    .click();
+  await inspector.getByRole('tab', { name: /Refs & prompt/ }).click();
+  await expect(inspector.getByLabel('H3 prompt')).toBeEnabled();
+  await inspector.getByLabel('H3 prompt').fill('Updated future shot');
+  await expect
+    .poll(() => lastVisualEdit)
+    .toMatchObject({ shotId: 'S03', after: { prompt: 'Updated future shot' } });
+  await expect(preview.getByRole('button', { name: 'Generate shot' })).toBeDisabled();
+  await page
+    .getByRole('navigation', { name: 'UGC workspace' })
+    .getByRole('button', { name: /Render Queue/ })
+    .click();
+  await expect(page.getByTestId('queue-shot-S01').getByRole('button', { name: 'Open shot' })).toBeEnabled();
+  await page.getByTestId('queue-shot-S01').getByRole('button', { name: 'Open shot' }).click();
+  await expect(inspector.getByRole('heading', { name: 'S01 · Inspector' })).toBeVisible();
+  active = null;
+  revision++;
   await expect(preview.getByRole('button', { name: 'Retry S01' })).toBeEnabled();
   await preview.getByRole('button', { name: 'Retry S01' }).click();
   await expect.poll(() => submitted).toMatchObject({ mode: 'shot', shotId: 'S01', campaignId: campaign.id });

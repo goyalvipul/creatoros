@@ -187,7 +187,11 @@ export function SmartEditor({
   return (
     <div className={styles.shell + ' space-y-4'} data-testid="ugc-final-edit">
       <div className={styles.finalGrid}>
-        <Card aria-label="Final video preview" className={styles.previewPanel + ' space-y-3'}>
+        <Card
+          aria-label="Final video preview"
+          className={styles.previewPanel + ' space-y-3'}
+          data-ugc-surface="paper"
+        >
           <CardTitle>Video preview</CardTitle>
           <div className={styles.tabs} aria-label="Preview mode">
             {(['original', 'proposed', 'optimized'] as const).map((mode) => (
@@ -337,7 +341,11 @@ export function SmartEditor({
             <p className="text-xs text-warn">Resolve the required shot checks before assembly.</p>
           )}
         </Card>
-        <Card aria-label="Smart Edit and cut protection" className={styles.smartPanel}>
+        <Card
+          aria-label="Smart Edit and cut protection"
+          className={styles.smartPanel}
+          data-ugc-surface="rail"
+        >
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
               <CardTitle>Smart Edit & cut protection</CardTitle>
@@ -418,7 +426,7 @@ export function SmartEditor({
             })}
           </div>
           {!!blockers.length && (
-            <details className="mt-3 rounded-lg border border-border p-2">
+            <details className="mt-3 rounded-lg border p-2" data-ugc-surface="controls">
               <summary className="cursor-pointer text-xs font-medium">
                 Assembly checks ({blockers.length})
               </summary>
@@ -461,7 +469,7 @@ export function SmartEditor({
             actions retain the full shot by default.
           </p>
         </Card>
-        <div className={styles.inspector + ' space-y-3'}>
+        <div className={styles.inspector + ' space-y-3 rounded-xl border p-3'} data-ugc-surface="subtle">
           <div className={styles.tabs} aria-label="Final edit inspector">
             {['Audio Mixer', 'Quality Report', 'Exports'].map((t) => (
               <Button
@@ -500,7 +508,7 @@ export function SmartEditor({
                 const r = report;
                 return (
                   <>
-                    <div className="grid grid-cols-3 gap-2 text-xs">
+                    <div className={styles.metrics + ' text-xs'}>
                       <div>
                         Duration
                         <br />
@@ -544,7 +552,7 @@ export function SmartEditor({
       </div>
       {timeline}
       {p && (
-        <Card>
+        <Card data-ugc-surface="rail">
           <CardTitle>Editable cut plan</CardTitle>
           <div className="my-2 flex flex-wrap gap-4 text-sm">
             <label className="flex gap-1">

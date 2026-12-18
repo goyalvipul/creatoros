@@ -1,3 +1,4 @@
+import { checkUgcSurfaces } from './ugc-surface-check';
 import { expect, test } from '@playwright/test';
 import { signIn } from './helpers';
 import { animationPresets } from '../../../packages/domain/src/animation';
@@ -151,6 +152,11 @@ test('render queue shows real states and adds narration to a silent Remotion sce
   const root = page.getByTestId('ugc-render-queue'),
     card = (id: string) => root.getByTestId('queue-shot-' + id);
   await expect(root).toBeVisible();
+  await checkUgcSurfaces(page, 'queue', [
+    card('S02'),
+    card('S03'),
+    card('S02').locator('[data-ugc-surface="controls"]').first(),
+  ]);
   await expect(card('S01').getByText('Render blocked by Windows security policy')).toBeVisible();
   await expect(card('S01').getByRole('button', { name: 'Inspect audio' })).toHaveCount(0);
   await expect(card('S03').getByText('Not submitted', { exact: true })).toBeVisible();

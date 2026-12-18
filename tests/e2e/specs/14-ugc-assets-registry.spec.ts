@@ -1,3 +1,4 @@
+import { checkUgcSurfaces } from './ugc-surface-check';
 import { expect, test } from '@playwright/test';
 import type { Campaign, Asset, ImagePlan } from '../../../packages/domain/src/ugc-model';
 import { signIn } from './helpers';
@@ -150,6 +151,7 @@ test('asset registry presents actual states and preserves image selection histor
   const registry = page.getByTestId('ugc-assets-registry'),
     card = (id: string) => registry.getByTestId('ugc-asset-' + id);
   await expect(registry).toBeVisible();
+  await checkUgcSurfaces(page, 'assets', [card('MEHAK'), card('P_FRONT'), card('S01_START')]);
   await expect(card('MEHAK').getByText('Selection history (2)')).toBeVisible();
   await expect(
     card('P_FRONT').getByRole('button', { name: /Generate with ChatGPT|Regenerate with ChatGPT/ }),

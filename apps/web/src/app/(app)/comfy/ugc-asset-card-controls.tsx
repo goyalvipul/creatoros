@@ -65,8 +65,16 @@ export function AssetSelectionHistory({
 }) {
   const versions = [...new Set([...(fileId ? [fileId] : []), ...(asset.versions ?? []).slice().reverse()])];
   if (!versions.length) return null;
+  // The main card already shows the selected image. Avoid repeating it when there is no alternate.
+  if (versions.length === 1 && versions[0] === fileId) {
+    return onHistory ? (
+      <button type="button" className="text-xs text-accent underline" onClick={onHistory}>
+        All versions
+      </button>
+    ) : null;
+  }
   return (
-    <div className="space-y-1.5">
+    <div className="space-y-1.5 rounded-lg border p-2" data-ugc-surface="subtle">
       <div className="flex flex-wrap items-center justify-between gap-1 text-xs">
         <span className="font-medium text-muted">Selection history ({versions.length})</span>
         {onHistory && (
@@ -166,7 +174,7 @@ export function AssetCardControls({
         onHistory={relevant.length || asset.versions?.length ? () => setHistory(true) : undefined}
       />
       {plan && (
-        <div className={styles.prompt + ' space-y-2'}>
+        <div className={styles.prompt + ' space-y-2'} data-ugc-surface="controls">
           <p className="text-xs font-semibold">
             {original
               ? 'Original product / SKU prompt'

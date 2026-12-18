@@ -594,6 +594,7 @@ export function CaptionStudio({
     <div
       role="group"
       aria-label="Caption template gallery"
+      data-ugc-surface="paper"
       className="min-w-0 space-y-3 rounded-xl border border-border p-3"
     >
       <div className="flex justify-between items-center">
@@ -658,10 +659,13 @@ export function CaptionStudio({
     </div>
   );
   return (
-    <Card className={styles.shell + ' min-w-0 space-y-4'} data-testid="ugc-captions">
+    <Card
+      className={styles.shell + ' min-w-0 space-y-4'}
+      data-testid="ugc-captions"
+      data-ugc-surface="subtle"
+    >
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-3">
         <div>
-          <p className="text-xs font-medium text-muted">06 · Post-production</p>
           <h2 className="mt-1 text-xl font-bold">Caption Studio</h2>
           <p className="mt-1 text-sm text-muted">
             Transcribe once. Style, preview and export without regenerating footage.
@@ -736,7 +740,7 @@ export function CaptionStudio({
             </div>
           </div>
           {error && <Notice tone="warn">{error}</Notice>}
-          <div className={styles.sourceBar + ' rounded-xl border border-border bg-panel p-3'}>
+          <div className={styles.sourceBar + ' rounded-xl border p-3'} data-ugc-surface="rail">
             <label className={label + ' min-w-0'}>
               Source video
               <select
@@ -781,6 +785,7 @@ export function CaptionStudio({
             <section
               aria-label="Live preview"
               data-testid="caption-preview-panel"
+              data-ugc-surface="paper"
               className={
                 'min-w-0 space-y-3 rounded-xl border border-border bg-panel p-3 ' +
                 (pinned ? 'xl:sticky xl:top-[5.5rem] xl:z-10' : '')
@@ -855,6 +860,7 @@ export function CaptionStudio({
               <fieldset
                 disabled={blocked}
                 aria-label="Caption editing controls"
+                data-ugc-surface="rail"
                 className="min-w-0 space-y-3 rounded-xl border border-border p-3"
               >
                 <div className={styles.captionTabs}>
@@ -972,7 +978,7 @@ export function CaptionStudio({
                         />{' '}
                         Automatic keyword emphasis
                       </label>
-                      <div className="space-y-2 rounded-lg border border-border p-3">
+                      <div className="space-y-2 rounded-lg border p-3" data-ugc-surface="controls">
                         <h3 className="text-sm font-semibold">Your creator presets</h3>
                         <select
                           aria-label="Saved caption preset"
@@ -1012,203 +1018,223 @@ export function CaptionStudio({
                   {tab === 'type' && (
                     <>
                       <h3 className="font-semibold">Typography & finish</h3>
-                      <div className={styles.gains}>
-                        <div className="col-span-2 space-y-2 rounded-lg border border-border p-3">
-                          <h4 className="font-semibold text-sm">Licensed custom font</h4>
-                          <p className="text-xs text-muted">
-                            Upload one WOFF2, TTF or OTF (256 KiB max). The font is embedded in this draft and
-                            saved presets. Bundled Indic fonts remain the fallback.
-                          </p>
-                          <input
-                            hidden
-                            type="file"
-                            ref={fontFile}
-                            accept=".woff2,.ttf,.otf"
-                            onChange={(e) => void uploadFont(e.target.files?.[0])}
-                          />
-                          <div className="flex flex-wrap gap-2">
-                            <Button size="sm" onClick={() => fontFile.current?.click()}>
-                              {fontLoading ? 'Checking font…' : 'Upload licensed font'}
-                            </Button>
-                            {design.customFont && (
-                              <Button size="sm" onClick={() => style({ customFont: undefined })}>
-                                Remove font
+                      <div className="space-y-2 rounded-lg border p-3" data-ugc-surface="paper">
+                        <h4 className="font-semibold text-sm">Font &amp; layout</h4>
+                        <div className={styles.gains}>
+                          <div
+                            className="col-span-full space-y-2 rounded-lg border p-3"
+                            data-ugc-surface="subtle"
+                          >
+                            <h4 className="font-semibold text-sm">Licensed custom font</h4>
+                            <p className="text-xs text-muted">
+                              Upload one WOFF2, TTF or OTF (256 KiB max). The font is embedded in this draft
+                              and saved presets. Bundled Indic fonts remain the fallback.
+                            </p>
+                            <input
+                              hidden
+                              type="file"
+                              ref={fontFile}
+                              accept=".woff2,.ttf,.otf"
+                              onChange={(e) => void uploadFont(e.target.files?.[0])}
+                            />
+                            <div className="flex flex-wrap gap-2">
+                              <Button size="sm" onClick={() => fontFile.current?.click()}>
+                                {fontLoading ? 'Checking font…' : 'Upload licensed font'}
                               </Button>
+                              {design.customFont && (
+                                <Button size="sm" onClick={() => style({ customFont: undefined })}>
+                                  Remove font
+                                </Button>
+                              )}
+                            </div>
+                            {design.customFont && (
+                              <label className={label}>
+                                {design.customFont.name}
+                                <select
+                                  className={field}
+                                  value={design.customFont.use}
+                                  onChange={(e) =>
+                                    style({
+                                      customFont: {
+                                        ...design.customFont!,
+                                        use: e.target.value as 'main' | 'accent' | 'both',
+                                      },
+                                    })
+                                  }
+                                >
+                                  <option value="main">Main words</option>
+                                  <option value="accent">Emphasis words</option>
+                                  <option value="both">All words</option>
+                                </select>
+                              </label>
                             )}
                           </div>
-                          {design.customFont && (
-                            <label className={label}>
-                              {design.customFont.name}
+                          {(['font', 'accentFont'] as const).map((k) => (
+                            <label key={k} className={label}>
+                              {k === 'font' ? 'Main font' : 'Emphasis font'}
                               <select
                                 className={field}
-                                value={design.customFont.use}
-                                onChange={(e) =>
-                                  style({
-                                    customFont: {
-                                      ...design.customFont!,
-                                      use: e.target.value as 'main' | 'accent' | 'both',
-                                    },
-                                  })
-                                }
+                                value={design[k]}
+                                onChange={(e) => style({ [k]: e.target.value })}
                               >
-                                <option value="main">Main words</option>
-                                <option value="accent">Emphasis words</option>
-                                <option value="both">All words</option>
+                                {captionFonts.map((f) => (
+                                  <option key={f}>{f}</option>
+                                ))}
                               </select>
                             </label>
-                          )}
+                          ))}
+                          {(['weight', 'accentWeight'] as const).map((k) => (
+                            <label key={k} className={label}>
+                              {k === 'weight' ? 'Font weight' : 'Emphasis weight'}
+                              <select
+                                className={field}
+                                value={design[k]}
+                                onChange={(e) => style({ [k]: e.target.value })}
+                              >
+                                <option value="400">Regular</option>
+                                <option value="700">Bold</option>
+                                <option value="900">Black (where available)</option>
+                              </select>
+                            </label>
+                          ))}
+                          <label className={label}>
+                            Capitalization
+                            <select
+                              className={field}
+                              value={design.capitalization}
+                              onChange={(e) =>
+                                style({ capitalization: e.target.value as CaptionDesign['capitalization'] })
+                              }
+                            >
+                              <option value="original">As spoken</option>
+                              <option value="uppercase">UPPERCASE</option>
+                              <option value="lowercase">lowercase</option>
+                            </select>
+                          </label>
+                          <label className={label}>
+                            Alignment
+                            <select
+                              className={field}
+                              value={design.align}
+                              onChange={(e) => style({ align: e.target.value as CaptionDesign['align'] })}
+                            >
+                              <option>left</option>
+                              <option>center</option>
+                              <option>right</option>
+                            </select>
+                          </label>
+                          <Range
+                            name="Font size"
+                            value={design.size}
+                            min={24}
+                            max={160}
+                            onChange={(size) => style({ size })}
+                          />
+                          <Range
+                            name="Letter spacing"
+                            value={design.letterSpacing}
+                            min={-3}
+                            max={12}
+                            step={0.5}
+                            onChange={(letterSpacing) => style({ letterSpacing })}
+                          />
+                          <Range
+                            name="Line height"
+                            value={design.lineHeight}
+                            min={0.9}
+                            max={1.8}
+                            step={0.05}
+                            onChange={(lineHeight) => style({ lineHeight })}
+                          />
                         </div>
-                        {(['font', 'accentFont'] as const).map((k) => (
-                          <label key={k} className={label}>
-                            {k === 'font' ? 'Main font' : 'Emphasis font'}
-                            <select
-                              className={field}
-                              value={design[k]}
-                              onChange={(e) => style({ [k]: e.target.value })}
-                            >
-                              {captionFonts.map((f) => (
-                                <option key={f}>{f}</option>
-                              ))}
-                            </select>
+                      </div>
+                      <div className="space-y-2 rounded-lg border p-3" data-ugc-surface="paper">
+                        <h4 className="font-semibold text-sm">Color &amp; effects</h4>
+                        <div className={styles.gains}>
+                          <Range
+                            name="Outline thickness"
+                            value={design.strokeWidth}
+                            min={0}
+                            max={12}
+                            step={0.5}
+                            onChange={(strokeWidth) => style({ strokeWidth })}
+                          />
+                          <Color name="Text" value={design.color} onChange={(color) => style({ color })} />
+                          <Color
+                            name="Highlight"
+                            value={design.highlight}
+                            onChange={(highlight) => style({ highlight })}
+                          />
+                          <Color
+                            name="Outline"
+                            value={design.stroke}
+                            onChange={(stroke) => style({ stroke })}
+                          />
+                          <Color
+                            name="Shadow"
+                            value={design.shadow}
+                            onChange={(shadow) => style({ shadow })}
+                          />
+                          <Range
+                            name="Shadow blur"
+                            value={design.shadowBlur}
+                            min={0}
+                            max={40}
+                            onChange={(shadowBlur) => style({ shadowBlur })}
+                          />
+                          <Range
+                            name="Glow"
+                            value={design.glow}
+                            min={0}
+                            max={40}
+                            onChange={(glow) => style({ glow })}
+                          />
+                        </div>
+                      </div>
+                      <div className="space-y-2 rounded-lg border p-3" data-ugc-surface="paper">
+                        <h4 className="font-semibold text-sm">Background &amp; emphasis</h4>
+                        <div className={styles.gains}>
+                          <Color
+                            name="Background"
+                            value={design.background}
+                            onChange={(background) => style({ background })}
+                          />
+                          <Range
+                            name="Background opacity"
+                            value={design.backgroundOpacity}
+                            min={0}
+                            max={1}
+                            step={0.05}
+                            onChange={(backgroundOpacity) => style({ backgroundOpacity })}
+                          />
+                          <Range
+                            name="Background padding"
+                            value={design.padding}
+                            min={0}
+                            max={45}
+                            onChange={(padding) => style({ padding })}
+                          />
+                          <Range
+                            name="Corner radius"
+                            value={design.radius}
+                            min={0}
+                            max={60}
+                            onChange={(radius) => style({ radius })}
+                          />
+                          <label className="flex items-center gap-2 text-xs">
+                            <input
+                              type="checkbox"
+                              checked={design.gradient}
+                              onChange={(e) => style({ gradient: e.target.checked })}
+                            />{' '}
+                            Gradient emphasis
                           </label>
-                        ))}
-                        {(['weight', 'accentWeight'] as const).map((k) => (
-                          <label key={k} className={label}>
-                            {k === 'weight' ? 'Font weight' : 'Emphasis weight'}
-                            <select
-                              className={field}
-                              value={design[k]}
-                              onChange={(e) => style({ [k]: e.target.value })}
-                            >
-                              <option value="400">Regular</option>
-                              <option value="700">Bold</option>
-                              <option value="900">Black (where available)</option>
-                            </select>
-                          </label>
-                        ))}
-                        <label className={label}>
-                          Capitalization
-                          <select
-                            className={field}
-                            value={design.capitalization}
-                            onChange={(e) =>
-                              style({ capitalization: e.target.value as CaptionDesign['capitalization'] })
-                            }
-                          >
-                            <option value="original">As spoken</option>
-                            <option value="uppercase">UPPERCASE</option>
-                            <option value="lowercase">lowercase</option>
-                          </select>
-                        </label>
-                        <label className={label}>
-                          Alignment
-                          <select
-                            className={field}
-                            value={design.align}
-                            onChange={(e) => style({ align: e.target.value as CaptionDesign['align'] })}
-                          >
-                            <option>left</option>
-                            <option>center</option>
-                            <option>right</option>
-                          </select>
-                        </label>
-                        <Range
-                          name="Font size"
-                          value={design.size}
-                          min={24}
-                          max={160}
-                          onChange={(size) => style({ size })}
-                        />
-                        <Range
-                          name="Letter spacing"
-                          value={design.letterSpacing}
-                          min={-3}
-                          max={12}
-                          step={0.5}
-                          onChange={(letterSpacing) => style({ letterSpacing })}
-                        />
-                        <Range
-                          name="Line height"
-                          value={design.lineHeight}
-                          min={0.9}
-                          max={1.8}
-                          step={0.05}
-                          onChange={(lineHeight) => style({ lineHeight })}
-                        />
-                        <Range
-                          name="Outline thickness"
-                          value={design.strokeWidth}
-                          min={0}
-                          max={12}
-                          step={0.5}
-                          onChange={(strokeWidth) => style({ strokeWidth })}
-                        />
-                        <Color name="Text" value={design.color} onChange={(color) => style({ color })} />
-                        <Color
-                          name="Highlight"
-                          value={design.highlight}
-                          onChange={(highlight) => style({ highlight })}
-                        />
-                        <Color
-                          name="Outline"
-                          value={design.stroke}
-                          onChange={(stroke) => style({ stroke })}
-                        />
-                        <Color name="Shadow" value={design.shadow} onChange={(shadow) => style({ shadow })} />
-                        <Range
-                          name="Shadow blur"
-                          value={design.shadowBlur}
-                          min={0}
-                          max={40}
-                          onChange={(shadowBlur) => style({ shadowBlur })}
-                        />
-                        <Range
-                          name="Glow"
-                          value={design.glow}
-                          min={0}
-                          max={40}
-                          onChange={(glow) => style({ glow })}
-                        />
-                        <Color
-                          name="Background"
-                          value={design.background}
-                          onChange={(background) => style({ background })}
-                        />
-                        <Range
-                          name="Background opacity"
-                          value={design.backgroundOpacity}
-                          min={0}
-                          max={1}
-                          step={0.05}
-                          onChange={(backgroundOpacity) => style({ backgroundOpacity })}
-                        />
-                        <Range
-                          name="Background padding"
-                          value={design.padding}
-                          min={0}
-                          max={45}
-                          onChange={(padding) => style({ padding })}
-                        />
-                        <Range
-                          name="Corner radius"
-                          value={design.radius}
-                          min={0}
-                          max={60}
-                          onChange={(radius) => style({ radius })}
-                        />
-                        <label className="flex items-center gap-2 text-xs">
-                          <input
-                            type="checkbox"
-                            checked={design.gradient}
-                            onChange={(e) => style({ gradient: e.target.checked })}
-                          />{' '}
-                          Gradient emphasis
-                        </label>
-                        <Color
-                          name="Gradient end"
-                          value={design.gradientEnd}
-                          onChange={(gradientEnd) => style({ gradientEnd })}
-                        />
+                          <Color
+                            name="Gradient end"
+                            value={design.gradientEnd}
+                            onChange={(gradientEnd) => style({ gradientEnd })}
+                          />
+                        </div>
                       </div>
                       <p className="text-xs text-muted">
                         Text automatically fits the frame. Hindi and Punjabi words use the corresponding
@@ -1241,7 +1267,7 @@ export function CaptionStudio({
                           </Button>
                         </div>
                       </div>
-                      <div className="rounded-lg border border-border p-3 space-y-2">
+                      <div className="rounded-lg border p-3 space-y-2" data-ugc-surface="paper">
                         <div className="flex items-center justify-between gap-2">
                           <div>
                             <h4 className="font-semibold text-sm">Filler-word candidates</h4>
@@ -1309,7 +1335,7 @@ export function CaptionStudio({
                         {spec.words.slice(wordPage * 20, wordPage * 20 + 20).map((w, i) => {
                           const j = wordPage * 20 + i;
                           return (
-                            <div key={j} className="rounded-lg border border-border p-2 space-y-2">
+                            <div key={j} className="rounded-lg border p-2 space-y-2" data-ugc-surface="paper">
                               <div className="flex items-center gap-2">
                                 <button
                                   type="button"
@@ -1519,7 +1545,7 @@ export function CaptionStudio({
                   )}
                   {tab === 'advanced' && (
                     <>
-                      <div className="rounded-xl border border-border p-3 space-y-3">
+                      <div className="rounded-xl border p-3 space-y-3" data-ugc-surface="paper">
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div>
                             <h3 className="font-semibold">Depth Layer</h3>
@@ -1599,7 +1625,7 @@ export function CaptionStudio({
                           on product shots before rendering.
                         </p>
                       </div>
-                      <div className="rounded-xl border border-border p-3 space-y-3">
+                      <div className="rounded-xl border p-3 space-y-3" data-ugc-surface="paper">
                         <h3 className="font-semibold">Speaker detection &amp; styles</h3>
                         <label className={label}>
                           Expected speaker count
@@ -1774,7 +1800,7 @@ export function CaptionStudio({
                   )}
                   {tab === 'language' && (
                     <>
-                      <div className="rounded-xl border border-border p-3 space-y-3">
+                      <div className="rounded-xl border p-3 space-y-3" data-ugc-surface="paper">
                         <h3 className="font-semibold">Vocabulary &amp; pronunciation hints</h3>
                         <p className="text-xs text-muted">
                           Preferred spelling is sent to local Whisper as a hint. Apply dictionary corrects
@@ -1848,7 +1874,7 @@ export function CaptionStudio({
                           </div>
                         ))}
                       </div>
-                      <div className="rounded-xl border border-border p-3 space-y-3">
+                      <div className="rounded-xl border p-3 space-y-3" data-ugc-surface="paper">
                         <h3 className="font-semibold">Translation &amp; bilingual captions</h3>
                         <p className="text-xs text-muted">
                           Translated subtitles use phrase-level timing, not invented word timings. Editing
@@ -1961,7 +1987,7 @@ export function CaptionStudio({
                 </div>
               </fieldset>
               {results.length > 0 && (
-                <div className="border-t border-border pt-3">
+                <div className="rounded-xl border p-3" data-ugc-surface="paper">
                   <h3 className="font-semibold">Captioned exports ({results.length})</h3>
                   {results.map((e) => (
                     <div

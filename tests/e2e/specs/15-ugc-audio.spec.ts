@@ -1,3 +1,4 @@
+import { checkUgcSurfaces } from './ugc-surface-check';
 import { expect, test } from '@playwright/test';
 import { signIn } from './helpers';
 import type { Campaign, Shot } from '../../../packages/domain/src/ugc-model';
@@ -158,6 +159,12 @@ test('audio studio shows real recording states, plays and compares takes, and pr
   const root = page.getByTestId('ugc-audio-studio'),
     card = (id: string) => root.getByTestId('audio-shot-' + id);
   await expect(root).toBeVisible();
+  await checkUgcSurfaces(page, 'audio', [
+    root.locator('[data-ugc-surface="rail"]').first(),
+    card('S01'),
+    card('S01').locator('[data-ugc-surface="script"]'),
+    root.getByRole('region', { name: 'Campaign voice consistency' }),
+  ]);
   await expect(root.getByText('Mixed voices', { exact: true })).toBeVisible();
   await expect(card('S01').getByText('Ready · 1000 ms', { exact: true })).toBeVisible();
   await expect(card('S02').getByText('Too long', { exact: true })).toBeVisible();

@@ -27,6 +27,7 @@ import assetStyles from './ugc-assets.module.css';
 import audioStyles from './ugc-audio.module.css';
 import queueStyles from './ugc-queue.module.css';
 import postStyles from './ugc-post.module.css';
+import surfaces from './ugc-surfaces.module.css';
 import { queueStatus, finalAudioLabel, pendingQueueShot } from './ugc-queue-ui';
 import { RecordingPlayer, recordingIdentity, recordingStatus } from './ugc-audio-ui';
 import { api, ApiError, post, useApi } from '@/lib/api';
@@ -1242,7 +1243,11 @@ export function UgcV2Studio({
     const mismatches = entries.filter((e) => e.rendered && e.rendered !== e.s.voiceJob);
     const matched = entries.length > 0 && keys.size === 1 && !unknown && !mismatches.length;
     return (
-      <section className={audioStyles.panel + ' space-y-3'} aria-label="Campaign voice consistency">
+      <section
+        className={audioStyles.panel + ' space-y-3'}
+        aria-label="Campaign voice consistency"
+        data-ugc-surface="controls"
+      >
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-sm font-semibold">Campaign consistency</h3>
           <StatusPill
@@ -1346,7 +1351,7 @@ export function UgcV2Studio({
     return (
       <div className="my-2 space-y-2">
         {compact ? (
-          <details className={audioStyles.metadata}>
+          <details className={audioStyles.metadata} data-ugc-surface="controls">
             <summary className="cursor-pointer break-words text-xs font-medium">
               Voice override &amp; worker metadata{' '}
               {audio(x)?.workerId
@@ -1453,7 +1458,7 @@ export function UgcV2Studio({
   }
   if (!loaded) return <p>Loading V2 campaigns…</p>;
   return (
-    <div className="min-w-0 space-y-3 p-2 sm:p-3">
+    <div className={surfaces.scope + ' min-w-0 space-y-3 p-2 sm:p-3'}>
       <div className="flex items-center justify-between">
         <div>
           <h2 className="text-xl font-semibold">UGC Studio</h2>
@@ -2492,7 +2497,7 @@ export function UgcV2Studio({
             )}
             {tab === 'Assets' && (
               <div className={assetStyles.registry + ' space-y-4'} data-testid="ugc-assets-registry">
-                <Card>
+                <Card data-ugc-surface="rail">
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div className="min-w-0">
                       <h3 className="text-lg font-semibold">Asset Registry</h3>
@@ -2593,7 +2598,7 @@ export function UgcV2Studio({
                       />
                     )}
 
-                    <details className="rounded-lg border border-border bg-panel2 p-3">
+                    <details className="rounded-lg border border-border p-3" data-ugc-surface="controls">
                       <summary className="cursor-pointer text-xs font-medium">
                         <FolderOpen size={14} className="mr-1 inline" aria-hidden="true" /> Asset tools ·
                         recover prompts, match filenames, add slots
@@ -2656,7 +2661,10 @@ export function UgcV2Studio({
                         )}
                       </div>
                     </details>
-                    <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-lg border p-2"
+                      data-ugc-surface="paper"
+                    >
                       <div className="flex flex-wrap items-center gap-1" aria-label="Filter assets">
                         {['All', 'Creator', 'Product', 'Shot frames', 'Needs attention'].map((f) => {
                           const match = (a: Campaign['assets'][number]) =>
@@ -2727,7 +2735,19 @@ export function UgcV2Studio({
                       const status = assetStatus(id, jobs);
                       const activeJob = jobs.find(activeAssetJob);
                       return (
-                        <article key={a.id} className={assetStyles.card} data-testid={'ugc-asset-' + a.id}>
+                        <article
+                          key={a.id}
+                          className={assetStyles.card}
+                          data-testid={'ugc-asset-' + a.id}
+                          data-ugc-interactive
+                          data-ugc-surface={
+                            a.kind === 'creator_reference'
+                              ? 'paper'
+                              : a.kind.includes('product')
+                                ? 'subtle'
+                                : 'rail'
+                          }
+                        >
                           <div className="flex flex-wrap items-start justify-between gap-2">
                             <div className="min-w-0 flex-1">
                               <h3 className="break-all text-sm font-semibold">{a.id}</h3>
@@ -2879,7 +2899,7 @@ export function UgcV2Studio({
               <div className={audioStyles.shell} data-testid="ugc-audio-studio" data-ugc-audio-scope>
                 <div className={audioStyles.grid}>
                   <aside aria-label="VoiceStudio identity and consistency" className="min-w-0 space-y-4">
-                    <section className={audioStyles.panel + ' space-y-3'}>
+                    <section className={audioStyles.panel + ' space-y-3'} data-ugc-surface="rail">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <h3 className="text-sm font-semibold">VoiceStudio identity</h3>
                         <StatusPill
@@ -2907,62 +2927,65 @@ export function UgcV2Studio({
                     {voiceConsistency(c)}
                   </aside>
                   <section aria-label="VoiceStudio recordings" className="min-w-0 space-y-3">
-                    <div className="flex flex-wrap items-start justify-between gap-2">
-                      <div>
-                        <h3 className="text-lg font-semibold">
-                          VoiceStudio recordings ({c.shots.length} shots)
-                        </h3>
-                        <p className="mt-1 text-xs text-muted">
-                          {audioReady}/{c.shots.filter(needsVoice).length} required recordings ready
-                        </p>
-                      </div>
-                      <Button
-                        size="sm"
-                        variant="primary"
-                        disabled={
-                          disabled ||
-                          !c.shots.some((x) => needsVoice(x) && !x.voiceJob && x.script.trim()) ||
-                          c.shots
-                            .filter(needsVoice)
-                            .some(
-                              (x) =>
-                                (x.voiceJob && !ready(x)) ||
-                                !x.script.trim() ||
-                                (!x.voiceJob && (!voice(c, x).w?.available || !voice(c, x).v)) ||
-                                !!(x.speechCandidate && !x.speechCandidate.jobId) ||
-                                !!(x.voiceRequest && !x.voiceJob && !x.voiceAdmission),
-                            )
-                        }
-                        onClick={() => void run('Generating missing speech', () => generateAudio(c.id))}
-                      >
-                        <RefreshCw size={14} aria-hidden="true" /> Generate missing audio
-                      </Button>
-                    </div>
-                    <p className="text-xs text-muted">
-                      Generate missing speech without replacing existing recordings. Use Regenerate on a shot
-                      to compare a new take.
-                    </p>
-                    {speech.error && (
-                      <Notice tone="bad">Recording status unavailable: {speech.error.message}</Notice>
-                    )}
-                    <div className="flex flex-wrap gap-1" aria-label="Filter recordings">
-                      {(['All', 'Needs attention'] as const).map((f) => (
+                    <div className="rounded-xl border p-3 space-y-2" data-ugc-surface="rail">
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div>
+                          <h3 className="text-lg font-semibold">
+                            VoiceStudio recordings ({c.shots.length} shots)
+                          </h3>
+                          <p className="mt-1 text-xs text-muted">
+                            {audioReady}/{c.shots.filter(needsVoice).length} required recordings ready
+                          </p>
+                        </div>
                         <Button
-                          key={f}
                           size="sm"
-                          variant={audioFilter === f ? 'primary' : 'ghost'}
-                          aria-pressed={audioFilter === f}
-                          onClick={() => setAudioFilter(f)}
+                          variant="primary"
+                          disabled={
+                            disabled ||
+                            !c.shots.some((x) => needsVoice(x) && !x.voiceJob && x.script.trim()) ||
+                            c.shots
+                              .filter(needsVoice)
+                              .some(
+                                (x) =>
+                                  (x.voiceJob && !ready(x)) ||
+                                  !x.script.trim() ||
+                                  (!x.voiceJob && (!voice(c, x).w?.available || !voice(c, x).v)) ||
+                                  !!(x.speechCandidate && !x.speechCandidate.jobId) ||
+                                  !!(x.voiceRequest && !x.voiceJob && !x.voiceAdmission),
+                              )
+                          }
+                          onClick={() => void run('Generating missing speech', () => generateAudio(c.id))}
                         >
-                          {f} (
-                          {f === 'All'
-                            ? c.shots.length
-                            : c.shots.filter(
-                                (x) => (needsVoice(x) && !ready(x)) || !!x.speechCandidate || !!x.audioDirty,
-                              ).length}
-                          )
+                          <RefreshCw size={14} aria-hidden="true" /> Generate missing audio
                         </Button>
-                      ))}
+                      </div>
+                      <p className="text-xs text-muted">
+                        Generate missing speech without replacing existing recordings. Use Regenerate on a
+                        shot to compare a new take.
+                      </p>
+                      {speech.error && (
+                        <Notice tone="bad">Recording status unavailable: {speech.error.message}</Notice>
+                      )}
+                      <div className="flex flex-wrap gap-1" aria-label="Filter recordings">
+                        {(['All', 'Needs attention'] as const).map((f) => (
+                          <Button
+                            key={f}
+                            size="sm"
+                            variant={audioFilter === f ? 'primary' : 'ghost'}
+                            aria-pressed={audioFilter === f}
+                            onClick={() => setAudioFilter(f)}
+                          >
+                            {f} (
+                            {f === 'All'
+                              ? c.shots.length
+                              : c.shots.filter(
+                                  (x) =>
+                                    (needsVoice(x) && !ready(x)) || !!x.speechCandidate || !!x.audioDirty,
+                                ).length}
+                            )
+                          </Button>
+                        ))}
+                      </div>
                     </div>
                     {c.shots
                       .filter(
@@ -2980,6 +3003,7 @@ export function UgcV2Studio({
                           <article
                             key={x.id}
                             className={audioStyles.panel + ' space-y-3'}
+                            data-ugc-surface="paper"
                             data-testid={'audio-shot-' + x.id}
                           >
                             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -2997,11 +3021,14 @@ export function UgcV2Studio({
                               </div>
                               {(needsVoice(x) || !!x.voiceJob || !!x.script.trim()) && retakeButton(c, x)}
                             </div>
-                            <p className="whitespace-pre-wrap break-words text-sm leading-relaxed">
+                            <p
+                              data-ugc-surface="script"
+                              className="rounded-lg border p-3 whitespace-pre-wrap break-words text-sm leading-relaxed"
+                            >
                               {x.script || 'No spoken line.'}
                             </p>
                             {!x.voiceJob && !x.voiceRequest && needsVoice(x) && (
-                              <details className={audioStyles.metadata}>
+                              <details className={audioStyles.metadata} data-ugc-surface="controls">
                                 <summary className="cursor-pointer text-xs font-medium">Edit script</summary>
                                 <Textarea
                                   aria-label={'Script for ' + x.id}
@@ -3212,6 +3239,7 @@ export function UgcV2Studio({
                         key={x.id}
                         data-testid={'queue-shot-' + x.id}
                         className={queueStyles.card}
+                        data-ugc-surface="rail"
                         data-tone={status.tone}
                       >
                         <div className="flex flex-wrap items-start justify-between gap-3">
@@ -3281,7 +3309,7 @@ export function UgcV2Studio({
                           </p>
                         )}
                         <div className={queueStyles.audio}>
-                          <div className="min-w-0 space-y-2">
+                          <div className="min-w-0 space-y-2 rounded-lg border p-3" data-ugc-surface="paper">
                             <div className="flex flex-wrap items-center gap-2">
                               <b className="text-sm">Scene audio</b>
                               <StatusPill
@@ -3383,7 +3411,10 @@ export function UgcV2Studio({
                               </p>
                             )}
                           </div>
-                          <div className="min-w-0 space-y-2">
+                          <div
+                            className="min-w-0 space-y-2 rounded-lg border p-3"
+                            data-ugc-surface="controls"
+                          >
                             <b className="text-sm">Continuity</b>
                             <div className={queueStyles.details + ' space-y-2 text-xs'}>
                               {(() => {
@@ -3423,7 +3454,7 @@ export function UgcV2Studio({
                               </Button>
                             </div>
                             {x.animationJob && status.tone === 'success' && (
-                              <details className={queueStyles.details}>
+                              <details className={queueStyles.details} data-ugc-surface="controls">
                                 <summary className="cursor-pointer text-xs font-medium">
                                   Preview animation (visual only)
                                 </summary>
@@ -3467,34 +3498,37 @@ export function UgcV2Studio({
                   ).length;
                   return (
                     <section aria-label="H3 render jobs" className="min-w-0 space-y-3">
-                      <div className="flex flex-wrap items-start justify-between gap-2">
-                        <div>
-                          <h3 className="text-base font-semibold">H3 render jobs</h3>
-                          <p className="text-xs text-muted">
-                            Pending H3 and Remotion scenes; failed takes can be retried individually.
-                          </p>
-                        </div>
-                        <Button
-                          size="sm"
-                          variant="primary"
-                          disabled={disabled || !pending || !!blockers.length}
-                          onClick={() => void run('Submitting pending renders', () => renderAll(c.id))}
-                        >
-                          Submit all pending ({pending})
-                        </Button>
-                      </div>
-                      <div aria-label="Filter renders" className="flex flex-wrap gap-1">
-                        {filters.map((f) => (
+                      <div data-ugc-surface="rail" className="rounded-xl border p-3 space-y-2">
+                        <div className="flex flex-wrap items-start justify-between gap-2">
+                          <div>
+                            <h3 className="text-base font-semibold">H3 render jobs</h3>
+                            <p className="text-xs text-muted">
+                              Pending H3 and Remotion scenes; failed takes can be retried individually.
+                            </p>
+                          </div>
                           <Button
-                            key={f}
                             size="sm"
-                            variant={queueFilter === f ? 'primary' : 'ghost'}
-                            aria-pressed={queueFilter === f}
-                            onClick={() => setQueueFilter(f)}
+                            variant="primary"
+                            disabled={disabled || !pending || !!blockers.length}
+                            onClick={() => void run('Submitting pending renders', () => renderAll(c.id))}
                           >
-                            {f === 'All' ? 'All H3 jobs' : f} ({h3Shots.filter((x) => matches(x, f)).length})
+                            Submit all pending ({pending})
                           </Button>
-                        ))}
+                        </div>
+                        <div aria-label="Filter renders" className="flex flex-wrap gap-1">
+                          {filters.map((f) => (
+                            <Button
+                              key={f}
+                              size="sm"
+                              variant={queueFilter === f ? 'primary' : 'ghost'}
+                              aria-pressed={queueFilter === f}
+                              onClick={() => setQueueFilter(f)}
+                            >
+                              {f === 'All' ? 'All H3 jobs' : f} ({h3Shots.filter((x) => matches(x, f)).length}
+                              )
+                            </Button>
+                          ))}
+                        </div>
                       </div>
                       {h3Shots
                         .filter((x) => matches(x, queueFilter))
@@ -3508,6 +3542,7 @@ export function UgcV2Studio({
                               key={x.id}
                               data-testid={'queue-shot-' + x.id}
                               className={queueStyles.card}
+                              data-ugc-surface="paper"
                               data-tone={status.tone}
                             >
                               <div className="flex flex-wrap items-start justify-between gap-2">
@@ -3587,7 +3622,10 @@ export function UgcV2Studio({
                                   assembly.
                                 </p>
                               )}
-                              <div className="flex flex-wrap gap-2">
+                              <div
+                                className="flex flex-wrap gap-2 rounded-lg border p-2"
+                                data-ugc-surface="subtle"
+                              >
                                 <StatusPill
                                   status={{
                                     label: !needsVoice(x)
@@ -3606,7 +3644,7 @@ export function UgcV2Studio({
                                 />
                               </div>
                               {j?.status === 'SUCCEEDED' && inspectionResult(c, x)}
-                              <details className={queueStyles.details}>
+                              <details className={queueStyles.details} data-ugc-surface="controls">
                                 <summary className="cursor-pointer text-xs font-medium">
                                   Verification checks &amp; job receipt{' '}
                                   {x.job ? '(' + x.job.slice(0, 8) + '…)' : ''}
@@ -3705,7 +3743,7 @@ export function UgcV2Studio({
                   audioMixer={
                     <fieldset disabled={disabled} className="min-w-0">
                       {' '}
-                      <Card>
+                      <Card data-ugc-surface="rail">
                         <CardTitle>Final edit · audio tracks</CardTitle>
                         <p className="text-xs text-muted">
                           Choose how every clip contributes audio. Locked narration should normally retain
@@ -3728,6 +3766,7 @@ export function UgcV2Studio({
                             <div
                               key={x.id}
                               className={postStyles.mixerCard + ' space-y-2'}
+                              data-ugc-surface="paper"
                               data-selected={x.id === s.id}
                             >
                               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -3965,7 +4004,7 @@ export function UgcV2Studio({
                     </>
                   }
                 />
-                <details className="rounded-xl border border-border bg-panel p-3">
+                <details className="rounded-xl border p-3" data-ugc-surface="controls">
                   <summary className="cursor-pointer text-sm font-semibold">
                     Creative post-production · Remotion, overlays &amp; animation
                   </summary>

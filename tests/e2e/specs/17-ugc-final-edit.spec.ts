@@ -1,3 +1,4 @@
+import { checkUgcSurfaces } from './ugc-surface-check';
 import { expect, test } from '@playwright/test';
 import { signIn } from './helpers';
 import { smartFingerprint, type Campaign } from '../../../packages/domain/src/ugc-model';
@@ -92,6 +93,11 @@ test('Final Edit shows preview-first layout, live readiness, editable mixer, pro
   await expect(preview.getByText('Reference frame only · not rendered footage.')).toBeVisible();
   await expect(smart.getByText('Render failed', { exact: true })).toBeVisible();
   await expect(preview.getByRole('button', { name: 'Assemble original preview' })).toBeDisabled();
+  await checkUgcSurfaces(page, 'final-edit', [
+    preview,
+    smart,
+    root.locator('[data-ugc-surface="subtle"]').first(),
+  ]);
   await expect(smart.getByRole('button', { name: 'Analyze footage' })).toBeDisabled();
   await preview.getByRole('button', { name: 'Optimized', exact: true }).click();
   await expect(preview.getByText(/Apply smart edit to produce/)).toBeVisible();

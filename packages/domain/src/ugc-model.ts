@@ -1163,3 +1163,26 @@ export function reconcileAssetChanges(before: Campaign, after: Campaign): Campai
   });
   return { ...after, assets, shots, review: [] };
 }
+
+/** Visual-only draft edits can be committed without changing any admitted render or speech receipt. */
+export type UgcRunLock = { campaignId: string; status: string; mode?: string; shotId?: string };
+export function canEditUgcVisualDraft(run: UgcRunLock | null | undefined, c: Campaign, shot: Shot): boolean {
+  if (shot.type !== 'h3' || shot.job || shot.pending) return false;
+  if (!run || !['QUEUED', 'RUNNING'].includes(run.status) || run.campaignId !== c.id) return true;
+  if (run.mode === 'shot' && run.shotId === shot.id) return false;
+  return ['videos', 'complete', 'shot'].includes(run.mode ?? '');
+}
+export function ugcVisualDraft(shot: Shot) {
+  return { prompt: shot.prompt, references: shot.references, binding: shot.binding };
+}
+
+/** Changing the profile for a *future* recording never replaces the selected audio receipt. */
+export function canEditUgcNextVoice(run: UgcRunLock | null | undefined, c: Campaign, shot: Shot): boolean {
+  if (!shot.voiceJob || shot.pending || (shot.speechCandidate && !shot.speechCandidate.jobId)) return false;
+  return (
+    !run ||
+    !['QUEUED', 'RUNNING'].includes(run.status) ||
+    run.campaignId !== c.id ||
+    !(run.mode === 'retake' && run.shotId === shot.id)
+  );
+}

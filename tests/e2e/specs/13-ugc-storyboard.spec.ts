@@ -11,12 +11,14 @@ test('storyboard uses live shot state, accessible inspector tabs and responsive 
     workerId = '55555555-5555-4555-8555-555555555555';
   let revision = 1,
     submitted: unknown;
+  let active: { id: string; campaignId: string; mode: string; status: string; detail: string } | null = null;
+  let lastVisualEdit: unknown;
   const campaign: Campaign = {
     id: 'storyboard-fixture',
     brand: 'Fixture',
     product: 'Cream',
     creator: 'Mehak',
-    duration: 12,
+    duration: 18,
     projectId,
     videoWorker: workerId,
     source: {},
@@ -50,6 +52,21 @@ test('storyboard uses live shot state, accessible inspector tabs and responsive 
         photo: 'START',
         references: [],
       },
+      {
+        id: 'S03',
+        type: 'h3',
+        mode: 'dialogue',
+        startSec: 12,
+        endSec: 18,
+        durationSec: 6,
+        script: 'Next line',
+        prompt: 'Next shot',
+        firstFrame: 'START',
+        references: [{ asset_id: 'START', role: 'Opening frame', target: 'start_frame', order: 1 }],
+        voiceJob: voiceId,
+        audioSource: 'voice',
+        audioLock: true,
+      },
     ],
   };
   const jobs = [
@@ -65,12 +82,13 @@ test('storyboard uses live shot state, accessible inspector tabs and responsive 
   const reply = () => ({
     revision,
     campaignsJson: JSON.stringify([campaign]),
-    run: null,
+    run: active,
     exports: [],
     animationJobs: [],
   });
   await page.route('**/api/v1/comfy/ugc/workspaces/*', async (route) => {
     if (route.request().method() === 'PUT') {
+      lastVisualEdit = route.request().postDataJSON().visualEdit;
       Object.assign(campaign, JSON.parse(route.request().postDataJSON().campaignsJson)[0]);
       revision++;
     }
@@ -151,6 +169,40 @@ test('storyboard uses live shot state, accessible inspector tabs and responsive 
     .getByRole('region', { name: 'Shots list' })
     .getByRole('button', { name: /S01 · Dialogue/ })
     .click();
+  active = {
+    id: 'running',
+    campaignId: campaign.id,
+    mode: 'videos',
+    status: 'RUNNING',
+    detail: 'Waiting for S01 video',
+  };
+  revision++;
+  await expect(preview.getByRole('button', { name: 'Retry S01' })).toBeDisabled();
+  await inspector.getByRole('tab', { name: 'Audio' }).click();
+  await expect(inspector.getByLabel('Voice for this shot’s next recording')).toBeEnabled();
+  await expect(inspector.getByRole('button', { name: 'Regenerate' })).toBeDisabled();
+  await inspector.getByRole('tab', { name: /Refs & prompt/ }).click();
+  await expect(inspector.getByLabel('H3 prompt')).toBeDisabled();
+  await root
+    .getByRole('region', { name: 'Shots list' })
+    .getByRole('button', { name: /S03 · Dialogue/ })
+    .click();
+  await inspector.getByRole('tab', { name: /Refs & prompt/ }).click();
+  await expect(inspector.getByLabel('H3 prompt')).toBeEnabled();
+  await inspector.getByLabel('H3 prompt').fill('Updated future shot');
+  await expect
+    .poll(() => lastVisualEdit)
+    .toMatchObject({ shotId: 'S03', after: { prompt: 'Updated future shot' } });
+  await expect(preview.getByRole('button', { name: 'Generate shot' })).toBeDisabled();
+  await page
+    .getByRole('navigation', { name: 'UGC workspace' })
+    .getByRole('button', { name: /Render Queue/ })
+    .click();
+  await expect(page.getByTestId('queue-shot-S01').getByRole('button', { name: 'Open shot' })).toBeEnabled();
+  await page.getByTestId('queue-shot-S01').getByRole('button', { name: 'Open shot' }).click();
+  await expect(inspector.getByRole('heading', { name: 'S01 · Inspector' })).toBeVisible();
+  active = null;
+  revision++;
   await expect(preview.getByRole('button', { name: 'Retry S01' })).toBeEnabled();
   await preview.getByRole('button', { name: 'Retry S01' }).click();
   await expect.poll(() => submitted).toMatchObject({ mode: 'shot', shotId: 'S01', campaignId: campaign.id });

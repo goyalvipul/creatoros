@@ -29,7 +29,7 @@ import queueStyles from './ugc-queue.module.css';
 import postStyles from './ugc-post.module.css';
 import { queueStatus, finalAudioLabel, pendingQueueShot } from './ugc-queue-ui';
 import { RecordingPlayer, recordingIdentity, recordingStatus } from './ugc-audio-ui';
-import { api, post, useApi } from '@/lib/api';
+import { api, ApiError, post, useApi } from '@/lib/api';
 import { Button, Card, CardTitle, Input, Field, Select, Notice, Textarea, Dialog } from '@/components/ui';
 import { LibraryImage } from '@/components/library-image';
 import {
@@ -41,6 +41,9 @@ import {
 import { ProfileUpload, ProfileLibraryPicker } from '../settings/creator-production-assets';
 import {
   filename,
+  canEditUgcVisualDraft,
+  canEditUgcNextVoice,
+  ugcVisualDraft,
   matchAsset,
   parseV2,
   animationRenderKey,
@@ -101,6 +104,7 @@ type SharedRun = {
   exportId?: string;
   startedAt?: string;
   mode?: string;
+  shotId?: string;
   processing?: {
     label: string;
     target: 'ubuntu' | 'windows';
@@ -196,6 +200,7 @@ export function UgcV2Studio({
   const pendingWrites = useRef(0);
   const writeChain = useRef<Promise<void>>(Promise.resolve());
   const syncFailure = useRef(false);
+  const visualConflict = useRef<string | null>(null);
   const [syncError, setSyncError] = useState('');
   const [saving, setSaving] = useState(false);
   const serverPath = '/comfy/ugc/workspaces/' + brandId;
@@ -322,6 +327,7 @@ export function UgcV2Studio({
       try {
         const raw = localStorage.getItem(key);
         const saved = JSON.parse(raw || '[]') as Campaign[];
+        const deferred = JSON.parse(localStorage.getItem(key + ':deferred-migration') || '[]') as Campaign[];
         if (!Array.isArray(saved)) throw Error('Invalid browser draft. Preserve site data.');
         let data = await api<SharedWorkspace>(serverPath);
         if (cancelled) return;
@@ -332,7 +338,7 @@ export function UgcV2Studio({
             'Unsynced edits from this browser were preserved in a recovery copy. Shared server state is authoritative.',
           );
         }
-        const merged = mergeLocalUgcCampaigns(remote, saved);
+        const merged = mergeLocalUgcCampaigns(remote, mergeLocalUgcCampaigns(saved, deferred));
         const missing = merged.length - remote.length;
         if (
           saved.length &&
@@ -340,11 +346,13 @@ export function UgcV2Studio({
           !localStorage.getItem(key + ':migration-backup')
         )
           localStorage.setItem(key + ':migration-backup', raw!);
-        if (missing) {
-          if (data.run?.status === 'QUEUED' || data.run?.status === 'RUNNING')
-            throw Error(
-              'Server production is active. Browser-only campaigns are backed up; reopen after production stops to migrate.',
-            );
+        if (missing && ['QUEUED', 'RUNNING'].includes(data.run?.status ?? '')) {
+          localStorage.setItem(
+            key + ':deferred-migration',
+            JSON.stringify(merged.filter((c) => !remote.some((r) => r.id === c.id))),
+          );
+          setNote('Browser-only campaigns are backed up. Reopen after production stops to migrate them.');
+        } else if (missing) {
           data = await api<SharedWorkspace>(serverPath, {
             method: 'PUT',
             body: { revision: data.revision, campaignsJson: JSON.stringify(merged) },
@@ -354,6 +362,8 @@ export function UgcV2Studio({
             'Migrated ' + missing + ' existing campaign(s), preserving job IDs and original browser backup.',
           );
         }
+        if (!missing || !['QUEUED', 'RUNNING'].includes(data.run?.status ?? ''))
+          localStorage.removeItem(key + ':deferred-migration');
         adopt(data);
         initialized = true;
         setLoaded(true);
@@ -426,9 +436,17 @@ export function UgcV2Studio({
     },
     [preview],
   );
-  function save(next: Campaign[]) {
+  type VisualEdit = {
+    campaignId: string;
+    shotId: string;
+    before: ReturnType<typeof ugcVisualDraft>;
+    after: ReturnType<typeof ugcVisualDraft>;
+  };
+  type VoiceEdit = { campaignId: string; shotId: string; before?: VoiceSelection; after?: VoiceSelection };
+  function save(next: Campaign[], visualEdit?: VisualEdit, voiceEdit?: VoiceEdit) {
     if (syncFailure.current) throw Error('Resolve shared campaign synchronization first.');
-    if (running) throw Error('Server production is active. Stop it before editing.');
+    if (running && !visualEdit && !voiceEdit)
+      throw Error('This change is locked while server production is active.');
     localStorage.setItem(key + ':dirty', 'true');
     localStorage.setItem(key, JSON.stringify(next));
     current.current = next;
@@ -441,8 +459,9 @@ export function UgcV2Studio({
         if (syncFailure.current) return;
         const data = await api<SharedWorkspace>(serverPath, {
           method: 'PUT',
-          body: { revision: revision.current, campaignsJson: snapshot },
+          body: { revision: revision.current, campaignsJson: snapshot, visualEdit, voiceEdit },
         });
+        if ((visualEdit || voiceEdit) && pendingWrites.current === 1) adopt(data);
         revision.current = data.revision;
         setShared(data);
         localStorage.setItem(key + ':revision', String(data.revision));
@@ -450,11 +469,26 @@ export function UgcV2Studio({
       .catch((e) => {
         syncFailure.current = true;
         preserveLocal();
-        setSyncError(e instanceof Error ? e.message : String(e));
+        const message = e instanceof Error ? e.message : String(e);
+        if ((visualEdit || voiceEdit) && e instanceof ApiError && e.status === 409)
+          visualConflict.current = message;
+        setSyncError(message);
       })
-      .finally(() => {
+      .finally(async () => {
         pendingWrites.current--;
         if (!pendingWrites.current) {
+          if (visualConflict.current) {
+            const message = visualConflict.current;
+            visualConflict.current = null;
+            try {
+              adopt(await api<SharedWorkspace>(serverPath));
+              syncFailure.current = false;
+              setSyncError('');
+              setError(message + ' Unsaved edits are available under Import JSON & recovery.');
+            } catch {
+              // Keep the ordinary recovery lock if the authoritative workspace cannot be read.
+            }
+          }
           setSaving(false);
           if (!syncFailure.current) localStorage.removeItem(key + ':dirty');
         }
@@ -470,7 +504,7 @@ export function UgcV2Studio({
     if (!c) throw Error('Campaign missing');
     return c;
   }
-  function patch(id: string, p: Partial<Campaign>) {
+  function patch(id: string, p: Partial<Campaign>, visualEdit?: VisualEdit, voiceEdit?: VoiceEdit) {
     if (!('review' in p)) {
       setPreview('');
       p = { ...p, review: [] };
@@ -479,26 +513,49 @@ export function UgcV2Studio({
       current.current.map((c) =>
         c.id === id ? (p.assets ? reconcileAssetChanges(c, { ...c, ...p }) : { ...c, ...p }) : c,
       ),
+      visualEdit,
+      voiceEdit,
     );
   }
   function shot(id: string, sid: string, p: Partial<Shot>) {
     const changed = ['binding', 'references', 'prompt'].some((k) => k in p);
     const c = get(id);
+    const target = c.shots.find((s) => s.id === sid);
+    const visualEdit =
+      running &&
+      target &&
+      canEditUgcVisualDraft(shared?.run, c, target) &&
+      Object.keys(p).every((k) => ['binding', 'references', 'prompt'].includes(k))
+        ? {
+            campaignId: id,
+            shotId: sid,
+            before: ugcVisualDraft(target),
+            after: ugcVisualDraft({ ...target, ...p }),
+          }
+        : undefined;
+    if (running && !visualEdit) {
+      setError('This shot input is locked while server production is active.');
+      return;
+    }
     const reviewOnly = Object.keys(p).every((k) => ['accepted', 'diagnostic', 'diagnosticJob'].includes(k));
-    patch(id, {
-      ...(reviewOnly ? { review: c.review ?? [] } : {}),
-      shots: c.shots.map((s) =>
-        s.id === sid
-          ? {
-              ...s,
-              ...p,
-              ...(changed && !p.pending
-                ? { accepted: false, ...(s.type === 'h3' && s.job ? { imageDirty: true } : {}) }
-                : {}),
-            }
-          : s,
-      ),
-    });
+    patch(
+      id,
+      {
+        ...(reviewOnly ? { review: c.review ?? [] } : {}),
+        shots: c.shots.map((s) =>
+          s.id === sid
+            ? {
+                ...s,
+                ...p,
+                ...(changed && !p.pending
+                  ? { accepted: false, ...(s.type === 'h3' && s.job ? { imageDirty: true } : {}) }
+                  : {}),
+              }
+            : s,
+        ),
+      },
+      visualEdit,
+    );
   }
   function changeRoute(id: string, sid: string, p: Partial<Shot>) {
     const s = get(id).shots.find((x) => x.id === sid);
@@ -680,7 +737,9 @@ export function UgcV2Studio({
         <Field label={x ? 'Voice for this shot’s next recording' : 'Default voice for new recordings'}>
           <Select
             value={value}
-            disabled={disabled || uncertain}
+            disabled={
+              hardDisabled || uncertain || (!!running && (!x || !canEditUgcNextVoice(shared?.run, c, x)))
+            }
             onChange={(e) => {
               const a = selectedVoice(e.target.value);
               if (x) {
@@ -768,7 +827,25 @@ export function UgcV2Studio({
   // Alternative takes do not invalidate the active recording, accepted video, or assembled preview until explicitly selected.
   function candidatePatch(id: string, sid: string, p: Partial<Shot>) {
     const c = get(id);
-    patch(id, { review: c.review ?? [], shots: c.shots.map((s) => (s.id === sid ? { ...s, ...p } : s)) });
+    const target = c.shots.find((s) => s.id === sid);
+    const voiceEdit =
+      running &&
+      target &&
+      Object.keys(p).length === 1 &&
+      'voiceOverride' in p &&
+      canEditUgcNextVoice(shared?.run, c, target)
+        ? { campaignId: id, shotId: sid, before: target.voiceOverride, after: p.voiceOverride }
+        : undefined;
+    if (running && !voiceEdit) {
+      setError('This recording preference is locked while production is active.');
+      return;
+    }
+    patch(
+      id,
+      { review: c.review ?? [], shots: c.shots.map((s) => (s.id === sid ? { ...s, ...p } : s)) },
+      undefined,
+      voiceEdit,
+    );
   }
   async function regenerateSpeech(id: string, sid: string) {
     await startServer(id, 'retake', sid);
@@ -1004,7 +1081,10 @@ export function UgcV2Studio({
   )?.id;
   const exportReview = selectedExportId ? (c?.exportReviews?.[selectedExportId] ?? []) : [];
   const s = c?.shots.find((s) => s.id === shotId) ?? c?.shots[0];
-  const disabled = !!busy || uploading || stopping || running || !!syncError || !shared;
+  const hardDisabled = !!busy || uploading || stopping || !!syncError || !shared;
+  const disabled = hardDisabled || running;
+  const visualDisabled =
+    hardDisabled || (!!running && (!c || !s || !canEditUgcVisualDraft(shared?.run, c, s)));
   const blockers = c ? preflight(c) : [];
   const assemblyBlockers = c ? assemblyIssues(c, ready, (s) => videoJob(s)?.status) : [];
   const readyAssets = c?.assets.filter((a) => a.fileId).length ?? 0;
@@ -1044,6 +1124,7 @@ export function UgcV2Studio({
     shotId?: string,
     downloadCaption = false,
   ) {
+    if (running) throw Error('A server production run is already active. Wait for it to finish.');
     const campaign = get(id);
     if (
       ['complete', 'videos', 'shot'].includes(mode) &&
@@ -1511,7 +1592,7 @@ export function UgcV2Studio({
               {h3Shots.length > 0 && <div className="min-w-0 w-full sm:w-48">{videoWorkerPicker(c)}</div>}
               <Button
                 size="sm"
-                disabled={disabled || saving}
+                disabled={hardDisabled || saving}
                 onClick={() =>
                   void run('Opening shared editor', async () => {
                     await flush();
@@ -1632,7 +1713,14 @@ export function UgcV2Studio({
           </div>
           <UgcRunStatus run={shared?.run} busy={busy} pollError={pollError} lastPoll={lastPoll} />
 
-          <fieldset disabled={disabled} className="min-w-0 w-full space-y-3">
+          {running && (
+            <Notice tone="info" dismissible={false}>
+              Production is running in the background. Browse shots, play existing takes and review outputs.
+              Unsubmitted H3 visual drafts can be edited; admitted inputs and new production runs remain
+              locked.
+            </Notice>
+          )}
+          <fieldset disabled={hardDisabled} className="min-w-0 w-full space-y-3">
             {tab === 'Storyboard' && (
               <>
                 <div className={storyboardStyles.shell} data-testid="ugc-storyboard">
@@ -1813,7 +1901,12 @@ export function UgcV2Studio({
                         {s.type === 'h3' && videoJob(s)?.status !== 'FAILED' && (
                           <Button
                             variant="primary"
-                            disabled={!!blockers.length || s.pending || (!!s.job && !terminal(videoJob(s)))}
+                            disabled={
+                              disabled ||
+                              !!blockers.length ||
+                              s.pending ||
+                              (!!s.job && !terminal(videoJob(s)))
+                            }
                             onClick={() => void run('Rendering ' + s.id, () => render(c.id, s.id))}
                           >
                             <RefreshCw size={14} aria-hidden="true" />{' '}
@@ -1826,7 +1919,7 @@ export function UgcV2Studio({
                         )}
                         {s.job && videoJob(s)?.status === 'SUCCEEDED' && (
                           <Button
-                            disabled={s.pending}
+                            disabled={disabled || s.pending}
                             onClick={() =>
                               void run('Inspecting ' + s.id, async () => {
                                 await inspect(c.id, s.id);
@@ -1847,6 +1940,7 @@ export function UgcV2Studio({
                           <Button
                             size="sm"
                             variant="ghost"
+                            disabled={disabled}
                             onClick={() => shot(c.id, s.id, { accepted: !s.accepted })}
                           >
                             {s.accepted ? 'Reviewed · undo' : 'Mark take reviewed (optional)'}
@@ -1859,7 +1953,7 @@ export function UgcV2Studio({
                       )}
                       <Button
                         size="sm"
-                        disabled={disabled || saving}
+                        disabled={hardDisabled || saving}
                         onClick={() =>
                           void run('Opening shared editor', async () => {
                             await flush();
@@ -1907,7 +2001,7 @@ export function UgcV2Studio({
                                 <Textarea
                                   rows={3}
                                   value={s.script}
-                                  disabled={!!s.voiceRequest}
+                                  disabled={disabled || !!s.voiceRequest}
                                   onChange={(e) =>
                                     shot(c.id, s.id, { script: e.target.value, accepted: false })
                                   }
@@ -1922,7 +2016,7 @@ export function UgcV2Studio({
                                 <span className="text-xs text-muted">Max 1 file</span>
                               </div>
                               <fieldset
-                                disabled={s.pending || (!!s.job && !terminal(videoJob(s)))}
+                                disabled={disabled || s.pending || (!!s.job && !terminal(videoJob(s)))}
                                 className="space-y-2"
                               >
                                 <Field label="Source">
@@ -1973,7 +2067,7 @@ export function UgcV2Studio({
                                     <Textarea
                                       rows={3}
                                       value={s.script}
-                                      disabled={!!s.voiceRequest}
+                                      disabled={disabled || !!s.voiceRequest}
                                       onChange={(e) =>
                                         shot(c.id, s.id, { script: e.target.value, accepted: false })
                                       }
@@ -2056,6 +2150,7 @@ export function UgcV2Studio({
                               {restoreRenderedRoute(s) && (
                                 <Button
                                   size="sm"
+                                  disabled={disabled}
                                   onClick={() => {
                                     const p = restoreRenderedRoute(s);
                                     if (p) {
@@ -2112,7 +2207,7 @@ export function UgcV2Studio({
                       refs={
                         <>
                           {s.type === 'h3' && (
-                            <div className="space-y-3">
+                            <fieldset disabled={visualDisabled} className="min-w-0 space-y-3">
                               <div className="space-y-3">
                                 {' '}
                                 <Field label="H3 binding (automatic by default)">
@@ -2270,7 +2365,7 @@ export function UgcV2Studio({
                                   />
                                 </Field>
                               </div>
-                            </div>
+                            </fieldset>
                           )}
                           {s.type === 'photo' && (
                             <>
@@ -2322,7 +2417,7 @@ export function UgcV2Studio({
                                   <Textarea
                                     rows={3}
                                     value={s.script}
-                                    disabled={!!s.voiceRequest}
+                                    disabled={disabled || !!s.voiceRequest}
                                     onChange={(e) => shot(c.id, s.id, { script: e.target.value })}
                                   />
                                 </Field>
@@ -3580,7 +3675,7 @@ export function UgcV2Studio({
                   inspectorTab={inspectorTab}
                   onInspectorTab={setInspectorTab}
                   audioMixer={
-                    <>
+                    <fieldset disabled={disabled} className="min-w-0">
                       {' '}
                       <Card>
                         <CardTitle>Final edit · audio tracks</CardTitle>
@@ -3617,6 +3712,7 @@ export function UgcV2Studio({
                               </div>
                               <Field label={x.id + ' final audio'}>
                                 <Select
+                                  disabled={disabled}
                                   value={audioRoute(x).edit}
                                   onChange={(e) =>
                                     shot(c.id, x.id, { editAudio: e.target.value as EditAudio })
@@ -3674,7 +3770,7 @@ export function UgcV2Studio({
                                 <p>
                                   {k} {c[k] ? 'selected' : 'not selected'}
                                 </p>
-                                <Button size="sm" onClick={() => setPick('audio:' + k)}>
+                                <Button size="sm" disabled={disabled} onClick={() => setPick('audio:' + k)}>
                                   Choose audio
                                 </Button>
                                 {c[k] && (
@@ -3706,7 +3802,11 @@ export function UgcV2Studio({
                                         })
                                       }
                                     />
-                                    <Button size="sm" onClick={() => patch(c.id, { [k]: undefined })}>
+                                    <Button
+                                      size="sm"
+                                      disabled={disabled}
+                                      onClick={() => patch(c.id, { [k]: undefined })}
+                                    >
                                       Remove
                                     </Button>
                                   </>
@@ -3734,6 +3834,7 @@ export function UgcV2Studio({
                                 max={c.duration}
                                 step={0.1}
                                 value={c.sfxAt ?? sfxAt}
+                                disabled={disabled}
                                 onChange={(e) => {
                                   setSfxAt(Number(e.target.value));
                                   patch(c.id, { sfxAt: Number(e.target.value) });
@@ -3743,7 +3844,7 @@ export function UgcV2Studio({
                           </div>
                         </details>
                       </Card>
-                    </>
+                    </fieldset>
                   }
                   exportPanel={
                     <>
@@ -3808,6 +3909,7 @@ export function UgcV2Studio({
                                     <Button
                                       size="sm"
                                       aria-pressed={exportReview.includes(check)}
+                                      disabled={disabled}
                                       onClick={() => {
                                         const review = exportReview.includes(check)
                                           ? exportReview.filter((x) => x !== check)

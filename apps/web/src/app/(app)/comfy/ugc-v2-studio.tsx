@@ -1745,6 +1745,9 @@ export function UgcV2Studio({
                               type="button"
                               aria-pressed={x.id === s.id}
                               data-tone={status.tone}
+                              data-shot-kind={
+                                x.type === 'h3' ? (x.mode === 'dialogue' ? 'dialogue' : 'broll') : x.type
+                              }
                               className={storyboardStyles.shot}
                               onClick={() => {
                                 setShotId(x.id);
@@ -1789,7 +1792,10 @@ export function UgcV2Studio({
                         })}
                       </div>
                     </section>
-                    <section aria-label="Shot preview" className={storyboardStyles.panel + ' space-y-3'}>
+                    <section
+                      aria-label="Shot preview"
+                      className={storyboardStyles.panel + ' ' + storyboardStyles.previewPanel + ' space-y-3'}
+                    >
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <h3 className="text-base font-semibold">{s.id} · Preview</h3>
                         <span className="font-mono text-xs text-muted">9:16 · {s.durationSec}s</span>
@@ -1975,13 +1981,22 @@ export function UgcV2Studio({
                       status={shotStatus(c, s, videoJob(s)?.status)}
                       audio={
                         <>
-                          <div className="rounded-lg border border-border bg-panel2 p-3">
+                          <section
+                            aria-label="Script line"
+                            className={storyboardStyles.inspectorCard}
+                            data-surface="script"
+                          >
                             <span className="text-[11px] font-semibold uppercase tracking-wide text-muted">
                               Script line
                             </span>
                             <p className="mt-1 text-sm leading-relaxed">{s.script || 'No speech'}</p>
-                          </div>
-                          <div className="min-w-0 rounded-lg border border-border p-3 space-y-2">
+                          </section>
+                          <section
+                            aria-label="Voice recording"
+                            className={storyboardStyles.inspectorCard + ' space-y-2'}
+                            data-surface="recording"
+                          >
+                            <h4 className="text-sm font-semibold">Voice recording</h4>
                             {s.voiceJob && (
                               <audio
                                 className="my-2 w-full"
@@ -2008,11 +2023,15 @@ export function UgcV2Studio({
                                 />
                               </Field>
                             )}
-                          </div>
+                          </section>
                           {s.type === 'h3' && (
-                            <div className="space-y-3 rounded-lg border border-border p-3">
+                            <section
+                              aria-label="H3 audio input"
+                              className={storyboardStyles.inspectorCard + ' space-y-3'}
+                              data-surface="routing"
+                            >
                               <div className="flex items-center justify-between">
-                                <b className="text-sm">H3 audio input</b>
+                                <h4 className="text-sm font-semibold">H3 audio input</h4>
                                 <span className="text-xs text-muted">Max 1 file</span>
                               </div>
                               <fieldset
@@ -2166,7 +2185,7 @@ export function UgcV2Studio({
                                 </Button>
                               )}
                               {routingError(s) && <p className="text-xs text-bad">{routingError(s)}</p>}
-                            </div>
+                            </section>
                           )}
                         </>
                       }
@@ -2179,7 +2198,10 @@ export function UgcV2Studio({
                           )}
                           <AudioRoute shot={s} ready={ready(s)} />
                           {s.diagnosticJob === s.job && s.diagnostic?.attachedVoiceJobId && (
-                            <div className="mt-2 rounded-md border border-border p-2">
+                            <div
+                              className={storyboardStyles.inspectorCard + ' mt-2'}
+                              data-surface="recording"
+                            >
                               <b className="text-xs">Recording actually attached to this H3 take</b>
                               <audio
                                 controls
@@ -2192,7 +2214,10 @@ export function UgcV2Studio({
                           )}
                           {inspectionResult(c, s)}
                           {(s.job || s.animationJob) && (
-                            <details className="rounded-lg border border-border p-3 text-xs">
+                            <details
+                              className={storyboardStyles.inspectorCard + ' text-xs'}
+                              data-surface="receipt"
+                            >
                               <summary className="cursor-pointer font-medium">
                                 Worker receipt and technical log
                               </summary>
@@ -2239,7 +2264,8 @@ export function UgcV2Studio({
                                     return (
                                       <div
                                         key={i}
-                                        className="min-w-0 space-y-2 rounded-lg border border-border bg-panel2 p-3"
+                                        className={storyboardStyles.inspectorCard + ' space-y-2'}
+                                        data-surface="reference"
                                       >
                                         <p className="break-words text-xs">
                                           {r.order} · {r.asset_id} · {r.role} · {r.target}
@@ -2356,14 +2382,16 @@ export function UgcV2Studio({
                                     </Button>
                                   </div>
                                 )}
-                                <Field label="H3 prompt">
-                                  <Textarea
-                                    rows={7}
-                                    value={s.prompt}
-                                    disabled={s.pending || (!!s.job && !terminal(videoJob(s)))}
-                                    onChange={(e) => shot(c.id, s.id, { prompt: e.target.value })}
-                                  />
-                                </Field>
+                                <div className={storyboardStyles.inspectorCard} data-surface="prompt">
+                                  <Field label="H3 prompt">
+                                    <Textarea
+                                      rows={7}
+                                      value={s.prompt}
+                                      disabled={s.pending || (!!s.job && !terminal(videoJob(s)))}
+                                      onChange={(e) => shot(c.id, s.id, { prompt: e.target.value })}
+                                    />
+                                  </Field>
+                                </div>
                               </div>
                             </fieldset>
                           )}

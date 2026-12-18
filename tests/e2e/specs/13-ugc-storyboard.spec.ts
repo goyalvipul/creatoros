@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { signIn } from './helpers';
+import { animationPresets } from '../../../packages/domain/src/animation';
 import type { Campaign } from '../../../packages/domain/src/ugc-model';
 
 test('storyboard uses live shot state, accessible inspector tabs and responsive layout', async ({ page }) => {
@@ -18,7 +19,7 @@ test('storyboard uses live shot state, accessible inspector tabs and responsive 
     brand: 'Fixture',
     product: 'Cream',
     creator: 'Mehak',
-    duration: 18,
+    duration: 30,
     projectId,
     videoWorker: workerId,
     source: {},
@@ -66,6 +67,40 @@ test('storyboard uses live shot state, accessible inspector tabs and responsive 
         voiceJob: voiceId,
         audioSource: 'voice',
         audioLock: true,
+      },
+      {
+        id: 'S04',
+        type: 'h3',
+        mode: 'vo',
+        startSec: 18,
+        endSec: 24,
+        durationSec: 6,
+        script: 'B-roll narration',
+        prompt: 'Product detail',
+        firstFrame: 'START',
+        references: [{ asset_id: 'START', role: 'Opening frame', target: 'start_frame', order: 1 }],
+        voiceJob: voiceId,
+        audioSource: 'voice',
+        audioLock: true,
+      },
+      {
+        id: 'S05',
+        type: 'remotion',
+        mode: 'nat',
+        startSec: 24,
+        endSec: 30,
+        durationSec: 6,
+        script: '',
+        prompt: '',
+        references: [],
+        animation: {
+          id: 'animation',
+          startFrame: 720,
+          endFrame: 900,
+          mode: 'replace',
+          config: structuredClone(animationPresets[0]!.config),
+          assets: ['START'],
+        },
       },
     ],
   };
@@ -140,6 +175,45 @@ test('storyboard uses live shot state, accessible inspector tabs and responsive 
   await expect(preview.getByText('S01 · Render blocked by Windows security policy')).toBeVisible();
   await expect(preview.getByRole('button', { name: 'Inspect audio' })).toHaveCount(0);
   await expect(inspector.getByText('A natural recommendation.')).toBeVisible();
+
+  // Check the actual production shell palette in both themes, even when CI builds legacy UI.
+  const originalTheme = await page.evaluate(() => ({
+    ux: document.documentElement.dataset.ux,
+    theme: document.documentElement.dataset.theme,
+  }));
+  const background = (locator: ReturnType<typeof page.locator>) =>
+    locator.evaluate((el) => getComputedStyle(el).backgroundColor);
+  const shotList = root.getByRole('region', { name: 'Shots list' });
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  for (const theme of ['light', 'dark']) {
+    await page.evaluate((mode) => {
+      document.documentElement.dataset.ux = 'v5';
+      document.documentElement.dataset.theme = mode;
+    }, theme);
+    const columnColors = await Promise.all([shotList, preview, inspector].map(background));
+    expect(new Set(columnColors).size).toBe(3);
+    const cardColors = await Promise.all(
+      ['dialogue', 'photo', 'broll', 'remotion'].map((kind) =>
+        background(shotList.locator('[data-shot-kind="' + kind + '"][aria-pressed="false"]').first()),
+      ),
+    );
+    expect(new Set(cardColors).size).toBe(4);
+    const audioCards = await Promise.all(
+      ['Script line', 'Voice recording', 'H3 audio input'].map((name) =>
+        background(inspector.getByRole('region', { name, exact: true })),
+      ),
+    );
+    expect(new Set(audioCards).size).toBe(3);
+    expect(await background(shotList.locator('[aria-pressed="true"]'))).not.toBe(cardColors[0]);
+    await page.screenshot({ path: '/tmp/ugc-storyboard-shading-' + theme + '.png', fullPage: true });
+  }
+  await page.evaluate((original) => {
+    for (const key of ['ux', 'theme'] as const) {
+      if (original[key] === undefined) delete document.documentElement.dataset[key];
+      else document.documentElement.dataset[key] = original[key];
+    }
+  }, originalTheme);
+
   await preview.getByText('View technical log').click();
   await expect(preview.getByText(/cuda_utils/)).toBeVisible();
   await inspector.getByRole('tab', { name: /Refs & prompt/ }).click();

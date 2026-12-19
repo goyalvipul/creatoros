@@ -423,4 +423,14 @@ export const WORKFLOW_TEMPLATES: WorkflowTemplate[] = [
       },
     ]),
   },
+  ...(['MESSAGE_RECEIVED', 'COMMENT_RECEIVED'] as const).map((event): WorkflowTemplate => ({
+    key: event === 'MESSAGE_RECEIVED' ? 'mehak-contextual-dm' : 'mehak-contextual-comment',
+    name: event === 'MESSAGE_RECEIVED' ? 'Mehak — contextual DM drafts' : 'Mehak — contextual comment drafts',
+    description:
+      'Select only Mehak’s Instagram or Facebook account. Heart-only and recognized positive non-English messages get ❤️; clear music inquiries get artist links. Ambiguous messages are skipped. Draft only, nothing sent.',
+    mode: 'DRAFT_ONLY',
+    definition: d(event, [
+      { kind: 'action', id: 'a1', action: { type: 'draft_reply', template: '{{mehak.reply}}' } },
+    ]),
+  })),
 ];

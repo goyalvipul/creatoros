@@ -25,6 +25,9 @@ import {
   evaluateGroups,
   usesOrGroups,
   renderTemplate,
+  selectMehakReply,
+  MEHAK_REPLY_TEMPLATE,
+  templateVariables,
   sensitiveTopics,
   validateDefinition,
   type Action,
@@ -604,7 +607,52 @@ export async function executeWorkflow(
         case 'draft_reply':
         case 'queue_approval':
         case 'send_reply': {
-          const text = renderTemplate(a.template, ctxT);
+          let text: string;
+          if (templateVariables(a.template).includes('mehak.reply')) {
+            if (
+              mode !== 'DRAFT_ONLY' ||
+              a.type !== 'draft_reply' ||
+              a.template.trim() !== MEHAK_REPLY_TEMPLATE ||
+              !['INSTAGRAM', 'FACEBOOK'].includes(sourceOf(conn))
+            ) {
+              throw new Stop(
+                'BLOCKED',
+                'Mehak contextual reply requires a scoped Instagram/Facebook draft-only workflow',
+              );
+            }
+            const history = sim
+              ? []
+              : await db
+                  .select({ body: socialOutboundMessages.body })
+                  .from(socialOutboundMessages)
+                  .where(
+                    and(
+                      eq(socialOutboundMessages.orgId, wf.orgId),
+                      eq(socialOutboundMessages.connectionId, conn.id),
+                      eq(socialOutboundMessages.kind, ev.kind === 'COMMENT' ? 'COMMENT_REPLY' : 'DM'),
+                    ),
+                  )
+                  .orderBy(desc(socialOutboundMessages.createdAt))
+                  .limit(10);
+            const reply = selectMehakReply(
+              ev.text,
+              ev.eventKey,
+              history.map((row) => row.body),
+            );
+            if (!reply) {
+              add(
+                step.id,
+                a.type,
+                'SKIPPED',
+                'No high-confidence Mehak reply or fresh variation; review manually.',
+              );
+              throw new Stop('SKIPPED', 'no eligible contextual reply');
+            }
+            text = reply.text;
+            add(step.id, 'mehak.reply', 'PASS', 'Matched ' + reply.intent);
+          } else {
+            text = renderTemplate(a.template, ctxT);
+          }
           const blocked = await messageGate();
           if (blocked) {
             add(step.id, a.type, 'BLOCKED', blocked);

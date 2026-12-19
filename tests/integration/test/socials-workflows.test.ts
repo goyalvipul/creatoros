@@ -324,6 +324,37 @@ describe('workflows', () => {
     expect(s.ig.sends).toHaveLength(0);
   });
 
+  it('Mehak drafts a single heart and verified profile links only on the scoped account', async () => {
+    const s = await setup();
+    const template = WORKFLOW_TEMPLATES.find((t) => t.key === 'mehak-contextual-dm')!;
+    const wf: any = await createWorkflow(s.org.ctx, {
+      name: template.name,
+      mode: template.mode,
+      connectionIds: [s.A],
+      definition: template.definition,
+    });
+    await activateWorkflow(s.org.ctx, wf.id);
+    await inbound(s, s.A, '❤️❤️❤️', { sender: 'mehak-heart' });
+    await inbound(s, s.A, 'Where can I listen to your music?', { sender: 'mehak-link' });
+    await inbound(s, s.A, 'Are you married?', { sender: 'mehak-unclear' });
+    await inbound(s, s.B, '❤️', { sender: 'other-account' });
+    const out = await h.db
+      .select()
+      .from(socialOutboundMessages)
+      .where(eq(socialOutboundMessages.orgId, s.org.ctx.orgId));
+    expect(out).toHaveLength(2);
+    expect(out.every((row) => row.state === 'DRAFT' && row.connectionId === s.A)).toBe(true);
+    expect(out.some((row) => row.body === '❤️')).toBe(true);
+    expect(
+      out.some(
+        (row) =>
+          row.body.includes('https://open.spotify.com/artist/4EZRIbz4koYSOxDXVQeTCu') &&
+          row.body.includes('https://music.youtube.com/channel/UC-8dp5qeDrRCvoahQ-uzIOw'),
+      ),
+    ).toBe(true);
+    expect(s.ig.sends).toHaveLength(0);
+  });
+
   it('historical (non-live) messages never trigger workflows', async () => {
     const s = await setup();
     const wf: any = await createWorkflow(s.org.ctx, {

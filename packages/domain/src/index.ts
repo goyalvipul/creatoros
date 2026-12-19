@@ -15,6 +15,7 @@ export * from './classify';
 export * from './templates';
 export * from './workflow';
 export * from './workflow-templates';
+export * from './mehak-replies';
 export * from './triage';
 export * from './trends';
 export * from './invoice-extract';

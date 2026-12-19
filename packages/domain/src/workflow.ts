@@ -39,6 +39,7 @@ export const TEMPLATE_VARIABLES = [
   'message.text',
   'conversation.id',
   'received_at',
+  'mehak.reply',
 ] as const;
 
 const keywords = z.array(z.string().trim().min(1).max(100)).min(1).max(50);
@@ -176,6 +177,15 @@ export function validateDefinition(
         const bad = templateVariables(a.template).filter(
           (v) => !(TEMPLATE_VARIABLES as readonly string[]).includes(v),
         );
+        if (
+          templateVariables(a.template).includes('mehak.reply') &&
+          (mode !== 'DRAFT_ONLY' || a.type !== 'draft_reply' || a.template.trim() !== '{{mehak.reply}}')
+        )
+          issues.push({
+            stepId: s.id,
+            message:
+              'Mehak contextual replies require the exact {{mehak.reply}} draft template in Draft Only mode',
+          });
         if (bad.length)
           issues.push({ stepId: s.id, message: `Unknown template variable(s): ${bad.join(', ')}` });
       }

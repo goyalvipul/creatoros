@@ -575,3 +575,7 @@ UGC background render usability candidate: scoped visual draft and future voice 
 Storyboard shade refinement in PR #87: separate semantic neutral surfaces and stronger muted text with theme-relative color mixes, no new accent palette or font dependency. The Storyboard browser fixture exercises actual distinct light/dark v5 surfaces, shot type shades, selected state and responsive behavior. The updated semantic Stitch DESIGN.md is under docs/ugc-ux-screens.
 
 PR #87 UGC visual follow-up: extends the Storyboard neutral shading to Assets, Audio, Render Queue, Final Edit and Captions with shared scoped surface tokens, grouped controls and reduced duplicate media. All statuses and workflow actions remain; no additional generation or worker changes. E2E fixtures assert distinct computed v5 light/dark surfaces in each workspace.
+
+### Mehak contextual social reply candidate
+
+Added two inactive, account-scoped Mehak social workflow templates using a bounded deterministic selector and the generated Guardobox offline reply bank with chat-evaluated examples. No raw inbox data is included. Full 5,000-chat-candidate import and normalized cross-bank semantic audit remain pending; no live auto-send or deployment. Tests exercise heart routing, known multilingual praise, links, unsafe draft prevention and rotation. Import each template in Workflows, select only Mehak’s Instagram/Facebook accounts, test and review drafts before activation.

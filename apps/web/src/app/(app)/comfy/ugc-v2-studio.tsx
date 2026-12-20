@@ -106,6 +106,7 @@ type SharedRun = {
   startedAt?: string;
   mode?: string;
   shotId?: string;
+  queue?: { id: string; campaignId: string; mode: string; shotId?: string; status: string }[];
   processing?: {
     label: string;
     target: 'ubuntu' | 'windows';
@@ -210,6 +211,7 @@ export function UgcV2Studio({
     keepPreviousData: false,
   });
   const running = shared?.run?.status === 'QUEUED' || shared?.run?.status === 'RUNNING';
+  const backgroundH3 = running && ['shot', 'videos', 'complete'].includes(shared?.run?.mode ?? '');
   const [captionDownload, setCaptionDownload] = useState<{ runId: string; campaignId: string } | null>(null);
   const downloadedCaptionRun = useRef('');
   useEffect(() => {
@@ -446,8 +448,9 @@ export function UgcV2Studio({
   type VoiceEdit = { campaignId: string; shotId: string; before?: VoiceSelection; after?: VoiceSelection };
   function save(next: Campaign[], visualEdit?: VisualEdit, voiceEdit?: VoiceEdit) {
     if (syncFailure.current) throw Error('Resolve shared campaign synchronization first.');
-    if (running && !visualEdit && !voiceEdit)
+    if (running && !backgroundH3 && !visualEdit && !voiceEdit)
       throw Error('This change is locked while server production is active.');
+    const draftBaseJson = backgroundH3 ? JSON.stringify(current.current) : undefined;
     localStorage.setItem(key + ':dirty', 'true');
     localStorage.setItem(key, JSON.stringify(next));
     current.current = next;
@@ -460,9 +463,15 @@ export function UgcV2Studio({
         if (syncFailure.current) return;
         const data = await api<SharedWorkspace>(serverPath, {
           method: 'PUT',
-          body: { revision: revision.current, campaignsJson: snapshot, visualEdit, voiceEdit },
+          body: {
+            revision: revision.current,
+            campaignsJson: snapshot,
+            visualEdit: draftBaseJson ? undefined : visualEdit,
+            voiceEdit: draftBaseJson ? undefined : voiceEdit,
+            draftBaseJson,
+          },
         });
-        if ((visualEdit || voiceEdit) && pendingWrites.current === 1) adopt(data);
+        if ((visualEdit || voiceEdit || draftBaseJson) && pendingWrites.current === 1) adopt(data);
         revision.current = data.revision;
         setShared(data);
         localStorage.setItem(key + ':revision', String(data.revision));
@@ -471,7 +480,7 @@ export function UgcV2Studio({
         syncFailure.current = true;
         preserveLocal();
         const message = e instanceof Error ? e.message : String(e);
-        if ((visualEdit || voiceEdit) && e instanceof ApiError && e.status === 409)
+        if ((visualEdit || voiceEdit || draftBaseJson) && e instanceof ApiError && e.status === 409)
           visualConflict.current = message;
         setSyncError(message);
       })
@@ -534,7 +543,7 @@ export function UgcV2Studio({
             after: ugcVisualDraft({ ...target, ...p }),
           }
         : undefined;
-    if (running && !visualEdit) {
+    if (running && !backgroundH3 && !visualEdit) {
       setError('This shot input is locked while server production is active.');
       return;
     }
@@ -560,7 +569,7 @@ export function UgcV2Studio({
   }
   function changeRoute(id: string, sid: string, p: Partial<Shot>) {
     const s = get(id).shots.find((x) => x.id === sid);
-    if (!s || s.pending || (s.job && !terminal(videoJob(s)))) return;
+    if (!s || s.pending || (!backgroundH3 && s.job && !terminal(videoJob(s)))) return;
     const before = audioRoute(s),
       after = audioRoute({ ...s, ...p });
     const changed =
@@ -739,7 +748,9 @@ export function UgcV2Studio({
           <Select
             value={value}
             disabled={
-              hardDisabled || uncertain || (!!running && (!x || !canEditUgcNextVoice(shared?.run, c, x)))
+              hardDisabled ||
+              uncertain ||
+              (!!running && !backgroundH3 && (!x || !canEditUgcNextVoice(shared?.run, c, x)))
             }
             onChange={(e) => {
               const a = selectedVoice(e.target.value);
@@ -837,7 +848,7 @@ export function UgcV2Studio({
       canEditUgcNextVoice(shared?.run, c, target)
         ? { campaignId: id, shotId: sid, before: target.voiceOverride, after: p.voiceOverride }
         : undefined;
-    if (running && !voiceEdit) {
+    if (running && !backgroundH3 && !voiceEdit) {
       setError('This recording preference is locked while production is active.');
       return;
     }
@@ -853,7 +864,7 @@ export function UgcV2Studio({
   }
   function chooseSpeechTake(id: string, sid: string, jobId: string) {
     const s = get(id).shots.find((x) => x.id === sid);
-    if (!s || s.pending || (s.job && !terminal(videoJob(s)))) return;
+    if (!s || s.pending || (!backgroundH3 && s.job && !terminal(videoJob(s)))) return;
     if (s.speechCandidate?.jobId !== jobId && !s.previousVoiceJobs?.includes(jobId)) return;
     if (!speechFits(voiceJobById(jobId), s.durationSec)) {
       setError('Choose a completed recording that fits the shot duration.');
@@ -1016,7 +1027,10 @@ export function UgcV2Studio({
         problems.push(s.id + ': ' + String(e instanceof Error ? e.message : e));
       }
     }
-    if (c.shots.some((s) => (s.audioDirty || s.imageDirty) && s.job && !terminal(videoJob(s))))
+    if (
+      !backgroundH3 &&
+      c.shots.some((s) => (s.audioDirty || s.imageDirty) && s.job && !terminal(videoJob(s)))
+    )
       problems.push('Wait for the previous take before rerendering changed inputs.');
     if (c.shots.some((s) => s.pending))
       problems.push('A shot has uncertain admission; reconcile it before batch generation.');
@@ -1083,9 +1097,9 @@ export function UgcV2Studio({
   const exportReview = selectedExportId ? (c?.exportReviews?.[selectedExportId] ?? []) : [];
   const s = c?.shots.find((s) => s.id === shotId) ?? c?.shots[0];
   const hardDisabled = !!busy || uploading || stopping || !!syncError || !shared;
-  const disabled = hardDisabled || running;
+  const disabled = hardDisabled || (running && !backgroundH3);
   const visualDisabled =
-    hardDisabled || (!!running && (!c || !s || !canEditUgcVisualDraft(shared?.run, c, s)));
+    hardDisabled || (!!running && !backgroundH3 && (!c || !s || !canEditUgcVisualDraft(shared?.run, c, s)));
   const blockers = c ? preflight(c) : [];
   const assemblyBlockers = c ? assemblyIssues(c, ready, (s) => videoJob(s)?.status) : [];
   const readyAssets = c?.assets.filter((a) => a.fileId).length ?? 0;
@@ -1125,7 +1139,8 @@ export function UgcV2Studio({
     shotId?: string,
     downloadCaption = false,
   ) {
-    if (running) throw Error('A server production run is already active. Wait for it to finish.');
+    if (running && !backgroundH3)
+      throw Error('A server production run is already active. Wait for it to finish.');
     const campaign = get(id);
     if (
       ['complete', 'videos', 'shot'].includes(mode) &&
@@ -1162,7 +1177,11 @@ export function UgcV2Studio({
       setTab(mode === 'retake' && tab === 'Queue' ? 'Queue' : 'Audio');
     else if (mode === 'shot') setTab(tab === 'Queue' ? 'Queue' : 'Storyboard');
     else setTab('Queue');
-    setNote('Server production queued. You can close this page; progress is shared across devices.');
+    setNote(
+      backgroundH3
+        ? 'Added to the production queue without interrupting the active generation.'
+        : 'Server production queued. You can close this page; progress is shared across devices.',
+    );
   }
   async function assemble(id: string) {
     await startServer(id, 'assemble');
@@ -1174,7 +1193,9 @@ export function UgcV2Studio({
     setStopping(true);
     try {
       adopt(await post<SharedWorkspace>(serverPath + '/stop'));
-      setNote('Server continuation stopped. Already submitted jobs remain in the queue.');
+      setNote(
+        'Server continuation stopped and waiting production requests cleared. Already submitted GPU jobs remain in their queue.',
+      );
     } catch (e) {
       setError(String(e));
     } finally {
@@ -1315,7 +1336,7 @@ export function UgcV2Studio({
   function speechBlocked(x: Shot) {
     return !!(
       x.pending ||
-      (x.job && !terminal(videoJob(x))) ||
+      (!backgroundH3 && x.job && !terminal(videoJob(x))) ||
       (x.voiceJob && !terminal(audio(x))) ||
       (x.voiceRequest && !x.voiceJob)
     );
@@ -1720,9 +1741,15 @@ export function UgcV2Studio({
 
           {running && (
             <Notice tone="info" dismissible={false}>
-              Production is running in the background. Browse shots, play existing takes and review outputs.
-              Unsubmitted H3 visual drafts can be edited; admitted inputs and new production runs remain
-              locked.
+              {backgroundH3
+                ? 'Generation is running in the background. Keep editing; submitted inputs are preserved. New generation requests join the queue.'
+                : 'Production is running in the background. Browse shots, play existing takes and review outputs.'}
+              {!!shared?.run?.queue?.length && (
+                <p className="mt-1 font-medium">
+                  {shared.run.queue.length} production request(s) waiting:{' '}
+                  {shared.run.queue.map((q) => q.shotId ?? q.mode).join(' · ')}
+                </p>
+              )}
             </Notice>
           )}
           <fieldset disabled={hardDisabled} className="min-w-0 w-full space-y-3">
@@ -1924,8 +1951,12 @@ export function UgcV2Studio({
                             {videoJob(s)?.status === 'FAILED'
                               ? 'Retry ' + s.id
                               : s.job
-                                ? 'Regenerate shot'
-                                : 'Generate shot'}
+                                ? backgroundH3
+                                  ? 'Queue regeneration'
+                                  : 'Regenerate shot'
+                                : backgroundH3
+                                  ? 'Queue generation'
+                                  : 'Generate shot'}
                           </Button>
                         )}
                         {s.job && videoJob(s)?.status === 'SUCCEEDED' && (
@@ -2040,7 +2071,11 @@ export function UgcV2Studio({
                                 <span className="text-xs text-muted">Max 1 file</span>
                               </div>
                               <fieldset
-                                disabled={disabled || s.pending || (!!s.job && !terminal(videoJob(s)))}
+                                disabled={
+                                  disabled ||
+                                  s.pending ||
+                                  (!backgroundH3 && !!s.job && !terminal(videoJob(s)))
+                                }
                                 className="space-y-2"
                               >
                                 <Field label="Source">
@@ -2243,7 +2278,9 @@ export function UgcV2Studio({
                                 <Field label="H3 binding (automatic by default)">
                                   <Select
                                     value={defaultBinding(s)}
-                                    disabled={s.pending || (!!s.job && !terminal(videoJob(s)))}
+                                    disabled={
+                                      s.pending || (!backgroundH3 && !!s.job && !terminal(videoJob(s)))
+                                    }
                                     onChange={(e) =>
                                       shot(c.id, s.id, {
                                         binding:
@@ -2280,7 +2317,7 @@ export function UgcV2Studio({
                                         )}
                                         <p className="text-xs">{a?.fileId ? 'Ready' : 'Missing'}</p>
                                         {!s.pending &&
-                                          (!s.job || terminal(videoJob(s))) &&
+                                          (backgroundH3 || !s.job || terminal(videoJob(s))) &&
                                           r.target !== 'start_frame' && (
                                             <div className="space-y-1">
                                               <Select
@@ -2346,7 +2383,7 @@ export function UgcV2Studio({
                                     );
                                   })}
                                 </div>
-                                {!s.pending && (!s.job || terminal(videoJob(s))) && (
+                                {!s.pending && (backgroundH3 || !s.job || terminal(videoJob(s))) && (
                                   <div className="flex flex-wrap gap-2">
                                     <Select
                                       className="min-w-0 flex-1"
@@ -2392,7 +2429,9 @@ export function UgcV2Studio({
                                     <Textarea
                                       rows={7}
                                       value={s.prompt}
-                                      disabled={s.pending || (!!s.job && !terminal(videoJob(s)))}
+                                      disabled={
+                                        s.pending || (!backgroundH3 && !!s.job && !terminal(videoJob(s)))
+                                      }
                                       onChange={(e) => shot(c.id, s.id, { prompt: e.target.value })}
                                     />
                                   </Field>
@@ -3578,7 +3617,7 @@ export function UgcV2Studio({
                                       Inspect audio
                                     </Button>
                                   )}
-                                  {!active && status.label !== 'Verified' && (
+                                  {(backgroundH3 || !active) && status.label !== 'Verified' && (
                                     <Button
                                       size="sm"
                                       variant="primary"
@@ -3586,7 +3625,7 @@ export function UgcV2Studio({
                                         disabled ||
                                         !!blockers.length ||
                                         x.pending ||
-                                        !!(x.job && !terminal(j))
+                                        !!(!backgroundH3 && x.job && !terminal(j))
                                       }
                                       onClick={() => void run('Rendering ' + x.id, () => render(c.id, x.id))}
                                     >

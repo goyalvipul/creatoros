@@ -218,6 +218,7 @@ export const ugcSaveInput = z
   .object({
     revision: z.number().int().min(0),
     campaignsJson: z.string().max(5000000),
+    draftBaseJson: z.string().max(5000000).optional(),
     visualEdit: z
       .object({ campaignId: id, shotId: id, before: visualDraft, after: visualDraft })
       .strict()
@@ -288,9 +289,111 @@ type Run = {
   startedAt: string;
   processing?: ProcessingRun;
   stopRequested?: boolean;
+  snapshot?: Campaign;
+  queue?: Run[];
 };
 type Workspace = { revision: number; campaigns: Campaign[]; run: Run | null };
 const active = (r: Run | null) => r?.status === 'QUEUED' || r?.status === 'RUNNING';
+const editableRun = (r: Run | null) => active(r) && ['shot', 'videos', 'complete'].includes(r!.mode);
+const equalDraft = (a: unknown, b: unknown) => canonicalAnimationJson(a) === canonicalAnimationJson(b);
+// Three-way merge applies only changed draft fields; the worker's newly admitted receipts
+// are never replaced by an older browser snapshot. Arrays of entities are merged by id.
+export function mergeUgcDraft(base: unknown, next: unknown, live: unknown, worker = false): unknown {
+  if (equalDraft(base, next)) return live;
+  if (equalDraft(base, live) || equalDraft(next, live)) return next;
+  const record = (x: unknown): x is Record<string, unknown> =>
+    !!x && typeof x === 'object' && !Array.isArray(x);
+  if (
+    Array.isArray(base) &&
+    Array.isArray(next) &&
+    Array.isArray(live) &&
+    [...base, ...next, ...live].every((x) => record(x) && typeof x.id === 'string')
+  ) {
+    const byId = (a: Record<string, unknown>[]) => new Map(a.map((x) => [x.id, x]));
+    const b = byId(base),
+      n = byId(next),
+      l = byId(live);
+    const ids = [...new Set([...next.map((x) => x.id), ...live.map((x) => x.id)])];
+    return ids
+      .map((id) => mergeUgcDraft(b.get(id), n.get(id), l.get(id), worker))
+      .filter((x) => x !== undefined);
+  }
+  if (record(base) && record(next) && record(live)) {
+    const out: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
+    for (const key of new Set([...Object.keys(base), ...Object.keys(next), ...Object.keys(live)])) {
+      const value = mergeUgcDraft(base[key], next[key], live[key], worker);
+      if (value !== undefined) out[key] = value;
+    }
+    return out;
+  }
+  if (worker) return live;
+  throw conflict('This draft field changed during production or on another device. Reload before retrying.');
+}
+function markSnapshotDifferences(rendered: Campaign, draft: Campaign) {
+  for (const shot of draft.shots) {
+    const previous = rendered.shots.find((s) => s.id === shot.id);
+    if (!previous || !shot.job || shot.type !== 'h3') continue;
+    const images = (c: Campaign, s: Shot) =>
+      s.references.map((r) => [r, c.assets.find((a) => a.id === r.asset_id)?.fileId]);
+    if (
+      !equalDraft(
+        [ugcVisualDraft(previous), images(rendered, previous), previous.firstFrame, previous.durationSec],
+        [ugcVisualDraft(shot), images(draft, shot), shot.firstFrame, shot.durationSec],
+      )
+    ) {
+      shot.imageDirty = true;
+      shot.accepted = false;
+    }
+    if (
+      !equalDraft(
+        [previous.script, audioRoute(previous), previous.audioLibraryId, previous.voiceJob],
+        [shot.script, audioRoute(shot), shot.audioLibraryId, shot.voiceJob],
+      )
+    ) {
+      shot.audioDirty = true;
+      shot.accepted = false;
+    }
+  }
+}
+function promoteRun(run: Run, campaigns: Campaign[]): Run {
+  const [next, ...queue] = run.queue ?? [];
+  if (!next) return { ...run, snapshot: undefined, queue: [] };
+  const current = campaigns.find((c) => c.id === next.campaignId);
+  if (next.snapshot && current) {
+    const snapshot = next.snapshot;
+    // The previous run may have created a project or admitted media after this
+    // request was queued. Reuse the project, and retain the latest video receipt.
+    snapshot.projectId = current.projectId ?? snapshot.projectId;
+    for (const shot of snapshot.shots) {
+      const latest = current.shots.find((s) => s.id === shot.id);
+      if (!latest || shot.type !== latest.type) continue;
+      if (latest.job && latest.job !== shot.job) {
+        shot.previousJobs = [
+          ...new Set([
+            ...(latest.previousJobs ?? []),
+            ...(shot.previousJobs ?? []),
+            ...(shot.job ? [shot.job] : []),
+          ]),
+        ];
+        shot.job = latest.job;
+        shot.diagnosticJob = latest.diagnosticJob;
+        shot.diagnostic = latest.diagnostic;
+        shot.imageDirty = true;
+      }
+      if (
+        !shot.voiceJob &&
+        latest.voiceJob &&
+        shot.script === latest.script &&
+        equalDraft(shot.voiceOverride, latest.voiceOverride)
+      ) {
+        shot.voiceJob = latest.voiceJob;
+        shot.voiceAdmission = latest.voiceAdmission;
+        shot.voiceRequest = latest.voiceRequest;
+      }
+    }
+  }
+  return { ...next, queue };
+}
 function parseCampaigns(raw: string): Campaign[] {
   let data: unknown;
   try {
@@ -418,7 +521,21 @@ async function response(ctx: Ctx, brandId: string, w: Workspace) {
   return {
     revision: w.revision,
     campaignsJson: JSON.stringify(w.campaigns),
-    run: w.run,
+    run: w.run
+      ? {
+          ...w.run,
+          snapshot: undefined,
+          queue: w.run.queue?.map(({ id, campaignId, mode, shotId, status, detail, startedAt }) => ({
+            id,
+            campaignId,
+            mode,
+            shotId,
+            status,
+            detail,
+            startedAt,
+          })),
+        }
+      : null,
     exports: exports.rows,
     animationJobs,
   };
@@ -429,6 +546,37 @@ export async function getUgcWorkspace(ctx: Ctx, brandId: string) {
 }
 export async function saveUgcWorkspace(ctx: Ctx, brandId: string, input: z.infer<typeof ugcSaveInput>) {
   await brandCheck(ctx, brandId);
+  if (input.draftBaseJson !== undefined) {
+    return ctx.db.transaction(async (tx) => {
+      const scoped = { ...ctx, db: tx };
+      const w = await workspace(scoped, brandId, true);
+      if (active(w.run) && !editableRun(w.run))
+        throw conflict('This production operation still requires a stable draft.');
+      const base = parseCampaigns(input.draftBaseJson!);
+      const next = parseCampaigns(input.campaignsJson);
+      const merged = mergeUgcDraft(base, next, w.campaigns) as Campaign[];
+      if (editableRun(w.run)) {
+        const run = w.run!;
+        run.snapshot ??= structuredClone(w.campaigns.find((c) => c.id === run.campaignId)!);
+        const edited = merged.find((c) => c.id === run.campaignId);
+        if (edited && run.snapshot) markSnapshotDifferences(run.snapshot, edited);
+        for (const reserved of [run, ...(run.queue ?? [])]) {
+          const draft = merged.find((c) => c.id === reserved.campaignId);
+          if (!draft || reserved.snapshot?.shots.some((s) => !draft.shots.some((d) => d.id === s.id)))
+            throw conflict('A queued or running campaign or shot cannot be deleted.');
+        }
+        await tx.execute(
+          sql`update ugc_workspaces set run=${JSON.stringify(run)}::jsonb where org_id=${ctx.orgId} and brand_id=${brandId}`,
+        );
+      }
+      return saveUgcWorkspaceSnapshot(
+        scoped,
+        brandId,
+        { revision: w.revision, campaignsJson: JSON.stringify(merged) },
+        true,
+      );
+    });
+  }
   if (input.visualEdit || input.voiceEdit) {
     const edit = (input.visualEdit ?? input.voiceEdit)!;
     return ctx.db.transaction(async (tx) => {
@@ -567,8 +715,11 @@ export async function startUgcRun(ctx: Ctx, brandId: string, input: z.infer<type
   return ctx.db.transaction(async (tx) => {
     const scoped = { ...ctx, db: tx };
     const w = await workspace(scoped, brandId, true);
-    if (w.revision !== input.revision || active(w.run))
+    const waiting = active(w.run);
+    if ((!waiting && w.revision !== input.revision) || (waiting && !editableRun(w.run)))
       throw conflict('Campaign changed or production is already active.');
+    if (waiting && (w.run!.queue?.length ?? 0) >= 20) throw conflict('The production queue is full.');
+    if (waiting) w.run!.snapshot ??= structuredClone(w.campaigns.find((c) => c.id === w.run!.campaignId)!);
     const pendingAssets = await scoped.db.execute(
       sql`select id from ugc_asset_jobs where org_id=${ctx.orgId} and brand_id=${brandId} and campaign_id=${input.campaignId} and state in ('WAITING','GENERATING','REVIEWING') limit 1`,
     );
@@ -643,17 +794,20 @@ export async function startUgcRun(ctx: Ctx, brandId: string, input: z.infer<type
       detail: 'Waiting for server worker',
       defaultVoice: input.defaultVoice,
       startedAt: new Date().toISOString(),
+      snapshot:
+        ['shot', 'videos', 'complete'].includes(input.mode) || waiting ? structuredClone(c) : undefined,
     };
+    const admitted = waiting ? { ...w.run!, queue: [...(w.run!.queue ?? []), run] } : run;
     await tx.execute(
-      sql`update ugc_workspaces set campaigns=${JSON.stringify(w.campaigns)}::jsonb,run=${JSON.stringify(run)}::jsonb,revision=revision+1,updated_at=now() where org_id=${ctx.orgId} and brand_id=${brandId}`,
+      sql`update ugc_workspaces set campaigns=${JSON.stringify(w.campaigns)}::jsonb,run=${JSON.stringify(admitted)}::jsonb,revision=revision+1,updated_at=now() where org_id=${ctx.orgId} and brand_id=${brandId}`,
     );
-    return response(scoped, brandId, { ...w, revision: w.revision + 1, run });
+    return response(scoped, brandId, { ...w, revision: w.revision + 1, run: admitted });
   });
 }
 export async function stopUgcRun(ctx: Ctx, brandId: string) {
   await brandCheck(ctx, brandId);
   await ctx.db.execute(
-    sql`update ugc_workspaces set run=run||case when run->'processing'->>'target'='windows' and run->'processing'->>'phase' in ('dispatch','poll','retrieve') then '{"stopRequested":true,"detail":"Cancelling remote processing; waiting for worker acknowledgement."}'::jsonb else '{"status":"STOPPED","detail":"Stopped scheduling further work; submitted GPU jobs remain in Queue."}'::jsonb end,revision=revision+1,updated_at=now() where org_id=${ctx.orgId} and brand_id=${brandId} and run->>'status' in ('QUEUED','RUNNING')`,
+    sql`update ugc_workspaces set run=run||'{"queue":[]}'::jsonb||case when run->'processing'->>'target'='windows' and run->'processing'->>'phase' in ('dispatch','poll','retrieve') then '{"stopRequested":true,"detail":"Cancelling remote processing; waiting for worker acknowledgement."}'::jsonb else '{"status":"STOPPED","detail":"Stopped scheduling further work; submitted GPU jobs remain in Queue."}'::jsonb end,revision=revision+1,updated_at=now() where org_id=${ctx.orgId} and brand_id=${brandId} and run->>'status' in ('QUEUED','RUNNING')`,
   );
   return getUgcWorkspace(ctx, brandId);
 }
@@ -1446,18 +1600,30 @@ export async function runDueUgc(db: Db, env: ServiceEnv) {
       const original = found.rows[0] as unknown as Workspace | undefined;
       if (!original || !active(original.run)) return;
       const w = structuredClone(original);
+      const snapshot = w.run?.snapshot;
+      if (snapshot)
+        w.campaigns = w.campaigns.map((c) => (c.id === snapshot.id ? structuredClone(snapshot) : c));
       try {
         // Savepoint rolls back a partially admitted step without releasing the workspace lock.
         // The outer transaction records either its committed receipt or the failure, never both.
         await tx.transaction(async (step) => {
           await advance({ ...scoped, db: step }, row.brand_id, w);
         });
+        if (snapshot && w.run) {
+          const updated = w.campaigns.find((c) => c.id === snapshot.id)!;
+          const live = original.campaigns.find((c) => c.id === snapshot.id)!;
+          const merged = mergeUgcDraft(snapshot, updated, live, true) as Campaign;
+          markSnapshotDifferences(updated, merged);
+          w.campaigns = original.campaigns.map((c) => (c.id === snapshot.id ? merged : c));
+          w.run.snapshot = updated;
+        }
+        if (w.run && !active(w.run)) w.run = promoteRun(w.run, w.campaigns);
         await tx.execute(
           sql`update ugc_workspaces set campaigns=${JSON.stringify(w.campaigns)}::jsonb,run=${JSON.stringify(w.run)}::jsonb,revision=revision+1,updated_at=now() where org_id=${row.org_id} and brand_id=${row.brand_id}`,
         );
       } catch (e) {
         await tx.execute(
-          sql`update ugc_workspaces set run=run||${JSON.stringify({ status: 'FAILED', detail: e instanceof Error ? e.message.slice(0, 1500) : 'Production step failed' })}::jsonb,revision=revision+1,updated_at=now() where org_id=${row.org_id} and brand_id=${row.brand_id}`,
+          sql`update ugc_workspaces set run=${JSON.stringify(promoteRun({ ...original.run!, status: 'FAILED', detail: e instanceof Error ? e.message.slice(0, 1500) : 'Production step failed' }, original.campaigns))}::jsonb,revision=revision+1,updated_at=now() where org_id=${row.org_id} and brand_id=${row.brand_id}`,
         );
       }
     });

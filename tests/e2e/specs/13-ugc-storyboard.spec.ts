@@ -13,7 +13,7 @@ test('storyboard uses live shot state, accessible inspector tabs and responsive 
   let revision = 1,
     submitted: unknown;
   let active: { id: string; campaignId: string; mode: string; status: string; detail: string } | null = null;
-  let lastVisualEdit: unknown;
+  let lastDraftBase: unknown;
   const campaign: Campaign = {
     id: 'storyboard-fixture',
     brand: 'Fixture',
@@ -123,7 +123,7 @@ test('storyboard uses live shot state, accessible inspector tabs and responsive 
   });
   await page.route('**/api/v1/comfy/ugc/workspaces/*', async (route) => {
     if (route.request().method() === 'PUT') {
-      lastVisualEdit = route.request().postDataJSON().visualEdit;
+      lastDraftBase = route.request().postDataJSON().draftBaseJson;
       Object.assign(campaign, JSON.parse(route.request().postDataJSON().campaignsJson)[0]);
       revision++;
     }
@@ -251,12 +251,11 @@ test('storyboard uses live shot state, accessible inspector tabs and responsive 
     detail: 'Waiting for S01 video',
   };
   revision++;
-  await expect(preview.getByRole('button', { name: 'Retry S01' })).toBeDisabled();
+  await expect(preview.getByRole('button', { name: 'Retry S01' })).toBeEnabled();
   await inspector.getByRole('tab', { name: 'Audio' }).click();
   await expect(inspector.getByLabel('Voice for this shot’s next recording')).toBeEnabled();
-  await expect(inspector.getByRole('button', { name: 'Regenerate' })).toBeDisabled();
   await inspector.getByRole('tab', { name: /Refs & prompt/ }).click();
-  await expect(inspector.getByLabel('H3 prompt')).toBeDisabled();
+  await expect(inspector.getByLabel('H3 prompt')).toBeEnabled();
   await root
     .getByRole('region', { name: 'Shots list' })
     .getByRole('button', { name: /S03 · Dialogue/ })
@@ -264,10 +263,11 @@ test('storyboard uses live shot state, accessible inspector tabs and responsive 
   await inspector.getByRole('tab', { name: /Refs & prompt/ }).click();
   await expect(inspector.getByLabel('H3 prompt')).toBeEnabled();
   await inspector.getByLabel('H3 prompt').fill('Updated future shot');
-  await expect
-    .poll(() => lastVisualEdit)
-    .toMatchObject({ shotId: 'S03', after: { prompt: 'Updated future shot' } });
-  await expect(preview.getByRole('button', { name: 'Generate shot' })).toBeDisabled();
+  await expect.poll(() => typeof lastDraftBase).toBe('string');
+  await expect.poll(() => campaign.shots[2]?.prompt).toBe('Updated future shot');
+  await expect(preview.getByRole('button', { name: 'Queue generation' })).toBeEnabled();
+  await preview.getByRole('button', { name: 'Queue generation' }).click();
+  await expect.poll(() => submitted).toMatchObject({ mode: 'shot', shotId: 'S03', campaignId: campaign.id });
   await page
     .getByRole('navigation', { name: 'UGC workspace' })
     .getByRole('button', { name: /Render Queue/ })

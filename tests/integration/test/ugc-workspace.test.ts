@@ -388,3 +388,52 @@ it('merges unsubmitted visual edits against the locked latest workspace without 
     }),
   ).rejects.toMatchObject({ status: 409 });
 });
+
+it('queues another generation behind active H3 and protects its frozen draft while editing', async () => {
+  const { ctx } = await makeOrg(fresh.handle);
+  const [brand] = await ctx.db.insert(brands).values({ orgId: ctx.orgId, name: 'H3 queue' }).returning();
+  const c = campaign();
+  const saved = await saveUgcWorkspace(ctx, brand!.id, { revision: 0, campaignsJson: JSON.stringify([c]) });
+  const run = {
+    id: 'existing-h3',
+    campaignId: c.id,
+    mode: 'shot',
+    shotId: 'S01',
+    status: 'RUNNING',
+    detail: 'Active generation',
+    startedAt: new Date().toISOString(),
+  };
+  await ctx.db.execute(
+    sql`update ugc_workspaces set run=${JSON.stringify(run)}::jsonb,revision=revision+1 where org_id=${ctx.orgId} and brand_id=${brand!.id}`,
+  );
+  const draft = { ...c, product: 'Updated label', shots: [{ ...c.shots[0]!, prompt: 'New prompt' }] };
+  const changed = await saveUgcWorkspace(ctx, brand!.id, {
+    revision: saved.revision,
+    draftBaseJson: JSON.stringify([c]),
+    campaignsJson: JSON.stringify([draft]),
+  });
+  expect(JSON.parse(changed.campaignsJson)[0].shots[0].prompt).toBe('New prompt');
+  const queued = await startUgcRun(ctx, brand!.id, {
+    revision: changed.revision,
+    campaignId: c.id,
+    mode: 'audio',
+  });
+  expect(queued.run?.id).toBe(run.id);
+  expect(queued.run?.queue).toHaveLength(1);
+  expect(queued.run?.queue?.[0]?.mode).toBe('audio');
+  const persisted = await ctx.db.execute(
+    sql`select run from ugc_workspaces where org_id=${ctx.orgId} and brand_id=${brand!.id}`,
+  );
+  const stored = persisted.rows[0]!.run as { snapshot: typeof c; queue: { snapshot: typeof c }[] };
+  expect(stored.snapshot.shots[0]!.prompt).toBe('Natural scene');
+  expect(stored.queue[0]!.snapshot.shots[0]!.prompt).toBe('New prompt');
+  // The original fixture lacks a render reference, so it fails before any provider
+  // submission. The durable follow-up must still be promoted without a new click.
+  await runDueUgc(ctx.db, ctx.env);
+  await runDueUgc(ctx.db, ctx.env);
+  const promoted = await getUgcWorkspace(ctx, brand!.id);
+  expect(promoted.run?.id).toBe(queued.run?.queue?.[0]?.id);
+  expect(promoted.run?.mode).toBe('audio');
+  expect(promoted.run?.queue).toEqual([]);
+  expect((await stopUgcRun(ctx, brand!.id)).run?.queue).toEqual([]);
+});

@@ -12,7 +12,8 @@ test('storyboard uses live shot state, accessible inspector tabs and responsive 
     workerId = '55555555-5555-4555-8555-555555555555';
   let revision = 1,
     submitted: unknown;
-  let active: { id: string; campaignId: string; mode: string; status: string; detail: string } | null = null;
+  type Request = { id: string; campaignId: string; mode: string; status: string; shotId?: string };
+  let active: (Request & { detail: string; queue?: Request[] }) | null = null;
   let lastDraftBase: unknown;
   const campaign: Campaign = {
     id: 'storyboard-fixture',
@@ -131,6 +132,11 @@ test('storyboard uses live shot state, accessible inspector tabs and responsive 
   });
   await page.route('**/api/v1/comfy/ugc/workspaces/*/start', async (route) => {
     submitted = route.request().postDataJSON();
+    const request = route.request().postDataJSON() as Omit<Request, 'id' | 'status'>;
+    if (active && request.mode === 'shot') {
+      active.queue = [...(active.queue ?? []), { ...request, id: 'waiting-shot', status: 'QUEUED' }];
+      revision++;
+    }
     await route.fulfill({ json: { data: reply() } });
   });
   await page.route('**/api/v1/comfy/ugc/workspaces/*/asset-jobs', (route) =>
@@ -285,10 +291,18 @@ test('storyboard uses live shot state, accessible inspector tabs and responsive 
   await expect(preview.getByRole('button', { name: 'Queue generation' })).toBeEnabled();
   await preview.getByRole('button', { name: 'Queue generation' }).click();
   await expect.poll(() => submitted).toMatchObject({ mode: 'shot', shotId: 'S03', campaignId: campaign.id });
+  await expect(preview.getByRole('status')).toContainText('Waiting in production queue at position #1.');
+  await expect(preview.getByRole('button', { name: 'Queued · #1' })).toBeDisabled();
+  await expect(shotList.getByRole('button', { name: /S03 · Dialogue/ })).toContainText('Queued · #1');
+  await expect(inspector.getByText('Queued · #1', { exact: true })).toBeVisible();
   await page
     .getByRole('navigation', { name: 'UGC workspace' })
     .getByRole('button', { name: /Render Queue/ })
     .click();
+  await expect(page.getByTestId('queue-shot-S03').getByText('Queued · #1', { exact: true })).toHaveCount(2);
+  await expect(
+    page.getByTestId('queue-shot-S03').getByRole('button', { name: 'Queued · #1' }),
+  ).toBeDisabled();
   await expect(page.getByTestId('queue-shot-S01').getByRole('button', { name: 'Open shot' })).toBeEnabled();
   await page.getByTestId('queue-shot-S01').getByRole('button', { name: 'Open shot' }).click();
   await expect(inspector.getByRole('heading', { name: 'S01 · Inspector' })).toBeVisible();

@@ -13,6 +13,7 @@ import {
   ShotThumbnailFallback,
 } from './ugc-storyboard-ui';
 import storyboardStyles from './ugc-storyboard.module.css';
+import { shotProductionState } from './ugc-production-queue';
 import {
   AlertCircle,
   ArrowUpRight,
@@ -193,6 +194,11 @@ export function UgcV2Studio({
   const lock = useRef(false);
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState('');
+  const [shotRequestError, setShotRequestError] = useState<{
+    campaignId: string;
+    shotId: string;
+    message: string;
+  } | null>(null);
   const [note, setNote] = useState('');
   const [inspection, setInspection] = useState<
     Record<string, { state: 'running' | 'done' | 'error'; message: string; jobId?: string }>
@@ -627,11 +633,16 @@ export function UgcV2Studio({
     });
     return aid;
   }
-  async function run(label: string, fn: () => Promise<void>) {
+  async function run(
+    label: string,
+    fn: () => Promise<void>,
+    shotTarget?: { campaignId: string; shotId: string },
+  ) {
     if (lock.current || uploading) return;
     lock.current = true;
     stopRequested.current = false;
     setBusy(label);
+    if (shotTarget) setShotRequestError(null);
     setError('');
     setNote('');
     try {
@@ -639,7 +650,9 @@ export function UgcV2Studio({
       await fn();
       await flush();
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      const message = e instanceof Error ? e.message : String(e);
+      setError(message);
+      if (shotTarget) setShotRequestError({ ...shotTarget, message });
     } finally {
       lock.current = false;
       setBusy('');
@@ -879,7 +892,15 @@ export function UgcV2Studio({
           : 'No H3 regeneration is required for post-production narration.'),
     );
   }
+  function requestShot(id: string, sid: string, retry = false) {
+    void run((retry ? 'Retrying ' : 'Rendering ') + sid, () => render(id, sid), {
+      campaignId: id,
+      shotId: sid,
+    });
+  }
   async function render(id: string, sid: string) {
+    if (shotProductionState(shared?.run, id, sid))
+      throw Error(sid + ' already has a scheduled production request.');
     await startServer(id, 'shot', sid);
   }
   async function inspect(id: string, sid: string) {
@@ -1096,6 +1117,22 @@ export function UgcV2Studio({
   )?.id;
   const exportReview = selectedExportId ? (c?.exportReviews?.[selectedExportId] ?? []) : [];
   const s = c?.shots.find((s) => s.id === shotId) ?? c?.shots[0];
+  function productionState(c: Campaign, x: Shot) {
+    return shotProductionState(
+      shared?.run,
+      c.id,
+      x.id,
+      videoJob(x)?.status,
+      busy === 'Rendering ' + x.id || busy === 'Retrying ' + x.id,
+    );
+  }
+  const selectedProduction = c && s ? productionState(c, s) : undefined;
+  function storyboardStatus(c: Campaign, x: Shot) {
+    return productionState(c, x)?.status ?? shotStatus(c, x, videoJob(x)?.status);
+  }
+  function renderQueueStatus(c: Campaign, x: Shot) {
+    return productionState(c, x)?.status ?? queueStatus(c, x, videoJob(x)?.status);
+  }
   const hardDisabled = !!busy || uploading || stopping || !!syncError || !shared;
   const disabled = hardDisabled || (running && !backgroundH3);
   const visualDisabled =
@@ -1774,7 +1811,7 @@ export function UgcV2Studio({
                           const a = c.assets.find(
                             (a) => a.id === (x.firstFrame ?? x.photo ?? x.animation?.assets[0]),
                           );
-                          const status = shotStatus(c, x, videoJob(x)?.status);
+                          const status = storyboardStatus(c, x);
                           return (
                             <button
                               key={x.id}
@@ -1867,10 +1904,11 @@ export function UgcV2Studio({
                             size="sm"
                             variant="danger"
                             className="mt-3 w-full bg-panel"
-                            disabled={disabled || !!blockers.length || s.pending}
-                            onClick={() => void run('Retrying ' + s.id, () => render(c.id, s.id))}
+                            disabled={disabled || !!blockers.length || s.pending || !!selectedProduction}
+                            onClick={() => requestShot(c.id, s.id, true)}
                           >
-                            <RefreshCw size={14} aria-hidden="true" /> Retry {s.id}
+                            <RefreshCw size={14} aria-hidden="true" />{' '}
+                            {selectedProduction?.status.label ?? 'Retry ' + s.id}
                           </Button>
                           <details className="mt-3 text-xs">
                             <summary className="cursor-pointer font-medium">View technical log</summary>
@@ -1922,10 +1960,30 @@ export function UgcV2Studio({
                       </p>
                       {s.imageDirty && (
                         <Notice tone="warn">
-                          Reference images changed. This is the previous take. Regenerate the shot to use the
-                          new images.
+                          Reference images changed. This is the previous take.
+                          {selectedProduction
+                            ? ' A generation request uses the inputs saved when it was submitted.'
+                            : ' Regenerate the shot to use the new images.'}
                         </Notice>
                       )}
+                      {selectedProduction && (
+                        <div role="status" className={storyboardStyles.queueReceipt}>
+                          <div className="font-semibold">
+                            {s.id} · {selectedProduction.status.label}
+                          </div>
+                          <p className="mt-1 text-xs">{selectedProduction.message}</p>
+                        </div>
+                      )}
+                      {shotRequestError?.campaignId === c.id &&
+                        shotRequestError.shotId === s.id &&
+                        !selectedProduction && (
+                          <p
+                            role="alert"
+                            className="rounded-lg border border-bad/30 bg-red-500/10 p-3 text-sm text-bad"
+                          >
+                            Generation request failed: {shotRequestError.message}
+                          </p>
+                        )}
                       <div className="mt-2 flex flex-wrap gap-2">
                         {s.type === 'remotion' && videoJob(s)?.status !== 'FAILED' && (
                           <Button
@@ -1933,11 +1991,13 @@ export function UgcV2Studio({
                             disabled={
                               disabled ||
                               !!blockers.length ||
+                              !!selectedProduction ||
                               ['QUEUED', 'RUNNING'].includes(videoJob(s)?.status ?? '')
                             }
-                            onClick={() => void run('Rendering ' + s.id, () => render(c.id, s.id))}
+                            onClick={() => requestShot(c.id, s.id)}
                           >
-                            {s.animationJob ? 'Regenerate animation scene' : 'Generate animation scene'}
+                            {selectedProduction?.status.label ??
+                              (s.animationJob ? 'Regenerate animation scene' : 'Generate animation scene')}
                           </Button>
                         )}
                         {s.type === 'h3' && videoJob(s)?.status !== 'FAILED' && (
@@ -1947,20 +2007,20 @@ export function UgcV2Studio({
                               disabled ||
                               !!blockers.length ||
                               s.pending ||
+                              !!selectedProduction ||
                               (!!s.job && !terminal(videoJob(s)))
                             }
-                            onClick={() => void run('Rendering ' + s.id, () => render(c.id, s.id))}
+                            onClick={() => requestShot(c.id, s.id)}
                           >
                             <RefreshCw size={14} aria-hidden="true" />{' '}
-                            {videoJob(s)?.status === 'FAILED'
-                              ? 'Retry ' + s.id
-                              : s.job
+                            {selectedProduction?.status.label ??
+                              (s.job
                                 ? backgroundH3
                                   ? 'Queue regeneration'
                                   : 'Regenerate shot'
                                 : backgroundH3
                                   ? 'Queue generation'
-                                  : 'Generate shot'}
+                                  : 'Generate shot')}
                           </Button>
                         )}
                         {s.job && videoJob(s)?.status === 'SUCCEEDED' && (
@@ -2018,7 +2078,7 @@ export function UgcV2Studio({
                     <StoryboardInspector
                       key={c.id + ':' + s.id}
                       shot={s}
-                      status={shotStatus(c, s, videoJob(s)?.status)}
+                      status={storyboardStatus(c, s)}
                       audio={
                         <>
                           <section
@@ -2522,11 +2582,13 @@ export function UgcV2Studio({
                     onAddAsset={(fileId, name, kind) => addAnimationAsset(c.id, fileId, name, kind)}
                     onSave={(animation) => shot(c.id, s.id, { animation, accepted: false })}
                     canRegenerate={
-                      !blockers.length && !['QUEUED', 'RUNNING'].includes(videoJob(s)?.status ?? '')
+                      !blockers.length &&
+                      !selectedProduction &&
+                      !['QUEUED', 'RUNNING'].includes(videoJob(s)?.status ?? '')
                     }
                     onSaveAndRender={(animation) => {
                       shot(c.id, s.id, { animation, accepted: false });
-                      void run('Rendering ' + s.id, () => render(c.id, s.id));
+                      requestShot(c.id, s.id);
                     }}
                   />
                 )}
@@ -2534,7 +2596,7 @@ export function UgcV2Studio({
                   campaign={c}
                   selected={s.id}
                   onSelect={setShotId}
-                  statusFor={(x) => shotStatus(c, x, videoJob(x)?.status)}
+                  statusFor={(x) => storyboardStatus(c, x)}
                 />
               </>
             )}
@@ -3273,7 +3335,7 @@ export function UgcV2Studio({
                   .filter((x) => x.type === 'remotion')
                   .map((x) => {
                     const j = videoJob(x),
-                      status = queueStatus(c, x, j?.status),
+                      status = renderQueueStatus(c, x),
                       narration = audioRoute(x).edit === 'narration',
                       v = audio(x),
                       active = ['QUEUED', 'RUNNING'].includes(j?.status ?? '');
@@ -3324,14 +3386,15 @@ export function UgcV2Studio({
                               <Button
                                 size="sm"
                                 variant="primary"
-                                disabled={disabled || !!blockers.length}
-                                onClick={() => void run('Rendering ' + x.id, () => render(c.id, x.id))}
+                                disabled={disabled || !!blockers.length || !!productionState(c, x)}
+                                onClick={() => requestShot(c.id, x.id)}
                               >
-                                {status.tone === 'error'
-                                  ? 'Retry ' + x.id
-                                  : status.tone === 'success'
-                                    ? 'Regenerate animation'
-                                    : 'Render animation'}
+                                {productionState(c, x)?.status.label ??
+                                  (status.tone === 'error'
+                                    ? 'Retry ' + x.id
+                                    : status.tone === 'success'
+                                      ? 'Regenerate animation'
+                                      : 'Render animation')}
                               </Button>
                             )}
                           </div>
@@ -3522,7 +3585,7 @@ export function UgcV2Studio({
                     'Verified',
                   ];
                   const matches = (x: Shot, f: string) => {
-                    const status = queueStatus(c, x, videoJob(x)?.status);
+                    const status = renderQueueStatus(c, x);
                     return (
                       f === 'All' ||
                       (f === 'Failed'
@@ -3530,14 +3593,14 @@ export function UgcV2Studio({
                         : f === 'Not submitted'
                           ? status.label === 'Not submitted'
                           : f === 'In progress'
-                            ? status.tone === 'active'
+                            ? status.tone === 'active' || status.tone === 'queued'
                             : f === 'Verified'
                               ? status.label === 'Verified'
                               : status.tone === 'warning' && status.label !== 'Cancelled')
                     );
                   };
-                  const pending = renderShots.filter((x) =>
-                    pendingQueueShot(c, x, videoJob(x)?.status),
+                  const pending = renderShots.filter(
+                    (x) => !productionState(c, x) && pendingQueueShot(c, x, videoJob(x)?.status),
                   ).length;
                   return (
                     <section aria-label="H3 render jobs" className="min-w-0 space-y-3">
@@ -3577,7 +3640,7 @@ export function UgcV2Studio({
                         .filter((x) => matches(x, queueFilter))
                         .map((x) => {
                           const j = videoJob(x),
-                            status = queueStatus(c, x, j?.status),
+                            status = renderQueueStatus(c, x),
                             route = audioRoute(x),
                             active = ['QUEUED', 'RUNNING'].includes(j?.status ?? '');
                           return (
@@ -3629,15 +3692,17 @@ export function UgcV2Studio({
                                         disabled ||
                                         !!blockers.length ||
                                         x.pending ||
+                                        !!productionState(c, x) ||
                                         !!(!backgroundH3 && x.job && !terminal(j))
                                       }
-                                      onClick={() => void run('Rendering ' + x.id, () => render(c.id, x.id))}
+                                      onClick={() => requestShot(c.id, x.id)}
                                     >
-                                      {j?.status === 'FAILED' || j?.status === 'CANCELLED'
-                                        ? 'Retry ' + x.id
-                                        : x.job
-                                          ? 'Regenerate ' + x.id
-                                          : 'Submit ' + x.id}
+                                      {productionState(c, x)?.status.label ??
+                                        (j?.status === 'FAILED' || j?.status === 'CANCELLED'
+                                          ? 'Retry ' + x.id
+                                          : x.job
+                                            ? 'Regenerate ' + x.id
+                                            : 'Submit ' + x.id)}
                                     </Button>
                                   )}
                                 </div>
@@ -3746,11 +3811,7 @@ export function UgcV2Studio({
                   onApply={() => void run('Queueing smart assembly', () => startServer(c.id, 'smart'))}
                   onIssue={showIssue}
                   onAssemble={() => void run('Assembling original preview', () => assemble(c.id))}
-                  statusFor={(x) =>
-                    x.type === 'photo'
-                      ? shotStatus(c, x, videoJob(x)?.status)
-                      : queueStatus(c, x, videoJob(x)?.status)
-                  }
+                  statusFor={(x) => (x.type === 'photo' ? storyboardStatus(c, x) : renderQueueStatus(c, x))}
                   onShot={(id) => {
                     setShotId(id);
                     setTab('Storyboard');
@@ -3762,9 +3823,7 @@ export function UgcV2Studio({
                       <Timeline
                         edit
                         statusFor={(x) =>
-                          x.type === 'photo'
-                            ? shotStatus(c, x, videoJob(x)?.status)
-                            : queueStatus(c, x, videoJob(x)?.status)
+                          x.type === 'photo' ? storyboardStatus(c, x) : renderQueueStatus(c, x)
                         }
                         campaign={c}
                         selected={s.id}

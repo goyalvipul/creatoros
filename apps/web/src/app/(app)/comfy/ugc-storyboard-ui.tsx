@@ -15,7 +15,7 @@ import type { Campaign, Shot } from './ugc-v2-model';
 import { animationRenderKey, dialogueVerified } from './ugc-v2-model';
 import styles from './ugc-storyboard.module.css';
 
-type Tone = 'neutral' | 'success' | 'warning' | 'error' | 'animation' | 'active';
+type Tone = 'neutral' | 'success' | 'warning' | 'error' | 'animation' | 'active' | 'queued';
 export type StoryboardStatus = { label: string; tone: Tone };
 export function shotStatus(c: Campaign, s: Shot, status: string | undefined): StoryboardStatus {
   if (s.pending) return { label: 'Check submission', tone: 'warning' };
@@ -44,11 +44,13 @@ export function StatusPill({ status }: { status: StoryboardStatus }) {
         ? AlertCircle
         : status.tone === 'active'
           ? Loader2
-          : status.tone === 'animation'
-            ? Sparkles
-            : status.tone === 'warning'
-              ? Clock3
-              : Film;
+          : status.tone === 'queued'
+            ? Clock3
+            : status.tone === 'animation'
+              ? Sparkles
+              : status.tone === 'warning'
+                ? Clock3
+                : Film;
   return (
     <span className={styles.pill} data-tone={status.tone}>
       <Icon size={12} className={status.tone === 'active' ? 'animate-spin' : ''} aria-hidden="true" />

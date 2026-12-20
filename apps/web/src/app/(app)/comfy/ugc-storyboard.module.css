@@ -123,6 +123,21 @@
   color: var(--info);
   background: color-mix(in srgb, var(--info) 13%, var(--panel));
 }
+.pill[data-tone='queued'],
+.queueReceipt {
+  color: #2359a0;
+  background: color-mix(in srgb, #2359a0 10%, var(--panel));
+}
+:global([data-theme='dark']) .pill[data-tone='queued'],
+:global([data-theme='dark']) .queueReceipt {
+  color: #aed0ff;
+  background: color-mix(in srgb, #aed0ff 12%, var(--panel));
+}
+.queueReceipt {
+  border: 1px solid color-mix(in srgb, currentColor 35%, var(--border));
+  border-radius: 8px;
+  padding: 10px 12px;
+}
 .preview {
   width: 100%;
   max-width: 310px;

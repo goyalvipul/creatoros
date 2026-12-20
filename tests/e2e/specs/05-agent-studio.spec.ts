@@ -88,3 +88,48 @@ test('Agent Studio: all nine sections, separate diagnostics and disconnected dra
   }
   expect(problems).toEqual([]);
 });
+
+test('Agent Studio: independent interactive control is explicitly confirmed and does not change hosted mode', async ({
+  page,
+}) => {
+  await signIn(page);
+  let parallelControl = false;
+  let changes = 0;
+  await page.route('**/api/v1/integrations/ai-gateway/agent-studio', async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    await route.fulfill({
+      response,
+      json: { ...body, data: { ...body.data, exclusive: true, parallelReads: false, parallelControl } },
+    });
+  });
+  await page.route('**/api/v1/integrations/ai-gateway/agent-studio/parallel-control', async (route) => {
+    const body = route.request().postDataJSON() as { enabled: boolean };
+    parallelControl = body.enabled;
+    changes++;
+    await route.fulfill({ json: { data: body, meta: {}, error: null } });
+  });
+  await page.goto('/agents');
+  await page
+    .getByRole('navigation', { name: 'Agent Studio sections' })
+    .getByRole('button', { name: 'Settings', exact: true })
+    .click();
+  await expect(
+    page.getByText('Current mode: Exclusive autonomous execution.', { exact: false }),
+  ).toBeVisible();
+  const enable = page.getByRole('button', { name: 'Enable interactive control' });
+  page.once('dialog', (dialog) => dialog.dismiss());
+  await enable.click();
+  expect(changes).toBe(0);
+  page.once('dialog', (dialog) => dialog.accept());
+  await enable.click();
+  await expect(page.getByRole('button', { name: 'Disable interactive control' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Enable parallel local reads' })).toBeDisabled();
+  expect(changes).toBe(1);
+  await expect(
+    page.getByText('Current mode: Exclusive autonomous execution.', { exact: false }),
+  ).toBeVisible();
+  await page.getByRole('button', { name: 'Disable interactive control' }).click();
+  await expect(enable).toBeVisible();
+  expect(changes).toBe(2);
+});

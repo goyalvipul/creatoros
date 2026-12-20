@@ -46,3 +46,5 @@ Short records of choices a future maintainer might question. Newest decisions ar
 - **Real media in fixtures.** `tests/fixtures/generate.ts` creates short video, audio and image files with ffmpeg (so hashes, probes and re-encodes are real), plus hidden files, Unicode and spaced paths, a truncated file and a growing file.
 - **The journey test simulates the agent** with correctly signed calls so the browser test stays deterministic; the real binary is covered in `agent-e2e.test.ts`.
 - **Capacity numbers are measured, not claimed.** See [FEATURES.md](../FEATURES.md); the test is opt-in so the normal suite stays quick.
+
+- **Independent interactive production authorization (candidate):** retain exclusive hosted native task claims and add an explicit, revocable opt-in for the same-owner separately scoped local bearer credential while hosted mode is active. Interactive writes share existing request/approval and production queues; no automatic paid or publishing permission. See [Interactive production API](INTERACTIVE_PRODUCTION_API.md).

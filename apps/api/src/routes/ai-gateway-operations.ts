@@ -59,6 +59,43 @@ import {
   submitProductionPlan,
   productionPlanStatus,
   recoverProductionPlan,
+  voiceStudioInput,
+  voiceStudioWorkers,
+  getVoiceStudioProfiles,
+  voiceStudioJobs,
+  queueVoiceStudio,
+  openQwenAudio,
+  importBinaryMedia,
+  cancelQueuedVoiceStudio,
+  qwenPresetInput,
+  queueQwenPreset,
+  qwenPresetStatus,
+  getUgcWorkspace,
+  ugcSaveInput,
+  saveUgcWorkspace,
+  ugcStartInput,
+  startUgcRun,
+  stopUgcRun,
+  ugcAssetJobs,
+  ugcAssetQueueInput,
+  queueUgcAssets,
+  ugcAssetControlInput,
+  controlUgcAsset,
+  getAnimationCatalog,
+  animationJobInput,
+  listAnimationJobs,
+  queueAnimationJob,
+  stopAnimationJob,
+  listVideoSources,
+  listVideoProjects,
+  videoProjectInput,
+  saveVideoProject,
+  videoRenderInput,
+  queueStudioVideo,
+  faceStudio,
+  faceIdentityProfile,
+  queueFaceRefine,
+  faceControl,
   type Ctx,
 } from '@creatoros/services';
 import { parseLocalDateTime, isValidTimeZone } from '@creatoros/domain';
@@ -288,9 +325,35 @@ export const permissionGroups = [
     ],
   },
   {
+    name: 'Audio production',
+    items: [
+      ['audio.read', 'Read local voice profiles and speech job history'],
+      ['audio.write', 'Queue saved VoiceStudio speech or server-owned Qwen preset speech'],
+      ['audio.cancel', 'Cancel a queued speech job after approval'],
+    ],
+  },
+  {
+    name: 'UGC production',
+    items: [
+      ['ugc.read', 'Read shared UGC campaigns, jobs, assets and exports'],
+      ['ugc.write', 'Save UGC campaigns using their current revision'],
+      ['ugc.execute', 'Queue or stop UGC production and asset jobs after review'],
+    ],
+  },
+  {
+    name: 'Animation and refinement',
+    items: [
+      ['animation.read', 'Read animation presets, compositions and jobs'],
+      ['animation.write', 'Save animation compositions and queue renders'],
+      ['face.read', 'Read face refinement jobs and creator identity references'],
+      ['face.write', 'Queue face refinement using owned library or LTX sources after review'],
+    ],
+  },
+  {
     name: 'Media and analysis',
     items: [
       ['media.read', 'Read media inventory, analysis and transcripts'],
+      ['media.download', 'Download original indexed assets and generated audio/video exports'],
       ['media.upload.image', 'Upload images to indexed storage'],
       ['media.upload.audio', 'Upload audio to indexed storage'],
       ['frames.read', 'Extract video keyframes'],
@@ -386,7 +449,169 @@ const longScene = z
   .strict();
 const scenePair = z.object({ projectId: uuid, sceneId: uuid }).strict();
 const replySchema = z.object({ id: uuid, connectionId: uuid, text: requestText }).strict();
+const brandInput = z.object({ brandId: uuid }).strict();
+const brandJob = brandInput.extend({ id: uuid });
+const downloadKind = z.enum(['library', 'audio', 'video', 'ugc', 'animation', 'face']);
+const faceMedia = z.union([z.object({ fileId: uuid }).strict(), z.object({ ltxJobId: uuid }).strict()]);
+const gatewayFaceInput = z
+  .object({
+    workerId: uuid,
+    source: faceMedia,
+    reference: z.object({ fileId: uuid }).strict().optional(),
+    creatorId: uuid.optional(),
+    identityFileId: uuid.optional(),
+    seed: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
+    library: z.object({ rootId: uuid, brandId: uuid }).strict().optional(),
+    options: z
+      .object({
+        mode: z.enum(['face', 'both', 'upscale']),
+        denoise: z.number().min(0.1).max(0.65),
+        blend: z.number().min(0.3).max(1),
+        crop: z.union([z.literal(512), z.literal(768)]),
+        vosr: z.boolean(),
+        scale: z.union([z.literal(1.25), z.literal(1.5), z.literal(2)]),
+        crf: z.union([z.literal(14), z.literal(16), z.literal(18), z.literal(20)]),
+        blockSparseAttention: z.boolean().default(true),
+        undetectedFrames: z.enum(['fade_out', 'skip']).default('fade_out'),
+        explicitIdentityReference: z.boolean().default(false),
+        absentShots: z.enum(['off', 'by_identity']).default('off'),
+        strategy: z.enum(['auto', 'single', 'chunk']).default('auto'),
+        singlePassFrames: z.number().int().min(24).max(243).default(243),
+        overlapFrames: z.number().int().min(0).max(48).default(12),
+        retryOnOom: z.boolean().default(true),
+      })
+      .strict(),
+  })
+  .strict();
+
 export const operations: Record<string, Operation> = {
+  'audio.voices': op('audio.read', false, empty, (ctx) => voiceStudioWorkers(ctx)),
+  'audio.profiles': op('audio.read', false, id, (ctx, p) => getVoiceStudioProfiles(ctx, p.id)),
+  'audio.jobs': op('audio.read', false, z.object({ brandId: uuid.nullable() }).strict(), (ctx, p) =>
+    voiceStudioJobs(ctx, p.brandId),
+  ),
+  'audio.voicestudio': op('audio.write', true, voiceStudioInput, (ctx, p, r) => {
+    if (p.requestId !== r) throw badRequest('Audio requestId must match the gateway requestId.');
+    return queueVoiceStudio(ctx, p);
+  }),
+  'audio.qwenPreset': op('audio.write', true, qwenPresetInput, (ctx, p, r) => {
+    if (p.requestId !== r) throw badRequest('Audio requestId must match the gateway requestId.');
+    return queueQwenPreset(ctx, p);
+  }),
+  'audio.import': op(
+    'media.upload.audio',
+    true,
+    z.object({ jobId: uuid, rootId: uuid, brandId: uuid, projectId: uuid }).strict(),
+    async (ctx, p, r) => {
+      const [source] = await query(
+        ctx,
+        sql`select j.id from generation_jobs j join creative_projects p on p.id=j.project_id and p.org_id=j.org_id where j.org_id=${ctx.orgId} and j.id=${p.jobId} and j.status='SUCCEEDED' and p.id=${p.projectId} and p.brand_id=${p.brandId} and p.deleted_at is null`,
+      );
+      if (!source) throw notFound('Completed audio for this creator project');
+      const { bytes, filename } = await openQwenAudio(ctx.db, ctx.env.attachmentsDir, ctx.orgId, p.jobId);
+      const ext = filename.split('.').pop()?.toLowerCase();
+      const mime =
+        ext === 'wav' ? 'audio/wav' : ext === 'flac' ? 'audio/flac' : ext === 'mp3' ? 'audio/mpeg' : null;
+      if (!mime) throw badRequest('Only generated WAV, FLAC or MP3 can be imported.');
+      return importBinaryMedia(
+        ctx,
+        {
+          rootId: p.rootId,
+          brandId: p.brandId,
+          projectId: p.projectId,
+          fileName: 'speech-' + p.jobId + '.' + ext,
+          mime,
+        },
+        r,
+        'AUDIO',
+        bytes,
+      );
+    },
+  ),
+  'audio.qwenStatus': op('audio.read', false, id, (ctx, p) => qwenPresetStatus(ctx, p.id)),
+  'audio.cancel': op('audio.cancel', true, id, (ctx, p) => cancelQueuedVoiceStudio(ctx, p.id)),
+  'ugc.workspace': op('ugc.read', false, brandInput, (ctx, p) => getUgcWorkspace(ctx, p.brandId)),
+  'ugc.save': op('ugc.write', true, brandInput.extend({ input: ugcSaveInput }), (ctx, p) =>
+    saveUgcWorkspace(ctx, p.brandId, p.input),
+  ),
+  'ugc.start': op('ugc.execute', true, brandInput.extend({ input: ugcStartInput }), (ctx, p) =>
+    startUgcRun(ctx, p.brandId, p.input, { strictRevision: true }),
+  ),
+  'ugc.stop': op('ugc.execute', true, brandInput, (ctx, p) => stopUgcRun(ctx, p.brandId)),
+  'ugc.assetJobs': op('ugc.read', false, brandInput, (ctx, p) => ugcAssetJobs(ctx, p.brandId)),
+  'ugc.queueAssets': op('ugc.execute', true, brandInput.extend({ input: ugcAssetQueueInput }), (ctx, p) =>
+    queueUgcAssets(ctx, p.brandId, p.input),
+  ),
+  'ugc.controlAsset': op('ugc.execute', true, brandInput.extend({ input: ugcAssetControlInput }), (ctx, p) =>
+    controlUgcAsset(ctx, p.brandId, p.input),
+  ),
+  'animation.catalog': op('animation.read', false, brandInput, (ctx, p) =>
+    getAnimationCatalog(ctx, p.brandId),
+  ),
+  'animation.jobs': op('animation.read', false, brandInput, (ctx, p) => listAnimationJobs(ctx, p.brandId)),
+  'animation.sources': op('animation.read', false, brandInput, (ctx, p) => listVideoSources(ctx, p.brandId)),
+  'animation.projects': op('animation.read', false, brandInput, (ctx, p) =>
+    listVideoProjects(ctx, p.brandId),
+  ),
+  'animation.saveProject': op(
+    'animation.write',
+    true,
+    brandInput.extend({ input: videoProjectInput }),
+    (ctx, p) => saveVideoProject(ctx, p.brandId, p.input),
+  ),
+  'animation.render': op('animation.write', true, brandInput.extend({ input: animationJobInput }), (ctx, p) =>
+    queueAnimationJob(ctx, p.brandId, p.input),
+  ),
+  'animation.renderVideo': op(
+    'animation.write',
+    true,
+    brandInput.extend({ input: videoRenderInput }),
+    (ctx, p) => queueStudioVideo(ctx, p.brandId, p.input),
+  ),
+  'animation.stop': op('animation.write', true, brandJob, (ctx, p) => stopAnimationJob(ctx, p.brandId, p.id)),
+  'face.studio': op('face.read', false, empty, (ctx) => faceStudio(ctx)),
+  'face.identity': op('face.read', false, z.object({ creatorId: uuid }).strict(), (ctx, p) =>
+    faceIdentityProfile(ctx, p.creatorId),
+  ),
+  'face.refine': op('face.write', true, gatewayFaceInput, (ctx, p) => queueFaceRefine(ctx, p)),
+  'face.control': op(
+    'face.write',
+    true,
+    z.object({ id: uuid, action: z.enum(['retry', 'cancel']) }).strict(),
+    (ctx, p) => faceControl(ctx, p.id, p.action),
+  ),
+  'media.downloadInfo': op(
+    'media.download',
+    false,
+    z.object({ kind: downloadKind, id: uuid }).strict(),
+    async (ctx, p) => {
+      // Discovery is not a signed public link. The same credential must authorize the actual transfer.
+      const available =
+        p.kind === 'library'
+          ? await query(
+              ctx,
+              sql`select id from file_instances where org_id=${ctx.orgId} and id=${p.id} and archived_at is null and availability='AVAILABLE' and file_type in ('IMAGE','AUDIO','VIDEO')`,
+            )
+          : p.kind === 'ugc' || p.kind === 'animation'
+            ? await query(
+                ctx,
+                sql`select id from ${sql.identifier(p.kind === 'ugc' ? 'ugc_exports' : 'animation_jobs')} where org_id=${ctx.orgId} and id=${p.id} and status='READY'`,
+              )
+            : await query(
+                ctx,
+                sql`select id from generation_jobs where org_id=${ctx.orgId} and id=${p.id} and status='SUCCEEDED' and (
+              (${p.kind}='audio' and provider in ('comfyui-qwen-tts','comfyui-voicestudio-tts')) or
+              (${p.kind}='video' and provider in ('comfyui-h3','comfyui-ltx') and not (settings ? 'faceRefine')) or
+              (${p.kind}='face' and settings ? 'faceRefine'))`,
+              );
+      if (!available.length) throw notFound('Ready download');
+      return {
+        method: 'GET',
+        path: '/api/v1/ai-gateway/download/' + p.kind + '/' + p.id,
+        requiresBearer: true,
+      };
+    },
+  ),
   'creators.list': op('creators.read', false, empty, (ctx) =>
     query(
       ctx,
@@ -711,6 +936,14 @@ export const operations: Record<string, Operation> = {
       sql`select id,project_id,scene_id,provider,status,created_at,started_at,finished_at,error,settings->>'workerId' as worker_id,settings->'progress' as progress,settings->'postProduction' as post_production,settings->'qualityReport'->>'verdict' as quality_verdict,settings->>'creativeOwner' as creative_owner,settings->>'productionRunId' as production_run_id,settings->>'outputScanStatus' as output_scan_status,settings->>'outputScanRequestedAt' as output_scan_requested_at,coalesce(settings->>'dispatchPaused','false')='true' as paused from generation_jobs where org_id=${ctx.orgId} order by created_at desc limit 100`,
     ),
   ),
+  'generation.job': op('generation.read', false, id, async (ctx, p) => {
+    const [job] = await query(
+      ctx,
+      sql`select id,project_id,scene_id,provider,status,created_at,started_at,finished_at,error,settings->>'workerId' as worker_id,settings->'progress' as progress,settings->'postProduction' as post_production from generation_jobs where org_id=${ctx.orgId} and id=${p.id}`,
+    );
+    if (!job) throw notFound('Generation job');
+    return job;
+  }),
   'generation.outputs': op('generation.read', false, id, (ctx, p) =>
     query(
       ctx,

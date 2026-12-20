@@ -24,6 +24,9 @@ describe('creative execution boundary', () => {
       'publishing.thumbnail',
       'production.qualityReport',
       'production.finalize',
+      'audio.voicestudio',
+      'audio.qwenPreset',
+      'audio.import',
     ])
       expect(canExecuteCreative(['production.execute'], name)).toBe(true);
     for (const name of [
@@ -41,6 +44,11 @@ describe('creative execution boundary', () => {
       'production.planRecover',
       'generation.localImage',
       'generation.localImageCancel',
+      'ugc.start',
+      'ugc.queueAssets',
+      'animation.renderVideo',
+      'face.refine',
+      'audio.cancel',
       'unknown',
       'constructor',
       '__proto__',
@@ -101,5 +109,45 @@ describe('production finalization catalogue', () => {
     expect(schema.safeParse({ itemId, socialAccountId }).success).toBe(false);
     expect(operations['production.readiness']).toMatchObject({ write: false, scope: 'projects.read' });
     expect(operations['production.finalize']).toMatchObject({ write: true, scope: 'projects.update' });
+  });
+});
+
+describe('interactive production catalogue', () => {
+  it('exposes typed, least-privilege operations over the existing services', () => {
+    expect(operations['audio.voices']).toMatchObject({ scope: 'audio.read', write: false });
+    expect(operations['audio.voicestudio']).toMatchObject({ scope: 'audio.write', write: true });
+    expect(operations['audio.import']).toMatchObject({ scope: 'media.upload.audio', write: true });
+    expect(operations['ugc.workspace']).toMatchObject({ scope: 'ugc.read', write: false });
+    expect(operations['ugc.start']).toMatchObject({ scope: 'ugc.execute', write: true });
+    expect(operations['animation.renderVideo']).toMatchObject({ scope: 'animation.write', write: true });
+    expect(operations['face.refine']).toMatchObject({ scope: 'face.write', write: true });
+    expect(operations['media.downloadInfo']).toMatchObject({ scope: 'media.download', write: false });
+    expect(operations['generation.job']).toMatchObject({ scope: 'generation.read', write: false });
+    const id = '00000000-0000-4000-8000-000000000001';
+    const voice = {
+      requestId: id,
+      workerId: id,
+      projectId: id,
+      profileId: 'mehak',
+      profileRevision: 'a'.repeat(64),
+      text: 'Original narration',
+      rightsConfirmed: true,
+    };
+    expect(operations['audio.voicestudio']!.schema.safeParse(voice).success).toBe(true);
+    expect(
+      operations['audio.voicestudio']!.schema.safeParse({ ...voice, rightsConfirmed: false }).success,
+    ).toBe(false);
+    expect(
+      operations['audio.voicestudio']!.schema.safeParse({ ...voice, url: 'http://localhost' }).success,
+    ).toBe(false);
+    expect(
+      operations['ugc.start']!.schema.safeParse({
+        brandId: id,
+        input: { revision: 1, campaignId: 'campaign', mode: 'shot', shotId: 's1' },
+      }).success,
+    ).toBe(true);
+    expect(operations['media.downloadInfo']!.schema.safeParse({ id, kind: '../../etc/passwd' }).success).toBe(
+      false,
+    );
   });
 });

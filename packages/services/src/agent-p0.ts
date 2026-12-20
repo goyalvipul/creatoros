@@ -74,7 +74,13 @@ export async function resourceHeadroom(ctx: Ctx): Promise<AgentResources> {
       (coalesce((select sum(1+coalesce((payload->>'maxRegenerations')::int,0)) from production_plans
          where org_id=${ctx.orgId} and created_at>=${start}),0)
        +(select count(*) from generation_jobs where org_id=${ctx.orgId} and (provider in ('comfyui-h3','comfyui-ltx') or (provider in ('comfyui-qwen-tts','comfyui-voicestudio-tts') and settings->>'narrationRunId' is not null))
-         and settings->>'productionPlanId' is null and created_at>=${start}))::int as renders,
+         and settings->>'productionPlanId' is null and created_at>=${start})
+       -- Gateway request admission commits before the render service persists its job.
+       -- Conservatively hold capacity until the receipt is terminal; an inserted job may briefly count twice.
+       +(select count(*) from ai_gateway_requests q join ai_gateway_connections g on g.org_id=q.org_id
+         where q.org_id=${ctx.orgId} and q.mode='local' and g.agent_exclusive and g.mode='hosted'
+           and q.status='RUNNING' and q.operation in ('generation.h3','generation.ltx','generation.longscene','generation.autogen')
+           and q.created_at>=${start}))::int as renders,
       coalesce((select sum((input->>'reservedCredits')::int) from agent_tasks where org_id=${ctx.orgId}
         and task_type='RESEARCH' and created_at>=${start}),0)::int as credits
   `),

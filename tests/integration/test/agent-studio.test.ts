@@ -388,7 +388,14 @@ it('pins shared skill versions, requires approval of creator lessons and rejects
       enabled: true,
       mode: 'hosted',
       hostedScopes: [AGENT_SUBSCRIBE, AGENT_EXECUTE, 'projects.read'],
-      localScopes: ['projects.read', 'projects.write'],
+      localScopes: [
+        'projects.read',
+        'projects.write',
+        'production.execute',
+        'audio.read',
+        'ugc.read',
+        'ugc.write',
+      ],
     },
   });
   expect((await post('/exclusive', { enabled: true })).status).toBe(200);
@@ -413,6 +420,64 @@ it('pins shared skill versions, requires approval of creator lessons and rejects
   const run = await post('/agents/' + agent + '/run');
   expect(run.status).toBe(200);
   const runId = run.body.data.id;
+  // Concurrent interactive access is explicit, independently scoped, and must not unlock hosted calls.
+  expect((await post('/parallel-control', { enabled: true })).status).toBe(200);
+  const interactive = await api.call('GET', '/api/v1/ai-gateway/status', { headers: localHeaders });
+  expect(interactive.body.data).toMatchObject({
+    mode: 'local',
+    readOnly: false,
+    parallelControl: true,
+    exclusive: false,
+  });
+  const tools = (await api.call('GET', '/api/v1/ai-gateway/tools', { headers: localHeaders })).body.data;
+  expect(tools.map((o: { name: string }) => o.name)).toEqual(
+    expect.arrayContaining(['projects.create', 'audio.voices', 'ugc.workspace']),
+  );
+  expect(tools.map((o: { name: string }) => o.name)).not.toContain('audio.voicestudio');
+  const requestId = randomUUID();
+  const body = {
+    operation: 'projects.create',
+    requestId,
+    input: { title: 'Concurrent interactive project' },
+  };
+  const invoke = () => api.call('POST', '/api/v1/ai-gateway/invoke', { headers: localHeaders, body });
+  const created = await invoke();
+  expect(created.status).toBe(200);
+  expect(created.body.data).toMatchObject({ id: requestId, status: 'COMPLETED' });
+  expect((await invoke()).body.data).toMatchObject({ id: requestId, status: 'COMPLETED' });
+  expect(
+    (await api.call('GET', '/api/v1/ai-gateway/requests/' + requestId, { headers: localHeaders })).status,
+  ).toBe(200);
+  expect(
+    (await api.call('GET', '/api/v1/ai-gateway/tools', { headers: { authorization: 'Bearer ' + token } }))
+      .body.data,
+  ).toEqual([]);
+  expect(
+    (await api.call('GET', '/api/v1/ai-gateway/download/library/' + randomUUID(), { headers: localHeaders }))
+      .status,
+  ).toBe(403);
+  const pendingId = randomUUID();
+  const pending = await api.call('POST', '/api/v1/ai-gateway/invoke', {
+    headers: localHeaders,
+    body: {
+      operation: 'ugc.save',
+      requestId: pendingId,
+      input: { brandId, input: { revision: 0, campaignsJson: '[]' } },
+    },
+  });
+  expect(pending.body.data).toMatchObject({ id: pendingId, status: 'PENDING' });
+  expect((await post('/parallel-reads', { enabled: true })).status).toBe(409);
+  expect((await post('/parallel-control', { enabled: false })).status).toBe(200);
+  expect(
+    (
+      await api.call('POST', admin + '/requests/' + pendingId + '/review', {
+        cookie,
+        body: { decision: 'approve' },
+      })
+    ).status,
+  ).toBe(409);
+  expect((await api.call('GET', '/api/v1/ai-gateway/status', { headers: localHeaders })).status).toBe(401);
+  expect((await post('/parallel-reads', { enabled: true })).status).toBe(200);
   expect(run.body.data.snapshot.config.skills).toEqual([
     { name: 'Reusable hook', instructions: 'First version' },
   ]);

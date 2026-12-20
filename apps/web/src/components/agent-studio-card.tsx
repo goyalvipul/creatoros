@@ -166,6 +166,7 @@ export type Board = {
   }[];
   exclusive: boolean;
   parallelReads: boolean;
+  parallelControl?: boolean;
   skills: SkillVersion[];
   reusableAgents: ReusableRole[];
   composedWorkflows: ComposedWorkflow[];
@@ -1869,15 +1870,34 @@ export function AgentStudioCard() {
               {data.exclusive && (
                 <div className="rounded border border-border p-2 text-sm">
                   <p>
-                    Concurrent local access: {data.parallelReads ? 'read-only enabled' : 'disabled'}. Uses the
-                    separate owner local credential; hosted agent writes remain isolated. This does not enable
-                    concurrent hosted interactive writes.
+                    Concurrent local access:{' '}
+                    {data.parallelControl
+                      ? 'interactive control enabled'
+                      : data.parallelReads
+                        ? 'read-only enabled'
+                        : 'disabled'}
+                    . Uses the separate owner local credential; hosted agent tasks remain isolated. Operations
+                    still require their own scopes and approval policy.
                   </p>
                   <Button
-                    disabled={busy}
+                    disabled={busy || data.parallelControl}
                     onClick={() => void perform('/parallel-reads', { enabled: !data.parallelReads })}
                   >
                     {data.parallelReads ? 'Disable parallel reads' : 'Enable parallel local reads'}
+                  </Button>
+                  <Button
+                    disabled={busy}
+                    onClick={() => {
+                      if (
+                        data.parallelControl ||
+                        window.confirm(
+                          'Enable interactive operations with the separate local credential? Its configured scopes and production approvals apply.',
+                        )
+                      )
+                        void perform('/parallel-control', { enabled: !data.parallelControl });
+                    }}
+                  >
+                    {data.parallelControl ? 'Disable interactive control' : 'Enable interactive control'}
                   </Button>
                 </div>
               )}

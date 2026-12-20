@@ -75,14 +75,15 @@ export function registerAgentStudio(app: FastifyInstance, deps: AppDeps) {
     { method: 'GET', url: base, tag: 'AI Gateway', summary: 'Agent Studio dashboard', role: 'OWNER' },
     async ({ ctx, reply }) => {
       reply.header('cache-control', 'no-store');
-      const [connection] = rows<{ exclusive: boolean; parallelReads: boolean }>(
+      const [connection] = rows<{ exclusive: boolean; parallelReads: boolean; parallelControl: boolean }>(
         await ctx.db.execute(
-          sql`select agent_exclusive as exclusive,agent_parallel_reads as "parallelReads" from ai_gateway_connections where org_id=${ctx.orgId}`,
+          sql`select agent_exclusive as exclusive,agent_parallel_reads as "parallelReads",agent_parallel_control as "parallelControl" from ai_gateway_connections where org_id=${ctx.orgId}`,
         ),
       );
       return {
         exclusive: connection?.exclusive === true,
         parallelReads: connection?.parallelReads === true,
+        parallelControl: connection?.parallelControl === true,
         skills: await listAgentSkills(ctx),
         reusableAgents: await listReusableAgents(ctx),
         composedWorkflows: await listComposedWorkflows(ctx),
@@ -244,7 +245,7 @@ export function registerAgentStudio(app: FastifyInstance, deps: AppDeps) {
           );
         }
         await tx.execute(
-          sql`update ai_gateway_connections set agent_exclusive=${body.enabled},agent_parallel_reads=false where org_id=${ctx.orgId}`,
+          sql`update ai_gateway_connections set agent_exclusive=${body.enabled},agent_parallel_reads=false,agent_parallel_control=false where org_id=${ctx.orgId}`,
         );
         await audit(
           { ...ctx, db: tx },
@@ -271,7 +272,7 @@ export function registerAgentStudio(app: FastifyInstance, deps: AppDeps) {
         const found = rows(
           await tx.execute(sql`
         update ai_gateway_connections set agent_parallel_reads=${body.enabled} where org_id=${ctx.orgId}
-        and hosted_owner=${ctx.userId} and (not ${body.enabled} or (agent_exclusive and enabled and mode='hosted'
+        and hosted_owner=${ctx.userId} and not agent_parallel_control and (not ${body.enabled} or (agent_exclusive and enabled and mode='hosted'
           and local_hash is not null and local_owner=${ctx.userId})) returning org_id
       `),
         );
@@ -282,6 +283,47 @@ export function registerAgentStudio(app: FastifyInstance, deps: AppDeps) {
         await audit(
           { ...ctx, db: tx },
           'agent.parallel_reads',
+          { type: 'organization', id: ctx.orgId },
+          undefined,
+          body,
+        );
+        return body;
+      }),
+  );
+  route(
+    {
+      method: 'POST',
+      url: base + '/parallel-control',
+      tag: 'AI Gateway',
+      summary: 'Allow separately scoped interactive production during exclusive hosted execution',
+      role: 'OWNER',
+      body: z.object({ enabled: z.boolean() }).strict(),
+    },
+    async ({ ctx, body }) =>
+      ctx.db.transaction(async (tx) => {
+        await tx.execute(sql`select id from organizations where id=${ctx.orgId} for update`);
+        const found = rows(
+          await tx.execute(sql`
+            update ai_gateway_connections
+            set agent_parallel_control=${body.enabled},agent_parallel_reads=false
+            where org_id=${ctx.orgId} and hosted_owner=${ctx.userId}
+            and (not ${body.enabled} or (agent_exclusive and enabled and mode='hosted'
+              and local_hash is not null and local_owner=${ctx.userId}))
+            returning org_id
+          `),
+        );
+        if (!found.length)
+          throw conflict(
+            'Exclusive hosted execution and a separately configured local credential owned by you are required.',
+          );
+        if (!body.enabled)
+          await tx.execute(sql`
+            update ai_gateway_requests set status='REJECTED',finished_at=now()
+            where org_id=${ctx.orgId} and mode='local' and status='PENDING'
+          `);
+        await audit(
+          { ...ctx, db: tx },
+          'agent.parallel_control',
           { type: 'organization', id: ctx.orgId },
           undefined,
           body,

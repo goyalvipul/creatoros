@@ -710,13 +710,21 @@ async function saveUgcWorkspaceSnapshot(
     );
   return response(ctx, brandId, r.rows[0] as unknown as Workspace);
 }
-export async function startUgcRun(ctx: Ctx, brandId: string, input: z.infer<typeof ugcStartInput>) {
+export async function startUgcRun(
+  ctx: Ctx,
+  brandId: string,
+  input: z.infer<typeof ugcStartInput>,
+  options: { strictRevision?: boolean } = {},
+) {
   await brandCheck(ctx, brandId);
   return ctx.db.transaction(async (tx) => {
     const scoped = { ...ctx, db: tx };
     const w = await workspace(scoped, brandId, true);
     const waiting = active(w.run);
-    if ((!waiting && w.revision !== input.revision) || (waiting && !editableRun(w.run)))
+    if (
+      ((options.strictRevision || !waiting) && w.revision !== input.revision) ||
+      (waiting && !editableRun(w.run))
+    )
       throw conflict('Campaign changed or production is already active.');
     if (waiting && (w.run!.queue?.length ?? 0) >= 20) throw conflict('The production queue is full.');
     if (waiting) w.run!.snapshot ??= structuredClone(w.campaigns.find((c) => c.id === w.run!.campaignId)!);

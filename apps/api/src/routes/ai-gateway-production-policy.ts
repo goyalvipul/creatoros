@@ -241,6 +241,9 @@ export const creativeQuotas: Readonly<Record<string, number>> = Object.freeze({
   'publishing.draft': 20,
   'publishing.thumbnail': 20,
   'replies.draft': 20,
+  'audio.voicestudio': 8,
+  'audio.qwenPreset': 4,
+  'audio.import': 8,
 });
 export const creativeOperations = Object.keys(creativeQuotas);
 export function canExecuteCreative(scopes: readonly string[], operation: string) {
@@ -257,6 +260,9 @@ export const generationOperations = [
 export async function authorizeCreative(ctx: Ctx, operation: string, input: unknown) {
   if (!Object.hasOwn(creativeQuotas, operation)) return false;
   const v = input as Record<string, unknown>;
+  if (operation === 'audio.voicestudio' || operation === 'audio.qwenPreset') {
+    if (!v.projectId || v.mode === 'design') return false;
+  }
   if (operation === 'generation.h3') {
     const f = h3Form.parse(input);
     if (

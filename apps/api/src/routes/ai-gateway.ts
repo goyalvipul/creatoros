@@ -1,5 +1,8 @@
 import { createHash, randomBytes } from 'node:crypto';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
+import { Readable } from 'node:stream';
+import { attachmentHeaders } from '../attachment';
+import { sendUgcVideo } from '../ugc-export-media';
 import { z } from 'zod';
 import { sql, type Executor } from '@creatoros/db';
 import {
@@ -17,6 +20,13 @@ import {
   conflict,
   badRequest,
   type Ctx,
+  openAgentFile,
+  openQwenAudio,
+  openLtxVideo,
+  openUgcExport,
+  openAnimationExport,
+  openFaceVideo,
+  resourceHeadroom,
 } from '@creatoros/services';
 import { makeRouter, type AppDeps } from '../http';
 import { operations, permissionGroups, scopes, validateForm } from './ai-gateway-operations';
@@ -31,6 +41,7 @@ import {
   authorizeProduction,
   validatePolicy,
   creativeOperations,
+  generationOperations,
   canExecuteCreative,
   authorizeCreative,
   authorizeDedicatedImageUpload,
@@ -61,6 +72,7 @@ type GatewayAuth = {
   scopes: string[];
   exclusive?: boolean;
   readOnly?: boolean;
+  parallelControl?: boolean;
 };
 type RequestRow = {
   id: string;
@@ -161,7 +173,7 @@ export function aiGatewayRoutes(app: FastifyInstance, deps: AppDeps) {
         const hosted =
           body.hostedScopes ?? (body.mode === 'hosted' ? body.scopes : undefined) ?? current.hosted_scopes;
         await tx.execute(
-          sql`update ai_gateway_connections set enabled=${body.enabled},mode=${body.mode},agent_parallel_reads=false,local_scopes=ARRAY[${sql.join(
+          sql`update ai_gateway_connections set enabled=${body.enabled},mode=${body.mode},agent_parallel_reads=false,agent_parallel_control=false,local_scopes=ARRAY[${sql.join(
             [...new Set(local)].map((s) => sql`${s}`),
             sql`,`,
           )}]::text[],hosted_scopes=ARRAY[${sql.join(
@@ -169,6 +181,11 @@ export function aiGatewayRoutes(app: FastifyInstance, deps: AppDeps) {
             sql`,`,
           )}]::text[] where org_id=${ctx.orgId}`,
         );
+        await tx.execute(sql`
+          update ai_gateway_requests set status='REJECTED',finished_at=now()
+          where org_id=${ctx.orgId} and mode='local' and status='PENDING'
+            and ${body.mode}='hosted'
+        `);
         if (
           !body.enabled ||
           body.mode !== 'hosted' ||
@@ -278,11 +295,11 @@ export function aiGatewayRoutes(app: FastifyInstance, deps: AppDeps) {
         );
         if (body.mode === 'local')
           await tx.execute(
-            sql`update ai_gateway_connections set agent_parallel_reads=false,local_hash=${hash},local_owner=${token ? ctx.userId : null},local_seen=null where org_id=${ctx.orgId}`,
+            sql`update ai_gateway_connections set agent_parallel_reads=false,agent_parallel_control=false,local_hash=${hash},local_owner=${token ? ctx.userId : null},local_seen=null where org_id=${ctx.orgId}`,
           );
         else
           await tx.execute(
-            sql`update ai_gateway_connections set agent_parallel_reads=false,hosted_hash=${hash},hosted_owner=${token ? ctx.userId : null},hosted_seen=null,production_policy=null where org_id=${ctx.orgId}`,
+            sql`update ai_gateway_connections set agent_parallel_reads=false,agent_parallel_control=false,hosted_hash=${hash},hosted_owner=${token ? ctx.userId : null},hosted_seen=null,production_policy=null where org_id=${ctx.orgId}`,
           );
         if (body.mode === 'hosted') {
           await tx.execute(
@@ -318,13 +335,13 @@ export function aiGatewayRoutes(app: FastifyInstance, deps: AppDeps) {
       scopes: string[];
       agent_exclusive: boolean;
       parallel_read: boolean;
+      parallel_control: boolean;
     }>(
       await deps.db.execute(
-        sql`select g.org_id,m.user_id,g.agent_exclusive,(${local} and g.mode='hosted') as parallel_read,case when ${local} then g.local_scopes else g.hosted_scopes end as scopes from ai_gateway_connections g join organization_memberships m on m.org_id=g.org_id and m.user_id=case when ${local} then g.local_owner else g.hosted_owner end join users u on u.id=m.user_id where g.enabled and (g.mode=${selected} or (${local} and g.mode='hosted' and g.agent_exclusive and g.agent_parallel_reads and g.local_owner=g.hosted_owner)) and (case when ${local} then g.local_hash else g.hosted_hash end)=${hash} and m.role='OWNER' and m.status='ACTIVE' and u.status='ACTIVE'`,
+        sql`select g.org_id,m.user_id,g.agent_exclusive,(${local} and g.mode='hosted' and not g.agent_parallel_control) as parallel_read,(${local} and g.mode='hosted' and g.agent_parallel_control) as parallel_control,case when ${local} then g.local_scopes else g.hosted_scopes end as scopes from ai_gateway_connections g join organization_memberships m on m.org_id=g.org_id and m.user_id=case when ${local} then g.local_owner else g.hosted_owner end join users u on u.id=m.user_id where g.enabled and (g.mode=${selected} or (${local} and g.mode='hosted' and g.agent_exclusive and (g.agent_parallel_reads or g.agent_parallel_control) and g.local_owner=g.hosted_owner)) and (case when ${local} then g.local_hash else g.hosted_hash end)=${hash} and m.role='OWNER' and m.status='ACTIVE' and u.status='ACTIVE'`,
       ),
     );
     if (!r) throw unauthorized();
-    if (required && !r.scopes.includes(required)) throw forbidden('Gateway permission not enabled.');
     const ctx: Ctx = {
       db: deps.db,
       env: deps.config.env,
@@ -354,6 +371,7 @@ export function aiGatewayRoutes(app: FastifyInstance, deps: AppDeps) {
         .map((op) => op.scope),
     );
     const allowed = r.parallel_read ? r.scopes.filter((scope) => readScopes.has(scope)) : r.scopes;
+    if (required && !allowed.includes(required)) throw forbidden('Gateway permission not enabled.');
     return {
       ctx,
       mode: selected,
@@ -361,6 +379,7 @@ export function aiGatewayRoutes(app: FastifyInstance, deps: AppDeps) {
       scopes: allowed,
       exclusive: !local && r.agent_exclusive,
       readOnly: r.parallel_read,
+      parallelControl: r.parallel_control,
     };
   }
   const envelope = (req: FastifyRequest, data: unknown) => ({
@@ -386,6 +405,12 @@ export function aiGatewayRoutes(app: FastifyInstance, deps: AppDeps) {
         body.operation === 'media.uploadImage' ? 'IMAGE' : 'AUDIO',
       );
     if (!body.requestId) throw badRequest('A unique UUID requestId is required for writes.');
+    if (
+      ['audio.voicestudio', 'audio.qwenPreset'].includes(body.operation) &&
+      (input as { requestId?: string }).requestId !== body.requestId
+    )
+      throw badRequest('Audio requestId must match the gateway requestId.');
+
     const json = JSON.stringify(input);
     const mediaUpload = body.operation === 'media.uploadImage' || body.operation === 'media.uploadAudio';
     if (
@@ -394,17 +419,22 @@ export function aiGatewayRoutes(app: FastifyInstance, deps: AppDeps) {
         ? MAX_GATEWAY_MEDIA_JSON_BYTES
         : body.operation === 'publishing.thumbnail'
           ? MAX_SOCIAL_COVER_JSON_BYTES
-          : 3000000)
+          : body.operation === 'ugc.save'
+            ? 12 * 1024 * 1024
+            : 3000000)
     )
       throw badRequest('Request too large.');
     const claimed = await auth.ctx.db.transaction(async (tx) => {
+      // Match Agent Studio lock order so a concurrent interactive request cannot consume its reservation.
+      await tx.execute(sql`select id from organizations where id=${auth.ctx.orgId} for update`);
       const [connection] = rows<{
         production_policy: unknown;
         active_scopes: string[];
         agent_exclusive: boolean;
+        parallel_control: boolean;
       }>(
         await tx.execute(
-          sql`select g.production_policy,g.agent_exclusive,case when g.mode='hosted' then g.hosted_scopes else g.local_scopes end as active_scopes from ai_gateway_connections g join organization_memberships m on m.org_id=g.org_id and m.user_id=case when g.mode='hosted' then g.hosted_owner else g.local_owner end join users u on u.id=m.user_id where g.org_id=${auth.ctx.orgId} and g.enabled and g.mode=${auth.mode} and (case when g.mode='hosted' then g.hosted_hash else g.local_hash end)=${auth.hash} and ${operation.scope}=any(case when g.mode='hosted' then g.hosted_scopes else g.local_scopes end) and m.role='OWNER' and m.status='ACTIVE' and u.status='ACTIVE' for update of g`,
+          sql`select g.production_policy,g.agent_exclusive,(${auth.mode}='local' and g.mode='hosted' and g.agent_parallel_control) as parallel_control,case when ${auth.mode}='hosted' then g.hosted_scopes else g.local_scopes end as active_scopes from ai_gateway_connections g join organization_memberships m on m.org_id=g.org_id and m.user_id=case when ${auth.mode}='hosted' then g.hosted_owner else g.local_owner end join users u on u.id=m.user_id where g.org_id=${auth.ctx.orgId} and g.enabled and (g.mode=${auth.mode} or (${auth.mode}='local' and g.mode='hosted' and g.agent_exclusive and g.agent_parallel_control and g.local_owner=g.hosted_owner)) and (case when ${auth.mode}='hosted' then g.hosted_hash else g.local_hash end)=${auth.hash} and ${operation.scope}=any(case when ${auth.mode}='hosted' then g.hosted_scopes else g.local_scopes end) and m.role='OWNER' and m.status='ACTIVE' and u.status='ACTIVE' for update of g`,
         ),
       );
       if (!connection) throw forbidden('Connector authorization changed.');
@@ -457,6 +487,19 @@ export function aiGatewayRoutes(app: FastifyInstance, deps: AppDeps) {
         ),
       );
       if (existing) return { row: existing, execute: false };
+      if (
+        connection.parallel_control &&
+        (generationOperations as readonly string[]).includes(body.operation)
+      ) {
+        const headroom = await resourceHeadroom({ ...auth.ctx, db: tx });
+        if (headroom.renders < 1)
+          throw conflict(
+            'No render capacity remains after scheduled agent reservations.',
+            undefined,
+            'production_quota_reached',
+          );
+      }
+
       if (body.operation === 'generation.h3')
         await validateForm({ ...auth.ctx, db: tx }, h3Form.parse(input));
       const policy =
@@ -566,7 +609,7 @@ export function aiGatewayRoutes(app: FastifyInstance, deps: AppDeps) {
       // Claim once; the approved payload, active credential, scope and original owner must still match.
       const [r] = rows<RequestRow>(
         await ctx.db.execute(
-          sql`update ai_gateway_requests q set status='RUNNING' from ai_gateway_connections g, organization_memberships m, users u where q.id=${params.id} and q.org_id=${ctx.orgId} and q.status='PENDING' and q.expires_at>now() and g.org_id=q.org_id and g.enabled and g.mode=q.mode and q.credential_hash=case when q.mode='local' then g.local_hash else g.hosted_hash end and q.scope=any(case when q.mode='local' then g.local_scopes else g.hosted_scopes end) and m.org_id=q.org_id and m.user_id=case when q.mode='local' then g.local_owner else g.hosted_owner end and m.role='OWNER' and m.status='ACTIVE' and u.id=m.user_id and u.status='ACTIVE' returning q.id,q.mode,q.operation,q.scope,q.input,q.status,q.result,q.created_at,q.expires_at,q.finished_at`,
+          sql`update ai_gateway_requests q set status='RUNNING' from ai_gateway_connections g, organization_memberships m, users u where q.id=${params.id} and q.org_id=${ctx.orgId} and q.status='PENDING' and q.expires_at>now() and g.org_id=q.org_id and g.enabled and (g.mode=q.mode or (q.mode='local' and g.mode='hosted' and g.agent_exclusive and g.agent_parallel_control and g.local_owner=g.hosted_owner)) and q.credential_hash=case when q.mode='local' then g.local_hash else g.hosted_hash end and q.scope=any(case when q.mode='local' then g.local_scopes else g.hosted_scopes end) and m.org_id=q.org_id and m.user_id=case when q.mode='local' then g.local_owner else g.hosted_owner end and m.role='OWNER' and m.status='ACTIVE' and u.id=m.user_id and u.status='ACTIVE' returning q.id,q.mode,q.operation,q.scope,q.input,q.status,q.result,q.created_at,q.expires_at,q.finished_at`,
         ),
       );
       if (!r) throw conflict('Request expired, already reviewed, or connector authorization changed.');
@@ -607,6 +650,7 @@ export function aiGatewayRoutes(app: FastifyInstance, deps: AppDeps) {
       scopes: a.scopes,
       exclusive: a.exclusive,
       readOnly: a.readOnly === true,
+      parallelControl: a.parallelControl === true,
     });
   });
   app.get('/ai-gateway/tools', async (req) => {
@@ -631,7 +675,11 @@ export function aiGatewayRoutes(app: FastifyInstance, deps: AppDeps) {
   app.post(
     '/ai-gateway/invoke',
     {
-      bodyLimit: Math.max(4 * 1024 * 1024, MAX_GATEWAY_INVOKE_BODY_BYTES, MAX_SOCIAL_COVER_JSON_BYTES + 4096),
+      bodyLimit: Math.max(
+        12 * 1024 * 1024,
+        MAX_GATEWAY_INVOKE_BODY_BYTES,
+        MAX_SOCIAL_COVER_JSON_BYTES + 4096,
+      ),
       config: { rateLimit: { max: 30, timeWindow: '1 minute' } },
     },
     async (req) => {
@@ -651,6 +699,79 @@ export function aiGatewayRoutes(app: FastifyInstance, deps: AppDeps) {
     if (!r || !a.scopes.includes(r.scope)) throw notFound('Request');
     return envelope(req, r);
   });
+  // Real bytes, not base64 or a public signed URL; every download re-authenticates the credential.
+  app.get(
+    '/ai-gateway/download/:kind/:id',
+    { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } },
+    async (req, reply) => {
+      const a = await authenticate(req, 'media.download');
+      if (a.exclusive)
+        throw forbidden('Interactive downloads are disabled during exclusive agent execution.');
+      const { kind, id } = z
+        .object({ kind: z.enum(['library', 'audio', 'video', 'ugc', 'animation', 'face']), id: z.uuid() })
+        .parse(req.params);
+      const attach = (name: string) => {
+        for (const [key, value] of Object.entries(attachmentHeaders(name))) reply.header(key, value);
+      };
+      if (kind === 'library') {
+        const [row] = rows<{ id: string }>(
+          await a.ctx.db.execute(
+            sql`select id from file_instances where id=${id} and org_id=${a.ctx.orgId} and archived_at is null and availability='AVAILABLE' and file_type in ('IMAGE','AUDIO','VIDEO')`,
+          ),
+        );
+        if (!row) throw notFound('Media');
+        const file = await openAgentFile(a.ctx.db, a.ctx.env, a.ctx.orgId, id);
+        // Original media is streamed and never copied into request logs or application memory.
+        if (file.size > 512 * 1024 * 1024) {
+          await file.body.cancel().catch(() => {});
+          throw badRequest('File exceeds gateway download limit (512 MiB).');
+        }
+        attach(file.name);
+        reply.header('content-length', String(file.size));
+        return reply.send(Readable.fromWeb(file.body as import('stream/web').ReadableStream));
+      }
+      if (kind === 'ugc' || kind === 'animation') {
+        const file = kind === 'ugc' ? await openUgcExport(a.ctx, id) : await openAnimationExport(a.ctx, id);
+        attach(kind + '-' + id + '.mp4');
+        return sendUgcVideo(reply, req.headers.range, file);
+      }
+      const [job] = rows<{ id: string }>(
+        await a.ctx.db.execute(
+          sql`select id from generation_jobs where id=${id} and org_id=${a.ctx.orgId} and status='SUCCEEDED'`,
+        ),
+      );
+      if (!job) throw notFound('Completed generation');
+      if (kind === 'audio') {
+        const { bytes, filename } = await openQwenAudio(a.ctx.db, a.ctx.env.attachmentsDir, a.ctx.orgId, id);
+        if (bytes.length > 100 * 1024 * 1024)
+          throw badRequest('Audio exceeds gateway download limit (100 MiB).');
+        attach(filename);
+        return reply.header('content-length', String(bytes.length)).send(bytes);
+      }
+      if (kind === 'face') {
+        const file = await openFaceVideo(a.ctx, id, false, req.headers.range);
+        attach(file.name);
+        reply.header('accept-ranges', 'bytes').header('content-length', String(file.end - file.start + 1));
+        if (file.partial)
+          reply.code(206).header('content-range', 'bytes ' + file.start + '-' + file.end + '/' + file.size);
+        return reply.send(file.stream);
+      }
+      const { upstream, filename } = await openLtxVideo(a.ctx.db, a.ctx.orgId, id, req.headers.range);
+      if (![200, 206, 416].includes(upstream.status)) {
+        await upstream.body?.cancel().catch(() => {});
+        throw new AppError(502, 'COMFY_VIDEO', 'The completed video is not available on its worker.');
+      }
+      attach(filename);
+      for (const header of ['content-length', 'content-range', 'accept-ranges']) {
+        const value = upstream.headers.get(header);
+        if (value) reply.header(header, value);
+      }
+      reply.code(upstream.status);
+      return reply.send(
+        upstream.body ? Readable.fromWeb(upstream.body as import('stream/web').ReadableStream) : undefined,
+      );
+    },
+  );
   registerBinaryUploadRoutes(app, authenticate, envelope);
   registerGatewayEvents(app, deps, authenticate, envelope, invoke);
   registerAgentStudio(app, deps);

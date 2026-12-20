@@ -192,6 +192,15 @@ test('storyboard uses live shot state, accessible inspector tabs and responsive 
     }, theme);
     const columnColors = await Promise.all([shotList, preview, inspector].map(background));
     expect(new Set(columnColors).size).toBe(3);
+    const workflow = page.getByRole('region', { name: 'Production workflow' });
+    const navigation = workflow.getByRole('navigation', { name: 'UGC workspace' });
+    const workflowColors = await Promise.all([
+      background(workflow),
+      background(navigation),
+      background(navigation.locator('[aria-current="step"]')),
+    ]);
+    expect(new Set([...columnColors, ...workflowColors]).size).toBe(6);
+    expect(workflowColors).not.toContain('rgba(0, 0, 0, 0)');
     const cardColors = await Promise.all(
       ['dialogue', 'photo', 'broll', 'remotion'].map((kind) =>
         background(shotList.locator('[data-shot-kind="' + kind + '"][aria-pressed="false"]').first()),
@@ -228,6 +237,13 @@ test('storyboard uses live shot state, accessible inspector tabs and responsive 
     await page.setViewportSize({ width, height: 1000 });
     await expect.poll(() => root.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(2);
     await expect
+      .poll(() =>
+        page
+          .getByRole('region', { name: 'Production workflow' })
+          .evaluate((el) => el.scrollWidth - el.clientWidth),
+      )
+      .toBeLessThanOrEqual(2);
+    await expect
       .poll(() => inspector.evaluate((el) => el.scrollWidth - el.clientWidth))
       .toBeLessThanOrEqual(2);
   }
@@ -251,6 +267,7 @@ test('storyboard uses live shot state, accessible inspector tabs and responsive 
     detail: 'Waiting for S01 video',
   };
   revision++;
+  await expect(page.getByText(/Generation is running in the background/)).toBeVisible();
   await expect(preview.getByRole('button', { name: 'Retry S01' })).toBeEnabled();
   await inspector.getByRole('tab', { name: 'Audio' }).click();
   await expect(inspector.getByLabel('Voice for this shot’s next recording')).toBeEnabled();
@@ -277,6 +294,7 @@ test('storyboard uses live shot state, accessible inspector tabs and responsive 
   await expect(inspector.getByRole('heading', { name: 'S01 · Inspector' })).toBeVisible();
   active = null;
   revision++;
+  await expect(page.getByText(/Generation is running in the background/)).toHaveCount(0);
   await expect(preview.getByRole('button', { name: 'Retry S01' })).toBeEnabled();
   await preview.getByRole('button', { name: 'Retry S01' }).click();
   await expect.poll(() => submitted).toMatchObject({ mode: 'shot', shotId: 'S01', campaignId: campaign.id });

@@ -1596,7 +1596,11 @@ export function UgcV2Studio({
 
       {c && s && (
         <>
-          <div className="space-y-3 rounded-lg border border-border bg-panel p-3">
+          <section
+            aria-label="Production workflow"
+            data-ugc-surface="workflow"
+            className="space-y-3 rounded-xl border p-3 sm:p-4"
+          >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <p className="font-mono text-xs text-muted">
                 {c.duration}s · 9:16 · {c.shots.length} shots
@@ -1690,7 +1694,7 @@ export function UgcV2Studio({
               )}
             </div>
             {!!blockers.length && <p className="text-xs text-warn">{blockers.join(' · ')}</p>}
-            <nav aria-label="UGC workspace" className="flex flex-wrap gap-1 border-t border-border pt-2">
+            <nav aria-label="UGC workspace" className="flex flex-wrap gap-1 rounded-lg border p-2">
               {(['Assets', 'Audio', 'Storyboard', 'Queue', 'Final edit', 'Captions'] as const).map((t, i) => (
                 <Button
                   key={t}
@@ -1736,7 +1740,7 @@ export function UgcV2Studio({
                 }[tab]
               }
             </p>
-          </div>
+          </section>
           <UgcRunStatus run={shared?.run} busy={busy} pollError={pollError} lastPoll={lastPoll} />
 
           {running && (

@@ -8,6 +8,9 @@
   --ugc-deep: color-mix(in srgb, var(--text) 17%, var(--panel));
   --ugc-divider: color-mix(in srgb, var(--text) 14%, var(--border));
   --ugc-muted: color-mix(in srgb, var(--text) 80%, var(--panel));
+  --ugc-workflow: color-mix(in srgb, var(--accent) 18%, var(--panel));
+  --ugc-workflow-border: color-mix(in srgb, var(--accent) 42%, var(--border));
+  --ugc-workflow-tabs: color-mix(in srgb, var(--accent) 5%, var(--panel));
 }
 .scope [data-ugc-surface] {
   border-color: var(--ugc-divider);
@@ -29,6 +32,18 @@
 }
 .scope [data-ugc-surface='deep'] {
   background: var(--ugc-deep);
+}
+/* A shared, accent-tinted navigation surface anchors all six production steps. */
+.scope [data-ugc-surface='workflow'] {
+  background: var(--ugc-workflow);
+  border-color: var(--ugc-workflow-border);
+}
+.scope [data-ugc-surface='workflow'] [aria-label='UGC workspace'] {
+  background: var(--ugc-workflow-tabs);
+  border-color: var(--ugc-workflow-border);
+}
+.scope [data-ugc-surface='workflow'] [aria-label='UGC workspace'] button {
+  min-height: 2.5rem;
 }
 /* Structural shading must not replace state colors or focus outlines. */
 .scope [data-ugc-surface][data-tone='error'] {

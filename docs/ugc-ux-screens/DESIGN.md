@@ -130,3 +130,7 @@ Extend the Storyboard ink/paper scale, not the shot-kind palette indiscriminatel
 | Captions     | Source controls, opaque preview, editing plane, templates and captioned exports are distinguishable. Typography groups are Font & layout, Color & effects, Background & emphasis. Keep all existing editable controls, transcript, language, timeline, advanced states and sticky preview. |
 
 Render queue and VoiceStudio workflow semantics, data, media and status messages do not change. No extra generation or GPU work. Preserve mobile container breakpoints and the permission/admission behavior of the preceding render concurrency fix. Test with real fixture states, not synthetic progress or sample credentials. Live Stitch generation remains unavailable; these rules extend the previously bundled Stitch design.
+
+## Shared production workflow navigation
+
+Distinguish the campaign controls and six-step navigation from neutral editing panels with an 18% current-accent/paper tint and a 42% accent/structural-border mix. The inner tab strip uses 5% current-accent/paper; selected tabs keep the solid primary accent, status treatments and current-step semantics. Preserve keyboard focus and wrap on mobile. This structural tint applies to both themes and all six workspaces; no generation behavior changes.

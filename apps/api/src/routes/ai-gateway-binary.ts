@@ -254,7 +254,8 @@ export function registerBinaryUploadRoutes(
           if (
             s.policy_authorized &&
             kind === 'IMAGE' &&
-            !(await isDedicatedUploadRoot(current.ctx, input.rootId))
+            ((current.mode === 'local' && !current.scopes.includes('production.execute')) ||
+              !(await isDedicatedUploadRoot(current.ctx, input.rootId)))
           )
             throw forbidden('Dedicated ChatGPT upload root authorization changed.');
           writing = true;

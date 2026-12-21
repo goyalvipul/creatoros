@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import { sql, type Executor } from '@creatoros/db';
 import { conflict, forbidden, effectiveAgentResourceLimits, type Ctx } from '@creatoros/services';
@@ -86,6 +87,116 @@ async function checkImageUploadQuota(ctx: Ctx) {
   if ((count?.n ?? 0) >= (await effectiveAgentResourceLimits(ctx)).images)
     throw conflict('Daily image upload quota reached.', undefined, 'production_quota_reached');
 }
+// For the separately scoped interactive credential, only changes to existing scene/product
+// file bindings are eligible. Everything else (including removals and creator identity) is review-only.
+const assetBinding = z
+  .object({
+    id: z.string(),
+    kind: z.string(),
+    fileId: z.string().nullish(),
+  })
+  .passthrough();
+const bindingCampaign = z
+  .object({
+    id: z.string(),
+    projectId: z.string().nullish(),
+    assets: z.array(assetBinding),
+  })
+  .passthrough();
+const bindingCampaigns = z.array(bindingCampaign);
+
+export function interactiveUgcImageBindings(before: unknown, after: unknown) {
+  const prior = bindingCampaigns.safeParse(before);
+  const next = bindingCampaigns.safeParse(after);
+  if (!prior.success || !next.success || prior.data.length !== next.data.length) return null;
+  const changes: { projectId: string; fileId: string }[] = [];
+  for (const [i, old] of prior.data.entries()) {
+    const candidate = next.data[i]!;
+    const { assets: oldAssets, ...oldFields } = old;
+    const { assets: newAssets, ...newFields } = candidate;
+    if (!isDeepStrictEqual(oldFields, newFields) || oldAssets.length !== newAssets.length) return null;
+    for (const [j, original] of oldAssets.entries()) {
+      const replacement = newAssets[j]!;
+      if (isDeepStrictEqual(original, replacement)) continue;
+      const { fileId: previousId, ...originalFields } = original;
+      const { fileId, ...replacementFields } = replacement;
+      if (
+        !isDeepStrictEqual(originalFields, replacementFields) ||
+        !['generated_scene', 'original_product_photo'].includes(original.kind) ||
+        !fileId ||
+        fileId === previousId ||
+        !z.uuid().safeParse(fileId).success ||
+        !candidate.projectId ||
+        !z.uuid().safeParse(candidate.projectId).success
+      )
+        return null;
+      changes.push({ projectId: candidate.projectId, fileId });
+    }
+  }
+  return changes.length ? changes : null;
+}
+
+export async function authorizeInteractiveUgcAssetSave(ctx: Ctx, input: unknown) {
+  const { brandId, input: draft } = z
+    .object({
+      brandId: z.uuid(),
+      input: z.object({
+        revision: z.number().int(),
+        campaignsJson: z.string(),
+        draftBaseJson: z.string().optional(),
+        visualEdit: z.unknown().optional(),
+        voiceEdit: z.unknown().optional(),
+      }),
+    })
+    .parse(input);
+  // Do not admit merges or arbitrary snapshot changes using this exemption.
+  if (draft.draftBaseJson !== undefined || draft.visualEdit || draft.voiceEdit) return false;
+  const [current] = rows<{ revision: number; campaigns: unknown }>(
+    await ctx.db.execute(
+      sql`select revision,campaigns from ugc_workspaces where org_id=${ctx.orgId} and brand_id=${brandId}`,
+    ),
+  );
+  if (!current || current.revision !== draft.revision) return false;
+  let next: unknown;
+  try {
+    next = JSON.parse(draft.campaignsJson);
+  } catch {
+    return false;
+  }
+  const changes = interactiveUgcImageBindings(current.campaigns, next);
+  if (!changes) return false;
+  for (const { projectId, fileId } of changes) {
+    const [match] = rows<{ ok: boolean }>(
+      await ctx.db.execute(sql`select exists(
+        select 1 from file_instances f
+        join asset_file_links l on l.file_instance_id=f.id and l.org_id=f.org_id
+        join asset_versions v on v.id=l.asset_version_id and v.org_id=f.org_id
+        join logical_assets a on a.id=v.asset_id and a.org_id=f.org_id
+        join creative_projects p on p.id=a.project_id and p.org_id=f.org_id
+        where f.id=${fileId} and f.org_id=${ctx.orgId} and f.file_type::text='IMAGE'
+        and f.archived_at is null and f.availability='AVAILABLE' and not a.is_archived
+        and a.brand_id=${brandId} and p.brand_id=${brandId} and p.id=${projectId} and p.deleted_at is null
+      ) as ok`),
+    );
+    if (!match?.ok)
+      throw forbidden('Replacement image must be available and linked to the campaign project.');
+  }
+  const [count] = rows<{ n: number }>(
+    await ctx.db.execute(
+      sql`select count(*)::int as n from ai_gateway_requests where org_id=${ctx.orgId}
+      and operation='ugc.save' and policy_authorized and created_at>=date_trunc('day',now() at time zone 'America/Vancouver') at time zone 'America/Vancouver'`,
+    ),
+  );
+  if ((count?.n ?? 0) >= 40)
+    throw conflict(
+      'Daily interactive UGC asset update limit reached.',
+      undefined,
+      'production_quota_reached',
+    );
+  // saveUgcWorkspace still enforces revision CAS and production locks.
+  return true;
+}
+
 const quotas: Record<string, number> = {
   'projects.create': 2,
   'projects.update': 8,

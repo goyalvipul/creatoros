@@ -45,6 +45,7 @@ import {
   canExecuteCreative,
   authorizeCreative,
   authorizeDedicatedImageUpload,
+  authorizeInteractiveUgcAssetSave,
   isDedicatedImageOperation,
 } from './ai-gateway-production-policy';
 
@@ -505,11 +506,18 @@ export function aiGatewayRoutes(app: FastifyInstance, deps: AppDeps) {
       const policy =
         auth.mode === 'hosted' ? productionPolicySchema.safeParse(connection.production_policy) : null;
       const direct = canExecuteCreative(connection.active_scopes, body.operation);
+      const interactiveTrusted =
+        auth.mode === 'local' && connection.active_scopes.includes('production.execute');
       const dedicated =
-        auth.mode === 'hosted' &&
+        (auth.mode === 'hosted' || interactiveTrusted) &&
         (await authorizeDedicatedImageUpload({ ...auth.ctx, db: tx }, body.operation, input));
+      const assetSave =
+        interactiveTrusted &&
+        body.operation === 'ugc.save' &&
+        (await authorizeInteractiveUgcAssetSave({ ...auth.ctx, db: tx }, input));
       const trusted =
         dedicated ||
+        assetSave ||
         (direct
           ? await authorizeCreative({ ...auth.ctx, db: tx }, body.operation, input)
           : policy?.success === true &&
@@ -667,7 +675,8 @@ export function aiGatewayRoutes(app: FastifyInstance, deps: AppDeps) {
             op.write &&
             (productionOperations.includes(name) ||
               creativeOperations.includes(name) ||
-              isDedicatedImageOperation(name)),
+              isDedicatedImageOperation(name) ||
+              name === 'ugc.save'),
           inputSchema: z.toJSONSchema(op.schema, { io: 'input', unrepresentable: 'any' }),
         })),
     );

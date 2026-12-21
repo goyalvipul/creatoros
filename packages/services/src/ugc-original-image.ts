@@ -55,7 +55,6 @@ async function retrieve(source: string, signal: AbortSignal, redirects = 0): Pro
       {
         method: 'GET',
         family: 4,
-        autoSelectFamily: false,
         agent: false,
         signal,
         lookup: (_hostname, _options, callback) => callback(null, address, 4),

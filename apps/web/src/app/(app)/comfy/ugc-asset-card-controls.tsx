@@ -152,7 +152,11 @@ export function AssetCardControls({
   const original = asset.kind === 'original_product_photo' || plan?.action === 'original';
   const creator = asset.kind === 'creator_reference' || plan?.action === 'reuse';
   const canGenerate =
-    !original && !creator && !!plan && ['generate', 'cutout', 'composite'].includes(plan.action);
+    !!plan &&
+    !creator &&
+    (original
+      ? !asset.fileId && plan.action === 'original' && plan.sources.length > 0
+      : ['generate', 'cutout', 'composite'].includes(plan.action));
   const dependencies = imageDependencies(campaign, asset);
   const missing = dependencies.filter((a) => !a.fileId);
   function update(p: Partial<Asset>) {
@@ -267,6 +271,17 @@ export function AssetCardControls({
                   onChange={(e) => setDraft({ ...draft, prompt: e.target.value })}
                   disabled={disabledEdit}
                 />
+                {original && (
+                  <label className="block text-xs">
+                    Direct HTTPS product image URLs (one per line)
+                    <Textarea
+                      rows={3}
+                      value={draft.sources.join('\n')}
+                      onChange={(e) => setDraft({ ...draft, sources: e.target.value.split('\n') })}
+                      disabled={disabledEdit}
+                    />
+                  </label>
+                )}
                 {!original && (
                   <>
                     <label className="block text-xs">
@@ -323,7 +338,12 @@ export function AssetCardControls({
                   disabled={disabledEdit}
                   onClick={() => {
                     try {
-                      onPatch({ imagePlan: ugcImagePlanSchema.parse(draft) });
+                      onPatch({
+                        imagePlan: ugcImagePlanSchema.parse({
+                          ...draft,
+                          sources: draft.sources.map((s) => s.trim()).filter(Boolean),
+                        }),
+                      });
                       setEditing(false);
                       setError('');
                     } catch (e) {
@@ -389,7 +409,9 @@ export function AssetCardControls({
         >
           <b>
             {active.state === 'WAITING'
-              ? 'Waiting for images'
+              ? original
+                ? 'Original image acquisition queued'
+                : 'Waiting for images'
               : active.state === 'REVIEWING'
                 ? 'Checking image quality'
                 : 'Generating image…'}
@@ -424,7 +446,13 @@ export function AssetCardControls({
           data-tone={failed || rejected ? 'error' : 'warning'}
         >
           <b>
-            {rejected ? 'Image needs another attempt' : stale ? 'References changed' : 'Generation failed'}
+            {rejected
+              ? 'Image needs another attempt'
+              : stale
+                ? 'References changed'
+                : original
+                  ? 'Original image acquisition failed'
+                  : 'Generation failed'}
           </b>
           {latest.fileId && (
             <button
@@ -462,13 +490,15 @@ export function AssetCardControls({
             onClick={() => onGenerate(correction)}
           >
             <WandSparkles size={14} aria-hidden="true" />{' '}
-            {plan.action === 'composite'
-              ? 'Create original-photo composite'
-              : plan.action === 'cutout'
-                ? 'Remove background'
-                : asset.fileId
-                  ? 'Regenerate with ChatGPT'
-                  : 'Generate with ChatGPT'}
+            {original
+              ? 'Fetch original product image'
+              : plan.action === 'composite'
+                ? 'Create original-photo composite'
+                : plan.action === 'cutout'
+                  ? 'Remove background'
+                  : asset.fileId
+                    ? 'Regenerate with ChatGPT'
+                    : 'Generate with ChatGPT'}
           </Button>
         )}
 

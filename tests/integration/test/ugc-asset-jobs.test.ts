@@ -285,4 +285,45 @@ it('queues a dependency-aware UGC asset, creates assigned generation and review 
   expect(JSON.parse((await getUgcWorkspace(ctx, brandId)).campaignsJson)[0].assets[1].fileId).toBe(
     fixedImage,
   );
+
+  // A waiting scene can recover an original reference without a manual upload.
+  const pending: Campaign = structuredClone(c);
+  pending.id = 'source-recovery';
+  pending.assets[0]!.imagePlan!.sources = ['https://127.0.0.1/product.jpg'];
+  delete pending.assets[1]!.fileId;
+  w = await getUgcWorkspace(ctx, brandId);
+  w = await saveUgcWorkspace(ctx, brandId, {
+    revision: w.revision,
+    campaignsJson: JSON.stringify([...JSON.parse(w.campaignsJson), pending]),
+  });
+  await queueUgcAssets(ctx, brandId, {
+    revision: w.revision,
+    campaignId: pending.id,
+    assetId: 'S01',
+    maxImages: 1,
+    correction: '',
+  });
+  await runDueUgcAssetJobs(ctx.db, ctx.env);
+  const recoveryJobs = async () =>
+    (await ugcAssetJobs(ctx, brandId)).jobs.filter(
+      (j) => (j as { campaignId: string }).campaignId === pending.id,
+    ) as Array<{ assetId: string; state: string; detail: string }>;
+  expect(await recoveryJobs()).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ assetId: 'P', state: 'WAITING' }),
+      expect.objectContaining({ assetId: 'S01', state: 'WAITING' }),
+    ]),
+  );
+  await runDueUgcAssetJobs(ctx.db, ctx.env);
+  await runDueUgcAssetJobs(ctx.db, ctx.env);
+  const recovered = await recoveryJobs();
+  expect(recovered.filter((j) => j.assetId === 'P')).toEqual([
+    expect.objectContaining({ state: 'FAILED', detail: expect.stringContaining('No supplied source') }),
+  ]);
+  expect(recovered.find((j) => j.assetId === 'S01')?.state).toBe('WAITING');
+  const saved = JSON.parse((await getUgcWorkspace(ctx, brandId)).campaignsJson).find(
+    (x: Campaign) => x.id === pending.id,
+  );
+  expect(saved.assets[0].fileId).toBeUndefined();
+  expect(saved.rightsConfirmed).toBe(false);
 }, 60000);

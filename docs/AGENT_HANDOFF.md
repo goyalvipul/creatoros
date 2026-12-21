@@ -591,3 +591,7 @@ UGC workflow navigation follow-up: shared campaign controls and six-step tab nav
 UGC per-shot queue UX: read the server run and queue to display exact shot-specific FIFO positions across Storyboard and Render Queue, including refresh and promotion. Prevent accidental repeat clicks from the current UI; do not cancel existing requests. Explicit per-shot submission errors remain visible beside the action. Unit tests cover campaign scoping, existing duplicates, submission and promotion; browser fixture covers confirmed queue admission. Only rebuild web.
 
 - ComfyUI idle VRAM release: the worker samples each enabled GPU every 15s, waits 60s of observed idle by default, and checks the shared GPU lock, native queue, generation/local image jobs and production plan reservations before calling native /free. COMFY_IDLE_UNLOAD_SECONDS=0 disables automatic cleanup; 30–3600 configures the delay. Owner dashboard/Studio Free VRAM requests the same safe operation without restarting. Native /free is asynchronous; measured bytes are reported when available, not guaranteed zero.
+
+### UGC original product acquisition
+
+Missing original product photos with supplied direct HTTPS image URLs now enter the same durable asset queue, including dependencies of existing waiting jobs. The worker retrieves supported image bytes, imports via the configured upload root and records the actual source URL without claiming rights or independently verified SKU. Failed sources require explicit correction/requeue. No migration; deploy matching API and worker after tests.

@@ -19,7 +19,7 @@ All paths are under `/api/v1/ai-gateway`. Use `Authorization: Bearer <interactiv
 - GET `/tools`: operation name, per-operation scope, strict input JSON schema, approval metadata. Do not fabricate unsupported tools. Use a scoped server-side dispatch adapter, not unrestricted arbitrary HTTP, path or URL fetch.
 - POST `/invoke`: JSON body with `operation`, `input` and, for writes, a stable UUID `requestId`. Reuse the original UUID for reconciliation only; changing its input is rejected. For speech submissions the input's requestId must match the envelope UUID.
 - GET `/requests/:id`: inspect the immutable request receipt and approval/failed state, same credential only. COMPLETED is an accepted operation, not proof of finished media. Never retry an uncertain write with a new UUID.
-- Existing binary upload prepare/status/PUT routes support checksummed native image/audio bytes with fixed size, authorized indexed storage and scope. Review-only uploads still need owner approval.
+- Existing binary upload prepare/status/PUT routes support checksummed native image/audio bytes with fixed size, authorized indexed storage and scope. Local interactive credentials with `production.execute` and `media.upload.image` can prepare images in the configured dedicated Windows upload root without another approval; checksum, quota, scope, ownership and root checks remain. Other review-only uploads still need owner approval.
 
 ## Additional operations
 
@@ -41,7 +41,7 @@ All are discoverable with explicit scopes. New scopes are never auto-granted.
 | generation.read    | generation.job (exact ID, not latest 100), generation.outputs                   |
 | media.download     | media.downloadInfo (authenticated byte path)                                    |
 
-Existing project, creator, media, long-video, H3, LTX, local image, publishing and durable plan operations remain unchanged. With `production.execute` and operation scope, saved-profile project speech and matching audio import have bounded automatic quotas. Voice design, standalone speech, UGC workspace writes/whole production runs, animation render, face refinement, local images, paid provider operations, cancellation, externally sent messages and publication are owner-reviewed unless existing policy explicitly authorizes them. No bulk budget bypass or indefinite regeneration loop. Concurrent local H3/LTX generation also checks remaining Agent Studio render reservations before admission.
+Existing project, creator, media, long-video, H3, LTX, local image, publishing and durable plan operations remain unchanged. With `production.execute` and operation scope, saved-profile project speech and matching audio import have bounded automatic quotas. Voice design, standalone speech, UGC workspace writes (except revision-protected existing scene/product image file-ID-only replacements with matching creator/project) and whole production runs, animation render, face refinement, local images, paid provider operations, cancellation, externally sent messages and publication are owner-reviewed unless existing policy explicitly authorizes them. No bulk budget bypass or indefinite regeneration loop. Concurrent local H3/LTX generation also checks remaining Agent Studio render reservations before admission.
 
 ## Output retrieval and composition
 

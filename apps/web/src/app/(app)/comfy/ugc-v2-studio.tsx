@@ -2627,7 +2627,10 @@ export function UgcV2Studio({
                         const targets = c.assets.filter(
                           (a) =>
                             !a.fileId &&
-                            ['generate', 'cutout', 'composite'].includes(a.imagePlan?.action ?? ''),
+                            (['generate', 'cutout', 'composite'].includes(a.imagePlan?.action ?? '') ||
+                              (a.kind === 'original_product_photo' &&
+                                a.imagePlan?.action === 'original' &&
+                                a.imagePlan.sources.length > 0)),
                         );
                         const missing = targets.filter(
                           (a) =>

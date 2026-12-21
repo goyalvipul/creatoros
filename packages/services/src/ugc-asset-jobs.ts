@@ -29,9 +29,15 @@ import { resourceHeadroom, imageFingerprint } from './agent-p0';
 import { readAgentFileBytes } from './agent-file';
 import { importBinaryMedia } from './gateway-media';
 import { productCutout, productComposite } from './ugc-asset-cutout';
+import { downloadOriginalImage } from './ugc-original-image';
 
 const rows = <T>(r: unknown) => (r as { rows: T[] }).rows;
 const active = ['WAITING', 'GENERATING', 'REVIEWING'];
+const originalSourceReady = (a: Asset) =>
+  a.kind === 'original_product_photo' &&
+  !a.fileId &&
+  a.imagePlan?.action === 'original' &&
+  a.imagePlan.sources.length > 0;
 const id = z.string().min(1).max(120);
 export const ugcAssetQueueInput = z
   .object({
@@ -134,9 +140,13 @@ export async function queueUgcAssets(ctx: Ctx, brandId: string, input: z.infer<t
     const targets = c.assets.filter((a) =>
       input.assetId
         ? a.id === input.assetId
-        : !a.fileId && ['generate', 'cutout', 'composite'].includes(a.imagePlan?.action ?? ''),
+        : !a.fileId &&
+          (['generate', 'cutout', 'composite'].includes(a.imagePlan?.action ?? '') || originalSourceReady(a)),
     );
-    if (!targets.length) throw badRequest('No eligible missing images. Choose a generated asset or cutout.');
+    if (!targets.length)
+      throw badRequest(
+        'No eligible missing images. Choose a generated asset, cutout or original with a direct image URL.',
+      );
     if (targets.length > input.maxImages)
       throw badRequest(
         'Batch exceeds selected image limit. Increase the explicit limit or select one asset.',
@@ -144,7 +154,7 @@ export async function queueUgcAssets(ctx: Ctx, brandId: string, input: z.infer<t
     for (const a of targets) {
       if (
         !a.imagePlan ||
-        !['generate', 'cutout', 'composite'].includes(a.imagePlan.action) ||
+        (!['generate', 'cutout', 'composite'].includes(a.imagePlan.action) && !originalSourceReady(a)) ||
         locked.has(a.id)
       )
         throw badRequest('Cannot generate or replace locked/original asset: ' + a.id);
@@ -298,7 +308,18 @@ async function advance(ctx: Ctx, w: Workspace, j: Job) {
       await status(ctx, j, 'FAILED', 'Waiting for dependencies expired after 24 hours.');
       return;
     }
+    // Recover already-authorized waiting scene jobs as well as new batches.
+    // One acquisition job per original slot; never retry a failed or cancelled
+    // request implicitly. Explicitly queue the original again after correction.
     if (!imageDependencyReady(c, a)) {
+      for (const dep of imageDependencies(c, a).filter(originalSourceReady)) {
+        if (campaignAssetUsage(c).locked.has(dep.id)) continue;
+        await ctx.db
+          .execute(sql`insert into ugc_asset_jobs(id,org_id,brand_id,owner_id,campaign_id,asset_id,state,plan,correction,detail)
+          select ${randomUUID()},${ctx.orgId},${j.brand_id},${j.owner_id},${c.id},${dep.id},'WAITING',${JSON.stringify({ imagePlan: dep.imagePlan, target: imagePlanTarget(dep) })}::jsonb,'','Acquiring original product image'
+          where not exists (select 1 from ugc_asset_jobs where org_id=${ctx.orgId} and brand_id=${j.brand_id} and campaign_id=${c.id} and asset_id=${dep.id})
+          on conflict do nothing`);
+      }
       await status(
         ctx,
         j,
@@ -313,6 +334,58 @@ async function advance(ctx: Ctx, w: Workspace, j: Job) {
     }
     const plan = j.plan.imagePlan,
       snapshot = imageAssetSnapshot(c, a);
+    if (plan.action === 'original') {
+      if (!originalSourceReady(a)) {
+        await status(ctx, j, 'STALE', 'Original is already linked or has no source URL.');
+        return;
+      }
+      const rootId = await readyRoot(ctx);
+      const image = await downloadOriginalImage(plan.sources);
+      const output = await importBinaryMedia(
+        ctx,
+        {
+          rootId,
+          brandId: j.brand_id,
+          projectId: c.projectId,
+          fileName: 'original-' + j.id.slice(0, 8) + '.' + image.ext,
+          mime: image.mime,
+        },
+        j.id,
+        'IMAGE',
+        image.bytes,
+      );
+      await ctx.db.execute(
+        sql`update ugc_asset_jobs set file_id=${output.fileId},snapshot=${snapshot} where id=${j.id}`,
+      );
+      await imageFingerprint(ctx.db, ctx.orgId, output.fileId);
+      Object.assign(
+        c,
+        reconcileAssetChanges(c, {
+          ...c,
+          assets: c.assets.map((x) =>
+            x.id === a.id
+              ? {
+                  ...replaceAssetFile(x, output.fileId),
+                  provenance: {
+                    sourceUrl: image.sourceUrl,
+                    confirmed: false,
+                    note: 'Downloaded original from supplied source. Product identity and publication rights are not independently confirmed.',
+                  },
+                }
+              : x,
+          ),
+        }),
+      );
+      c.review = [];
+      await persist(ctx, j.brand_id, w);
+      await status(
+        ctx,
+        j,
+        'READY',
+        'Original source image linked. Verify product identity and publication rights before publishing.',
+      );
+      return;
+    }
     if (plan.action === 'cutout' || plan.action === 'composite') {
       const source = imageDependencies(c, a)[0]!;
       const file = await readAgentFileBytes(ctx.db, ctx.env, ctx.orgId, source.fileId!, 16 * 1024 * 1024);

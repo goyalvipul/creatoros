@@ -1,6 +1,7 @@
 'use client';
 
 import { safeFileSource, safeWorkerSource } from '@/lib/safe-media-url';
+import { studioProjectChoices, type StudioProject } from '@/lib/studio-projects';
 
 import Link from 'next/link';
 import {
@@ -3209,16 +3210,16 @@ function ProjectPick({
   quiet?: boolean;
 }) {
   const { id: workspaceId } = useWorkspace();
-  const projects = useApi<{ id: string; title: string }[]>(workspaceId ? '/projects' : null, {
-    query: { limit: 200, brandId: workspaceId },
+  const projects = useApi<StudioProject[]>(workspaceId ? '/projects' : null, {
+    query: { limit: 500, brandId: workspaceId },
   });
   const [creating, setCreating] = useState(false);
   const [title, setTitle] = useState('');
-  const [made, setMade] = useState<{ id: string; title: string }[]>([]);
+  const [made, setMade] = useState<StudioProject[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const listed = Array.isArray(projects.data) ? projects.data : [];
-  const rows = [...made.filter((item) => !listed.some((p) => p.id === item.id)), ...listed];
+  const rows = studioProjectChoices(listed, made);
   const known = !value || rows.some((project) => project.id === value);
   useEffect(() => {
     if (!value || !projects.data || known) return;
@@ -3268,12 +3269,15 @@ function ProjectPick({
               setBusy(true);
               setError('');
               try {
-                const created = await post<{ id: string; title: string }>('/projects', {
+                const created = await post<StudioProject>('/projects', {
                   title: name,
                   type: 'OTHER',
                   brandId: workspaceId ?? undefined,
                 });
-                setMade((items) => [{ id: created.id, title: created.title || name }, ...items]);
+                setMade((items) => [
+                  { id: created.id, title: created.title || name, stage: created.stage },
+                  ...items,
+                ]);
                 onChange(created.id);
                 setCreating(false);
                 setTitle('');

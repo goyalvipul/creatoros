@@ -32,6 +32,7 @@ import surfaces from './ugc-surfaces.module.css';
 import { queueStatus, finalAudioLabel, pendingQueueShot } from './ugc-queue-ui';
 import { RecordingPlayer, recordingIdentity, recordingStatus } from './ugc-audio-ui';
 import { api, ApiError, post, useApi } from '@/lib/api';
+import { studioProjectChoices, type StudioProject } from '@/lib/studio-projects';
 import { Button, Card, CardTitle, Input, Field, Select, Notice, Textarea, Dialog } from '@/components/ui';
 import { LibraryImage } from '@/components/library-image';
 import {
@@ -284,10 +285,11 @@ export function UgcV2Studio({
     workers: { id: string; label: string; enabled: boolean }[];
     jobs: Job[];
   }>('/comfy/h3', { refreshInterval: slowProviderPolling ? 0 : 5000 });
-  const projects = useApi<{ id: string; title: string }[]>('/projects', {
-    query: { brandId },
+  const projects = useApi<StudioProject[]>('/projects', {
+    query: { brandId, limit: 500 },
     keepPreviousData: false,
   });
+  const projectChoices = studioProjectChoices(projects.data ?? []);
   const activeProject = campaigns.find((c) => c.id === activeId)?.projectId;
   const projectJobs = useApi<{ jobs: Job[] }>(
     activeProject ? '/comfy/ugc/projects/' + activeProject + '/jobs' : null,
@@ -4194,7 +4196,12 @@ export function UgcV2Studio({
                       }
                     >
                       <option value="">Auto-create</option>
-                      {projects.data?.map((p) => (
+                      {c.projectId && !projectChoices.some((p) => p.id === c.projectId) && (
+                        <option value={c.projectId} disabled>
+                          Existing linked project
+                        </option>
+                      )}
+                      {projectChoices.map((p) => (
                         <option key={p.id} value={p.id}>
                           {p.title}
                         </option>

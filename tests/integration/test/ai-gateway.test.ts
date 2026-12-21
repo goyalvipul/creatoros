@@ -191,9 +191,9 @@ describe('private AI gateway', () => {
       sha256: 'a'.repeat(64),
     };
     const requestId = randomUUID();
-    const submit = (operation: string, body: unknown, id = randomUUID()) =>
+    const submit = (operation: string, body: unknown, id = randomUUID(), token = hosted) =>
       api.call('POST', gateway + '/invoke', {
-        headers: auth(hosted),
+        headers: auth(token),
         body: { operation, requestId: id, input: body },
       });
     try {
@@ -226,6 +226,33 @@ describe('private AI gateway', () => {
       // Closing the test's unused session does not write any bytes or contact a scanner.
       expect(
         (await api.call('POST', gateway + '/uploads/' + requestId + '/cancel', { headers: auth(hosted) }))
+          .status,
+      ).toBe(200);
+      // Interactive local credentials must explicitly have production.execute.
+      await api.call('POST', admin + '/settings', {
+        cookie,
+        body: { enabled: true, mode: 'local', localScopes: ['media.upload.image'] },
+      });
+      const untrusted = await submit('media.prepareImageUpload', input, randomUUID(), local);
+      expect(untrusted.body.data.status).toBe('PENDING');
+      await api.call('POST', admin + '/settings', {
+        cookie,
+        body: { enabled: true, mode: 'local', localScopes: ['media.upload.image', 'production.execute'] },
+      });
+      expect((await submit('media.prepareImageUpload', input, randomUUID(), local)).status).toBe(409);
+      ctx.env.processEnv.AI_GATEWAY_DAILY_IMAGE_UPLOAD_LIMIT = '2';
+      const localId = randomUUID();
+      const localOpened = await submit('media.prepareImageUpload', input, localId, local);
+      expect(localOpened.status).toBe(200);
+      expect(localOpened.body.data.status).toBe('COMPLETED');
+      expect(localOpened.body.data.approvalRequired).toBe(false);
+      expect(localOpened.body.data.result.uploadState).toBe('OPEN');
+      expect(
+        (await submit('media.prepareImageUpload', { ...input, rootId: other.id }, randomUUID(), local)).body
+          .data.status,
+      ).toBe('PENDING');
+      expect(
+        (await api.call('POST', gateway + '/uploads/' + localId + '/cancel', { headers: auth(local) }))
           .status,
       ).toBe(200);
     } finally {

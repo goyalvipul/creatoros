@@ -59,6 +59,7 @@ type Machine = {
 };
 export type MachineMonitorData = {
   machines: Machine[];
+  idleUnloadSeconds?: number;
   storageAgents: { id: string; name: string; online: boolean; seenAt: string | null; scanning: boolean }[];
   unassignedJobCount: number;
   sampledAt: string;
@@ -368,6 +369,28 @@ export function MachineOverviewPanel({
                           : 'Current activity unavailable.'}
                     </p>
                   )}
+                </div>
+                <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[11px] text-muted">
+                    {d.idleUnloadSeconds
+                      ? 'Auto-unload after ' + d.idleUnloadSeconds + 's idle'
+                      : 'Automatic unload off'}
+                    {m.state === 'available' && m.vram && m.vram.usedBytes >= 2 * 1024 ** 3
+                      ? ' · VRAM still allocated'
+                      : ''}
+                  </span>
+                  <ActionButton
+                    variant="ghost"
+                    size="sm"
+                    disabled={queueRisk || restarting || m.state !== 'available'}
+                    onAction={async () => {
+                      await post(path + '/' + m.id + '/free-memory', {});
+                      await onRefresh();
+                    }}
+                    success="Memory release requested. Live VRAM readings will update."
+                  >
+                    Free VRAM
+                  </ActionButton>
                 </div>
                 <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
                   <span

@@ -42,6 +42,7 @@ import {
   productionPackageForItem,
   getProductionCover,
   machineMonitor,
+  freeIdleComfyMemory,
   restartMonitoredComfy,
   AppError,
   checkGpuWorker,
@@ -889,6 +890,18 @@ export async function comfyRoutes(app: FastifyInstance, deps: AppDeps): Promise<
       reply.header('cache-control', 'no-store');
       return machineMonitor(ctx);
     },
+  );
+  route(
+    {
+      method: 'POST',
+      url: '/comfy/machine-monitor/:id/free-memory',
+      tag: 'ComfyUI',
+      summary: 'Unload models from an idle GPU without restarting',
+      role: 'OWNER',
+      params: idParam,
+      body: z.object({}).strict(),
+    },
+    ({ ctx, params }) => freeIdleComfyMemory(ctx, params.id),
   );
   route(
     {

@@ -1,5 +1,6 @@
 import { sql } from '@creatoros/db';
 import { listGpuWorkers } from './comfy';
+import { idleUnloadSeconds } from './comfy-idle-memory';
 import { listWindowsTasks, requestWindowsTaskRestart } from './windows-tasks';
 import { badRequest, notFound, type Ctx } from './types';
 
@@ -268,6 +269,7 @@ export async function machineMonitor(ctx: Ctx) {
   );
   return {
     machines,
+    idleUnloadSeconds: idleUnloadSeconds(ctx.env.processEnv.COMFY_IDLE_UNLOAD_SECONDS),
     unassignedJobCount: jobs.filter((j) => !j.workerId || !workers.some((w) => w.id === j.workerId)).length,
     storageAgents: devices
       .filter((d) => !assigned.has(d.id))

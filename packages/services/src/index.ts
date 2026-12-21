@@ -51,6 +51,7 @@ export * from './long-videos';
 export * from './ai';
 export * from './windows-tasks';
 export * from './machine-monitor';
+export * from './comfy-idle-memory';
 export * from './socials-ops';
 export * from './instagram-diagnostics';
 export * from './identity';

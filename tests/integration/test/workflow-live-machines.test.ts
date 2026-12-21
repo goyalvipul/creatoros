@@ -1,6 +1,8 @@
 import { gpuWorkers, sql } from '@creatoros/db';
 import {
   selectWorkflowWorker,
+  freeIdleComfyMemory,
+  sweepIdleComfyMemory,
   saveWorkflowWorkerPolicy,
   workflowWorkerReachable,
   workflowQueue,
@@ -131,4 +133,47 @@ it('stores a separate default segment duration, preserving old client payloads',
   expect((await workflowResourceSettings(owner.ctx)).h3SegmentSeconds).toBe(7);
   const other = await makeOrg(fresh.handle);
   expect((await workflowResourceSettings(other.ctx)).h3SegmentSeconds).toBe(8);
+});
+
+it('unloads only an idle GPU after the grace period and never interrupts queued work', async () => {
+  let running = true;
+  let releases = 0;
+  let free = 2 * 1024 ** 3;
+  const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+    const url = new URL(String(input));
+    if (url.hostname !== '100.64.1.2') throw new Error('Offline');
+    if (url.pathname === '/queue')
+      return Response.json({ queue_running: running ? [1] : [], queue_pending: [] });
+    if (url.pathname === '/system_stats')
+      return Response.json({ devices: [{ vram_total: 24 * 1024 ** 3, vram_free: free }] });
+    if (url.pathname === '/free') {
+      expect(init?.method).toBe('POST');
+      expect(JSON.parse(String(init?.body))).toEqual({ unload_models: true, free_memory: true });
+      releases++;
+      free = 23 * 1024 ** 3;
+      return Response.json({});
+    }
+    throw new Error('Unexpected request');
+  });
+  try {
+    await expect(freeIdleComfyMemory(owner.ctx, primary)).rejects.toThrow('empty, reachable queue');
+    const now = Date.now();
+    await sweepIdleComfyMemory(fresh.handle.db, 60, now);
+    running = false;
+    for (const offset of [15, 30, 45, 60])
+      await sweepIdleComfyMemory(fresh.handle.db, 60, now + offset * 1000);
+    expect(releases).toBe(0);
+    const result = await sweepIdleComfyMemory(fresh.handle.db, 60, now + 75_000);
+    expect(result.find((r) => r.workerId === primary)).toMatchObject({
+      state: 'requested',
+      releasedBytes: 21 * 1024 ** 3,
+    });
+    await sweepIdleComfyMemory(fresh.handle.db, 60, now + 90_000);
+    expect(releases).toBe(1);
+    const other = await makeOrg(fresh.handle);
+    await expect(freeIdleComfyMemory(other.ctx, primary)).rejects.toThrow('not found');
+    expect(releases).toBe(1);
+  } finally {
+    fetchMock.mockRestore();
+  }
 });

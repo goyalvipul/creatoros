@@ -358,6 +358,10 @@ export const JOB_TABLE = {
   'drive-sync': jobDriveSync,
   'publish-due': jobDuePublishes,
   ltx: jobLtx,
+  'comfy-idle-memory': async (d: WorkerDeps) => {
+    const { sweepIdleComfyMemory, idleUnloadSeconds } = await import('@creatoros/services');
+    return sweepIdleComfyMemory(d.db, idleUnloadSeconds(d.env.processEnv.COMFY_IDLE_UNLOAD_SECONDS));
+  },
   ugc: async (d: WorkerDeps) => {
     const { runDueUgc, runDueAnimations, runDueUgcAssetJobs } = await import('@creatoros/services');
     const ugc = await runDueUgc(d.db, d.env);

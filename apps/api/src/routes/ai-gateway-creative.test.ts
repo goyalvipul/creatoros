@@ -7,6 +7,7 @@ import {
   imageUploadLimit,
   isDedicatedImageOperation,
   matchesDedicatedUploadRoot,
+  interactiveUgcImageBindings,
 } from './ai-gateway-production-policy';
 describe('creative execution boundary', () => {
   it('requires the explicit execution scope', () =>
@@ -149,5 +150,41 @@ describe('interactive production catalogue', () => {
     expect(operations['media.downloadInfo']!.schema.safeParse({ id, kind: '../../etc/passwd' }).success).toBe(
       false,
     );
+  });
+});
+
+describe('interactive UGC image replacement policy', () => {
+  const projectId = '00000000-0000-4000-8000-000000000001';
+  const fileId = '00000000-0000-4000-8000-000000000002';
+  const oldId = '00000000-0000-4000-8000-000000000003';
+  const current = [
+    {
+      id: 'campaign',
+      projectId,
+      shots: [{ id: 'S01' }],
+      assets: [{ id: 'S01_START', kind: 'generated_scene', fileId: oldId }],
+    },
+  ];
+  const changed = () => structuredClone(current);
+  it('allows only a same-project existing image slot replacement', () => {
+    const next = changed();
+    next[0]!.assets[0]!.fileId = fileId;
+    expect(interactiveUgcImageBindings(current, next)).toEqual([{ projectId, fileId }]);
+    expect(interactiveUgcImageBindings(current, current)).toBeNull();
+    expect(interactiveUgcImageBindings(current, [])).toBeNull();
+  });
+  it('rejects changes to non-binding fields, removal, and identity substitutions', () => {
+    const next = changed();
+    next[0]!.assets[0]!.fileId = fileId;
+    next[0]!.shots = [];
+    expect(interactiveUgcImageBindings(current, next)).toBeNull();
+    const removed = changed();
+    removed[0]!.assets = [];
+    expect(interactiveUgcImageBindings(current, removed)).toBeNull();
+    const identity = changed();
+    identity[0]!.assets[0]!.kind = 'creator_reference';
+    const replacement = structuredClone(identity);
+    replacement[0]!.assets[0]!.fileId = fileId;
+    expect(interactiveUgcImageBindings(identity, replacement)).toBeNull();
   });
 });

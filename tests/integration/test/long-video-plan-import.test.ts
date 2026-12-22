@@ -27,7 +27,7 @@ it('reapplies all 70 prompts and ordered pictures while retaining completed take
     clip_name: `Updated section ${i + 1}`,
     images_attached: i % 2 ? ['face.png', 'temple.png'] : ['mountain.png', 'face.png'],
     clip_duration: 4,
-    context: 'no',
+    context: false,
     vocal: 'no',
     prompt: `New full prompt ${i + 1}\nPicture order must match.`,
     song_details: '',

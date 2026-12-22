@@ -155,11 +155,16 @@ type PlanResult = {
   globalImages: string[];
   songDifferenceMs: number;
   unusedImages: string[];
-  verifiedScenes: (Pick<Scene, 'id' | 'position' | 'label' | 'prompt' | 'mode' | 'continuity' | 'startMs' | 'endMs' | 'imageOrder'> & { ownImages: string[] })[];
+  verifiedScenes: (Pick<
+    Scene,
+    'id' | 'position' | 'label' | 'prompt' | 'mode' | 'continuity' | 'startMs' | 'endMs' | 'imageOrder'
+  > & { ownImages: string[] })[];
 };
 
 function planSummary(data: PlanResult) {
-  const parts = [`Verified ${data.sceneCount}/${data.sceneCount} sections: prompts, timing and picture assignments. Existing takes kept.`];
+  const parts = [
+    `Verified ${data.sceneCount}/${data.sceneCount} sections: prompts, timing and picture assignments. Existing takes kept.`,
+  ];
   parts.push(
     data.globalImages.length
       ? `Shared pictures: ${data.globalImages.join(', ')}.`
@@ -178,20 +183,30 @@ function planSummary(data: PlanResult) {
 
 function verifyAppliedPlan(detail: Detail, result: PlanResult) {
   const same = (a: string[], b: string[]) => JSON.stringify(a) === JSON.stringify(b);
-  const attached = (id: string | null) => detail.refs
-    .filter((ref) => ref.sceneId === id && ref.kind !== 'motion')
-    .map((ref) => imageFileKey(ref.name)).sort();
-  if (detail.scenes.length !== result.sceneCount ||
-      !same(attached(null), result.globalImages.map(imageFileKey).sort()))
+  const attached = (id: string | null) =>
+    detail.refs
+      .filter((ref) => ref.sceneId === id && ref.kind !== 'motion')
+      .map((ref) => imageFileKey(ref.name))
+      .sort();
+  if (
+    detail.scenes.length !== result.sceneCount ||
+    !same(attached(null), result.globalImages.map(imageFileKey).sort())
+  )
     throw new Error('The refreshed project does not match the imported plan. Do not regenerate.');
   for (const expected of result.verifiedScenes) {
     const row = detail.scenes.find((scene) => scene.id === expected.id);
-    if (!row || row.position !== expected.position || row.label !== expected.label ||
-        row.prompt !== expected.prompt || row.mode !== expected.mode ||
-        row.continuity !== expected.continuity || row.startMs !== expected.startMs ||
-        row.endMs !== expected.endMs ||
-        !same((row.imageOrder ?? []).map(imageFileKey), expected.imageOrder.map(imageFileKey)) ||
-        !same(attached(row.id), expected.ownImages))
+    if (
+      !row ||
+      row.position !== expected.position ||
+      row.label !== expected.label ||
+      row.prompt !== expected.prompt ||
+      row.mode !== expected.mode ||
+      row.continuity !== expected.continuity ||
+      row.startMs !== expected.startMs ||
+      row.endMs !== expected.endMs ||
+      !same((row.imageOrder ?? []).map(imageFileKey), expected.imageOrder.map(imageFileKey)) ||
+      !same(attached(row.id), expected.ownImages)
+    )
       throw new Error(`Section ${expected.position} does not match the imported plan. Do not regenerate.`);
   }
 }
@@ -243,7 +258,9 @@ function applyClipPlan(projectId: string, planFile: File, images: File[]) {
     if (!res.ok || !json.data)
       throw new ApiError(res.status, 'ERROR', json.error?.message ?? 'That plan did not apply.');
     if (json.data.verifiedScenes?.length !== json.data.sceneCount || !json.data.sceneCount)
-      throw new Error('The server did not verify all sections. Do not regenerate; update the app and reapply the plan.');
+      throw new Error(
+        'The server did not verify all sections. Do not regenerate; update the app and reapply the plan.',
+      );
     return json.data;
   });
 }
@@ -305,7 +322,10 @@ export function LongVideos({ active = true }: { active?: boolean }) {
           if (motion) await uploadMotionFile(row.id, motion);
           else if (libraryMotion) await post(`/long-videos/${row.id}/library`, { fileId: libraryMotion.id });
           if (planFile)
-            sessionStorage.setItem('cos-long-plan-note', planSummary(await applyClipPlan(row.id, planFile, images)));
+            sessionStorage.setItem(
+              'cos-long-plan-note',
+              planSummary(await applyClipPlan(row.id, planFile, images)),
+            );
         } catch (err) {
           await del(`/long-videos/${row.id}`).catch(() => undefined);
           throw err;
@@ -846,33 +866,39 @@ function Editor({ id, active, onBack }: { id: string; active: boolean; onBack: (
           />
         ) : null}
       </Card>
-      {planApplying ? <p className="text-sm text-muted">Applying and verifying all sections. Rendering is paused.</p> : null}
-      {planUnverified ? <p className="text-sm text-muted">Plan not verified. Reapply the plan before rendering.</p> : null}
+      {planApplying ? (
+        <p className="text-sm text-muted">Applying and verifying all sections. Rendering is paused.</p>
+      ) : null}
+      {planUnverified ? (
+        <p className="text-sm text-muted">Plan not verified. Reapply the plan before rendering.</p>
+      ) : null}
       <div className="grid gap-3 lg:grid-cols-3">
-        {!planApplying && !planUnverified && scenes.map((scene, index) => (
-          <SceneCard
-            key={`${scene.id}-${planEpoch}`}
-            planEpoch={planEpoch}
-            projectId={id}
-            scene={scene}
-            first={index === 0}
-            last={index === scenes.length - 1}
-            projectTitle={project.title}
-            workers={workers}
-            projectWorkerId={project.workerId}
-            active={active}
-            portrait={shownAspect(project.aspect).startsWith('9:16')}
-            canPlay={!!project.durationMs}
-            own={refs.filter((r) => r.sceneId === scene.id)}
-            shared={refs.filter((r) => r.sceneId == null && r.kind !== 'motion')}
-            motion={motionLine(project.motionPlan, refs, scene)}
-            referenceSrc={referenceSrc(id, refs, scene)}
-            onPlay={(offset) => playScene(scene, offset)}
-            onStop={stopAudio}
-            onError={setError}
-            run={(work) => act(work)}
-          />
-        ))}
+        {!planApplying &&
+          !planUnverified &&
+          scenes.map((scene, index) => (
+            <SceneCard
+              key={`${scene.id}-${planEpoch}`}
+              planEpoch={planEpoch}
+              projectId={id}
+              scene={scene}
+              first={index === 0}
+              last={index === scenes.length - 1}
+              projectTitle={project.title}
+              workers={workers}
+              projectWorkerId={project.workerId}
+              active={active}
+              portrait={shownAspect(project.aspect).startsWith('9:16')}
+              canPlay={!!project.durationMs}
+              own={refs.filter((r) => r.sceneId === scene.id)}
+              shared={refs.filter((r) => r.sceneId == null && r.kind !== 'motion')}
+              motion={motionLine(project.motionPlan, refs, scene)}
+              referenceSrc={referenceSrc(id, refs, scene)}
+              onPlay={(offset) => playScene(scene, offset)}
+              onStop={stopAudio}
+              onError={setError}
+              run={(work) => act(work)}
+            />
+          ))}
       </div>
     </div>
   );
@@ -925,7 +951,14 @@ function sceneDraftKey(id: string) {
 }
 
 function sceneDraftBase(scene: Scene) {
-  return JSON.stringify([scene.label, scene.prompt, scene.mode, scene.continuity, scene.startMs, scene.endMs]);
+  return JSON.stringify([
+    scene.label,
+    scene.prompt,
+    scene.mode,
+    scene.continuity,
+    scene.startMs,
+    scene.endMs,
+  ]);
 }
 
 function readSceneDraft(scene: Scene): SceneDraft | null {
@@ -1022,7 +1055,10 @@ let planEpochLive = 0;
 const sceneWrites = new Set<Promise<unknown>>();
 function trackSceneWrite<T>(work: Promise<T>): Promise<T> {
   sceneWrites.add(work);
-  void work.then(() => sceneWrites.delete(work), () => sceneWrites.delete(work));
+  void work.then(
+    () => sceneWrites.delete(work),
+    () => sceneWrites.delete(work),
+  );
   return work;
 }
 
@@ -1032,15 +1068,17 @@ function flushScene(projectId: string, sceneId: string, epoch: number) {
   const plan = sceneSave(live, false);
   if ('error' in plan) return;
   if (Object.keys(plan.text).length)
-    void trackSceneWrite(patch(`/long-videos/${projectId}/scenes/${sceneId}`, plan.text, { keepalive: true })).catch(
-      () => undefined,
-    );
+    void trackSceneWrite(
+      patch(`/long-videos/${projectId}/scenes/${sceneId}`, plan.text, { keepalive: true }),
+    ).catch(() => undefined);
   if (plan.duration != null)
-    void trackSceneWrite(patch(
-      `/long-videos/${projectId}/scenes/${sceneId}`,
-      { durationSec: plan.duration },
-      { keepalive: true },
-    )).catch(() => undefined);
+    void trackSceneWrite(
+      patch(
+        `/long-videos/${projectId}/scenes/${sceneId}`,
+        { durationSec: plan.duration },
+        { keepalive: true },
+      ),
+    ).catch(() => undefined);
 }
 
 const sceneLive = new Map<
@@ -1232,7 +1270,14 @@ function SceneCard({
     else
       sessionStorage.setItem(
         sceneDraftKey(scene.id),
-        JSON.stringify({ base: sceneDraftBase(scene), label, prompt, seconds, mode, continuity: first ? 'shot' : continuity }),
+        JSON.stringify({
+          base: sceneDraftBase(scene),
+          label,
+          prompt,
+          seconds,
+          mode,
+          continuity: first ? 'shot' : continuity,
+        }),
       );
   }, [hydrated, label, prompt, seconds, mode, continuity, first, scene]);
   useEffect(() => {
@@ -1249,7 +1294,9 @@ function SceneCard({
       const fail = (e: unknown) => onError(fieldError(e));
       onError(null);
       if (Object.keys(plan.text).length) {
-        trackSceneWrite(patch(`/long-videos/${projectId}/scenes/${scene.id}`, plan.text)).then(done).catch(fail);
+        trackSceneWrite(patch(`/long-videos/${projectId}/scenes/${scene.id}`, plan.text))
+          .then(done)
+          .catch(fail);
       }
       if (plan.duration != null) {
         trackSceneWrite(patch(`/long-videos/${projectId}/scenes/${scene.id}`, { durationSec: plan.duration }))

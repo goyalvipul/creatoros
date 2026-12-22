@@ -13,7 +13,8 @@ import {
   motionVideoRange,
   orderByPlanName,
 } from '@creatoros/domain';
-import { ApiError, del, patch, post, refresh, useApi } from '@/lib/api';
+import { ApiError, api, del, patch, post, refresh, useApi } from '@/lib/api';
+import { readOutbox } from '@/lib/outbox';
 import { Button, Card, CardTitle, EmptyState, Field, Input, Notice, Select } from '@/components/ui';
 import { AiImageTools, AiPromptTools } from '@/components/ai-tools';
 import { FileDownload } from '@/components/file-download';
@@ -154,10 +155,11 @@ type PlanResult = {
   globalImages: string[];
   songDifferenceMs: number;
   unusedImages: string[];
+  verifiedScenes: (Pick<Scene, 'id' | 'position' | 'label' | 'prompt' | 'mode' | 'continuity' | 'startMs' | 'endMs' | 'imageOrder'> & { ownImages: string[] })[];
 };
 
 function planSummary(data: PlanResult) {
-  const parts = [`Filled ${data.sceneCount} sections.`];
+  const parts = [`Verified ${data.sceneCount}/${data.sceneCount} sections: prompts, timing and picture assignments. Existing takes kept.`];
   parts.push(
     data.globalImages.length
       ? `Shared pictures: ${data.globalImages.join(', ')}.`
@@ -172,6 +174,26 @@ function planSummary(data: PlanResult) {
   parts.push('All new sections default to the 3090. Select the 3060 manually on individual sections.');
   if (data.unusedImages.length) parts.push(`Not used: ${data.unusedImages.join(', ')}.`);
   return parts.join(' ');
+}
+
+function verifyAppliedPlan(detail: Detail, result: PlanResult) {
+  const same = (a: string[], b: string[]) => JSON.stringify(a) === JSON.stringify(b);
+  const attached = (id: string | null) => detail.refs
+    .filter((ref) => ref.sceneId === id && ref.kind !== 'motion')
+    .map((ref) => imageFileKey(ref.name)).sort();
+  if (detail.scenes.length !== result.sceneCount ||
+      !same(attached(null), result.globalImages.map(imageFileKey).sort()))
+    throw new Error('The refreshed project does not match the imported plan. Do not regenerate.');
+  for (const expected of result.verifiedScenes) {
+    const row = detail.scenes.find((scene) => scene.id === expected.id);
+    if (!row || row.position !== expected.position || row.label !== expected.label ||
+        row.prompt !== expected.prompt || row.mode !== expected.mode ||
+        row.continuity !== expected.continuity || row.startMs !== expected.startMs ||
+        row.endMs !== expected.endMs ||
+        !same((row.imageOrder ?? []).map(imageFileKey), expected.imageOrder.map(imageFileKey)) ||
+        !same(attached(row.id), expected.ownImages))
+      throw new Error(`Section ${expected.position} does not match the imported plan. Do not regenerate.`);
+  }
 }
 
 async function readUploadError(res: Response, fallback: string) {
@@ -220,7 +242,9 @@ function applyClipPlan(projectId: string, planFile: File, images: File[]) {
     const json = (await res.json()) as { data?: PlanResult; error?: { message?: string } };
     if (!res.ok || !json.data)
       throw new ApiError(res.status, 'ERROR', json.error?.message ?? 'That plan did not apply.');
-    return planSummary(json.data);
+    if (json.data.verifiedScenes?.length !== json.data.sceneCount || !json.data.sceneCount)
+      throw new Error('The server did not verify all sections. Do not regenerate; update the app and reapply the plan.');
+    return json.data;
   });
 }
 
@@ -281,7 +305,7 @@ export function LongVideos({ active = true }: { active?: boolean }) {
           if (motion) await uploadMotionFile(row.id, motion);
           else if (libraryMotion) await post(`/long-videos/${row.id}/library`, { fileId: libraryMotion.id });
           if (planFile)
-            sessionStorage.setItem('cos-long-plan-note', await applyClipPlan(row.id, planFile, images));
+            sessionStorage.setItem('cos-long-plan-note', planSummary(await applyClipPlan(row.id, planFile, images)));
         } catch (err) {
           await del(`/long-videos/${row.id}`).catch(() => undefined);
           throw err;
@@ -443,10 +467,13 @@ function Editor({ id, active, onBack }: { id: string; active: boolean; onBack: (
   const [playing, setPlaying] = useState<string | null>(null);
   const [title, setTitle] = useState<string | null>(null);
   const [sectionSeconds, setSectionSeconds] = useState<string | null>(null);
-  const [planEpoch, setPlanEpoch] = useState(0);
+  const [planEpoch, setPlanEpoch] = useState(() => planEpochLive);
+  const [planApplying, setPlanApplying] = useState(false);
+  const [planUnverified, setPlanUnverified] = useState(false);
   const [planNote, setPlanNote] = useState<string | null>(null);
   const [batchStarting, setBatchStarting] = useState(false);
   useEffect(() => {
+    setPlanUnverified(sessionStorage.getItem(`cos-long-plan-unverified:${id}`) === '1');
     setSectionSeconds(null);
     const note = sessionStorage.getItem('cos-long-plan-note');
     if (!note) return;
@@ -551,7 +578,7 @@ function Editor({ id, active, onBack }: { id: string; active: boolean; onBack: (
           </Button>
           <Button
             busy={batchStarting || ['planning', 'run'].includes(project.batchState)}
-            disabled={Boolean(detail.data?.stopPending)}
+            disabled={planApplying || planUnverified || Boolean(detail.data?.stopPending)}
             onClick={() => {
               setBatchStarting(true);
               setError(null);
@@ -746,17 +773,33 @@ function Editor({ id, active, onBack }: { id: string; active: boolean; onBack: (
           <PlanImport
             projectId={id}
             hasSong={!!project.durationMs}
-            sceneIds={scenes.map((scene) => scene.id)}
-            onBegin={() => {
+            onBegin={async () => {
               planEpochLive += 1;
+              setPlanApplying(true);
+              setPlanNote(null);
+              sessionStorage.setItem(`cos-long-plan-unverified:${id}`, '1');
+              await Promise.allSettled([...sceneWrites]);
+              if (readOutbox().some((item) => item.path.startsWith(`/long-videos/${id}/scenes/`)))
+                throw new Error('Sync or discard pending offline scene edits before applying the plan.');
+              for (const scene of scenes) sessionStorage.removeItem(sceneDraftKey(scene.id));
             }}
-            onAbort={() => {
-              planEpochLive -= 1;
-            }}
-            onMessage={(message) => {
-              setError(null);
-              setPlanNote(message);
+            onAbort={async () => {
+              setPlanUnverified(true);
+              setPlanApplying(false);
               setPlanEpoch(planEpochLive);
+              await detail.mutate();
+            }}
+            onMessage={async (result) => {
+              const fresh = await api<Detail>(`/long-videos/${id}`);
+              verifyAppliedPlan(fresh, result);
+              await detail.mutate(fresh, { revalidate: false });
+              for (const scene of fresh.scenes) sessionStorage.removeItem(sceneDraftKey(scene.id));
+              setError(null);
+              setPlanNote(planSummary(result));
+              setPlanEpoch(planEpochLive);
+              sessionStorage.removeItem(`cos-long-plan-unverified:${id}`);
+              setPlanUnverified(false);
+              setPlanApplying(false);
             }}
             onError={setError}
           />
@@ -803,8 +846,10 @@ function Editor({ id, active, onBack }: { id: string; active: boolean; onBack: (
           />
         ) : null}
       </Card>
+      {planApplying ? <p className="text-sm text-muted">Applying and verifying all sections. Rendering is paused.</p> : null}
+      {planUnverified ? <p className="text-sm text-muted">Plan not verified. Reapply the plan before rendering.</p> : null}
       <div className="grid gap-3 lg:grid-cols-3">
-        {scenes.map((scene, index) => (
+        {!planApplying && !planUnverified && scenes.map((scene, index) => (
           <SceneCard
             key={`${scene.id}-${planEpoch}`}
             planEpoch={planEpoch}
@@ -867,6 +912,7 @@ function sceneSeconds(scene: Scene) {
 }
 
 type SceneDraft = {
+  base: string;
   label: string;
   prompt: string;
   seconds: string;
@@ -878,14 +924,23 @@ function sceneDraftKey(id: string) {
   return `cos-long-scene:${id}`;
 }
 
-function readSceneDraft(id: string): SceneDraft | null {
+function sceneDraftBase(scene: Scene) {
+  return JSON.stringify([scene.label, scene.prompt, scene.mode, scene.continuity, scene.startMs, scene.endMs]);
+}
+
+function readSceneDraft(scene: Scene): SceneDraft | null {
   try {
-    const raw = sessionStorage.getItem(sceneDraftKey(id));
+    const raw = sessionStorage.getItem(sceneDraftKey(scene.id));
     if (!raw) return null;
     const d = JSON.parse(raw) as Partial<SceneDraft>;
+    if (d.base !== sceneDraftBase(scene)) {
+      sessionStorage.removeItem(sceneDraftKey(scene.id));
+      return null;
+    }
     if (typeof d.label !== 'string' || typeof d.prompt !== 'string' || typeof d.seconds !== 'string')
       return null;
     return {
+      base: d.base,
       label: d.label,
       prompt: d.prompt,
       seconds: d.seconds,
@@ -964,22 +1019,28 @@ function fieldError(e: unknown) {
 }
 
 let planEpochLive = 0;
+const sceneWrites = new Set<Promise<unknown>>();
+function trackSceneWrite<T>(work: Promise<T>): Promise<T> {
+  sceneWrites.add(work);
+  void work.then(() => sceneWrites.delete(work), () => sceneWrites.delete(work));
+  return work;
+}
 
-function flushScene(projectId: string, sceneId: string) {
+function flushScene(projectId: string, sceneId: string, epoch: number) {
   const live = sceneLive.get(sceneId);
-  if (!live || live.epoch !== planEpochLive) return;
+  if (!live || live.epoch !== epoch || epoch !== planEpochLive) return;
   const plan = sceneSave(live, false);
   if ('error' in plan) return;
   if (Object.keys(plan.text).length)
-    void patch(`/long-videos/${projectId}/scenes/${sceneId}`, plan.text, { keepalive: true }).catch(
+    void trackSceneWrite(patch(`/long-videos/${projectId}/scenes/${sceneId}`, plan.text, { keepalive: true })).catch(
       () => undefined,
     );
   if (plan.duration != null)
-    void patch(
+    void trackSceneWrite(patch(
       `/long-videos/${projectId}/scenes/${sceneId}`,
       { durationSec: plan.duration },
       { keepalive: true },
-    ).catch(() => undefined);
+    )).catch(() => undefined);
 }
 
 const sceneLive = new Map<
@@ -1126,7 +1187,7 @@ function SceneCard({
   };
   sceneLive.set(scene.id, live.current);
   useEffect(() => {
-    const draft = readSceneDraft(scene.id);
+    const draft = readSceneDraft(scene);
     if (draft) {
       setLabel(draft.label);
       setPrompt(draft.prompt);
@@ -1160,7 +1221,7 @@ function SceneCard({
     setSeconds(sceneSeconds(scene));
   }, [scene.startMs, scene.endMs, timing, seconds, scene.id]);
   useEffect(() => {
-    if (!hydrated) return;
+    if (!hydrated || planEpoch !== planEpochLive) return;
     const dirty =
       label !== scene.label ||
       prompt !== scene.prompt ||
@@ -1171,7 +1232,7 @@ function SceneCard({
     else
       sessionStorage.setItem(
         sceneDraftKey(scene.id),
-        JSON.stringify({ label, prompt, seconds, mode, continuity: first ? 'shot' : continuity }),
+        JSON.stringify({ base: sceneDraftBase(scene), label, prompt, seconds, mode, continuity: first ? 'shot' : continuity }),
       );
   }, [hydrated, label, prompt, seconds, mode, continuity, first, scene]);
   useEffect(() => {
@@ -1188,10 +1249,10 @@ function SceneCard({
       const fail = (e: unknown) => onError(fieldError(e));
       onError(null);
       if (Object.keys(plan.text).length) {
-        patch(`/long-videos/${projectId}/scenes/${scene.id}`, plan.text).then(done).catch(fail);
+        trackSceneWrite(patch(`/long-videos/${projectId}/scenes/${scene.id}`, plan.text)).then(done).catch(fail);
       }
       if (plan.duration != null) {
-        patch(`/long-videos/${projectId}/scenes/${scene.id}`, { durationSec: plan.duration })
+        trackSceneWrite(patch(`/long-videos/${projectId}/scenes/${scene.id}`, { durationSec: plan.duration }))
           .then(done)
           .catch(fail);
       }
@@ -1219,19 +1280,20 @@ function SceneCard({
   ]);
   useEffect(() => {
     const id = scene.id;
-    const hide = () => flushScene(projectId, id);
+    const hide = () => flushScene(projectId, id, planEpoch);
     window.addEventListener('pagehide', hide);
     return () => {
       window.removeEventListener('pagehide', hide);
-      flushScene(projectId, id);
+      flushScene(projectId, id, planEpoch);
+      if (sceneLive.get(id)?.epoch === planEpoch) sceneLive.delete(id);
     };
-  }, [projectId, scene.id]);
+  }, [projectId, scene.id, planEpoch]);
   const applyLength = () => {
     setTiming(false);
     const next = Number(seconds);
     const current = (scene.endMs - scene.startMs) / 1000;
     if (!Number.isFinite(next) || Math.abs(next - current) < 0.05) return;
-    run(patch(`/long-videos/${projectId}/scenes/${scene.id}`, { durationSec: next }));
+    run(trackSceneWrite(patch(`/long-videos/${projectId}/scenes/${scene.id}`, { durationSec: next })));
   };
   return (
     <Card>
@@ -1715,7 +1777,6 @@ function RefRow({ projectId, refs }: { projectId: string; refs: RefImage[] }) {
 function PlanImport({
   projectId,
   hasSong,
-  sceneIds,
   onBegin,
   onAbort,
   onMessage,
@@ -1723,10 +1784,9 @@ function PlanImport({
 }: {
   projectId: string;
   hasSong: boolean;
-  sceneIds: string[];
-  onBegin: () => void;
-  onAbort: () => void;
-  onMessage: (message: string) => void;
+  onBegin: () => Promise<void>;
+  onAbort: () => Promise<void>;
+  onMessage: (result: PlanResult) => Promise<void>;
   onError: (message: string | null) => void;
 }) {
   const jsonInput = useRef<HTMLInputElement>(null);
@@ -1751,16 +1811,12 @@ function PlanImport({
       return;
     setBusy(true);
     onError(null);
-    onBegin();
-    applyClipPlan(projectId, planFile, images)
-      .then(async (message) => {
-        for (const sceneId of sceneIds) sessionStorage.removeItem(sceneDraftKey(sceneId));
-        await refresh(`/long-videos/${projectId}`);
-        onMessage(message);
-      })
-      .catch((err: unknown) => {
-        onAbort();
-        onError(err instanceof ApiError ? err.message : 'That plan did not apply.');
+    onBegin()
+      .then(() => applyClipPlan(projectId, planFile, images))
+      .then(onMessage)
+      .catch(async (err: unknown) => {
+        await onAbort().catch(() => undefined);
+        onError(err instanceof Error ? err.message : 'That plan did not apply. Do not regenerate.');
       })
       .finally(() => setBusy(false));
   };

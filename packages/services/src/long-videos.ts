@@ -1228,26 +1228,49 @@ export async function importLongVideoPlan(
   const keys = (names: string[]) => names.map(imageFileKey);
   const same = (a: string[], b: string[]) => JSON.stringify(a) === JSON.stringify(b);
   const attached = (sceneId: string | null) =>
-    savedRefs.filter((ref) => ref.sceneId === sceneId && ref.kind !== 'motion' && ref.path !== 'pending')
-      .map((ref) => imageFileKey(ref.name)).sort();
-  if (saved.length !== parsed.plan.clips.length ||
-      !same(attached(null), keys(parsed.plan.globalImages).sort()))
-    throw conflict('Clip plan verification failed: section count or shared pictures do not match. Do not regenerate; reapply the plan.');
+    savedRefs
+      .filter((ref) => ref.sceneId === sceneId && ref.kind !== 'motion' && ref.path !== 'pending')
+      .map((ref) => imageFileKey(ref.name))
+      .sort();
+  if (
+    saved.length !== parsed.plan.clips.length ||
+    !same(attached(null), keys(parsed.plan.globalImages).sort())
+  )
+    throw conflict(
+      'Clip plan verification failed: section count or shared pictures do not match. Do not regenerate; reapply the plan.',
+    );
   const verifiedScenes = parsed.plan.clips.map((clip, i) => {
     const row = saved[i]!;
     const span = laid.spans[i]!;
-    const own = keys(clip.images).filter((key) => !globalKeys.has(key)).sort();
-    if (row.position !== i + 1 || row.label !== clip.name || row.prompt !== clip.prompt ||
-        row.mode !== (clip.vocal ? 'vocal' : 'broll') ||
-        row.continuity !== (i === 0 || !clip.context ? 'shot' : 'context') ||
-        row.startMs !== span.startMs || row.endMs !== span.endMs ||
-        !same(keys(row.imageOrder ?? []), keys(clip.images)) || !same(attached(row.id), own) ||
-        (scenes[i]?.takePath && row.takePath !== scenes[i]?.takePath))
-      throw conflict(`Clip plan verification failed at section ${i + 1}. Do not regenerate; reapply the plan.`);
+    const own = keys(clip.images)
+      .filter((key) => !globalKeys.has(key))
+      .sort();
+    if (
+      row.position !== i + 1 ||
+      row.label !== clip.name ||
+      row.prompt !== clip.prompt ||
+      row.mode !== (clip.vocal ? 'vocal' : 'broll') ||
+      row.continuity !== (i === 0 || !clip.context ? 'shot' : 'context') ||
+      row.startMs !== span.startMs ||
+      row.endMs !== span.endMs ||
+      !same(keys(row.imageOrder ?? []), keys(clip.images)) ||
+      !same(attached(row.id), own) ||
+      (scenes[i]?.takePath && row.takePath !== scenes[i]?.takePath)
+    )
+      throw conflict(
+        `Clip plan verification failed at section ${i + 1}. Do not regenerate; reapply the plan.`,
+      );
     return {
-      id: row.id, position: row.position, label: clip.name, prompt: clip.prompt,
-      mode: row.mode, continuity: row.continuity, startMs: span.startMs, endMs: span.endMs,
-      imageOrder: clip.images, ownImages: own,
+      id: row.id,
+      position: row.position,
+      label: clip.name,
+      prompt: clip.prompt,
+      mode: row.mode,
+      continuity: row.continuity,
+      startMs: span.startMs,
+      endMs: span.endMs,
+      imageOrder: clip.images,
+      ownImages: own,
     };
   });
   return {

@@ -93,7 +93,7 @@ export function decodeMedia(
 }
 export const MAX_GENERATED_IMAGE_BYTES = 50 * MIB;
 
-async function probeMedia(bytes: Buffer, ext: string, kind: MediaKind) {
+async function probeMedia(bytes: Buffer, ext: string, kind: MediaKind, maxVideoSeconds = 600) {
   const dir = await mkdtemp(join(tmpdir(), 'kk-media-'));
   try {
     const file = join(dir, 'input.' + ext);
@@ -166,10 +166,10 @@ async function probeMedia(bytes: Buffer, ext: string, kind: MediaKind) {
         v.height > 4096 ||
         !Number.isFinite(duration) ||
         duration <= 0 ||
-        duration > 600
+        duration > maxVideoSeconds
       )
         throw badRequest(
-          'Reference MP4 must contain one video and at most one audio track, up to ten minutes.',
+          'Reference MP4 must contain one video and at most one audio track within the supported duration.',
         );
       return {
         durationMs: Math.round(duration * 1000),
@@ -261,6 +261,7 @@ export async function importReferenceVideo(
   input: Omit<UploadInput, 'base64'>,
   requestId: string,
   bytes: Buffer,
+  analysisOnly = false,
 ) {
   return storeGatewayMedia(
     ctx,
@@ -268,6 +269,7 @@ export async function importReferenceVideo(
     requestId,
     'VIDEO',
     validateMediaBytes(input, bytes, 'VIDEO', MAX_REFERENCE_VIDEO_BYTES),
+    analysisOnly ? 1800 : 600,
   );
 }
 async function storeGatewayMedia(
@@ -276,9 +278,10 @@ async function storeGatewayMedia(
   requestId: string,
   kind: MediaKind,
   decoded: ReturnType<typeof validateMediaBytes>,
+  maxVideoSeconds = 600,
 ) {
   const { bytes, mime, ext } = decoded;
-  const tech = await probeMedia(bytes, ext, kind);
+  const tech = await probeMedia(bytes, ext, kind, maxVideoSeconds);
   if (
     !rows(
       await ctx.db.execute(

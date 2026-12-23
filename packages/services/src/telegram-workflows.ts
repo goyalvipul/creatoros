@@ -511,6 +511,7 @@ async function prepare(db: Db, env: ServiceEnv, token: string, fetcher: Fetcher)
           { rootId, brandId: input.brand_id!, fileName: 'telegram-reference.mp4', mime: 'video/mp4' },
           input.id,
           bytes,
+          true,
         );
         await db.execute(
           sql`update telegram_workflow_inputs set state='READY',telegram_file_id=null,manifest=${JSON.stringify(manifest)}::jsonb,source_file_id=${imported.fileId},detail='Analysis complete. Review timestamped pages in Kemokem. No generation started.',updated_at=now() where id=${input.id}`,

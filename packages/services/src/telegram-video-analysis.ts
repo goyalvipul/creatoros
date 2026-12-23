@@ -199,6 +199,8 @@ export async function analyzeTelegramVideo(
       duration > ANALYSIS_MAX_SECONDS ||
       video.width < 1 ||
       video.height < 1 ||
+      video.width > 4096 ||
+      video.height > 4096 ||
       video.width * video.height > 3840 * 2160
     )
       throw badRequest('Analysis requires a decodable MP4 up to 4K within the 30-minute resource budget.');

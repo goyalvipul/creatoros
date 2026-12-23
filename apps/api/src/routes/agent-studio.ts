@@ -46,6 +46,8 @@ import {
   preflightAgentRun,
   controlAgentRun,
   retryAgentStage,
+  rerunAgentFromStart,
+  retryNativeWorkflowStep,
   approveAgentAsset,
   approvedAgentAssets,
   agentAssetLibrary,
@@ -912,6 +914,29 @@ export function registerAgentStudio(app: FastifyInstance, deps: AppDeps) {
         );
         return { fileId: body.fileId, approved: body.approved };
       }),
+  );
+  route(
+    {
+      method: 'POST',
+      url: base + '/runs/:id/retry-native',
+      tag: 'AI Gateway',
+      summary: 'Retry one inspected blocked native step',
+      role: 'OWNER',
+      params,
+      body: z.object({ jobId: z.uuid(), inspected: z.literal(true) }).strict(),
+    },
+    async ({ ctx, params, body }) => retryNativeWorkflowStep(ctx, params.id, body.jobId),
+  );
+  route(
+    {
+      method: 'POST',
+      url: base + '/runs/:id/rerun',
+      tag: 'AI Gateway',
+      summary: 'Start a new run from the current saved workflow',
+      role: 'OWNER',
+      params,
+    },
+    async ({ ctx, params }) => rerunAgentFromStart(ctx, params.id),
   );
   route(
     {

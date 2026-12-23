@@ -297,6 +297,9 @@ function RunDetail({
   const runTasks = data.tasks.filter((t) => t.runId === run.id);
   const filteredTasks = stage ? runTasks.filter((t) => taskMatchesStage(t.stageKey, stage)) : runTasks;
   const runEvents = data.events.filter((e) => e.runId === run.id);
+  const retryableTasks = runTasks.filter((t) =>
+    ['FAILED', 'TIMED_OUT', 'CANCELLED', 'BLOCKED'].includes(t.state),
+  );
   const nativeCount = (data.nativeRuns ?? []).filter((n) => n.runId === run.id).length;
   const gpuCount = (data.runGpuJobs ?? []).filter((n) => n.runId === run.id).length;
   const elapsed =
@@ -314,6 +317,57 @@ function RunDetail({
             <Badge tone={runTone(run.state)}>{pretty(run.state)}</Badge>
           </div>
           <div className="flex flex-wrap gap-2">
+            {['BLOCKED', 'FAILED', 'STOPPED', 'COMPLETED'].includes(run.state) && (
+              <Button
+                disabled={busy}
+                onClick={() => {
+                  if (
+                    window.confirm(
+                      'Start a new run using the current saved workflow? This can generate new media and consume configured resources. The original run stays in history.',
+                    )
+                  )
+                    void perform('/runs/' + run.id + '/rerun');
+                }}
+              >
+                Rerun from start
+              </Button>
+            )}
+            {run.state === 'BLOCKED' && retryableTasks.length === 1 && (
+              <Button
+                disabled={busy}
+                onClick={() => {
+                  if (
+                    window.confirm(
+                      'Retry this failed step using a reserved retry slot, or reconcile its original upload? Inspect any uncertain external work first.',
+                    )
+                  )
+                    void perform('/runs/' + run.id + '/recover', { taskId: retryableTasks[0]!.id });
+                }}
+              >
+                Retry failed step
+              </Button>
+            )}
+            {run.state === 'BLOCKED' &&
+              (data.nativeRuns ?? [])
+                .filter((job) => job.runId === run.id && job.state === 'BLOCKED')
+                .map((job) => (
+                  <Button
+                    key={job.id}
+                    disabled={busy}
+                    onClick={() => {
+                      if (
+                        window.confirm(
+                          'Have you inspected the original native operation and its output for duplicates? Retry ' +
+                            pretty(job.kind) +
+                            ' only if it is safe to repeat.',
+                        )
+                      )
+                        void perform('/runs/' + run.id + '/retry-native', { jobId: job.id, inspected: true });
+                    }}
+                  >
+                    Retry {pretty(job.kind)}
+                  </Button>
+                ))}
             {run.state === 'ACTIVE' && (
               <Button
                 disabled={busy}
@@ -541,7 +595,7 @@ function RunDetail({
                               void perform('/runs/' + run.id + '/recover', { taskId: t.id });
                           }}
                         >
-                          Recover this task
+                          Retry or recover this step
                         </Button>
                       )}
                     {t.state === 'COMPLETED' && (

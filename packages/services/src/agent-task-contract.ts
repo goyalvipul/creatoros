@@ -57,6 +57,7 @@ const planning = base
   .extend({
     taskType: z.literal('PRODUCTION_PLANNING'),
     styleReferenceId: uuid.optional(),
+    referenceInputId: uuid.optional(),
     projectId: uuid,
     durationSec: z.number().int().min(3).max(30),
     aspect: z.enum(['9:16', '16:9', '1:1']),
@@ -431,7 +432,7 @@ export function validateAgentResult(input: AgentTaskInput, result: unknown): Age
   const parsed = agentTaskResult.parse(result);
   if (
     input.taskType === 'PRODUCTION_PLANNING' &&
-    input.styleReferenceId &&
+    (input.styleReferenceId || input.referenceInputId) &&
     parsed.taskType === 'PRODUCTION_PLANNING' &&
     !parsed.styleBrief
   )

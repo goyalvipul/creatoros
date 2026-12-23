@@ -362,8 +362,31 @@ export function h3SegmentDurations(total: number, segment: number): number[] {
     throw new Error('Invalid H3 duration or segment length.');
   return Array.from({ length: Math.ceil(total / segment) }, (_, i) => Math.min(segment, total - i * segment));
 }
-export function assertH3SegmentDurations(c: AgentConfig, segments: { durationSec: number }[]) {
+export function validReferenceSegmentDurations(
+  total: number,
+  max: number,
+  segments: { durationSec: number }[],
+) {
+  return (
+    segments.length >= 1 &&
+    segments.length <= 8 &&
+    segments.every((s) => Number.isInteger(s.durationSec) && s.durationSec >= 1 && s.durationSec <= max) &&
+    segments.reduce((sum, s) => sum + s.durationSec, 0) === total
+  );
+}
+export function assertH3SegmentDurations(
+  c: AgentConfig,
+  segments: { durationSec: number }[],
+  referenceAware = false,
+) {
   if (c.workflow !== 'H3_SHORT' || c.h3SegmentSeconds === undefined) return;
+  if (referenceAware) {
+    if (!validReferenceSegmentDurations(c.durationSec, c.h3SegmentSeconds, segments))
+      throw new Error(
+        'Reference plan must preserve total duration and respect the configured per-segment maximum.',
+      );
+    return;
+  }
   const expected = h3SegmentDurations(c.durationSec, c.h3SegmentSeconds);
   if (JSON.stringify(segments.map((s) => s.durationSec)) !== JSON.stringify(expected))
     throw new Error(

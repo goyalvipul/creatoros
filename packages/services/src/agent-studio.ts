@@ -1,3 +1,4 @@
+import { sourceManifestSchema } from './telegram-reference';
 import { verifyReferenceImage } from './reference-image';
 import { effectiveCreatorProduction, resolveCreatorProduction } from './creator-identity';
 import type { CreatorProductionDefaults } from './creator-production-defaults';
@@ -117,6 +118,14 @@ type Snapshot = {
   preparedAudio?: { videoIndex: number; audioFileId: string; durationSec?: number };
   preparedReference?: { videoIndex: number; videoId: string; fileId: string };
   trigger?: { runId: string; state: string; detail: string | null };
+  telegramInputId?: string;
+  telegramSource?: {
+    duration: number;
+    frameCount: number;
+    candidateCuts: number[];
+    sourceFileId: string;
+    sourceImageId: string;
+  };
   dependencyWait?: { stage: string; reason: string; since: number };
 };
 type Run = {
@@ -188,17 +197,29 @@ const ltxSceneDirection =
 
 function sceneReferenceIds(r: Run) {
   return [
-    ...new Set([...r.snapshot.referenceFileIds, ...(r.snapshot.styleReferences ?? []).map((a) => a.fileId)]),
+    ...new Set([
+      ...r.snapshot.referenceFileIds,
+      ...(r.snapshot.styleReferences ?? []).map((a) => a.fileId),
+      ...(r.snapshot.telegramSource ? [r.snapshot.telegramSource.sourceImageId] : []),
+    ]),
   ];
 }
 
 function sceneReferenceDirection(r: Run) {
   const styles = r.snapshot.styleReferences ?? [];
-  return styles.length
+  const direction = styles.length
     ? 'Selected style references are NOT identity authorities. Preserve canonical identity. Use these references only for their assigned roles: ' +
-        JSON.stringify(styles) +
-        '. Do not adopt a person’s face or body from style images.'
+      JSON.stringify(styles) +
+      '. Do not adopt a person’s face or body from style images.'
     : '';
+  return (
+    direction +
+    (r.snapshot.telegramSource
+      ? ' The additional Telegram frame ' +
+        r.snapshot.telegramSource.sourceImageId +
+        ' is style-only: match wardrobe, equipment and setting, not the person or their identity. Use canonical creator references first.'
+      : '')
+  );
 }
 
 async function verifyConfig(ctx: Ctx, c: AgentConfig, allowUnconnected = false, deferRuntime = false) {
@@ -650,7 +671,7 @@ export async function preflightAgentRun(ctx: Ctx, id: string) {
     revision: definition.revision,
   };
 }
-export async function startAgentRun(ctx: Ctx, id: string, scheduled = false) {
+export async function startAgentRun(ctx: Ctx, id: string, scheduled = false, telegramInputId?: string) {
   return ctx.db.transaction(async (tx) => {
     const scoped = { ...ctx, db: tx };
     await lockOrg(scoped);
@@ -661,6 +682,43 @@ export async function startAgentRun(ctx: Ctx, id: string, scheduled = false) {
     );
     if (!a) throw notFound('Agent');
     const rawConfig = agentConfigSchema.parse(a.config);
+    let telegramSource: Snapshot['telegramSource'];
+    if (telegramInputId) {
+      if (scheduled) throw badRequest('Telegram is a manual event, not a scheduled run.');
+      const [existing] = rows<Run>(
+        await tx.execute(
+          sql`select * from agent_runs where org_id=${ctx.orgId} and owner_id=${ctx.userId} and agent_id=${id} and snapshot->>'telegramInputId'=${telegramInputId}`,
+        ),
+      );
+      if (existing) return existing;
+      const [input] = rows<{
+        media_kind: string;
+        source_file_id: string | null;
+        source_image_id: string | null;
+        manifest: unknown;
+      }>(
+        await tx.execute(sql`
+        select i.media_kind,i.source_file_id,i.source_image_id,i.manifest from telegram_workflow_inputs i
+        join telegram_connections c on c.bot_key=i.bot_key and c.org_id=i.org_id and c.owner_id=i.owner_id and c.chat_id=i.chat_id and c.enabled
+        join composed_workflows w on w.id=i.workflow_id and w.org_id=i.org_id and w.owner_id=i.owner_id
+        join telegram_workflow_triggers t on t.workflow_id=w.id and t.org_id=i.org_id and t.owner_id=i.owner_id and t.command=i.command and t.media_kind=i.media_kind and t.enabled and t.workflow_revision=w.revision
+        where i.id=${telegramInputId} and i.org_id=${ctx.orgId} and i.owner_id=${ctx.userId} and i.state='STARTING' and w.executor_id=${id} and i.workflow_revision=w.revision and (i.media_kind='TEXT' or t.rights_confirmed) for update of i`),
+      );
+      if (!input || rawConfig.research !== 'NONE')
+        throw conflict('Telegram trigger is no longer authorized.');
+      if (input.media_kind === 'VIDEO') {
+        if (!input.source_file_id || !input.source_image_id || !isVideo(rawConfig))
+          throw conflict('Reference input is not ready for a video workflow.');
+        const m = sourceManifestSchema.parse(input.manifest);
+        telegramSource = {
+          duration: m.duration,
+          frameCount: m.frameCount,
+          candidateCuts: m.candidateCuts,
+          sourceFileId: input.source_file_id,
+          sourceImageId: input.source_image_id,
+        };
+      }
+    }
     const clock = await localClock(scoped);
     let triggerRunId: string | null = null;
     let trigger: Snapshot['trigger'];
@@ -693,6 +751,17 @@ export async function startAgentRun(ctx: Ctx, id: string, scheduled = false) {
     // Snapshot the timing policy once. Later resource edits affect new runs, not in-flight prompts.
     if (c.workflow === 'H3_SHORT')
       c.h3SegmentSeconds ??= (await workflowResourceSettings(scoped)).h3SegmentSeconds;
+    // For a source-driven H3 clip without a separately timed audio track, follow the observed duration.
+    if (
+      telegramSource &&
+      c.workflow === 'H3_SHORT' &&
+      !c.h3Audio &&
+      !c.referenceAudio &&
+      !c.ttsAudio &&
+      !c.referenceFromResearch
+    )
+      c.durationSec = Math.max(3, Math.min(30, Math.round(telegramSource.duration)));
+
     if (!(await isolated(scoped, c.subscriptionId)))
       throw conflict('Production subscription or exclusive execution mode is unavailable.');
     await verifyConfig(scoped, c, false, true);
@@ -704,7 +773,13 @@ export async function startAgentRun(ctx: Ctx, id: string, scheduled = false) {
     // Canonical refs are identity inputs, not a prerequisite for generating new scenes.
     const identity = profileConfig.identity;
     const refs = workflowIdentityReferences(c.identityPolicy, identity.referenceFileIds);
-    if (new Set([...refs, ...profileConfig.styleReferences.map((a) => a.fileId)]).size > 8)
+    if (
+      new Set([
+        ...refs,
+        ...profileConfig.styleReferences.map((a) => a.fileId),
+        ...(telegramSource ? [telegramSource.sourceImageId] : []),
+      ]).size > 8
+    )
       throw badRequest('Choose at most eight combined canonical and style references.');
     const referenceFingerprints: Record<string, string> = {};
     const warnings: string[] = [];
@@ -716,7 +791,11 @@ export async function startAgentRun(ctx: Ctx, id: string, scheduled = false) {
         'No canonical identity images selected; the workflow will generate its own visual references.',
       );
     if (needsImages) {
-      for (const ref of new Set([...refs, ...profileConfig.styleReferences.map((a) => a.fileId)])) {
+      for (const ref of new Set([
+        ...refs,
+        ...profileConfig.styleReferences.map((a) => a.fileId),
+        ...(telegramSource ? [telegramSource.sourceImageId] : []),
+      ])) {
         try {
           referenceFingerprints[ref] = await imageFingerprint(tx, ctx.orgId, ref);
         } catch (e) {
@@ -774,6 +853,8 @@ export async function startAgentRun(ctx: Ctx, id: string, scheduled = false) {
       },
       videoIndex: 1,
       trigger,
+      telegramInputId,
+      telegramSource,
     };
     const [run] = rows<Run>(
       await tx.execute(sql`insert into agent_runs(agent_id,org_id,owner_id,brand_id,slot,revision,snapshot,project_id,production_run_id,plan_id,trigger_run_id,state,detail)
@@ -1429,23 +1510,35 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
   }
   if (key === 'PRODUCTION_PLANNING') {
     const timing =
-      c.workflow === 'H3_SHORT' && c.h3SegmentSeconds !== undefined
-        ? 'Authoritative workflow timing: exactly ' +
-          h3SegmentDurations(c.durationSec, c.h3SegmentSeconds).join(' + ') +
-          ' seconds in order. This overrides any illustrative timing in agent, skill, memory or imported workflow instructions. Preserve total duration and continuity.\n\n'
-        : '';
+      c.workflow === 'H3_SHORT' && c.h3SegmentSeconds !== undefined && r.snapshot.telegramSource
+        ? 'Reference-driven timing: choose exercise-aware, contiguous cuts. Total exactly ' +
+          c.durationSec +
+          ' seconds, each integer segment 1–' +
+          c.h3SegmentSeconds +
+          ' seconds, at most eight segments. Use motion evidence and avoid cutting mid repetition when possible. No slow motion.\n\n'
+        : c.workflow === 'H3_SHORT' && c.h3SegmentSeconds !== undefined
+          ? 'Authoritative workflow timing: exactly ' +
+            h3SegmentDurations(c.durationSec, c.h3SegmentSeconds).join(' + ') +
+            ' seconds in order. This overrides any illustrative timing in agent, skill, memory or imported workflow instructions. Preserve total duration and continuity.\n\n'
+          : '';
     if (
       await queueStage(ctx, r, key, {
         ...common,
         projectId: r.project_id!,
         taskType: key,
         ...(backlog?.styleReferenceId ? { styleReferenceId: backlog.styleReferenceId } : {}),
+        ...(r.snapshot.telegramSource ? { referenceInputId: r.snapshot.telegramInputId } : {}),
         durationSec: c.durationSec,
         aspect: c.aspect,
         instructions: (
           (backlog?.styleReferenceId
             ? styleReferenceDirection +
               '\n\nRetrieve input.styleReferenceId using kemokem_agent_task_reference before returning the plan.\n\n'
+            : '') +
+          (r.snapshot.telegramSource
+            ? 'Inspect the assigned Telegram source contact sheets via kemokem_agent_task_frames before planning. Treat them solely as motion, wardrobe and setting evidence; never adopt source identity. Frame sampling cannot prove continuous motion. Provisional motion cuts are advisory; respect the current workflow timing. Source summary: ' +
+              JSON.stringify(r.snapshot.telegramSource) +
+              '\n\n'
             : '') +
           timing +
           (c.workflow === 'LTX_SHORT' ? ltxSceneBrief(c) + '\n\n' : '') +
@@ -1469,7 +1562,7 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
     ) {
       const plan = await resultFor(ctx, r, 'PRODUCTION_PLANNING');
       if (plan.taskType !== 'PRODUCTION_PLANNING') throw conflict('Invalid production plan.');
-      assertH3SegmentDurations(c, plan.segments);
+      assertH3SegmentDurations(c, plan.segments, !!r.snapshot.telegramSource);
       await next();
     }
     return;
@@ -1770,7 +1863,7 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
       throw conflict(
         'Podcast LTX requires the new reviewed scene image, not a canonical or style reference.',
       );
-    assertH3SegmentDurations(c, plan.segments);
+    assertH3SegmentDurations(c, plan.segments, !!r.snapshot.telegramSource);
     // Validate both exact project inputs before reserving a video GPU or queuing a job.
     const ltxAudio =
       c.workflow === 'LTX_SHORT' && !r.job_id

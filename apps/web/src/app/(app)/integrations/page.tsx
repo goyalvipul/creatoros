@@ -15,6 +15,7 @@ import {
   StateBadge,
 } from '@/components/ui';
 import { AiGatewayCard } from '@/components/ai-gateway-card';
+import { TelegramWorkflowsCard } from '@/components/telegram-workflows-card';
 import { AiGatewayApprovals } from '@/components/ai-gateway-approvals';
 import { IdentityLink } from '@/components/identity-link';
 import { post, refresh, useApi } from '@/lib/api';
@@ -145,6 +146,9 @@ export default function IntegrationsPage() {
             <ul className="grid gap-3 md:grid-cols-2">
               <li id="integration-ai-gateway" className="min-w-0">
                 <AiGatewayCard />
+              </li>
+              <li id="integration-telegram" className="min-w-0">
+                <TelegramWorkflowsCard />
               </li>
               {rows
                 .filter((p) => p.provider !== 'postiz' && p.provider !== 'meta')

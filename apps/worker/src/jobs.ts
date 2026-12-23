@@ -344,6 +344,10 @@ export async function jobLive(d: WorkerDeps) {
 }
 
 export const JOB_TABLE = {
+  'telegram-workflows': async (d: WorkerDeps) => {
+    const { runTelegramIntegration } = await import('@creatoros/services');
+    return runTelegramIntegration(d.db, d.env, d.overrides?.fetch as typeof fetch | undefined);
+  },
   'mcp-diagnostics': async (d: WorkerDeps) => {
     const { dispatchMcpDiagnostics, dispatchMcpAgentTasks } = await import('@creatoros/services');
     const diagnostics = await dispatchMcpDiagnostics(d.db, d.env.encryptionKey);

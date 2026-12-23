@@ -25,6 +25,7 @@ import {
   imageFingerprint,
   readBacklogStyle,
   capabilityEvidence,
+  telegramReferenceSheets,
   type AgentAuth,
   badRequest,
   conflict,
@@ -274,12 +275,20 @@ export function registerAgentEvents(
     if (!a.scopes.includes('frames.read')) throw forbidden('Frame permission required.');
     const input = await withAgentTask(a, p.principal, p.requestId, async (_db, t) => {
       assertAgentClaim(t, p.claimToken);
+      if (t.input.taskType === 'PRODUCTION_PLANNING' && t.input.referenceInputId) return t.input;
       if (t.input.taskType !== 'VIDEO_REVIEW') throw forbidden('Frame review is not assigned.');
       return t.input;
     });
     const op = operations['media.keyframes'];
     if (!op) throw notFound('Frame extraction capability');
-    const result = await op.run(a.ctx, { id: input.fileId, seconds: input.frameSeconds }, 'read-only');
+    const result =
+      input.taskType === 'PRODUCTION_PLANNING' && input.referenceInputId
+        ? await telegramReferenceSheets(a.ctx, input.referenceInputId)
+        : input.taskType === 'VIDEO_REVIEW'
+          ? await op.run(a.ctx, { id: input.fileId, seconds: input.frameSeconds }, 'read-only')
+          : (() => {
+              throw forbidden('Frame review is not assigned.');
+            })();
     await withAgentTask(a, p.principal, p.requestId, async (db, t) => {
       assertAgentClaim(t, p.claimToken);
       await db.execute(sql`update agent_tasks set frames_retrieved=true where id=${t.id}`);

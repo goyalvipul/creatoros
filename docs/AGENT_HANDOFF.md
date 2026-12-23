@@ -1,3 +1,7 @@
+## Workflow rerun controls
+
+Runs can start a fresh execution from the current saved workflow, retaining the original Telegram reference binding when applicable. The original run remains unchanged. Blocked hosted tasks use the existing reserved retry and upload reconciliation path. Blocked native operations require owner inspection and reuse their original job payload. Uncertain external writes and paid research must be reconciled before replay. Native GPU failures without a recoverable task require a fresh run. Verify CI and live behavior before deployment.
+
 > Telegram execution diagnostics candidate: Execution Centre lists owner-scoped Telegram requests, including pre-admission blocks. New failures retain safe application error messages and reconcile committed runs. Historical generic errors cannot be reconstructed. No automatic retry or deployment.
 
 > Integration activity UI: Settings → System → Activity log filters Telegram and ChatGPT with paged owner-only history. Pending ChatGPT approvals appear at the top of Today; old integration approval links redirect. No migration.

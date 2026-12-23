@@ -1,3 +1,17 @@
+# Reference analysis on the Windows processing agent
+
+An owner can enable **Analyze only** on a video command in Integrations → Telegram workflows. The selected saved workflow supplies the creator. Analysis never starts a creative run or invokes a paid provider. Existing generation commands retain their short-video limits.
+
+Set `KEMOKEM_REFERENCE_STORAGE_ROOT_ID` on the server to the indexed Windows `KemokemProcessing` root on the RTX 3060. The same root must be configured as `KEMOKEM_VIDEO_PROCESSING_ROOT_ID` on its scanner agent. Use the existing video processing runtime configuration, including `KEMOKEM_VIDEO_NODE`, `KEMOKEM_VIDEO_WORKER`, and working FFmpeg/FFprobe. Rebuild the scanner agent and the existing `kemokem-video-worker.cjs` bundle from this revision, and configure the agent to use that bundle. The RTX 3090 is not selected automatically. The owner must verify the configured root belongs to the intended machine.
+
+Optional pose analysis requires a compatible Python environment with MediaPipe Tasks and OpenCV, a licensed local Pose Landmarker model, and the checked-in `infra/scripts/telegram-pose.py`. Set `KEMOKEM_TELEGRAM_POSE_PYTHON`, `KEMOKEM_TELEGRAM_POSE_MODEL` and `KEMOKEM_REFERENCE_POSE_SCRIPT` on the Windows agent to absolute paths. Missing or failed inference is reported as unavailable. No models are downloaded at runtime.
+
+The signed worker decodes the complete source, records per-second luminance changes and provisional abrupt-change boundaries, and creates timestamped five-second contact sheets at 4 fps or 8 fps for higher measured motion. Each page also has a midpoint detail image. The owner can review pages in the integration screen. The operational budget is 30 minutes, 4K and Telegram's 20 MB download limit, with additional decoder and execution limits. Actual durations supported by generation remain separate. Motion thresholds are heuristics and cannot identify exercises, hands, camera movement or environments reliably. Pose angles are optional evidence and repetition counts are not inferred.
+
+Artifacts remain in the existing private `.kemokem-processing/jobs/<id>/analysis` workspace on the selected root. Signed reads verify checksums. The original is indexed through the existing Library importer. A failed or interrupted request is not automatically resubmitted because its remote outcome may be uncertain. Inspect the worker job before retrying. Retention and cleanup of private analysis jobs require an operator policy. The source import uses the existing Library destination naming convention.
+
+Release checks include upgrading both the server and Windows worker, applying migration 0091, verifying the processing agent capability, and running an owner-approved 45-second analysis on the real machine. Verify no creative run or publication is started. A capability response confirms the agent protocol only, not successful worker execution.
+
 # Telegram workflow ingress (P0/P1 candidate)
 
 Connect one server-owned Telegram bot directly to Kemokem. No Hermes, Dot, new LLM, public webhook, or separate production engine. The integration is disabled if the token is missing, and a configured token does not start polling until an owner initiates pairing. Only a private chat whose sender and chat IDs match can pair; the single-use code expires after ten minutes. No token is returned by the UI or logged. Use a separate bot or stop Dot's Telegram poller before pairing the same token. Do not rotate existing ChatGPT credentials.

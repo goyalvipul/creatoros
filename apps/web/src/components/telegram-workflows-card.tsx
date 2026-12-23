@@ -1,5 +1,6 @@
 'use client';
 import { useState } from 'react';
+import Image from 'next/image';
 import {
   ActionButton,
   Async,
@@ -25,6 +26,7 @@ type Status = {
     command: string;
     mediaKind: string;
     enabled: boolean;
+    analysisOnly: boolean;
   }[];
   inputs: {
     id: string;
@@ -34,6 +36,7 @@ type Status = {
     detail: string;
     runId: string | null;
     sourceFileId: string | null;
+    analysisOnly: boolean;
   }[];
 };
 const path = '/integrations/telegram';
@@ -44,6 +47,8 @@ export function TelegramWorkflowsCard() {
   const [workflowId, setWorkflowId] = useState('');
   const [mediaKind, setMediaKind] = useState<'VIDEO' | 'TEXT' | 'IMAGE' | 'AUDIO'>('VIDEO');
   const [rights, setRights] = useState(false);
+  const [analysisOnly, setAnalysisOnly] = useState(false);
+  const [selectedAnalysis, setSelectedAnalysis] = useState<string | null>(null);
   return (
     <Card>
       <CardTitle>Telegram workflows</CardTitle>
@@ -115,6 +120,7 @@ export function TelegramWorkflowsCard() {
                   onChange={(e) => {
                     setMediaKind(e.target.value as 'TEXT' | 'VIDEO');
                     setRights(false);
+                    setAnalysisOnly(false);
                   }}
                 >
                   <option value="VIDEO">MP4 video</option>
@@ -123,22 +129,34 @@ export function TelegramWorkflowsCard() {
                   <option value="AUDIO">Audio — index only</option>
                 </Select>
               </Field>
+              {mediaKind === 'VIDEO' && (
+                <label className="flex items-start gap-2 text-sm">
+                  <input
+                    type="checkbox"
+                    checked={analysisOnly}
+                    onChange={(e) => setAnalysisOnly(e.target.checked)}
+                  />
+                  Analyze only. Do not start a creative workflow.
+                </label>
+              )}
+              {mediaKind === 'VIDEO' && analysisOnly && <ReferenceStorageStatus />}
               {mediaKind !== 'TEXT' && (
                 <label className="flex items-start gap-2 text-sm">
                   <input type="checkbox" checked={rights} onChange={(e) => setRights(e.target.checked)} />I
                   will submit only reference media I have permission to use. Sending the exact caption
-                  authorizes this saved workflow within its existing limits.
+                  authorizes the selected processing mode.
                 </label>
               )}
               <ActionButton
                 disabled={!workflowId || !command.trim() || (mediaKind !== 'TEXT' && !rights)}
-                confirm="Enable this exact command to start the selected saved workflow under its existing limits?"
+                confirm="Enable this exact command with the selected processing mode?"
                 onAction={async () => {
                   await post(path + '/triggers', {
                     workflowId,
                     command,
                     mediaKind,
                     rightsConfirmed: rights,
+                    analysisOnly: mediaKind === 'VIDEO' && analysisOnly,
                     enabled: true,
                   });
                   setCommand('');
@@ -159,6 +177,7 @@ export function TelegramWorkflowsCard() {
                       <p>{t.command}</p>
                       <p className="text-xs text-muted">
                         {t.mediaKind} · revision {t.revision}
+                        {t.analysisOnly ? ' · analysis only' : ''}
                       </p>
                     </div>
                     <ActionButton
@@ -185,6 +204,12 @@ export function TelegramWorkflowsCard() {
                       <span className="text-sm break-all">{i.command}</span>
                     </div>
                     <p className="text-sm text-muted">{i.detail}</p>
+                    {i.analysisOnly && i.state === 'READY' && (
+                      <Button onClick={() => setSelectedAnalysis(selectedAnalysis === i.id ? null : i.id)}>
+                        {selectedAnalysis === i.id ? 'Close analysis' : 'Review analysis'}
+                      </Button>
+                    )}
+                    {selectedAnalysis === i.id && <AnalysisReview id={i.id} />}
                     {i.runId && <p className="text-xs break-all">Run: {i.runId}</p>}
                   </div>
                 ))
@@ -194,5 +219,106 @@ export function TelegramWorkflowsCard() {
         )}
       </Async>
     </Card>
+  );
+}
+
+type AnalysisPage = {
+  duration: number;
+  width: number;
+  height: number;
+  frameCount: number;
+  pageCount: number;
+  candidateCuts: number[];
+  motion: { second: number; change: number }[];
+  poseStatus: string;
+  page: {
+    start: number;
+    end: number;
+    fps: number;
+    sheets: string[];
+    detail: string;
+    pose?: { second: number; leftKnee: number | null; rightKnee: number | null }[];
+  };
+};
+function AnalysisReview({ id }: { id: string }) {
+  const [page, setPage] = useState(0);
+  const response = useApi<AnalysisPage>(path + '/analysis/' + id + '/' + page, { keepPreviousData: false });
+  return (
+    <Async res={response}>
+      {(data) => (
+        <div className="grid gap-2 pt-2">
+          <p className="text-sm">
+            {data.duration.toFixed(1)}s · {data.width} × {data.height} · {data.frameCount} frames
+          </p>
+          <p className="text-sm">
+            Page {page + 1} of {data.pageCount} · {data.page.start.toFixed(1)}–{data.page.end.toFixed(1)}s ·{' '}
+            {data.page.fps} fps
+          </p>
+          <p className="text-xs text-muted">
+            Pose evidence {data.poseStatus}. Candidate cuts are provisional. Tiles run left to right, then top
+            to bottom.
+          </p>
+          {data.candidateCuts.length > 0 && (
+            <p className="text-xs">Candidate cuts: {data.candidateCuts.join(', ')}s</p>
+          )}
+          {data.page.sheets.map((sheet, i) => (
+            <Image
+              key={i}
+              unoptimized
+              src={'data:image/jpeg;base64,' + sheet}
+              width={1200}
+              height={720}
+              alt={'Reference contact sheet ' + (i + 1)}
+              className="h-auto w-full"
+            />
+          ))}
+          <details>
+            <summary className="cursor-pointer text-sm">Detailed frame and motion evidence</summary>
+            <Image
+              unoptimized
+              src={'data:image/jpeg;base64,' + data.page.detail}
+              width={960}
+              height={720}
+              alt="Reference frame at page midpoint"
+              className="h-auto w-full"
+            />
+            <p className="text-xs">Mean luminance change per second</p>
+            {data.motion.map((t) => (
+              <p className="text-xs" key={t.second}>
+                {t.second}s · {t.change}
+              </p>
+            ))}
+            {data.page.pose
+              ?.filter((_, i) => i % 4 === 0)
+              .map((t) => (
+                <p className="text-xs" key={t.second}>
+                  {t.second}s · knee angles {t.leftKnee ?? '—'}° / {t.rightKnee ?? '—'}°
+                </p>
+              ))}
+          </details>
+          <div className="flex gap-2">
+            <Button disabled={page === 0} onClick={() => setPage((p) => p - 1)}>
+              Previous
+            </Button>
+            <Button disabled={page + 1 >= data.pageCount} onClick={() => setPage((p) => p + 1)}>
+              Next
+            </Button>
+          </div>
+        </div>
+      )}
+    </Async>
+  );
+}
+
+function ReferenceStorageStatus() {
+  const response = useApi<{ ready: boolean; detail: string }>(path + '/reference-storage');
+  return (
+    <Async res={response}>
+      {(data) => (
+        <Notice tone="info" title={data.ready ? 'Storage configured' : 'Storage setup required'}>
+          {data.detail}
+        </Notice>
+      )}
+    </Async>
   );
 }

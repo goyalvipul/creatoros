@@ -4,6 +4,8 @@ import {
   beginTelegramPairing,
   disconnectTelegram,
   telegramStatus,
+  telegramAnalysisPage,
+  referenceStorage,
   telegramTriggerInput,
   saveTelegramTrigger,
   removeTelegramTrigger,
@@ -14,10 +16,37 @@ export function registerTelegramWorkflows(app: FastifyInstance, deps: AppDeps) {
   const route = makeRouter(app, deps),
     base = '/integrations/telegram';
   route(
+    {
+      method: 'GET',
+      url: base + '/reference-storage',
+      tag: 'Integrations',
+      summary: 'Check reference storage configuration',
+      role: 'OWNER',
+    },
+    async ({ ctx, reply }) => {
+      reply.header('cache-control', 'no-store');
+      return referenceStorage(ctx);
+    },
+  );
+  route(
     { method: 'GET', url: base, tag: 'Integrations', summary: 'Telegram workflow status', role: 'OWNER' },
     async ({ ctx, reply }) => {
       reply.header('cache-control', 'no-store');
       return telegramStatus(ctx);
+    },
+  );
+  route(
+    {
+      method: 'GET',
+      url: base + '/analysis/:id/:page',
+      tag: 'Integrations',
+      summary: 'Read one private reference analysis page',
+      role: 'OWNER',
+      params: z.object({ id: z.uuid(), page: z.coerce.number().int().min(0).max(359) }),
+    },
+    async ({ ctx, params, reply }) => {
+      reply.header('cache-control', 'no-store');
+      return telegramAnalysisPage(ctx, params.id, params.page);
     },
   );
   route(

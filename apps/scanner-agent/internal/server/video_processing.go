@@ -206,6 +206,9 @@ func (s *Server) videoProcessing(w http.ResponseWriter, r *http.Request) {
 	}
 	reply := func(v any) { w.Header().Set("content-type", "application/json"); _ = json.NewEncoder(w).Encode(v) }
 	switch p.Action {
+	case "capabilities":
+		reply(map[string]any{"version": 2, "referenceAnalysis": true})
+		return
 	case "prepare":
 		if p.CacheGB < 5 || p.CacheGB > 500 || p.RetentionDays < 1 || p.RetentionDays > 90 {
 			fail(w, 400, "invalid cache limits")
@@ -385,11 +388,27 @@ func (s *Server) runVideo(ctx context.Context, cancel context.CancelFunc, node, 
 		Body struct {
 			TranscriptOnly   bool `json:"transcriptOnly"`
 			DepthPreviewOnly bool `json:"depthPreviewOnly"`
+			ReferenceOnly bool `json:"referenceOnly"`
 		} `json:"body"`
 	}
 	manifestRaw, manifestErr := os.ReadFile(filepath.Join(dir, "manifest.json"))
 	if manifestErr != nil || json.Unmarshal(manifestRaw, &manifest) != nil {
 		write(videoStatus{State: "FAILED", Stage: "Invalid processing manifest"})
+		return
+	}
+	if manifest.Body.ReferenceOnly {
+		var receipt struct {
+			ReferenceOnly bool `json:"referenceOnly"`
+			Manifest struct {
+				Version int    `json:"version"`
+				SHA     string `json:"sha256"`
+			} `json:"manifest"`
+		}
+		if err != nil || len(result) > 8<<20 || json.Unmarshal(result, &receipt) != nil || !receipt.ReferenceOnly || receipt.Manifest.Version != 2 || !faceSHA.MatchString(receipt.Manifest.SHA) {
+			write(videoStatus{State: "FAILED", Stage: "Invalid reference analysis receipt"})
+			return
+		}
+		write(videoStatus{State: "SUCCEEDED", Stage: "Reference analysis ready", Result: result})
 		return
 	}
 	if manifest.Body.TranscriptOnly {
@@ -446,3 +465,4 @@ func (s *Server) runVideo(ctx context.Context, cancel context.CancelFunc, node, 
 	// The only removed directory is this job's private scratch, never source or published media.
 	_ = os.RemoveAll(filepath.Join(dir, "work"))
 }
+

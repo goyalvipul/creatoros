@@ -9,5 +9,7 @@ test('Telegram integration exposes honest disconnected state and command configu
   await expect(card.getByText('Server configuration required')).toBeVisible();
   await expect(card.getByRole('button', { name: 'Enable exact trigger' })).toBeDisabled();
   await expect(card.getByLabel('Exact Telegram message or caption')).toBeVisible();
+  await card.getByLabel('Analyze only. Do not start a creative workflow.').check();
+  await expect(card.getByText('Storage setup required')).toBeVisible();
   await expectNoHorizontalOverflow(page);
 });

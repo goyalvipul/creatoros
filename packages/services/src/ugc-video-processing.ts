@@ -431,3 +431,98 @@ export async function cancelVideoProcessing(ctx: Ctx, p: ProcessingRun) {
   const status = await call<Receipt>(agent, { action: 'status', job: p.jobId });
   return status.state !== 'RUNNING';
 }
+
+/** Reference analysis shares the signed Windows video worker and its checksum cache. */
+export async function runReferenceAnalysis(ctx: Ctx, rootId: string, job: string, bytes: Buffer) {
+  const { analysisManifestSchema } = await import('./telegram-video-analysis');
+  if (!z.uuid().safeParse(job).success || !bytes.length || bytes.length > 20 * 1024 * 1024)
+    throw badRequest('Invalid reference analysis input.');
+  const agent = await resolveAgent(ctx, rootId);
+  const sha = createHash('sha256').update(bytes).digest('hex'),
+    size = bytes.length;
+  await call(agent, { action: 'capabilities' });
+  let cached = await call<{ hit: boolean }>(agent, { action: 'cache', sha, size });
+  if (!cached.hit) {
+    const response = await transfer(signedFile(agent, 'upload', '.kemokem-processing/cache/' + sha), {
+      method: 'POST',
+      redirect: 'error',
+      signal: AbortSignal.timeout(300000),
+      headers: { 'content-type': 'application/octet-stream', 'content-length': String(size) },
+      body: new Uint8Array(bytes),
+    });
+    if (!response.ok && response.status !== 409) throw badRequest('Reference cache upload failed.');
+    cached = await call(agent, { action: 'cache', sha, size });
+    if (!cached.hit) throw badRequest('Reference cache checksum failed.');
+  }
+  const receipt = await call<{ state: string; result?: { referenceOnly?: boolean; manifest?: unknown } }>(
+    agent,
+    {
+      action: 'start',
+      job,
+      manifest: {
+        version: 1,
+        job,
+        body: { referenceOnly: true },
+        files: { 'source-0': { sha, size } },
+      },
+    },
+  );
+  let current = receipt;
+  const deadline = Date.now() + 31 * 60_000;
+  while (current.state === 'RUNNING' && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 5000));
+    current = await call(agent, { action: 'status', job });
+  }
+  if (current.state !== 'SUCCEEDED' || !current.result?.referenceOnly)
+    throw badRequest('Reference worker did not complete. Inspect the processing job before retrying.');
+  const manifest = analysisManifestSchema.parse(current.result.manifest);
+  if (manifest.sha256 !== sha || !manifest.artifacts)
+    throw badRequest('Reference receipt checksum mismatch.');
+  return { ...manifest, storageRootId: rootId };
+}
+
+export async function readRemoteReferencePage(
+  ctx: Ctx,
+  rootId: string,
+  job: string,
+  manifest: import('./telegram-video-analysis').AnalysisManifest,
+  index: number,
+) {
+  if (!z.uuid().safeParse(job).success || !Number.isInteger(index) || index < 0)
+    throw badRequest('Invalid reference page.');
+  const page = manifest.pages[index];
+  if (!page || !manifest.artifacts) throw badRequest('Reference page is unavailable.');
+  const agent = await resolveAgent(ctx, rootId);
+  const prefix = 'page-' + String(index).padStart(3, '0') + '-';
+  async function read(name: string) {
+    const expected = manifest.artifacts?.[prefix + name + '.jpg'];
+    if (!expected) throw badRequest('Reference artifact is unavailable.');
+    const response = await transfer(
+      signedFile(agent, 'stream', '.kemokem-processing/jobs/' + job + '/analysis/' + prefix + name + '.jpg'),
+      {
+        method: 'GET',
+        redirect: 'error',
+        signal: AbortSignal.timeout(30000),
+      },
+    );
+    if (!response.ok || Number(response.headers.get('content-length')) > 500000)
+      throw badRequest('Reference artifact could not be retrieved.');
+    const bytes = Buffer.from(await response.arrayBuffer());
+    if (bytes.length !== expected.size || createHash('sha256').update(bytes).digest('hex') !== expected.sha)
+      throw badRequest('Reference artifact checksum mismatch.');
+    return bytes.toString('base64');
+  }
+  const sheets = [];
+  for (let i = 1; i <= page.sheets; i++) sheets.push(await read(String(i)));
+  return {
+    ...page,
+    sheets,
+    detail: await read('detail'),
+    pose: manifest.pose?.filter((p) => p.second >= page.start && p.second < page.end),
+  };
+}
+
+export async function referenceWorkerStatus(ctx: Ctx, rootId: string) {
+  const agent = await resolveAgent(ctx, rootId);
+  return call<{ version: number; referenceAnalysis: boolean }>(agent, { action: 'capabilities' });
+}

@@ -38,11 +38,14 @@ export function ExecutionCentre({
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState('All');
   const [listOpen, setListOpen] = useState(true);
+  const [telegramId, setTelegramId] = useState('');
+  const telegram = data.telegramRequests?.find((r) => r.id === telegramId);
   const name = (r: Run) => data.agents.find((a) => a.id === r.agentId)?.name ?? 'Agent run';
   const scoped = data.runs.filter((r) => !selectedWorkflow || r.agentId === selectedWorkflow);
   const searched = scoped.filter((r) => runMatches(r, name(r), search, 'All'));
   const visible = searched.filter((r) => runMatches(r, name(r), '', status));
   const run = visible.find((r) => r.id === selectedRun) ?? visible[0];
+  const displayedRun = telegram ? data.runs.find((r) => r.id === telegram.runId) : run;
   return (
     <section
       aria-label="Execution centre"
@@ -75,6 +78,38 @@ export function ExecutionCentre({
         </div>
         {listOpen && (
           <>
+            {!!data.telegramRequests?.length && (
+              <section className="border-b border-border p-3" aria-label="Telegram requests">
+                <h3 className="text-sm font-semibold">Telegram requests</h3>
+                <div className="mt-2 max-h-48 space-y-1 overflow-auto">
+                  {data.telegramRequests.map((request) => (
+                    <button
+                      type="button"
+                      key={request.id}
+                      aria-pressed={telegram?.id === request.id}
+                      onClick={() => {
+                        setTelegramId(request.id);
+                        setSelectedRun(request.runId ?? '');
+                      }}
+                      className={
+                        'w-full rounded-lg border p-2 text-left text-xs ' +
+                        (telegram?.id === request.id ? 'border-accent bg-panel2' : 'border-border')
+                      }
+                    >
+                      <span className="block break-words font-medium">
+                        {request.workflowName ?? request.command}
+                      </span>
+                      <span className="mt-1 flex flex-wrap items-center gap-1">
+                        <Badge tone={runTone(request.runState ?? request.state)}>
+                          {pretty(request.runState ?? request.state)}
+                        </Badge>
+                        <span className="text-muted">{new Date(request.createdAt).toLocaleString()}</span>
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </section>
+            )}
             <div className="space-y-2 border-b border-border p-3">
               <select
                 aria-label="Filter runs by agent"
@@ -129,11 +164,16 @@ export function ExecutionCentre({
                   <button
                     key={r.id}
                     type="button"
-                    aria-pressed={run?.id === r.id}
-                    onClick={() => setSelectedRun(r.id)}
+                    aria-pressed={!telegram && run?.id === r.id}
+                    onClick={() => {
+                      setTelegramId('');
+                      setSelectedRun(r.id);
+                    }}
                     className={
                       'w-full rounded-lg border p-3 text-left ' +
-                      (run?.id === r.id ? 'border-accent bg-panel2' : 'border-border hover:bg-panel2')
+                      (!telegram && run?.id === r.id
+                        ? 'border-accent bg-panel2'
+                        : 'border-border hover:bg-panel2')
                     }
                   >
                     <div className="flex items-start justify-between gap-1">
@@ -190,10 +230,34 @@ export function ExecutionCentre({
         )}
       </aside>
       <main className="min-w-0 flex-1 bg-panel2/40">
-        {run ? (
+        {telegram && (
+          <div className="space-y-2 border-b border-border bg-panel p-4">
+            <p className="text-xs font-semibold text-muted">Telegram request · {telegram.id.slice(0, 8)}</p>
+            <h3 className="font-semibold">{telegram.workflowName ?? telegram.command}</h3>
+            <p className="text-sm">
+              {telegram.runId
+                ? 'Workflow execution'
+                : telegram.detail.startsWith('Reference preparation')
+                  ? 'Reference preparation'
+                  : telegram.state === 'BLOCKED'
+                    ? 'Before workflow start'
+                    : 'Request processing'}
+              {' · '}
+              {pretty(telegram.runState ?? telegram.state)}
+            </p>
+            <p className="break-words text-sm text-muted">{telegram.runDetail ?? telegram.detail}</p>
+          </div>
+        )}
+        {telegram && !displayedRun ? (
+          <div className="p-4 text-sm text-muted">
+            {telegram.runId
+              ? 'This run is outside the current recent run list.'
+              : 'No workflow run was created. Review the request status above before retrying.'}
+          </div>
+        ) : displayedRun ? (
           <RunDetail
-            key={run.id}
-            run={run}
+            key={displayedRun.id}
+            run={displayedRun}
             data={data}
             busy={busy}
             perform={perform}

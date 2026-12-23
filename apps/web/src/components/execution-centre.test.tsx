@@ -73,12 +73,12 @@ describe('Execution centre interactions', () => {
   let host: HTMLDivElement;
   let root: Root;
   const perform = vi.fn(async (_path: string, _body?: unknown) => true);
-  function Harness() {
+  function Harness({ board = data }: { board?: Board }) {
     const [agent, setAgent] = useState('');
     const [run, setRun] = useState(blocked.id);
     return (
       <ExecutionCentre
-        data={data}
+        data={board}
         selectedWorkflow={agent}
         setSelectedWorkflow={setAgent}
         selectedRun={run}
@@ -108,6 +108,39 @@ describe('Execution centre interactions', () => {
     if (!b) throw Error('Missing button ' + label);
     act(() => b.click());
   }
+  it('shows a blocked Telegram request before any run exists', () => {
+    const board: Board = {
+      ...data,
+      telegramRequests: [
+        {
+          id: 'telegram-request',
+          command: 'create workout',
+          mediaKind: 'VIDEO',
+          state: 'BLOCKED',
+          detail: 'Workflow admission: Exclusive execution is required.',
+          runId: null,
+          runState: null,
+          runDetail: null,
+          workflowName: 'Ananya workout',
+          createdAt: '2026-12-23T12:00:00Z',
+        },
+      ],
+    };
+    act(() => root.render(<Harness board={board} />));
+    const button = Array.from(host.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Ananya workout'),
+    );
+    if (!button) throw Error('Missing Telegram request');
+    act(() => button.click());
+    expect(host.textContent).toContain('Exclusive execution is required.');
+    expect(host.textContent).toContain('No workflow run was created.');
+    const runButton = Array.from(host.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('blocked-run'.slice(0, 8)),
+    );
+    if (!runButton) throw Error('Missing run');
+    act(() => runButton.click());
+    expect(host.textContent).not.toContain('Exclusive execution is required.');
+  });
   it('keeps blocked-run recovery and confirmation scoped to the selected task', () => {
     vi.spyOn(window, 'confirm').mockReturnValue(true);
     click('Recover this task');

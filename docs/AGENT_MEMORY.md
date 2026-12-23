@@ -1,3 +1,5 @@
+> Telegram execution diagnostics candidate: Execution Centre lists owner-scoped Telegram requests, including pre-admission blocks. New failures retain safe application error messages and reconcile committed runs. Historical generic errors cannot be reconstructed. No automatic retry or deployment.
+
 > Integration activity UI: Settings → System → Activity log filters Telegram and ChatGPT with paged owner-only history. Pending ChatGPT approvals appear at the top of Today; old integration approval links redirect. No migration.
 
 > Telegram text-then-video candidate: migration 0092 adds a 10-minute owner-scoped pending MP4 request for enabled VIDEO commands, with /cancel and revision checks. Deploy API and worker after migration and verify a paired private-chat run. No live generation or publishing performed.

@@ -557,13 +557,13 @@ async function prepare(db: Db, env: ServiceEnv, token: string, fetcher: Fetcher)
     if (w.revision !== input.workflow_revision)
       throw conflict('Workflow changed; re-enable the exact trigger revision.');
     if (input.media_kind === 'VIDEO') {
-      const rootId = z
-        .uuid()
-        .parse(
-          input.analysis_only
-            ? env.processEnv.KEMOKEM_REFERENCE_STORAGE_ROOT_ID
-            : env.processEnv.AI_GATEWAY_CHATGPT_UPLOAD_ROOT_ID,
-        );
+      const rootSetting = input.analysis_only
+        ? 'KEMOKEM_REFERENCE_STORAGE_ROOT_ID'
+        : 'AI_GATEWAY_CHATGPT_UPLOAD_ROOT_ID';
+      const parsedRoot = z.uuid().safeParse(env.processEnv[rootSetting]);
+      if (!parsedRoot.success)
+        throw conflict('Configure ' + rootSetting + ' with an indexed storage root UUID.');
+      const rootId = parsedRoot.data;
       if (input.analysis_only) {
         const storage = await referenceStorage(ctx);
         if (!storage.ready) throw conflict(storage.detail);
@@ -645,12 +645,18 @@ async function prepare(db: Db, env: ServiceEnv, token: string, fetcher: Fetcher)
   } catch (e) {
     // Scanner transfer may have succeeded without a receipt. Never issue another automatic upload.
     await db.execute(
-      sql`update telegram_workflow_inputs set state='BLOCKED',telegram_file_id=null,detail=${e instanceof AppError ? e.message.slice(0, 300) + ' No automatic retry.' : 'Preparation failed; check input, scanner, rights and workflow. No automatic retry.'},updated_at=now() where id=${input.id}`,
+      sql`update telegram_workflow_inputs set state='BLOCKED',telegram_file_id=null,detail=${e instanceof AppError ? 'Reference preparation: ' + e.message.slice(0, 300) + ' No automatic retry.' : 'Reference preparation failed; check input, scanner, rights and storage configuration. No automatic retry.'},updated_at=now() where id=${input.id}`,
     );
     await rm(sheetFolder(env, input.id), { recursive: true, force: true }).catch(() => {});
   } finally {
     clearInterval(heartbeat);
   }
+}
+/** Expose intentional application errors, while keeping unexpected errors private. */
+export function telegramAdmissionFailure(error: unknown) {
+  return error instanceof AppError
+    ? 'Workflow admission: ' + error.message.slice(0, 300)
+    : 'Workflow admission failed unexpectedly. Inspect the API and worker logs before retrying.';
 }
 async function start(db: Db, env: ServiceEnv, token: string) {
   const [input] = rows<InputRow>(
@@ -670,10 +676,19 @@ async function start(db: Db, env: ServiceEnv, token: string) {
     await db.execute(
       sql`update telegram_workflow_inputs set state='STARTED',run_id=${run.id},detail='Workflow accepted. Check Agent Studio for execution.',updated_at=now() where id=${input.id}`,
     );
-  } catch {
-    await db.execute(
-      sql`update telegram_workflow_inputs set state='BLOCKED',detail='Workflow could not start. Check Agent Studio and provider configuration.',updated_at=now() where id=${input.id}`,
+  } catch (error) {
+    // Admission may have committed before the receipt update failed. Reconcile before reporting failure.
+    const [existing] = rows<{ id: string }>(
+      await db.execute(sql`select id from agent_runs where org_id=${input.org_id} and owner_id=${input.owner_id}
+        and snapshot->>'telegramInputId'=${input.id} limit 1`),
     );
+    if (existing) {
+      await db.execute(sql`update telegram_workflow_inputs set state='STARTED',run_id=${existing.id},
+        detail='Workflow accepted. Check Agent Studio for execution.',updated_at=now() where id=${input.id}`);
+    } else {
+      await db.execute(sql`update telegram_workflow_inputs set state='BLOCKED',detail=${telegramAdmissionFailure(error)},
+        updated_at=now() where id=${input.id}`);
+    }
   }
 }
 async function notifyInputs(db: Db, token: string, fetcher: Fetcher) {

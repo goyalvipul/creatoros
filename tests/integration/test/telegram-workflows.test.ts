@@ -120,7 +120,8 @@ it('pairs owner only, rejects cross-tenant bot reuse, deduplicates update delive
   const result = await fresh.handle.db.execute(
     sql`select chat_id,pairing_hash,next_offset from telegram_connections`,
   );
-  expect(result.rows[0]).toMatchObject({ chat_id: '17', pairing_hash: null, next_offset: '5' });
+  expect(result.rows[0]).toMatchObject({ chat_id: '17', pairing_hash: null });
+  expect(String(result.rows[0]?.next_offset)).toBe('5');
   expect(fetcher.mock.calls.filter(([url]) => String(url).endsWith('/sendMessage'))).toHaveLength(2);
   expect((await api.call('POST', root + '/disconnect', { cookie, body: {} })).status).toBe(200);
   fetcher.mockClear();

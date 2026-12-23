@@ -48,12 +48,11 @@ export function AiGatewayApprovals() {
   const pending = (requests.data ?? []).filter(
     (r) => r.status === 'PENDING' && Date.parse(r.expiresAt) > now,
   );
-  const history = (requests.data ?? []).filter((r) => !pending.some((p) => p.id === r.id));
   useEffect(() => {
     if (focus && requests.data)
       document.getElementById('gateway-request-' + focus)?.scrollIntoView({ block: 'center' });
   }, [focus, requests.data]);
-  if (!owner) return null;
+  if (!owner || (!pending.length && !focus && !requests.error)) return null;
   async function review(id: string, decision: 'approve' | 'reject') {
     if (lock.current) return;
     lock.current = true;
@@ -94,7 +93,7 @@ export function AiGatewayApprovals() {
         )}
         {!requests.data && !requests.error && <p className="mt-2 text-sm text-muted">Checking requests…</p>}
         {requests.data && pending.length === 0 && (
-          <p className="mt-2 text-sm text-muted">No pending approvals.</p>
+          <p className="mt-2 text-sm text-muted">This request is no longer pending.</p>
         )}
         {focus && requests.data && !requests.data.some((r) => r.id === focus) && (
           <p className="mt-2 text-sm text-muted">
@@ -147,28 +146,6 @@ export function AiGatewayApprovals() {
             </article>
           ))}
         </div>
-        {history.length > 0 && (
-          <details className="mt-3">
-            <summary className="cursor-pointer text-sm text-muted">
-              Recent request history ({history.length})
-            </summary>
-            {history.map((r) => (
-              <details
-                key={r.id}
-                id={'gateway-request-' + r.id}
-                className="mt-2 rounded border border-border p-2"
-                open={focus === r.id || undefined}
-              >
-                <summary className="cursor-pointer text-sm">
-                  {labels[r.operation] ?? r.operation} · {r.status === 'PENDING' ? 'EXPIRED' : r.status}
-                </summary>
-                <pre className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap break-all text-xs">
-                  {JSON.stringify(r.input, null, 2)}
-                </pre>
-              </details>
-            ))}
-          </details>
-        )}
       </Card>
     </section>
   );

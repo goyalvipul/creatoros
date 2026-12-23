@@ -6,6 +6,7 @@ import { Check, Clock, Pin, PinOff, Plus, RotateCcw, X } from 'lucide-react';
 import { useSearchParams } from 'next/navigation';
 import { Suspense, useEffect, useState } from 'react';
 import { useMe } from '@/components/shell';
+import { AiGatewayApprovals } from '@/components/ai-gateway-approvals';
 import { uxV5 } from '@/components/ux-v5-flag';
 import {
   ActionButton,
@@ -110,6 +111,7 @@ function Today() {
           </>
         }
       />
+      <AiGatewayApprovals />
       {todo.data && !todoReady && (
         <p className="mb-3 text-xs text-muted" data-testid="todo-not-configured">
           Todo sync is not configured, so actions stay inside Creator OS. Connect it under Integrations when

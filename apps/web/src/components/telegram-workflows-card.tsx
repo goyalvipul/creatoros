@@ -48,7 +48,6 @@ export function TelegramWorkflowsCard() {
   const [mediaKind, setMediaKind] = useState<'VIDEO' | 'TEXT' | 'IMAGE' | 'AUDIO'>('VIDEO');
   const [rights, setRights] = useState(false);
   const [analysisOnly, setAnalysisOnly] = useState(false);
-  const [selectedAnalysis, setSelectedAnalysis] = useState<string | null>(null);
   return (
     <Card>
       <CardTitle>Telegram workflows</CardTitle>
@@ -196,29 +195,6 @@ export function TelegramWorkflowsCard() {
                 ))
               )}
             </div>
-            <div className="grid gap-2 border-t pt-3">
-              <h3 className="font-semibold">Recent requests</h3>
-              {data.inputs.length === 0 ? (
-                <p className="text-sm text-muted">No Telegram requests yet.</p>
-              ) : (
-                data.inputs.map((i) => (
-                  <div key={i.id} className="rounded-lg border border-line p-2">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <Badge>{i.state}</Badge>
-                      <span className="text-sm break-all">{i.command}</span>
-                    </div>
-                    <p className="text-sm text-muted">{i.detail}</p>
-                    {i.analysisOnly && i.state === 'READY' && (
-                      <Button onClick={() => setSelectedAnalysis(selectedAnalysis === i.id ? null : i.id)}>
-                        {selectedAnalysis === i.id ? 'Close analysis' : 'Review analysis'}
-                      </Button>
-                    )}
-                    {selectedAnalysis === i.id && <AnalysisReview id={i.id} />}
-                    {i.runId && <p className="text-xs break-all">Run: {i.runId}</p>}
-                  </div>
-                ))
-              )}
-            </div>
           </div>
         )}
       </Async>
@@ -244,7 +220,7 @@ type AnalysisPage = {
     pose?: { second: number; leftKnee: number | null; rightKnee: number | null }[];
   };
 };
-function AnalysisReview({ id }: { id: string }) {
+export function AnalysisReview({ id }: { id: string }) {
   const [page, setPage] = useState(0);
   const response = useApi<AnalysisPage>(path + '/analysis/' + id + '/' + page, { keepPreviousData: false });
   return (

@@ -261,40 +261,47 @@ export function AgentTasksCard() {
               {failure}
             </p>
           )}
-          <details open>
-            <summary className="cursor-pointer text-sm">Recent agent tasks</summary>
-            {data.tasks.length === 0 && <p className="text-sm text-muted">No production tasks.</p>}
-            {data.tasks.map((t) => (
-              <div className="mt-2 space-y-1 rounded border border-border p-2 text-xs" key={t.id}>
-                <div className="flex flex-wrap items-center gap-2">
-                  <strong>
-                    {t.taskType in labels ? labels[t.taskType as TaskType] : t.taskType.replaceAll('_', ' ')}
-                  </strong>
-                  <Badge
-                    tone={t.state === 'COMPLETED' ? 'ok' : activeStates.has(t.state) ? 'warn' : undefined}
-                  >
-                    {t.state}
-                  </Badge>
-                </div>
-                <p className="break-all">
-                  {t.id} · {new Date(t.createdAt).toLocaleString()} · {t.attempts} dispatch attempts
-                </p>
-                {t.progress && <p className="whitespace-pre-wrap">{t.progress}</p>}
-                {t.errorCode && <p className="text-bad">{t.errorCode}</p>}
-                {t.result != null && (
-                  <details>
-                    <summary>Validated result</summary>
-                    <pre className="whitespace-pre-wrap break-all">{JSON.stringify(t.result, null, 2)}</pre>
-                  </details>
-                )}
-                {activeStates.has(t.state) && (
-                  <Button disabled={busy} onClick={() => void cancel(t.id)}>
-                    Cancel task
-                  </Button>
-                )}
-              </div>
-            ))}
-          </details>
+          {data.tasks.some((t) => activeStates.has(t.state)) && (
+            <details open>
+              <summary className="cursor-pointer text-sm">Active agent tasks</summary>
+              {data.tasks
+                .filter((t) => activeStates.has(t.state))
+                .map((t) => (
+                  <div className="mt-2 space-y-1 rounded border border-border p-2 text-xs" key={t.id}>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <strong>
+                        {t.taskType in labels
+                          ? labels[t.taskType as TaskType]
+                          : t.taskType.replaceAll('_', ' ')}
+                      </strong>
+                      <Badge
+                        tone={t.state === 'COMPLETED' ? 'ok' : activeStates.has(t.state) ? 'warn' : undefined}
+                      >
+                        {t.state}
+                      </Badge>
+                    </div>
+                    <p className="break-all">
+                      {t.id} · {new Date(t.createdAt).toLocaleString()} · {t.attempts} dispatch attempts
+                    </p>
+                    {t.progress && <p className="whitespace-pre-wrap">{t.progress}</p>}
+                    {t.errorCode && <p className="text-bad">{t.errorCode}</p>}
+                    {t.result != null && (
+                      <details>
+                        <summary>Validated result</summary>
+                        <pre className="whitespace-pre-wrap break-all">
+                          {JSON.stringify(t.result, null, 2)}
+                        </pre>
+                      </details>
+                    )}
+                    {activeStates.has(t.state) && (
+                      <Button disabled={busy} onClick={() => void cancel(t.id)}>
+                        Cancel task
+                      </Button>
+                    )}
+                  </div>
+                ))}
+            </details>
+          )}
         </>
       )}
     </section>

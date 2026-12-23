@@ -1867,7 +1867,7 @@ export function AgentStudioCard() {
                 </div>
               </div>
               {capacity}
-              {data.exclusive && (
+              {
                 <div className="rounded border border-border p-2 text-sm">
                   <p>
                     Concurrent local access:{' '}
@@ -1876,7 +1876,7 @@ export function AgentStudioCard() {
                       : data.parallelReads
                         ? 'read-only enabled'
                         : 'disabled'}
-                    . Uses the separate owner local credential; hosted agent tasks remain isolated. Operations
+                    . Uses the separate owner local credential; hosted authorization is unchanged. Operations
                     still require their own scopes and approval policy.
                   </p>
                   <Button
@@ -1900,7 +1900,7 @@ export function AgentStudioCard() {
                     {data.parallelControl ? 'Disable interactive control' : 'Enable interactive control'}
                   </Button>
                 </div>
-              )}
+              }
               <div className="rounded-xl border border-border bg-panel p-4 sm:p-5 space-y-2">
                 <h3 className="font-semibold">GPU workers</h3>
                 {data.workers.length ? (

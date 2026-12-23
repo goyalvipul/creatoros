@@ -398,6 +398,21 @@ it('pins shared skill versions, requires approval of creator lessons and rejects
       ],
     },
   });
+  // Hosted interactive mode must support explicit, separately scoped local access.
+  expect((await api.call('GET', '/api/v1/ai-gateway/status', { headers: localHeaders })).status).toBe(401);
+  expect((await post('/parallel-reads', { enabled: true })).status).toBe(200);
+  expect(
+    (await api.call('GET', '/api/v1/ai-gateway/status', { headers: localHeaders })).body.data,
+  ).toMatchObject({ readOnly: true, exclusive: false });
+  expect((await post('/parallel-control', { enabled: true })).status).toBe(200);
+  expect(
+    (await api.call('GET', '/api/v1/ai-gateway/status', { headers: localHeaders })).body.data,
+  ).toMatchObject({ parallelControl: true, exclusive: false });
+  expect(
+    (await api.call('GET', '/api/v1/ai-gateway/status', { headers: { authorization: 'Bearer ' + token } }))
+      .body.data,
+  ).toMatchObject({ mode: 'hosted', exclusive: false });
+  expect((await post('/parallel-control', { enabled: false })).status).toBe(200);
   expect((await post('/exclusive', { enabled: true })).status).toBe(200);
   expect((await api.call('GET', '/api/v1/ai-gateway/tools', { headers: localHeaders })).status).toBe(401);
   expect((await post('/parallel-reads', { enabled: true })).status).toBe(200);

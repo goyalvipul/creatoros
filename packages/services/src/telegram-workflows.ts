@@ -279,6 +279,10 @@ export function parseTelegramMessage(raw: unknown) {
     date: m.date,
   };
 }
+/** Only an empty-caption video may satisfy a pending video request. */
+export function isPendingVideoReply(message: NonNullable<ReturnType<typeof parseTelegramMessage>>) {
+  return message.kind === 'VIDEO' && message.command === '' && !!message.fileId;
+}
 export async function downloadTelegramVideo(token: string, fileId: string, fetcher: Fetcher = fetch) {
   const info = z
     .object({
@@ -366,23 +370,86 @@ async function poll(db: Db, env: ServiceEnv, token: string, fetcher: Fetcher) {
         continue;
       }
       if (m.chatId !== c.chat_id || m.command.startsWith('/pair')) continue;
-      const [route] = rows<{
+      type Route = {
         workflow_id: string;
         workflow_revision: number;
         brand_id: string;
         analysis_only: boolean;
-      }>(
-        await tx.execute(
-          sql`select t.workflow_id,t.workflow_revision,t.analysis_only,a.brand_id from telegram_workflow_triggers t join composed_workflows w on w.id=t.workflow_id and w.org_id=t.org_id and w.owner_id=t.owner_id join agent_definitions a on a.id=w.executor_id where t.org_id=${c.org_id} and t.owner_id=${c.owner_id} and t.command=${m.command} and t.media_kind=${m.kind} and t.enabled and w.revision=t.workflow_revision and a.archived_at is null and (t.media_kind='TEXT' or t.rights_confirmed)`,
-        ),
-      );
+      };
+      let command = m.command;
+      const kind = m.kind;
+      let prompt = '';
+      if (m.kind === 'TEXT' && m.command === '/cancel') {
+        const cancelled = rows(
+          await tx.execute(sql`delete from telegram_pending_video_requests
+          where bot_key=${key} and chat_id=${m.chatId} and org_id=${c.org_id} and owner_id=${c.owner_id} returning id`),
+        );
+        prompt = cancelled.length
+          ? 'Pending video request cancelled.'
+          : 'No pending video request to cancel.';
+      }
+      // A configured video command sent as text asks for its attachment.
+      const [videoCommand] =
+        m.kind === 'TEXT' && !prompt
+          ? rows<Route>(
+              await tx.execute(sql`
+        select t.workflow_id,t.workflow_revision,a.brand_id,t.analysis_only
+        from telegram_workflow_triggers t join composed_workflows w on w.id=t.workflow_id and w.org_id=t.org_id and w.owner_id=t.owner_id
+        join agent_definitions a on a.id=w.executor_id
+        where t.org_id=${c.org_id} and t.owner_id=${c.owner_id} and t.command=${m.command}
+        and t.media_kind='VIDEO' and t.enabled and t.rights_confirmed and w.revision=t.workflow_revision and a.archived_at is null`),
+            )
+          : [];
+      if (videoCommand) {
+        await tx.execute(sql`insert into telegram_pending_video_requests(bot_key,chat_id,org_id,owner_id,command,workflow_id,workflow_revision,expires_at)
+          values(${key},${m.chatId},${c.org_id},${c.owner_id},${m.command},${videoCommand.workflow_id},${videoCommand.workflow_revision},now()+interval '10 minutes')
+          on conflict(bot_key,chat_id) do update set command=excluded.command,workflow_id=excluded.workflow_id,
+          workflow_revision=excluded.workflow_revision,expires_at=excluded.expires_at`);
+        prompt =
+          'Send the reference MP4 as a separate message to start this workflow. This request expires in 10 minutes. Send /cancel to cancel.';
+      }
+      let pendingReply = false;
+      if (isPendingVideoReply(m) && !m.oversize) {
+        const [pending] = rows<{ command: string }>(
+          await tx.execute(sql`select command from telegram_pending_video_requests
+          where bot_key=${key} and chat_id=${m.chatId} and org_id=${c.org_id} and owner_id=${c.owner_id}
+          and expires_at>now() for update`),
+        );
+        if (pending) {
+          command = pending.command;
+          pendingReply = true;
+        }
+      }
+      const [route] = prompt
+        ? []
+        : rows<Route>(
+            await tx.execute(
+              sql`select t.workflow_id,t.workflow_revision,t.analysis_only,a.brand_id from telegram_workflow_triggers t join composed_workflows w on w.id=t.workflow_id and w.org_id=t.org_id and w.owner_id=t.owner_id join agent_definitions a on a.id=w.executor_id
+            where t.org_id=${c.org_id} and t.owner_id=${c.owner_id} and t.command=${command} and t.media_kind=${kind} and t.enabled and w.revision=t.workflow_revision and a.archived_at is null and (t.media_kind='TEXT' or t.rights_confirmed)`,
+            ),
+          );
+      if (pendingReply && route) {
+        // The request must still refer to the same saved workflow revision.
+        const valid = rows(
+          await tx.execute(sql`select id from telegram_pending_video_requests
+          where bot_key=${key} and chat_id=${m.chatId} and workflow_id=${route.workflow_id} and workflow_revision=${route.workflow_revision}`),
+        );
+        if (!valid.length) prompt = 'The workflow changed. Send the command again.';
+      } else if (pendingReply) {
+        prompt = 'The workflow trigger changed or was disabled. Send the command again.';
+      }
       const [count] = rows<{ n: number }>(
         await tx.execute(
           sql`select count(*)::int as n from telegram_workflow_inputs where org_id=${c.org_id} and owner_id=${c.owner_id} and state in ('QUEUED','PREPARING','STARTING')`,
         ),
       );
-      const accepted = !!route && !m.oversize && (count?.n ?? 0) < 10;
-      let statusDetail = 'No enabled exact-match workflow for this message or attachment.';
+      const accepted = !prompt && !!route && !m.oversize && (count?.n ?? 0) < 10;
+      if (pendingReply && (accepted || prompt)) {
+        await tx.execute(
+          sql`delete from telegram_pending_video_requests where bot_key=${key} and chat_id=${m.chatId}`,
+        );
+      }
+      let statusDetail = prompt || 'No enabled exact-match workflow for this message or attachment.';
       if (m.command === '/status') {
         const recent = rows<{ state: string; detail: string }>(
           await tx.execute(
@@ -405,7 +472,7 @@ async function poll(db: Db, env: ServiceEnv, token: string, fetcher: Fetcher) {
       }
       // Keep only exact commands; never retain unrelated private chat contents.
       await tx.execute(sql`insert into telegram_workflow_inputs(bot_key,org_id,owner_id,update_id,chat_id,command,media_kind,telegram_file_id,media_mime,workflow_id,workflow_revision,brand_id,state,detail,analysis_only)
-        values(${key},${c.org_id},${c.owner_id},${u.update_id},${m.chatId},${accepted ? m.command : ['/status', '/help'].includes(m.command) ? m.command : 'unmatched'},${m.kind},${accepted ? m.fileId : null},${accepted ? m.mime : null},${accepted ? route.workflow_id : null},${accepted ? route.workflow_revision : null},${accepted ? route.brand_id : null},${accepted ? 'QUEUED' : 'UNMATCHED'},${accepted ? 'Received; queued for local preparation.' : m.oversize ? 'Attachment exceeds Telegram’s 20 MB limit.' : route && (count?.n ?? 0) >= 10 ? 'Queue full. Try again later.' : statusDetail},${accepted ? route.analysis_only : false}) on conflict do nothing`);
+        values(${key},${c.org_id},${c.owner_id},${u.update_id},${m.chatId},${accepted ? command : ['/status', '/help'].includes(m.command) ? m.command : 'unmatched'},${m.kind},${accepted ? m.fileId : null},${accepted ? m.mime : null},${accepted ? route.workflow_id : null},${accepted ? route.workflow_revision : null},${accepted ? route.brand_id : null},${accepted ? 'QUEUED' : 'UNMATCHED'},${accepted ? 'Received; queued for local preparation.' : m.oversize ? 'Attachment exceeds Telegram’s 20 MB limit.' : route && (count?.n ?? 0) >= 10 ? 'Queue full. Try again later.' : statusDetail},${accepted ? route.analysis_only : false}) on conflict do nothing`);
     }
     await tx.execute(
       sql`update telegram_connections set next_offset=${offset},updated_at=now() where bot_key=${key}`,
@@ -653,6 +720,9 @@ export async function runTelegramIntegration(db: Db, env: ServiceEnv, fetcher: F
   );
   await db.execute(
     sql`update telegram_workflow_inputs set state='BLOCKED',detail='Interrupted preparation or admission; inspect original operation before retrying.',updated_at=now() where state in ('PREPARING','STARTING') and updated_at<now()-interval '10 minutes' and bot_key=${hash(token)}`,
+  );
+  await db.execute(
+    sql`delete from telegram_pending_video_requests where bot_key=${hash(token)} and expires_at<=now()`,
   );
   const received = await poll(db, env, token, fetcher);
   await notifyInputs(db, token, fetcher);

@@ -1,3 +1,5 @@
+> Telegram text-then-video candidate: migration 0092 adds a 10-minute owner-scoped pending MP4 request for enabled VIDEO commands, with /cancel and revision checks. Deploy API and worker after migration and verify a paired private-chat run. No live generation or publishing performed.
+
 > Reference analysis candidate: see [Telegram workflow ingress](TELEGRAM_WORKFLOW_INGRESS.md) for Windows worker setup, analysis-only behavior, limits and release checks. Live Windows acceptance remains pending.
 
 > Telegram ingress P0/P1 candidate: [setup, security and release gates](TELEGRAM_WORKFLOW_INGRESS.md). Migration 0090 adds owner-only bot pairing, revision-pinned exact workflow triggers and durable requests. Native local MP4 preparation, optional CPU pose evidence and scoped planning-frame retrieval reuse Agent Studio. No production activation, paid calls or publishing. P2 workflow authoring and live acceptance remain pending.

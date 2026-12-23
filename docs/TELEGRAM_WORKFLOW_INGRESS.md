@@ -1,3 +1,7 @@
+# Text followed by video
+
+An enabled VIDEO command can be sent as a standalone text message in the paired private chat. Kemokem asks for an uncaptioned MP4 within 10 minutes. The next uncaptioned video consumes the request once, subject to the existing rights, revision, queue and size checks. Send /cancel to cancel. A new video command replaces the pending request. Commands sent as video captions still work. Text-only triggers retain their existing behavior. Apply migration 0092 before deploying the API and worker.
+
 # Reference analysis on the Windows processing agent
 
 An owner can enable **Analyze only** on a video command in Integrations → Telegram workflows. The selected saved workflow supplies the creator. Analysis never starts a creative run or invokes a paid provider. Existing generation commands retain their short-video limits.

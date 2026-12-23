@@ -5,6 +5,7 @@ import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import {
+  isPendingVideoReply,
   normalizeTelegramCommand,
   parseTelegramMessage,
   downloadTelegramVideo,
@@ -28,6 +29,17 @@ describe('Telegram workflow boundaries', () => {
     expect(
       parseTelegramMessage({ ...msg, video: { file_id: 'x', file_size: 21 * 1024 * 1024 } })?.oversize,
     ).toBe(true);
+  });
+  it('accepts only an uncaptioned video as a pending reply', () => {
+    const video = parseTelegramMessage({ ...msg, video: { file_id: 'video' } })!;
+    expect(isPendingVideoReply(video)).toBe(true);
+    expect(
+      isPendingVideoReply(
+        parseTelegramMessage({ ...msg, caption: 'other command', video: { file_id: 'video' } })!,
+      ),
+    ).toBe(false);
+    expect(isPendingVideoReply(parseTelegramMessage({ ...msg, text: 'create workout' })!)).toBe(false);
+    expect(isPendingVideoReply(parseTelegramMessage({ ...msg, photo: [{ file_id: 'photo' }] })!)).toBe(false);
   });
   it('requires reference rights for a video trigger', () => {
     const base = {

@@ -96,6 +96,10 @@ export function TelegramWorkflowsCard() {
             )}
             <div className="grid gap-2 border-t pt-3">
               <h3 className="font-semibold">Workflow trigger</h3>
+              <p className="text-sm text-muted">
+                For MP4 video triggers, send the exact text command first. The bot will ask for the video in a
+                separate message. A video with the command as its caption also works.
+              </p>
               <Field label="Exact Telegram message or caption">
                 <Input
                   value={command}

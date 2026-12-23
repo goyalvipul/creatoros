@@ -7,6 +7,8 @@ import { composedExecutor } from './composed-agent-workflows';
 import { startAgentRun } from './agent-studio';
 import { importReferenceVideo, importBinaryMedia } from './gateway-media';
 import { prepareTelegramVideo, sourceManifestSchema, TELEGRAM_MAX_BYTES } from './telegram-reference';
+import { analysisManifestSchema } from './telegram-video-analysis';
+import { runReferenceAnalysis, readRemoteReferencePage, referenceWorkerStatus } from './ugc-video-processing';
 import { audit } from './audit';
 import { AppError, badRequest, conflict, notFound, type Ctx, type ServiceEnv } from './types';
 
@@ -35,11 +37,12 @@ export const telegramTriggerInput = z
     command: commandSchema,
     mediaKind: z.enum(['TEXT', 'VIDEO', 'IMAGE', 'AUDIO']),
     rightsConfirmed: z.boolean(),
+    analysisOnly: z.boolean().default(false),
     enabled: z.boolean(),
   })
   .strict()
   .refine(
-    (p) => p.mediaKind === 'TEXT' || p.rightsConfirmed,
+    (p) => (p.mediaKind === 'TEXT' || p.rightsConfirmed) && (!p.analysisOnly || p.mediaKind === 'VIDEO'),
     'Confirm permission to use incoming reference media.',
   );
 
@@ -62,6 +65,7 @@ type InputRow = {
   chat_id: string;
   command: string;
   media_kind: string;
+  analysis_only: boolean;
   telegram_file_id: string | null;
   media_mime: string | null;
   workflow_id: string | null;
@@ -146,12 +150,12 @@ export async function telegramStatus(ctx: Ctx) {
     ),
     triggers: rows(
       await ctx.db.execute(
-        sql`select id,workflow_id as "workflowId",workflow_revision as revision,command,media_kind as "mediaKind",enabled from telegram_workflow_triggers where org_id=${ctx.orgId} and owner_id=${ctx.userId} order by command`,
+        sql`select id,workflow_id as "workflowId",workflow_revision as revision,command,media_kind as "mediaKind",analysis_only as "analysisOnly",enabled from telegram_workflow_triggers where org_id=${ctx.orgId} and owner_id=${ctx.userId} order by command`,
       ),
     ),
     inputs: rows(
       await ctx.db.execute(
-        sql`select id,command,media_kind as "mediaKind",state,detail,run_id as "runId",source_file_id as "sourceFileId",created_at as "createdAt" from telegram_workflow_inputs where org_id=${ctx.orgId} and owner_id=${ctx.userId} order by created_at desc limit 30`,
+        sql`select id,command,media_kind as "mediaKind",state,detail,run_id as "runId",source_file_id as "sourceFileId",analysis_only as "analysisOnly",created_at as "createdAt" from telegram_workflow_inputs where org_id=${ctx.orgId} and owner_id=${ctx.userId} order by created_at desc limit 30`,
       ),
     ),
   };
@@ -194,18 +198,19 @@ export async function disconnectTelegram(ctx: Ctx) {
 export async function saveTelegramTrigger(ctx: Ctx, raw: z.input<typeof telegramTriggerInput>) {
   const p = telegramTriggerInput.parse(raw),
     w = await composedExecutor(ctx, p.workflowId);
-  if (p.enabled && w.definition.config.research !== 'NONE')
+  if (p.enabled && !p.analysisOnly && w.definition.config.research !== 'NONE')
     throw conflict('Telegram automatic triggers must not enable paid or external research.');
   if (
     p.mediaKind === 'VIDEO' &&
+    !p.analysisOnly &&
     (!['H3_SHORT', 'LTX_SHORT'].includes(w.definition.config.workflow) ||
       w.definition.config.videosPerRun !== 1)
   )
     throw badRequest('Video references require one protected H3/LTX video per run.');
   await ctx.db
-    .execute(sql`insert into telegram_workflow_triggers(org_id,owner_id,workflow_id,workflow_revision,command,media_kind,rights_confirmed,enabled)
-    values(${ctx.orgId},${ctx.userId},${w.id},${w.revision},${p.command},${p.mediaKind},${p.rightsConfirmed},${p.enabled})
-    on conflict(org_id,owner_id,command) do update set workflow_id=excluded.workflow_id,workflow_revision=excluded.workflow_revision,media_kind=excluded.media_kind,rights_confirmed=excluded.rights_confirmed,enabled=excluded.enabled`);
+    .execute(sql`insert into telegram_workflow_triggers(org_id,owner_id,workflow_id,workflow_revision,command,media_kind,rights_confirmed,enabled,analysis_only)
+    values(${ctx.orgId},${ctx.userId},${w.id},${w.revision},${p.command},${p.mediaKind},${p.rightsConfirmed},${p.enabled},${p.analysisOnly})
+    on conflict(org_id,owner_id,command) do update set workflow_id=excluded.workflow_id,workflow_revision=excluded.workflow_revision,media_kind=excluded.media_kind,rights_confirmed=excluded.rights_confirmed,enabled=excluded.enabled,analysis_only=excluded.analysis_only`);
   return { saved: true };
 }
 export async function removeTelegramTrigger(ctx: Ctx, id: string) {
@@ -361,9 +366,14 @@ async function poll(db: Db, env: ServiceEnv, token: string, fetcher: Fetcher) {
         continue;
       }
       if (m.chatId !== c.chat_id || m.command.startsWith('/pair')) continue;
-      const [route] = rows<{ workflow_id: string; workflow_revision: number; brand_id: string }>(
+      const [route] = rows<{
+        workflow_id: string;
+        workflow_revision: number;
+        brand_id: string;
+        analysis_only: boolean;
+      }>(
         await tx.execute(
-          sql`select t.workflow_id,t.workflow_revision,a.brand_id from telegram_workflow_triggers t join composed_workflows w on w.id=t.workflow_id and w.org_id=t.org_id and w.owner_id=t.owner_id join agent_definitions a on a.id=w.executor_id where t.org_id=${c.org_id} and t.owner_id=${c.owner_id} and t.command=${m.command} and t.media_kind=${m.kind} and t.enabled and w.revision=t.workflow_revision and a.archived_at is null and (t.media_kind='TEXT' or t.rights_confirmed)`,
+          sql`select t.workflow_id,t.workflow_revision,t.analysis_only,a.brand_id from telegram_workflow_triggers t join composed_workflows w on w.id=t.workflow_id and w.org_id=t.org_id and w.owner_id=t.owner_id join agent_definitions a on a.id=w.executor_id where t.org_id=${c.org_id} and t.owner_id=${c.owner_id} and t.command=${m.command} and t.media_kind=${m.kind} and t.enabled and w.revision=t.workflow_revision and a.archived_at is null and (t.media_kind='TEXT' or t.rights_confirmed)`,
         ),
       );
       const [count] = rows<{ n: number }>(
@@ -394,8 +404,8 @@ async function poll(db: Db, env: ServiceEnv, token: string, fetcher: Fetcher) {
           : 'No enabled workflow commands. Configure Integrations → Telegram.';
       }
       // Keep only exact commands; never retain unrelated private chat contents.
-      await tx.execute(sql`insert into telegram_workflow_inputs(bot_key,org_id,owner_id,update_id,chat_id,command,media_kind,telegram_file_id,media_mime,workflow_id,workflow_revision,brand_id,state,detail)
-        values(${key},${c.org_id},${c.owner_id},${u.update_id},${m.chatId},${accepted ? m.command : ['/status', '/help'].includes(m.command) ? m.command : 'unmatched'},${m.kind},${accepted ? m.fileId : null},${accepted ? m.mime : null},${accepted ? route.workflow_id : null},${accepted ? route.workflow_revision : null},${accepted ? route.brand_id : null},${accepted ? 'QUEUED' : 'UNMATCHED'},${accepted ? 'Received; queued for local preparation.' : m.oversize ? 'Attachment exceeds Telegram’s 20 MB limit.' : route && (count?.n ?? 0) >= 10 ? 'Queue full. Try again later.' : statusDetail}) on conflict do nothing`);
+      await tx.execute(sql`insert into telegram_workflow_inputs(bot_key,org_id,owner_id,update_id,chat_id,command,media_kind,telegram_file_id,media_mime,workflow_id,workflow_revision,brand_id,state,detail,analysis_only)
+        values(${key},${c.org_id},${c.owner_id},${u.update_id},${m.chatId},${accepted ? m.command : ['/status', '/help'].includes(m.command) ? m.command : 'unmatched'},${m.kind},${accepted ? m.fileId : null},${accepted ? m.mime : null},${accepted ? route.workflow_id : null},${accepted ? route.workflow_revision : null},${accepted ? route.brand_id : null},${accepted ? 'QUEUED' : 'UNMATCHED'},${accepted ? 'Received; queued for local preparation.' : m.oversize ? 'Attachment exceeds Telegram’s 20 MB limit.' : route && (count?.n ?? 0) >= 10 ? 'Queue full. Try again later.' : statusDetail},${accepted ? route.analysis_only : false}) on conflict do nothing`);
     }
     await tx.execute(
       sql`update telegram_connections set next_offset=${offset},updated_at=now() where bot_key=${key}`,
@@ -460,22 +470,53 @@ async function prepare(db: Db, env: ServiceEnv, token: string, fetcher: Fetcher)
   });
   if (!input) return;
   const ctx = ownerCtx(db, env, input);
+  const heartbeat = setInterval(() => {
+    void db
+      .execute(
+        sql`update telegram_workflow_inputs set updated_at=now() where id=${input.id} and state='PREPARING'`,
+      )
+      .catch(() => {});
+  }, 60000);
+  heartbeat.unref();
   try {
     if (!(await activeOwner(db, input))) throw conflict('Owner access revoked.');
     const w = await composedExecutor(ctx, input.workflow_id!);
     const allowed = rows(
       await db.execute(
-        sql`select 1 from telegram_workflow_triggers where org_id=${ctx.orgId} and owner_id=${ctx.userId} and workflow_id=${w.id} and workflow_revision=${w.revision} and command=${input.command} and media_kind=${input.media_kind} and enabled and (media_kind='TEXT' or rights_confirmed)`,
+        sql`select 1 from telegram_workflow_triggers where org_id=${ctx.orgId} and owner_id=${ctx.userId} and workflow_id=${w.id} and workflow_revision=${w.revision} and command=${input.command} and media_kind=${input.media_kind} and analysis_only=${input.analysis_only} and enabled and (media_kind='TEXT' or rights_confirmed)`,
       ),
     ).length;
     if (!allowed) throw conflict('Trigger revoked.');
     if (w.revision !== input.workflow_revision)
       throw conflict('Workflow changed; re-enable the exact trigger revision.');
     if (input.media_kind === 'VIDEO') {
-      const rootId = z.uuid().parse(env.processEnv.AI_GATEWAY_CHATGPT_UPLOAD_ROOT_ID);
+      const rootId = z
+        .uuid()
+        .parse(
+          input.analysis_only
+            ? env.processEnv.KEMOKEM_REFERENCE_STORAGE_ROOT_ID
+            : env.processEnv.AI_GATEWAY_CHATGPT_UPLOAD_ROOT_ID,
+        );
+      if (input.analysis_only) {
+        const storage = await referenceStorage(ctx);
+        if (!storage.ready) throw conflict(storage.detail);
+      }
       const bytes = await downloadTelegramVideo(token, input.telegram_file_id!, fetcher);
       const python = env.processEnv.KEMOKEM_TELEGRAM_POSE_PYTHON,
         model = env.processEnv.KEMOKEM_TELEGRAM_POSE_MODEL;
+      if (input.analysis_only) {
+        const manifest = await runReferenceAnalysis(ctx, rootId, input.id, bytes);
+        const imported = await importReferenceVideo(
+          ctx,
+          { rootId, brandId: input.brand_id!, fileName: 'telegram-reference.mp4', mime: 'video/mp4' },
+          input.id,
+          bytes,
+        );
+        await db.execute(
+          sql`update telegram_workflow_inputs set state='READY',telegram_file_id=null,manifest=${JSON.stringify(manifest)}::jsonb,source_file_id=${imported.fileId},detail='Analysis complete. Review timestamped pages in Kemokem. No generation started.',updated_at=now() where id=${input.id}`,
+        );
+        return;
+      }
       const manifest = await prepareTelegramVideo(
         bytes,
         sheetFolder(env, input.id),
@@ -539,12 +580,14 @@ async function prepare(db: Db, env: ServiceEnv, token: string, fetcher: Fetcher)
       sql`update telegram_workflow_inputs set state='BLOCKED',telegram_file_id=null,detail=${e instanceof AppError ? e.message.slice(0, 300) + ' No automatic retry.' : 'Preparation failed; check input, scanner, rights and workflow. No automatic retry.'},updated_at=now() where id=${input.id}`,
     );
     await rm(sheetFolder(env, input.id), { recursive: true, force: true }).catch(() => {});
+  } finally {
+    clearInterval(heartbeat);
   }
 }
 async function start(db: Db, env: ServiceEnv, token: string) {
   const [input] = rows<InputRow>(
     await db.execute(
-      sql`update telegram_workflow_inputs set state='STARTING',updated_at=now() where id=(select i.id from telegram_workflow_inputs i join telegram_connections c on c.bot_key=i.bot_key and c.chat_id=i.chat_id and c.enabled where i.state='READY' and i.media_kind in ('TEXT','VIDEO') and i.bot_key=${hash(token)} order by i.created_at limit 1 for update of i skip locked) returning *`,
+      sql`update telegram_workflow_inputs set state='STARTING',updated_at=now() where id=(select i.id from telegram_workflow_inputs i join telegram_connections c on c.bot_key=i.bot_key and c.chat_id=i.chat_id and c.enabled where i.state='READY' and not i.analysis_only and i.media_kind in ('TEXT','VIDEO') and i.bot_key=${hash(token)} order by i.created_at limit 1 for update of i skip locked) returning *`,
     ),
   );
   if (!input) return;
@@ -569,7 +612,7 @@ async function notifyInputs(db: Db, token: string, fetcher: Fetcher) {
   const key = hash(token);
   const pending = rows<InputRow & { run_state: string | null }>(
     await db.execute(
-      sql`select i.*,r.state as run_state from telegram_workflow_inputs i join telegram_connections c on c.bot_key=i.bot_key and c.chat_id=i.chat_id and c.enabled left join agent_runs r on r.id=i.run_id and r.org_id=i.org_id and r.owner_id=i.owner_id where i.bot_key=${key} and (not i.acknowledged or ((i.state in ('BLOCKED','STARTED') or (i.state='READY' and i.media_kind in ('IMAGE','AUDIO'))) and i.last_notice is distinct from coalesce(r.state,i.state))) order by i.created_at limit 5`,
+      sql`select i.*,r.state as run_state from telegram_workflow_inputs i join telegram_connections c on c.bot_key=i.bot_key and c.chat_id=i.chat_id and c.enabled left join agent_runs r on r.id=i.run_id and r.org_id=i.org_id and r.owner_id=i.owner_id where i.bot_key=${key} and (not i.acknowledged or ((i.state in ('BLOCKED','STARTED') or (i.state='READY' and (i.media_kind in ('IMAGE','AUDIO') or i.analysis_only))) and i.last_notice is distinct from coalesce(r.state,i.state))) order by i.created_at limit 5`,
     ),
   );
   for (const i of pending) {
@@ -616,4 +659,61 @@ export async function runTelegramIntegration(db: Db, env: ServiceEnv, fetcher: F
   await start(db, env, token);
   await notifyInputs(db, token, fetcher);
   return { received };
+}
+
+/** Owner-scoped analysis pages, never exposed through the generation executor. */
+export async function telegramAnalysisPage(ctx: Ctx, id: string, page: number) {
+  const [input] = rows<InputRow>(
+    await ctx.db.execute(
+      sql`select * from telegram_workflow_inputs where id=${id} and org_id=${ctx.orgId} and owner_id=${ctx.userId} and analysis_only and state='READY'`,
+    ),
+  );
+  if (!input) throw notFound('Analysis');
+  const manifest = analysisManifestSchema.parse(input.manifest);
+  return {
+    duration: manifest.duration,
+    width: manifest.width,
+    height: manifest.height,
+    frameCount: manifest.frameCount,
+    pageCount: manifest.pages.length,
+    candidateCuts: manifest.candidateCuts.filter((t) => t >= page * 5 && t < (page + 1) * 5),
+    poseStatus: manifest.poseStatus,
+    motion: manifest.seconds.filter((t) => t.second >= page * 5 && t.second < (page + 1) * 5),
+    page: await readRemoteReferencePage(ctx, z.uuid().parse(manifest.storageRootId), id, manifest, page),
+  };
+}
+
+/** Check configured storage metadata without claiming a live write or GPU test. */
+export async function referenceStorage(ctx: Ctx) {
+  const rootId = z.uuid().safeParse(ctx.env.processEnv.KEMOKEM_REFERENCE_STORAGE_ROOT_ID);
+  if (!rootId.success) return { ready: false, detail: 'Configure KEMOKEM_REFERENCE_STORAGE_ROOT_ID.' };
+  const [root] = rows<{ path: string; os: string; state: string; device: string }>(
+    await ctx.db.execute(
+      sql`select r.display_path as path,r.path_os as os,r.state,d.state as device from storage_roots r
+    join devices d on d.id=r.device_id and d.org_id=r.org_id
+    where r.id=${rootId.data} and r.org_id=${ctx.orgId} and r.retired_at is null`,
+    ),
+  );
+  if (!root || root.state !== 'ACTIVE' || root.device !== 'ONLINE')
+    return { ready: false, detail: 'Reference storage root or scanner is offline.' };
+  if (
+    root.os !== 'windows' ||
+    root.path
+      .replace(/[\\/]+$/, '')
+      .split(/[\\/]/)
+      .at(-1)
+      ?.toLowerCase() !== 'kemokemprocessing'
+  )
+    return { ready: false, detail: 'Select the indexed Windows KemokemProcessing root.' };
+  try {
+    const status = await referenceWorkerStatus(ctx, rootId.data);
+    if (!status.referenceAnalysis || status.version < 2)
+      return { ready: false, detail: 'Upgrade the Windows processing agent.' };
+    return {
+      ready: true,
+      detail: 'Windows processing agent is reachable. A real analysis verifies execution.',
+    };
+  } catch {
+    return { ready: false, detail: 'Windows processing agent is offline or requires an upgrade.' };
+  }
 }

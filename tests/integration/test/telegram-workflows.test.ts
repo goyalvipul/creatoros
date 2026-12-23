@@ -30,6 +30,8 @@ afterAll(async () => {
 });
 it('pairs owner only, rejects cross-tenant bot reuse, deduplicates update delivery and disconnects', async () => {
   expect((await api.call('GET', root)).status).toBe(401);
+  expect((await api.call('GET', root + '/reference-storage')).status).toBe(401);
+  expect((await api.call('GET', root + '/analysis/01234567-89ab-4def-8abc-0123456789ab/0')).status).toBe(401);
   const initial = await api.call('GET', root, { cookie });
   expect(initial.status).toBe(200);
   expect(initial.body.data.state).toBe('DISCONNECTED');

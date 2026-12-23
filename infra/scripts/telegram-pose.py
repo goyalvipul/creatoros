@@ -19,6 +19,8 @@ def angle(a, b, c):
 
 def main():
     source, model = sys.argv[1:3]
+    max_seconds = min(1800, max(1, int(sys.argv[3]))) if len(sys.argv) > 3 else 60
+    max_samples = max_seconds * 4
     cv2.setNumThreads(1)
     capture = cv2.VideoCapture(source)
     fps = capture.get(cv2.CAP_PROP_FPS)
@@ -30,13 +32,13 @@ def main():
     index, last, next_sample = 0, -1, 0.
     try:
         with PoseLandmarker.create_from_options(options) as detector:
-            while len(output) < 240:
+            while len(output) < max_samples:
                 ok, frame = capture.read()
                 if not ok:
                     break
                 now = index / fps
                 index += 1
-                if now > 60 or index > 7200:
+                if now > max_seconds or index > max_seconds * 120:
                     break
                 if now < next_sample:
                     continue
@@ -65,3 +67,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+

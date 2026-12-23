@@ -39,6 +39,17 @@ describe('Telegram workflow boundaries', () => {
     };
     expect(telegramTriggerInput.safeParse(base).success).toBe(false);
     expect(telegramTriggerInput.safeParse({ ...base, rightsConfirmed: true }).success).toBe(true);
+    expect(
+      telegramTriggerInput.safeParse({ ...base, rightsConfirmed: true, analysisOnly: true }).success,
+    ).toBe(true);
+    expect(
+      telegramTriggerInput.safeParse({
+        ...base,
+        rightsConfirmed: true,
+        analysisOnly: true,
+        mediaKind: 'TEXT',
+      }).success,
+    ).toBe(false);
     expect(telegramTriggerInput.safeParse({ ...base, command: '/pair', rightsConfirmed: true }).success).toBe(
       false,
     );

@@ -141,3 +141,5 @@ export * from './ugc-asset-jobs';
 
 export * from './telegram-workflows';
 export * from './telegram-reference';
+
+export * from './telegram-video-analysis';

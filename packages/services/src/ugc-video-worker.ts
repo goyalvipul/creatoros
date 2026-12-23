@@ -1,5 +1,7 @@
 /** Standalone, fixed-recipe media processor. No database, credentials, network, shell, or arbitrary commands. */
 import { createHash } from 'node:crypto';
+import { readdir } from 'node:fs/promises';
+import { analyzeTelegramVideo } from './telegram-video-analysis';
 import { createReadStream } from 'node:fs';
 import { copyFile, readFile, writeFile, stat, rename, mkdir } from 'node:fs/promises';
 import { join, dirname, resolve } from 'node:path';
@@ -80,6 +82,57 @@ async function encoderFor(requested: VideoManifest['encoder']): Promise<UgcEncod
 async function main() {
   const jobDir = resolve(process.argv[2] ?? '');
   const raw = await readFile(join(jobDir, 'manifest.json'), 'utf8');
+  const candidate = JSON.parse(raw) as { body?: { referenceOnly?: boolean }; job?: string };
+  if (candidate.body?.referenceOnly === true) {
+    const reference = z
+      .object({
+        version: z.literal(1),
+        job: z.uuid(),
+        body: z.object({ referenceOnly: z.literal(true) }).strict(),
+        files: z
+          .object({
+            'source-0': z
+              .object({
+                sha: z.string().regex(/^[a-f0-9]{64}$/),
+                size: z
+                  .number()
+                  .int()
+                  .positive()
+                  .max(20 * 1024 * 1024),
+              })
+              .strict(),
+          })
+          .strict(),
+      })
+      .strict()
+      .parse(candidate);
+    if (reference.job !== jobDir.split(/[\\/]/).at(-1)) throw Error('Job directory mismatch.');
+    const entry = reference.files['source-0'];
+    const bytes = await readFile(join(dirname(dirname(jobDir)), 'cache', entry.sha));
+    if (bytes.length !== entry.size || createHash('sha256').update(bytes).digest('hex') !== entry.sha)
+      throw Error('Reference checksum mismatch.');
+    const directory = join(jobDir, 'analysis');
+    const status = (stage: string) => process.stdout.write(JSON.stringify({ stage }) + '\n');
+    status('Analyzing reference video');
+    const python = process.env.KEMOKEM_TELEGRAM_POSE_PYTHON;
+    const model = process.env.KEMOKEM_TELEGRAM_POSE_MODEL;
+    const result = await analyzeTelegramVideo(
+      bytes,
+      directory,
+      python && model ? { python, model } : undefined,
+    );
+    const artifacts: NonNullable<typeof result.artifacts> = {};
+    for (const name of await readdir(directory)) {
+      const data = await readFile(join(directory, name));
+      artifacts[name] = { sha: createHash('sha256').update(data).digest('hex'), size: data.length };
+    }
+    result.artifacts = artifacts;
+    await writeFile(join(jobDir, 'result.json'), JSON.stringify({ referenceOnly: true, manifest: result }), {
+      mode: 0o600,
+    });
+    status('Reference analysis ready');
+    return;
+  }
   const manifest = manifestSchema.parse(JSON.parse(raw));
   if (manifest.job !== jobDir.split(/[\\/]/).at(-1)) throw Error('Job directory mismatch.');
   const cache = join(dirname(dirname(jobDir)), 'cache');

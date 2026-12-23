@@ -638,6 +638,13 @@
       "when": 1797200000036,
       "tag": "0090_telegram_workflow_ingress",
       "breakpoints": true
+    },
+    {
+      "idx": 91,
+      "version": "7",
+      "when": 1797200000037,
+      "tag": "0091_telegram_analysis_only",
+      "breakpoints": true
     }
   ]
 }

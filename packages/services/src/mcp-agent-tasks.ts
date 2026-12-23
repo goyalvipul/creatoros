@@ -4,7 +4,7 @@ import {
   type CreatorProductionDefaults,
 } from './creator-production-defaults';
 import { styleReferenceDirection, readBacklogStyle } from './backlog-style-reference';
-import { h3SegmentDurations } from './agent-studio-contract';
+import { h3SegmentDurations, validReferenceSegmentDurations } from './agent-studio-contract';
 import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import {
@@ -349,6 +349,16 @@ export async function createAgentTask(
     `),
         )
       : [];
+    if (input.taskType === 'PRODUCTION_PLANNING' && input.referenceInputId) {
+      const assigned =
+        binding &&
+        rows(
+          await tx.execute(
+            sql`select 1 from agent_runs r join telegram_workflow_inputs i on i.id=${input.referenceInputId} and i.org_id=r.org_id and i.owner_id=r.owner_id and i.brand_id=r.brand_id where r.id=${binding.runId} and r.org_id=${ctx.orgId} and r.owner_id=${ctx.userId} and r.snapshot->>'telegramInputId'=i.id::text and i.source_file_id is not null and i.state in ('STARTING','STARTED')`,
+          ),
+        ).length;
+      if (!assigned) throw forbidden('Reference input is not assigned to this run.');
+    }
     if (runIdentity?.research === 'BACKLOG') {
       if (input.taskType === 'RESEARCH') throw conflict('Backlog does not authorize external research.');
       const brief = backlogBriefForIndex(runIdentity.backlogBriefs ?? undefined, runIdentity.videoIndex ?? 1);
@@ -462,6 +472,21 @@ export async function createAgentTask(
           )
             throw badRequest('A selected style reference changed or is no longer approved; start a new run.');
           approvedStyleIds.add(style.fileId);
+        }
+      }
+      if (binding && input.taskType !== 'VIDEO_REVIEW') {
+        const [source] = rows<{ id: string; fingerprint: string }>(
+          await tx.execute(
+            sql`select i.source_image_id as id,r.snapshot->'referenceFingerprints'->>i.source_image_id::text as fingerprint from agent_runs r join telegram_workflow_inputs i on i.id::text=r.snapshot->>'telegramInputId' and i.org_id=r.org_id and i.owner_id=r.owner_id and i.brand_id=r.brand_id where r.id=${binding.runId} and r.org_id=${ctx.orgId} and r.owner_id=${ctx.userId} and i.state in ('STARTING','STARTED') and i.source_image_id is not null`,
+          ),
+        );
+        if (source && input.referenceFileIds.includes(source.id)) {
+          if (
+            !source.fingerprint ||
+            source.fingerprint !== (await imageFingerprint(tx, ctx.orgId, source.id))
+          )
+            throw conflict('Telegram style reference changed; start a new run.');
+          approvedStyleIds.add(source.id);
         }
       }
       // Explicit owner selection authorizes the extra scene references; all must be available.
@@ -590,7 +615,8 @@ export async function getAgentTask(auth: AgentAuth, principal: string, requestId
       schemaVersion: agentTaskSchemaVersion(task.task_type),
       resultSchema: agentResultSchema(
         task.task_type,
-        task.input.taskType === 'PRODUCTION_PLANNING' && !!task.input.styleReferenceId,
+        task.input.taskType === 'PRODUCTION_PLANNING' &&
+          !!(task.input.styleReferenceId || task.input.referenceInputId),
       ),
     };
   });
@@ -656,6 +682,13 @@ export async function finishAgentTask(
     if (result.taskType === 'PRODUCTION_PLANNING') {
       if (
         task.input.taskType === 'PRODUCTION_PLANNING' &&
+        task.input.referenceInputId &&
+        !task.frames_retrieved
+      )
+        throw conflict('Retrieve assigned source contact sheets before completing planning.');
+
+      if (
+        task.input.taskType === 'PRODUCTION_PLANNING' &&
         task.input.styleReferenceId &&
         !task.retrieved_image_ids.includes(task.input.styleReferenceId)
       )
@@ -668,9 +701,16 @@ export async function finishAgentTask(
           where t.id=${requestId} and a.org_id=${auth.ctx.orgId}`),
       );
       if (timing?.workflow === 'H3_SHORT' && timing.segment !== null) {
-        const expected = h3SegmentDurations(timing.duration, timing.segment);
-        if (JSON.stringify(result.segments.map((s) => s.durationSec)) !== JSON.stringify(expected))
-          throw badRequest('Use the exact workflow segment timing: ' + expected.join(' + ') + ' seconds.');
+        if (task.input.taskType === 'PRODUCTION_PLANNING' && task.input.referenceInputId) {
+          if (!validReferenceSegmentDurations(timing.duration, timing.segment, result.segments))
+            throw badRequest(
+              'Reference cuts must preserve total duration and respect the workflow segment maximum.',
+            );
+        } else {
+          const expected = h3SegmentDurations(timing.duration, timing.segment);
+          if (JSON.stringify(result.segments.map((s) => s.durationSec)) !== JSON.stringify(expected))
+            throw badRequest('Use the exact workflow segment timing: ' + expected.join(' + ') + ' seconds.');
+        }
       }
     }
     if (

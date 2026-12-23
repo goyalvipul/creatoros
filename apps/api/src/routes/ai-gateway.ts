@@ -34,6 +34,7 @@ import { decodeMedia, MAX_GATEWAY_MEDIA_JSON_BYTES, MAX_GATEWAY_INVOKE_BODY_BYTE
 import { h3Form } from './ai-gateway-forms';
 import { registerGatewayEvents } from './ai-gateway-events';
 import { registerAgentStudio } from './agent-studio';
+import { registerTelegramWorkflows } from './telegram-workflows';
 import { registerBinaryUploadRoutes } from './ai-gateway-binary';
 import {
   productionPolicySchema,
@@ -784,6 +785,7 @@ export function aiGatewayRoutes(app: FastifyInstance, deps: AppDeps) {
   registerBinaryUploadRoutes(app, authenticate, envelope);
   registerGatewayEvents(app, deps, authenticate, envelope, invoke);
   registerAgentStudio(app, deps);
+  registerTelegramWorkflows(app, deps);
   // Keep legacy endpoints on the same permission, execution and request-id path.
   app.get('/ai-gateway/projects', async (req) =>
     envelope(req, await invoke(await authenticate(req), { operation: 'projects.list', input: {} })),

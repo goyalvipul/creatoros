@@ -1,0 +1,619 @@
+import { createHash, randomBytes } from 'node:crypto';
+import { readFile, readdir, rm } from 'node:fs/promises';
+import { join } from 'node:path';
+import { sql, type Db } from '@creatoros/db';
+import { z } from 'zod';
+import { composedExecutor } from './composed-agent-workflows';
+import { startAgentRun } from './agent-studio';
+import { importReferenceVideo, importBinaryMedia } from './gateway-media';
+import { prepareTelegramVideo, sourceManifestSchema, TELEGRAM_MAX_BYTES } from './telegram-reference';
+import { audit } from './audit';
+import { AppError, badRequest, conflict, notFound, type Ctx, type ServiceEnv } from './types';
+
+const rows = <T>(r: unknown) => (r as { rows: T[] }).rows;
+const hash = (s: string) => createHash('sha256').update(s).digest('hex');
+const tokenOf = (env: ServiceEnv) => {
+  const token = env.processEnv.KEMOKEM_TELEGRAM_BOT_TOKEN;
+  return token && /^\d{5,20}:[A-Za-z0-9_-]{20,100}$/.test(token) ? token : null;
+};
+export const normalizeTelegramCommand = (s: string) =>
+  s
+    .trim()
+    .toLowerCase()
+    .replace(/[.!?]+$/, '')
+    .replace(/\s+/g, ' ');
+const commandSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(200)
+  .transform(normalizeTelegramCommand)
+  .refine((s) => !s.startsWith('/'));
+export const telegramTriggerInput = z
+  .object({
+    workflowId: z.uuid(),
+    command: commandSchema,
+    mediaKind: z.enum(['TEXT', 'VIDEO', 'IMAGE', 'AUDIO']),
+    rightsConfirmed: z.boolean(),
+    enabled: z.boolean(),
+  })
+  .strict()
+  .refine(
+    (p) => p.mediaKind === 'TEXT' || p.rightsConfirmed,
+    'Confirm permission to use incoming reference media.',
+  );
+
+type Connection = {
+  bot_key: string;
+  org_id: string;
+  owner_id: string;
+  bot_name: string;
+  chat_id: string | null;
+  pairing_hash: string | null;
+  pairing_expires_at: Date | null;
+  next_offset: string;
+  enabled: boolean;
+};
+type InputRow = {
+  id: string;
+  bot_key: string;
+  org_id: string;
+  owner_id: string;
+  chat_id: string;
+  command: string;
+  media_kind: string;
+  telegram_file_id: string | null;
+  media_mime: string | null;
+  workflow_id: string | null;
+  workflow_revision: number | null;
+  brand_id: string | null;
+  state: string;
+  source_file_id: string | null;
+  source_image_id: string | null;
+  run_id: string | null;
+  detail: string;
+  last_notice: string | null;
+  acknowledged: boolean;
+  manifest: unknown;
+};
+type Fetcher = typeof fetch;
+const ownerCtx = (db: Db, env: ServiceEnv, c: { org_id: string; owner_id: string }): Ctx => ({
+  db,
+  env,
+  orgId: c.org_id,
+  userId: c.owner_id,
+  actor: { type: 'system' },
+  now: () => new Date(),
+});
+async function activeOwner(db: Db, c: { org_id: string; owner_id: string }) {
+  return (
+    rows(
+      await db.execute(
+        sql`select 1 from organization_memberships m join users u on u.id=m.user_id where m.org_id=${c.org_id} and m.user_id=${c.owner_id} and m.role='OWNER' and m.status='ACTIVE' and u.status='ACTIVE'`,
+      ),
+    ).length > 0
+  );
+}
+async function telegram(
+  token: string,
+  method: 'getMe' | 'getUpdates' | 'getFile' | 'sendMessage',
+  payload: object,
+  fetcher: Fetcher = fetch,
+) {
+  try {
+    const response = await fetcher('https://api.telegram.org/bot' + token + '/' + method, {
+      method: 'POST',
+      redirect: 'error',
+      signal: AbortSignal.timeout(12000),
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    if (!response.ok) throw new Error();
+    const text = await response.text();
+    if (text.length > 2_000_000) throw new Error();
+    const data = JSON.parse(text) as { ok?: boolean; result?: unknown };
+    if (!data.ok) throw new Error();
+    return data.result;
+  } catch {
+    throw conflict(
+      'Telegram request failed. Check bot connection and ensure no other poller is using this bot.',
+    );
+  }
+}
+export async function telegramStatus(ctx: Ctx) {
+  const token = tokenOf(ctx.env);
+  const [c] = rows<Connection>(
+    await ctx.db.execute(
+      sql`select * from telegram_connections where org_id=${ctx.orgId} and owner_id=${ctx.userId}`,
+    ),
+  );
+  const connected = !!token && c?.bot_key === hash(token) && !!c.chat_id && c.enabled;
+  return {
+    state: !token
+      ? 'NOT_CONFIGURED'
+      : connected
+        ? 'PAIRED'
+        : c?.enabled && c.bot_key === hash(token)
+          ? c.pairing_expires_at && new Date(c.pairing_expires_at) > new Date()
+            ? 'PAIRING'
+            : 'PAIRING_EXPIRED'
+          : 'DISCONNECTED',
+    botName: c?.bot_key === (token ? hash(token) : null) ? c.bot_name : null,
+    workflows: rows(
+      await ctx.db.execute(
+        sql`select w.id,a.name,w.revision from composed_workflows w join agent_definitions a on a.id=w.executor_id and a.org_id=w.org_id and a.owner_id=w.owner_id where w.org_id=${ctx.orgId} and w.owner_id=${ctx.userId} and a.archived_at is null order by a.name`,
+      ),
+    ),
+    triggers: rows(
+      await ctx.db.execute(
+        sql`select id,workflow_id as "workflowId",workflow_revision as revision,command,media_kind as "mediaKind",enabled from telegram_workflow_triggers where org_id=${ctx.orgId} and owner_id=${ctx.userId} order by command`,
+      ),
+    ),
+    inputs: rows(
+      await ctx.db.execute(
+        sql`select id,command,media_kind as "mediaKind",state,detail,run_id as "runId",source_file_id as "sourceFileId",created_at as "createdAt" from telegram_workflow_inputs where org_id=${ctx.orgId} and owner_id=${ctx.userId} order by created_at desc limit 30`,
+      ),
+    ),
+  };
+}
+export async function beginTelegramPairing(ctx: Ctx, fetcher: Fetcher = fetch) {
+  const token = tokenOf(ctx.env);
+  if (!token) throw conflict('Set KEMOKEM_TELEGRAM_BOT_TOKEN in the server .env first.');
+  const me = z
+    .object({ username: z.string().regex(/^[A-Za-z0-9_]{5,64}$/), is_bot: z.literal(true) })
+    .parse(await telegram(token, 'getMe', {}, fetcher));
+  const key = hash(token),
+    code = randomBytes(16).toString('hex');
+  await ctx.db.transaction(async (tx) => {
+    await tx.execute(sql`select id from organizations where id=${ctx.orgId} for update`);
+    const [prior] = rows<Connection>(
+      await tx.execute(sql`select * from telegram_connections where bot_key=${key} for update`),
+    );
+    if (prior && (prior.org_id !== ctx.orgId || prior.owner_id !== ctx.userId))
+      throw conflict('This bot is already assigned to another owner.');
+    const [old] = rows<Connection>(
+      await tx.execute(
+        sql`select * from telegram_connections where org_id=${ctx.orgId} and owner_id=${ctx.userId} for update`,
+      ),
+    );
+    if (old && old.bot_key !== key)
+      await tx.execute(sql`delete from telegram_connections where bot_key=${old.bot_key}`);
+    await tx.execute(sql`insert into telegram_connections(bot_key,org_id,owner_id,bot_name,pairing_hash,pairing_expires_at)
+      values(${key},${ctx.orgId},${ctx.userId},${me.username},${hash(code)},now()+interval '10 minutes')
+      on conflict(bot_key) do update set pairing_hash=excluded.pairing_hash,pairing_expires_at=excluded.pairing_expires_at,chat_id=null,enabled=true,updated_at=now()`);
+  });
+  await audit(ctx, 'telegram.pair.begin', { type: 'integration', id: 'telegram' });
+  return { botName: me.username, command: '/pair ' + code, expiresInSeconds: 600 };
+}
+export async function disconnectTelegram(ctx: Ctx) {
+  await ctx.db.execute(
+    sql`update telegram_connections set enabled=false,chat_id=null,pairing_hash=null,pairing_expires_at=null where org_id=${ctx.orgId} and owner_id=${ctx.userId}`,
+  );
+  return { state: 'DISCONNECTED' };
+}
+export async function saveTelegramTrigger(ctx: Ctx, raw: z.input<typeof telegramTriggerInput>) {
+  const p = telegramTriggerInput.parse(raw),
+    w = await composedExecutor(ctx, p.workflowId);
+  if (p.enabled && w.definition.config.research !== 'NONE')
+    throw conflict('Telegram automatic triggers must not enable paid or external research.');
+  if (
+    p.mediaKind === 'VIDEO' &&
+    (!['H3_SHORT', 'LTX_SHORT'].includes(w.definition.config.workflow) ||
+      w.definition.config.videosPerRun !== 1)
+  )
+    throw badRequest('Video references require one protected H3/LTX video per run.');
+  await ctx.db
+    .execute(sql`insert into telegram_workflow_triggers(org_id,owner_id,workflow_id,workflow_revision,command,media_kind,rights_confirmed,enabled)
+    values(${ctx.orgId},${ctx.userId},${w.id},${w.revision},${p.command},${p.mediaKind},${p.rightsConfirmed},${p.enabled})
+    on conflict(org_id,owner_id,command) do update set workflow_id=excluded.workflow_id,workflow_revision=excluded.workflow_revision,media_kind=excluded.media_kind,rights_confirmed=excluded.rights_confirmed,enabled=excluded.enabled`);
+  return { saved: true };
+}
+export async function removeTelegramTrigger(ctx: Ctx, id: string) {
+  await ctx.db.execute(
+    sql`delete from telegram_workflow_triggers where id=${id} and org_id=${ctx.orgId} and owner_id=${ctx.userId}`,
+  );
+  return { removed: true };
+}
+const messageSchema = z.object({
+  message_id: z.number().int().nonnegative(),
+  date: z.number().int(),
+  chat: z.object({ id: z.number().int().safe(), type: z.string() }),
+  from: z.object({ id: z.number().int().safe(), is_bot: z.boolean() }),
+  text: z.string().max(4096).optional(),
+  caption: z.string().max(4096).optional(),
+  video: z.object({ file_id: z.string().min(1).max(512), file_size: z.number().optional() }).optional(),
+  document: z
+    .object({
+      file_id: z.string().min(1).max(512),
+      mime_type: z.string().optional(),
+      file_size: z.number().optional(),
+    })
+    .optional(),
+  audio: z
+    .object({
+      file_id: z.string().min(1).max(512),
+      mime_type: z.string().optional(),
+      file_size: z.number().optional(),
+    })
+    .optional(),
+  photo: z
+    .array(z.object({ file_id: z.string().min(1).max(512), file_size: z.number().optional() }))
+    .max(20)
+    .optional(),
+});
+export function parseTelegramMessage(raw: unknown) {
+  const result = messageSchema.safeParse(raw);
+  if (!result.success) return null;
+  const m = result.data;
+  if (m.chat.type !== 'private' || m.from.is_bot || m.chat.id !== m.from.id) return null;
+  const text = m.caption ?? m.text ?? '';
+  const attachment = m.video
+    ? { ...m.video, mime_type: 'video/mp4' }
+    : m.photo?.length
+      ? { ...m.photo.at(-1)!, mime_type: 'image/jpeg' }
+      : (m.audio ?? m.document);
+  const mime = attachment?.mime_type;
+  const kind =
+    mime === 'video/mp4'
+      ? 'VIDEO'
+      : mime && ['image/jpeg', 'image/png', 'image/webp'].includes(mime)
+        ? 'IMAGE'
+        : mime && ['audio/mpeg', 'audio/wav', 'audio/flac'].includes(mime)
+          ? 'AUDIO'
+          : attachment
+            ? 'UNSUPPORTED'
+            : 'TEXT';
+  return {
+    chatId: String(m.chat.id),
+    text,
+    command: normalizeTelegramCommand(text),
+    kind,
+    fileId: attachment?.file_id ?? null,
+    mime: mime ?? null,
+    oversize: (attachment?.file_size ?? 0) > TELEGRAM_MAX_BYTES,
+    date: m.date,
+  };
+}
+export async function downloadTelegramVideo(token: string, fileId: string, fetcher: Fetcher = fetch) {
+  const info = z
+    .object({
+      file_path: z
+        .string()
+        .regex(/^[A-Za-z0-9_./-]+$/)
+        .max(512),
+      file_size: z.number().max(TELEGRAM_MAX_BYTES).optional(),
+    })
+    .safeParse(await telegram(token, 'getFile', { file_id: fileId }, fetcher));
+  if (
+    !info.success ||
+    info.data.file_path.startsWith('/') ||
+    info.data.file_path.split('/').some((p) => p === '..' || p === '.' || !p)
+  )
+    throw badRequest('Telegram file cannot be downloaded safely.');
+  try {
+    const response = await fetcher('https://api.telegram.org/file/bot' + token + '/' + info.data.file_path, {
+      redirect: 'error',
+      signal: AbortSignal.timeout(30000),
+    });
+    if (!response.ok || !response.body || Number(response.headers.get('content-length')) > TELEGRAM_MAX_BYTES)
+      throw new Error();
+    const reader = response.body.getReader();
+    let size = 0;
+    const chunks: Buffer[] = [];
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        size += value.length;
+        if (size > TELEGRAM_MAX_BYTES) throw new Error();
+        chunks.push(Buffer.from(value));
+      }
+    } finally {
+      await reader.cancel().catch(() => {});
+    }
+    return Buffer.concat(chunks);
+  } catch {
+    throw conflict('Telegram video download failed or exceeds 20 MB.');
+  }
+}
+async function poll(db: Db, env: ServiceEnv, token: string, fetcher: Fetcher) {
+  const key = hash(token);
+  return db.transaction(async (tx) => {
+    const [c] = rows<Connection>(
+      await tx.execute(
+        sql`select * from telegram_connections where bot_key=${key} and enabled for update skip locked`,
+      ),
+    );
+    if (!c || !(await activeOwner(tx, c))) return 0;
+    const updates = z
+      .array(z.object({ update_id: z.number().int().safe(), message: z.unknown().optional() }))
+      .max(20)
+      .parse(
+        await telegram(
+          token,
+          'getUpdates',
+          { offset: Number(c.next_offset), timeout: 0, limit: 20, allowed_updates: ['message'] },
+          fetcher,
+        ),
+      );
+    let offset = Number(c.next_offset);
+    for (const u of updates.sort((a, b) => a.update_id - b.update_id)) {
+      if (u.update_id < offset) continue;
+      offset = u.update_id + 1;
+      const m = parseTelegramMessage(u.message);
+      if (!m) continue;
+      if (!c.chat_id) {
+        const match = /^\/pair ([a-f0-9]{32})$/.exec(m.text);
+        if (
+          match &&
+          c.pairing_hash === hash(match[1]!) &&
+          c.pairing_expires_at &&
+          new Date(c.pairing_expires_at) > new Date()
+        ) {
+          await tx.execute(
+            sql`update telegram_connections set chat_id=${m.chatId},pairing_hash=null,pairing_expires_at=null where bot_key=${key}`,
+          );
+          c.chat_id = m.chatId;
+          await tx.execute(
+            sql`insert into telegram_workflow_inputs(bot_key,org_id,owner_id,update_id,chat_id,command,media_kind,state,detail) values(${key},${c.org_id},${c.owner_id},${u.update_id},${m.chatId},'pair','TEXT','UNMATCHED','Paired securely. Send an enabled workflow command.') on conflict do nothing`,
+          );
+        }
+        continue;
+      }
+      if (m.chatId !== c.chat_id || m.command.startsWith('/pair')) continue;
+      const [route] = rows<{ workflow_id: string; workflow_revision: number; brand_id: string }>(
+        await tx.execute(
+          sql`select t.workflow_id,t.workflow_revision,a.brand_id from telegram_workflow_triggers t join composed_workflows w on w.id=t.workflow_id and w.org_id=t.org_id and w.owner_id=t.owner_id join agent_definitions a on a.id=w.executor_id where t.org_id=${c.org_id} and t.owner_id=${c.owner_id} and t.command=${m.command} and t.media_kind=${m.kind} and t.enabled and w.revision=t.workflow_revision and a.archived_at is null and (t.media_kind='TEXT' or t.rights_confirmed)`,
+        ),
+      );
+      const [count] = rows<{ n: number }>(
+        await tx.execute(
+          sql`select count(*)::int as n from telegram_workflow_inputs where org_id=${c.org_id} and owner_id=${c.owner_id} and state in ('QUEUED','PREPARING','STARTING')`,
+        ),
+      );
+      const accepted = !!route && !m.oversize && (count?.n ?? 0) < 10;
+      let statusDetail = 'No enabled exact-match workflow for this message or attachment.';
+      if (m.command === '/status') {
+        const recent = rows<{ state: string; detail: string }>(
+          await tx.execute(
+            sql`select coalesce(r.state,i.state) as state,i.detail from telegram_workflow_inputs i left join agent_runs r on r.id=i.run_id and r.org_id=i.org_id and r.owner_id=i.owner_id where i.org_id=${c.org_id} and i.owner_id=${c.owner_id} and i.workflow_id is not null order by i.created_at desc limit 5`,
+          ),
+        );
+        statusDetail = recent.length
+          ? recent.map((r) => r.state + ': ' + r.detail).join('\n')
+          : 'No workflow requests yet.';
+      }
+      if (m.command === '/help') {
+        const commands = rows<{ command: string; media_kind: string }>(
+          await tx.execute(
+            sql`select command,media_kind from telegram_workflow_triggers where org_id=${c.org_id} and owner_id=${c.owner_id} and enabled order by command limit 20`,
+          ),
+        );
+        statusDetail = commands.length
+          ? commands.map((c) => c.media_kind + ': ' + c.command).join('\n')
+          : 'No enabled workflow commands. Configure Integrations → Telegram.';
+      }
+      // Keep only exact commands; never retain unrelated private chat contents.
+      await tx.execute(sql`insert into telegram_workflow_inputs(bot_key,org_id,owner_id,update_id,chat_id,command,media_kind,telegram_file_id,media_mime,workflow_id,workflow_revision,brand_id,state,detail)
+        values(${key},${c.org_id},${c.owner_id},${u.update_id},${m.chatId},${accepted ? m.command : ['/status', '/help'].includes(m.command) ? m.command : 'unmatched'},${m.kind},${accepted ? m.fileId : null},${accepted ? m.mime : null},${accepted ? route.workflow_id : null},${accepted ? route.workflow_revision : null},${accepted ? route.brand_id : null},${accepted ? 'QUEUED' : 'UNMATCHED'},${accepted ? 'Received; queued for local preparation.' : m.oversize ? 'Attachment exceeds Telegram’s 20 MB limit.' : route && (count?.n ?? 0) >= 10 ? 'Queue full. Try again later.' : statusDetail}) on conflict do nothing`);
+    }
+    await tx.execute(
+      sql`update telegram_connections set next_offset=${offset},updated_at=now() where bot_key=${key}`,
+    );
+    return updates.length;
+  });
+}
+function sheetFolder(env: ServiceEnv, id: string) {
+  return join(env.attachmentsDir, 'telegram-reference', z.uuid().parse(id));
+}
+export async function telegramReferenceSheets(ctx: Ctx, id: string) {
+  const [input] = rows<InputRow>(
+    await ctx.db.execute(
+      sql`select * from telegram_workflow_inputs where id=${id} and org_id=${ctx.orgId} and owner_id=${ctx.userId} and state in ('READY','STARTING','STARTED')`,
+    ),
+  );
+  if (!input || input.media_kind !== 'VIDEO') throw notFound('Reference input');
+  const manifest = sourceManifestSchema.parse(input.manifest);
+  const folder = sheetFolder(ctx.env, id),
+    names = (await readdir(folder)).filter((n) => /^sheet-\d\d\.jpg$/.test(n)).sort();
+  if (!names.length || names.length > 4) throw conflict('Reference contact sheets are unavailable.');
+  const frames = [];
+  for (const [i, name] of names.entries()) {
+    const b = await readFile(join(folder, name));
+    if (b.length > 500_000) throw conflict('Reference sheet exceeds safe response size.');
+    frames.push({ second: i * 15, mime: 'image/jpeg', base64: b.toString('base64') });
+  }
+  return {
+    frames,
+    source: {
+      duration: manifest.duration,
+      frameCount: manifest.frameCount,
+      frameRate: 4,
+      candidateCuts: manifest.candidateCuts,
+      motion: manifest.motion.filter(
+        (_, i) => i % Math.max(1, Math.ceil(manifest.motion.length / 240)) === 0,
+      ),
+      poseStatus: manifest.poseStatus,
+      pose: manifest.pose?.filter((_, i) => i % 4 === 0),
+    },
+  };
+}
+async function prepare(db: Db, env: ServiceEnv, token: string, fetcher: Fetcher) {
+  const input = await db.transaction(async (tx) => {
+    const [c] = rows<Connection>(
+      await tx.execute(
+        sql`select * from telegram_connections where bot_key=${hash(token)} and enabled and chat_id is not null for update skip locked`,
+      ),
+    );
+    if (!c) return;
+    const busy = rows(
+      await tx.execute(
+        sql`select 1 from telegram_workflow_inputs where bot_key=${c.bot_key} and state='PREPARING' limit 1`,
+      ),
+    ).length;
+    if (busy) return;
+    return rows<InputRow>(
+      await tx.execute(
+        sql`update telegram_workflow_inputs set state='PREPARING',updated_at=now() where id=(select i.id from telegram_workflow_inputs i where i.state='QUEUED' and i.bot_key=${c.bot_key} and i.chat_id=${c.chat_id} and i.org_id=${c.org_id} and i.owner_id=${c.owner_id} order by i.created_at limit 1 for update skip locked) returning *`,
+      ),
+    )[0];
+  });
+  if (!input) return;
+  const ctx = ownerCtx(db, env, input);
+  try {
+    if (!(await activeOwner(db, input))) throw conflict('Owner access revoked.');
+    const w = await composedExecutor(ctx, input.workflow_id!);
+    const allowed = rows(
+      await db.execute(
+        sql`select 1 from telegram_workflow_triggers where org_id=${ctx.orgId} and owner_id=${ctx.userId} and workflow_id=${w.id} and workflow_revision=${w.revision} and command=${input.command} and media_kind=${input.media_kind} and enabled and (media_kind='TEXT' or rights_confirmed)`,
+      ),
+    ).length;
+    if (!allowed) throw conflict('Trigger revoked.');
+    if (w.revision !== input.workflow_revision)
+      throw conflict('Workflow changed; re-enable the exact trigger revision.');
+    if (input.media_kind === 'VIDEO') {
+      const rootId = z.uuid().parse(env.processEnv.AI_GATEWAY_CHATGPT_UPLOAD_ROOT_ID);
+      const bytes = await downloadTelegramVideo(token, input.telegram_file_id!, fetcher);
+      const python = env.processEnv.KEMOKEM_TELEGRAM_POSE_PYTHON,
+        model = env.processEnv.KEMOKEM_TELEGRAM_POSE_MODEL;
+      const manifest = await prepareTelegramVideo(
+        bytes,
+        sheetFolder(env, input.id),
+        python && model ? { python, model } : undefined,
+      );
+      // Source material is never silently shortened to fit the current short-video workflow.
+      if (manifest.duration > 30.1)
+        throw conflict(
+          'Reference is longer than the current 30-second production workflow. Long-video composition is not enabled.',
+        );
+      const imported = await importReferenceVideo(
+        ctx,
+        { rootId, brandId: input.brand_id!, fileName: 'telegram-reference.mp4', mime: 'video/mp4' },
+        input.id,
+        bytes,
+      );
+      const style = await importBinaryMedia(
+        ctx,
+        { rootId, brandId: input.brand_id!, fileName: 'telegram-style.jpg', mime: 'image/jpeg' },
+        input.id,
+        'IMAGE',
+        await readFile(join(sheetFolder(env, input.id), 'style.jpg')),
+      );
+      await db.execute(
+        sql`update telegram_workflow_inputs set state='READY',telegram_file_id=null,manifest=${JSON.stringify(manifest)}::jsonb,source_file_id=${imported.fileId},source_image_id=${style.fileId},detail='Reference indexed and frame analysis ready.',updated_at=now() where id=${input.id}`,
+      );
+    } else if (input.media_kind === 'IMAGE' || input.media_kind === 'AUDIO') {
+      const rootId = z.uuid().parse(env.processEnv.AI_GATEWAY_CHATGPT_UPLOAD_ROOT_ID);
+      const bytes = await downloadTelegramVideo(token, input.telegram_file_id!, fetcher);
+      const suffix: Record<string, string> = {
+        'image/jpeg': 'jpg',
+        'image/png': 'png',
+        'image/webp': 'webp',
+        'audio/mpeg': 'mp3',
+        'audio/wav': 'wav',
+        'audio/flac': 'flac',
+      };
+      if (!input.media_mime || !suffix[input.media_mime]) throw badRequest('Unsupported attachment type.');
+      const imported = await importBinaryMedia(
+        ctx,
+        {
+          rootId,
+          brandId: input.brand_id!,
+          fileName: 'telegram-reference.' + suffix[input.media_mime],
+          mime: input.media_mime,
+        },
+        input.id,
+        input.media_kind,
+        bytes,
+      );
+      await db.execute(
+        sql`update telegram_workflow_inputs set state='READY',telegram_file_id=null,source_file_id=${imported.fileId},detail='Attachment indexed; no creative run started. Select it from the creator Library.',updated_at=now() where id=${input.id}`,
+      );
+    } else
+      await db.execute(
+        sql`update telegram_workflow_inputs set state='READY',detail='Text trigger ready.,updated_at=now() where id=${input.id}`,
+      );
+  } catch (e) {
+    // Scanner transfer may have succeeded without a receipt. Never issue another automatic upload.
+    await db.execute(
+      sql`update telegram_workflow_inputs set state='BLOCKED',telegram_file_id=null,detail=${e instanceof AppError ? e.message.slice(0, 300) + ' No automatic retry.' : 'Preparation failed; check input, scanner, rights and workflow. No automatic retry.'},updated_at=now() where id=${input.id}`,
+    );
+    await rm(sheetFolder(env, input.id), { recursive: true, force: true }).catch(() => {});
+  }
+}
+async function start(db: Db, env: ServiceEnv, token: string) {
+  const [input] = rows<InputRow>(
+    await db.execute(
+      sql`update telegram_workflow_inputs set state='STARTING',updated_at=now() where id=(select i.id from telegram_workflow_inputs i join telegram_connections c on c.bot_key=i.bot_key and c.chat_id=i.chat_id and c.enabled where i.state='READY' and i.media_kind in ('TEXT','VIDEO') and i.bot_key=${hash(token)} order by i.created_at limit 1 for update of i skip locked) returning *`,
+    ),
+  );
+  if (!input) return;
+  try {
+    const ctx = ownerCtx(db, env, input);
+    if (!(await activeOwner(db, input))) throw conflict('Owner access revoked.');
+    const w = await composedExecutor(ctx, input.workflow_id!);
+    if (w.revision !== input.workflow_revision || w.definition.config.research !== 'NONE')
+      throw conflict('Trigger workflow revised or requires paid research.');
+    const run = await startAgentRun(ctx, w.executor_id, false, input.id);
+    if (!run) throw conflict('Workflow not admitted.');
+    await db.execute(
+      sql`update telegram_workflow_inputs set state='STARTED',run_id=${run.id},detail='Workflow accepted. Check Agent Studio for execution.',updated_at=now() where id=${input.id}`,
+    );
+  } catch {
+    await db.execute(
+      sql`update telegram_workflow_inputs set state='BLOCKED',detail='Workflow could not start. Check Agent Studio and provider configuration.',updated_at=now() where id=${input.id}`,
+    );
+  }
+}
+async function notifyInputs(db: Db, token: string, fetcher: Fetcher) {
+  const key = hash(token);
+  const pending = rows<InputRow & { run_state: string | null }>(
+    await db.execute(
+      sql`select i.*,r.state as run_state from telegram_workflow_inputs i join telegram_connections c on c.bot_key=i.bot_key and c.chat_id=i.chat_id and c.enabled left join agent_runs r on r.id=i.run_id and r.org_id=i.org_id and r.owner_id=i.owner_id where i.bot_key=${key} and (not i.acknowledged or ((i.state in ('BLOCKED','STARTED') or (i.state='READY' and i.media_kind in ('IMAGE','AUDIO'))) and i.last_notice is distinct from coalesce(r.state,i.state))) order by i.created_at limit 5`,
+    ),
+  );
+  for (const i of pending) {
+    if (!(await activeOwner(db, i))) continue;
+    const state = i.run_state ?? i.state;
+    // Mark before sending: a lost Telegram response must not cause duplicate messages.
+    const claimed = rows(
+      await db.execute(
+        sql`update telegram_workflow_inputs set acknowledged=true,last_notice=${state} where id=${i.id} and (not acknowledged or last_notice is distinct from ${state}) returning id`,
+      ),
+    );
+    if (!claimed.length) continue;
+    const detail =
+      i.run_state === 'COMPLETED'
+        ? 'Workflow finished. Review its results in Agent Studio and any prepared publishing drafts in Kemokem.'
+        : i.run_state
+          ? 'Workflow status: ' + i.run_state + '.'
+          : i.detail;
+    try {
+      await telegram(
+        token,
+        'sendMessage',
+        { chat_id: i.chat_id, text: ('Kemokem: ' + detail).slice(0, 3850) + '\nRequest ' + i.id.slice(0, 8) },
+        fetcher,
+      );
+    } catch {
+      /* uncertain delivery; do not resend */
+    }
+  }
+}
+export async function runTelegramIntegration(db: Db, env: ServiceEnv, fetcher: Fetcher = fetch) {
+  const token = tokenOf(env);
+  if (!token) return { state: 'NOT_CONFIGURED' };
+  // Interrupted external transfers are not replayed. Started native runs are reconciled by exact input id.
+  await db.execute(
+    sql`update telegram_workflow_inputs i set state='STARTED',run_id=r.id,detail='Recovered accepted workflow.',updated_at=now() from agent_runs r where i.state='STARTING' and r.org_id=i.org_id and r.owner_id=i.owner_id and r.snapshot->>'telegramInputId'=i.id::text`,
+  );
+  await db.execute(
+    sql`update telegram_workflow_inputs set state='BLOCKED',detail='Interrupted preparation or admission; inspect original operation before retrying.',updated_at=now() where state in ('PREPARING','STARTING') and updated_at<now()-interval '10 minutes' and bot_key=${hash(token)}`,
+  );
+  const received = await poll(db, env, token, fetcher);
+  await notifyInputs(db, token, fetcher);
+  await prepare(db, env, token, fetcher);
+  await start(db, env, token);
+  await notifyInputs(db, token, fetcher);
+  return { received };
+}

@@ -1,0 +1,72 @@
+import type { FastifyInstance } from 'fastify';
+import { z } from 'zod';
+import {
+  beginTelegramPairing,
+  disconnectTelegram,
+  telegramStatus,
+  telegramTriggerInput,
+  saveTelegramTrigger,
+  removeTelegramTrigger,
+} from '@creatoros/services';
+import { makeRouter, type AppDeps } from '../http';
+
+export function registerTelegramWorkflows(app: FastifyInstance, deps: AppDeps) {
+  const route = makeRouter(app, deps),
+    base = '/integrations/telegram';
+  route(
+    { method: 'GET', url: base, tag: 'Integrations', summary: 'Telegram workflow status', role: 'OWNER' },
+    async ({ ctx, reply }) => {
+      reply.header('cache-control', 'no-store');
+      return telegramStatus(ctx);
+    },
+  );
+  route(
+    {
+      method: 'POST',
+      url: base + '/pair',
+      tag: 'Integrations',
+      summary: 'Start private Telegram pairing',
+      role: 'OWNER',
+      rateLimit: { max: 5, timeWindow: '1 minute' },
+      body: z.object({}).strict(),
+    },
+    async ({ ctx, reply }) => {
+      reply.header('cache-control', 'no-store');
+      return beginTelegramPairing(ctx);
+    },
+  );
+  route(
+    {
+      method: 'POST',
+      url: base + '/disconnect',
+      tag: 'Integrations',
+      summary: 'Disconnect Telegram bot',
+      role: 'OWNER',
+      body: z.object({}).strict(),
+    },
+    async ({ ctx }) => disconnectTelegram(ctx),
+  );
+  route(
+    {
+      method: 'POST',
+      url: base + '/triggers',
+      tag: 'Integrations',
+      summary: 'Save a Telegram trigger bound to a workflow revision',
+      role: 'OWNER',
+      body: telegramTriggerInput,
+    },
+    async ({ ctx, body }) => saveTelegramTrigger(ctx, body),
+  );
+  route(
+    {
+      method: 'POST',
+      url: base + '/triggers/:id/remove',
+      tag: 'Integrations',
+      summary: 'Remove Telegram trigger',
+      role: 'OWNER',
+      params: z.object({ id: z.uuid() }),
+      body: z.object({}).strict(),
+    },
+    async ({ ctx, params }) => removeTelegramTrigger(ctx, params.id),
+  );
+}

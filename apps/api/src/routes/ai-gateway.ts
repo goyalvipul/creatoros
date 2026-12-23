@@ -545,7 +545,7 @@ export function aiGatewayRoutes(app: FastifyInstance, deps: AppDeps) {
           title: 'ChatGPT approval required',
           body: 'A connector request needs your review within 30 minutes.',
           severity: 'CRITICAL',
-          deepLink: '/integrations?approval=' + created.id,
+          deepLink: '/today?approval=' + created.id,
           sourceType: 'ai_gateway_request',
           sourceId: created.id,
         });

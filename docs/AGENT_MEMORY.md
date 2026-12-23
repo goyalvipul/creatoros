@@ -1,3 +1,5 @@
+> Integration activity UI: Settings → System → Activity log filters Telegram and ChatGPT with paged owner-only history. Pending ChatGPT approvals appear at the top of Today; old integration approval links redirect. No migration.
+
 > Telegram text-then-video candidate: migration 0092 adds a 10-minute owner-scoped pending MP4 request for enabled VIDEO commands, with /cancel and revision checks. Deploy API and worker after migration and verify a paired private-chat run. No live generation or publishing performed.
 
 > Reference analysis candidate: see [Telegram workflow ingress](TELEGRAM_WORKFLOW_INGRESS.md) for Windows worker setup, analysis-only behavior, limits and release checks. Live Windows acceptance remains pending.

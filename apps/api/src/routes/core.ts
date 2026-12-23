@@ -406,6 +406,48 @@ export function coreRoutes(app: FastifyInstance, deps: AppDeps) {
     },
     ({ ctx, query }) => listAudit(ctx, query),
   );
+  route(
+    {
+      method: 'GET',
+      url: '/system/integration-activity',
+      tag: 'Settings',
+      summary: 'Page through Telegram or ChatGPT activity',
+      role: 'OWNER',
+      query: z.object({
+        source: z.enum(['telegram', 'chatgpt']),
+        offset: z.coerce.number().int().min(0).max(10_000_000).default(0),
+      }),
+    },
+    async ({ ctx, query, reply }) => {
+      reply.header('cache-control', 'no-store');
+      // Only return owner-scoped operational history. Exclude credentials and request inputs.
+      const history =
+        query.source === 'telegram'
+          ? sql`select id::text as id,'telegram' as kind,command as label,state as status,
+              detail,null::jsonb as result,analysis_only as "analysisOnly",created_at
+              from telegram_workflow_inputs where org_id=${ctx.orgId} and owner_id=${ctx.userId}
+              union all
+              select id::text as id,'audit' as kind,action as label,actor_type as status,
+                null::text as detail,null::jsonb as result,false as "analysisOnly",at as created_at
+              from audit_events where org_id=${ctx.orgId} and action like 'telegram.%'`
+          : sql`select id::text as id,'gateway' as kind,operation as label,
+              case when status='PENDING' and expires_at<=now() then 'EXPIRED' else status end as status,
+              null::text as detail,result,false as "analysisOnly",created_at
+              from ai_gateway_requests where org_id=${ctx.orgId}
+              union all
+              select id::text as id,'task' as kind,task_type as label,state as status,
+              coalesce(error_code,progress::text) as detail,result,false as "analysisOnly",created_at
+              from agent_tasks where org_id=${ctx.orgId} and owner_id=${ctx.userId}
+              union all
+              select id::text as id,'audit' as kind,action as label,actor_type as status,
+                null::text as detail,null::jsonb as result,false as "analysisOnly",at as created_at
+              from audit_events where org_id=${ctx.orgId} and action like 'ai_gateway.%'`;
+      const result = await ctx.db.execute(sql`select * from (${history}) activity
+        order by created_at desc,id desc,kind desc limit 51 offset ${query.offset}`);
+      const items = (result as { rows: unknown[] }).rows;
+      return { items: items.slice(0, 50), hasMore: items.length > 50 };
+    },
+  );
   route({ method: 'GET', url: '/demo', tag: 'Settings', summary: 'Is demo data loaded?' }, ({ ctx }) =>
     demoStatus(ctx),
   );

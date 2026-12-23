@@ -145,42 +145,55 @@ export function McpEventsCard() {
               {sendError}
             </p>
           )}
-          <details>
-            <summary className="cursor-pointer text-sm">Diagnostic execution history</summary>
-            {data.history.length === 0 && <p className="text-sm text-muted">No diagnostic requests.</p>}
-            {data.history.map((item) => (
-              <div key={item.id} className="mt-2 break-all text-xs">
-                <p>
-                  {item.id} ·{' '}
-                  {item.completedAt
-                    ? 'Completed'
-                    : item.failedAt
-                      ? 'Failed'
-                      : item.deliveredAt
-                        ? 'Awaiting acknowledgement'
-                        : item.dispatchedAt
-                          ? 'Dispatched'
-                          : 'Queued'}
-                </p>
-                <p>
-                  Created {stamp(item.createdAt)} · Dispatched {stamp(item.dispatchedAt)} · Delivered{' '}
-                  {stamp(item.deliveredAt)}
-                </p>
-                <p>
-                  Acknowledged {stamp(item.acknowledgedAt)} · Completed {stamp(item.completedAt)} · Attempts{' '}
-                  {item.attempts}
-                </p>
-                {item.errorCode && (
-                  <p className="text-bad">
-                    {item.errorCode}
-                    {item.httpStatus ? ` (HTTP ${item.httpStatus})` : ''}
-                  </p>
-                )}
-              </div>
-            ))}
-          </details>
         </>
       )}
     </section>
+  );
+}
+
+export function McpDiagnosticHistory() {
+  const { data, error } = useApi<{ history: Diagnostic[] }>(path);
+  if (error)
+    return (
+      <p role="alert" className="text-sm text-bad">
+        {error.message}
+      </p>
+    );
+  if (!data) return <p className="text-sm text-muted">Loading diagnostics…</p>;
+  return (
+    <div className="space-y-2">
+      <h3 className="font-semibold">Diagnostic execution history</h3>
+      {data.history.length === 0 && <p className="text-sm text-muted">No diagnostic requests.</p>}
+      {data.history.map((item) => (
+        <div key={item.id} className="mt-2 break-all text-xs">
+          <p>
+            {item.id} ·{' '}
+            {item.completedAt
+              ? 'Completed'
+              : item.failedAt
+                ? 'Failed'
+                : item.deliveredAt
+                  ? 'Awaiting acknowledgement'
+                  : item.dispatchedAt
+                    ? 'Dispatched'
+                    : 'Queued'}
+          </p>
+          <p>
+            Created {stamp(item.createdAt)} · Dispatched {stamp(item.dispatchedAt)} · Delivered{' '}
+            {stamp(item.deliveredAt)}
+          </p>
+          <p>
+            Acknowledged {stamp(item.acknowledgedAt)} · Completed {stamp(item.completedAt)} · Attempts{' '}
+            {item.attempts}
+          </p>
+          {item.errorCode && (
+            <p className="text-bad">
+              {item.errorCode}
+              {item.httpStatus ? ` (HTTP ${item.httpStatus})` : ''}
+            </p>
+          )}
+        </div>
+      ))}
+    </div>
   );
 }

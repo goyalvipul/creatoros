@@ -16,7 +16,6 @@ import {
 } from '@/components/ui';
 import { AiGatewayCard } from '@/components/ai-gateway-card';
 import { TelegramWorkflowsCard } from '@/components/telegram-workflows-card';
-import { AiGatewayApprovals } from '@/components/ai-gateway-approvals';
 import { IdentityLink } from '@/components/identity-link';
 import { post, refresh, useApi } from '@/lib/api';
 import { ago, title as titleCase } from '@/lib/format';
@@ -97,6 +96,11 @@ export default function IntegrationsPage() {
   useEffect(() => {
     setOrigin(window.location.origin);
     const q = new URLSearchParams(window.location.search);
+    const approval = q.get('approval');
+    if (approval) {
+      window.location.replace('/today?approval=' + encodeURIComponent(approval));
+      return;
+    }
     const names = (q.get('focus') ?? '')
       .split(',')
       .map((name) => name.trim())
@@ -124,7 +128,6 @@ export default function IntegrationsPage() {
         title="Integrations"
         subtitle="Everything is optional. A connection only shows as connected after the provider confirms it; missing pieces are listed so you know exactly what to do."
       />
-      <AiGatewayApprovals />
       {result && (
         <Notice
           dismissible

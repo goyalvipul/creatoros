@@ -4,6 +4,7 @@ import { useRouter } from 'next/navigation';
 import { Suspense, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { useMe } from '@/components/shell';
+import { IntegrationActivity } from '@/components/integration-activity';
 import {
   ActionButton,
   Async,
@@ -1185,7 +1186,15 @@ function System() {
   const health = useApi<any>('/system/health', { refreshInterval: 15_000 });
   const worker = useApi<any>('/system/worker', { refreshInterval: 15_000 });
   const [objectType, setObjectType] = useState('');
-  const audit = useApi<any[]>('/audit', { query: { objectType: objectType || undefined, limit: 100 } });
+  const source =
+    objectType === 'integration:telegram'
+      ? 'telegram'
+      : objectType === 'integration:chatgpt'
+        ? 'chatgpt'
+        : null;
+  const audit = useApi<any[]>(source ? null : '/audit', {
+    query: { objectType: objectType || undefined, limit: 100 },
+  });
   return (
     <div className="space-y-4">
       <Card>
@@ -1226,24 +1235,30 @@ function System() {
                 values={['project', 'deal', 'invoice', 'publication', 'device', 'backup', 'organization']}
                 none="All activity"
               />
+              <option value="integration:telegram">Telegram</option>
+              <option value="integration:chatgpt">ChatGPT</option>
             </Select>
           }
         >
           Activity log
         </CardTitle>
-        <Async res={audit} empty={<p className="text-sm text-muted">No activity.</p>}>
-          {(rows) => (
-            <ul className="divide-y divide-border text-sm">
-              {rows.map((a) => (
-                <li key={a.id} className="flex flex-wrap gap-x-3 py-1.5">
-                  <span className="font-mono text-xs">{a.action}</span>
-                  <span className="text-muted">{a.actorType}</span>
-                  <span className="ml-auto text-xs text-muted">{when(a.at)}</span>
-                </li>
-              ))}
-            </ul>
-          )}
-        </Async>
+        {source ? (
+          <IntegrationActivity key={source} source={source} />
+        ) : (
+          <Async res={audit} empty={<p className="text-sm text-muted">No activity.</p>}>
+            {(rows) => (
+              <ul className="divide-y divide-border text-sm">
+                {rows.map((a) => (
+                  <li key={a.id} className="flex flex-wrap gap-x-3 py-1.5">
+                    <span className="font-mono text-xs">{a.action}</span>
+                    <span className="text-muted">{a.actorType}</span>
+                    <span className="ml-auto text-xs text-muted">{when(a.at)}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Async>
+        )}
       </Card>
       <KV items={[['Version', process.env.NEXT_PUBLIC_APP_VERSION ?? '1.0.0']]} />
     </div>

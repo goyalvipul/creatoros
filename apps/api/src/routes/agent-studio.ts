@@ -262,7 +262,7 @@ export function registerAgentStudio(app: FastifyInstance, deps: AppDeps) {
       method: 'POST',
       url: base + '/parallel-reads',
       tag: 'AI Gateway',
-      summary: 'Allow separately scoped local read-only access in exclusive mode',
+      summary: 'Allow separately scoped local read-only access alongside hosted mode',
       role: 'OWNER',
       body: z.object({ enabled: z.boolean() }).strict(),
     },
@@ -272,13 +272,13 @@ export function registerAgentStudio(app: FastifyInstance, deps: AppDeps) {
         const found = rows(
           await tx.execute(sql`
         update ai_gateway_connections set agent_parallel_reads=${body.enabled} where org_id=${ctx.orgId}
-        and hosted_owner=${ctx.userId} and not agent_parallel_control and (not ${body.enabled} or (agent_exclusive and enabled and mode='hosted'
+        and hosted_owner=${ctx.userId} and not agent_parallel_control and (not ${body.enabled} or (enabled and mode='hosted'
           and local_hash is not null and local_owner=${ctx.userId})) returning org_id
       `),
         );
         if (!found.length)
           throw conflict(
-            'Exclusive hosted execution and a separately configured local credential owned by you are required.',
+            'Hosted connection and a separately configured local credential owned by you are required.',
           );
         await audit(
           { ...ctx, db: tx },
@@ -295,7 +295,7 @@ export function registerAgentStudio(app: FastifyInstance, deps: AppDeps) {
       method: 'POST',
       url: base + '/parallel-control',
       tag: 'AI Gateway',
-      summary: 'Allow separately scoped interactive production during exclusive hosted execution',
+      summary: 'Allow separately scoped interactive production alongside hosted execution',
       role: 'OWNER',
       body: z.object({ enabled: z.boolean() }).strict(),
     },
@@ -307,14 +307,14 @@ export function registerAgentStudio(app: FastifyInstance, deps: AppDeps) {
             update ai_gateway_connections
             set agent_parallel_control=${body.enabled},agent_parallel_reads=false
             where org_id=${ctx.orgId} and hosted_owner=${ctx.userId}
-            and (not ${body.enabled} or (agent_exclusive and enabled and mode='hosted'
+            and (not ${body.enabled} or (enabled and mode='hosted'
               and local_hash is not null and local_owner=${ctx.userId}))
             returning org_id
           `),
         );
         if (!found.length)
           throw conflict(
-            'Exclusive hosted execution and a separately configured local credential owned by you are required.',
+            'Hosted connection and a separately configured local credential owned by you are required.',
           );
         if (!body.enabled)
           await tx.execute(sql`

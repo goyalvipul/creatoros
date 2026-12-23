@@ -123,6 +123,10 @@ it('pairs owner only, rejects cross-tenant bot reuse, deduplicates update delive
   expect(result.rows[0]).toMatchObject({ chat_id: '17', pairing_hash: null });
   expect(String(result.rows[0]?.next_offset)).toBe('5');
   expect(fetcher.mock.calls.filter(([url]) => String(url).endsWith('/sendMessage'))).toHaveLength(2);
+  const board = await api.call('GET', '/api/v1/integrations/ai-gateway/agent-studio', { cookie });
+  expect(board.status).toBe(200);
+  expect(board.body.data.telegramRequests).toEqual([]);
+
   expect((await api.call('POST', root + '/disconnect', { cookie, body: {} })).status).toBe(200);
   fetcher.mockClear();
   await runTelegramIntegration(fresh.handle.db, env, fetcher);

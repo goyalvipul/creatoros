@@ -98,6 +98,17 @@ export function registerAgentStudio(app: FastifyInstance, deps: AppDeps) {
     production_run_id as "productionRunId",plan_id as "planId",job_id as "jobId",file_id as "fileId",created_at as "createdAt",updated_at as "updatedAt",jsonb_path_query_array(snapshot, '$.config.dag[*].id') as "stageOrder"
     from agent_runs where org_id=${ctx.orgId} and owner_id=${ctx.userId} order by created_at desc limit 100`),
         ),
+        telegramRequests: rows(
+          await ctx.db.execute(sql`select i.id,i.command,i.media_kind as "mediaKind",i.state,i.detail,
+            i.run_id as "runId",i.created_at as "createdAt",a.name as "workflowName",
+            r.state as "runState",r.detail as "runDetail"
+            from telegram_workflow_inputs i
+            left join composed_workflows w on w.id=i.workflow_id and w.org_id=i.org_id and w.owner_id=i.owner_id
+            left join agent_definitions a on a.id=w.executor_id and a.org_id=i.org_id and a.owner_id=i.owner_id
+            left join agent_runs r on r.id=i.run_id and r.org_id=i.org_id and r.owner_id=i.owner_id
+            where i.org_id=${ctx.orgId} and i.owner_id=${ctx.userId} and i.workflow_id is not null
+            order by i.created_at desc limit 50`),
+        ),
         usage: rows(
           await ctx.db
             .execute(sql`select r.agent_id as "agentId",count(*)::int as tasks,count(*) filter(where t.task_type='IMAGE_GENERATION')::int as images,

@@ -6,11 +6,13 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import {
   isPendingVideoReply,
+  telegramAdmissionFailure,
   normalizeTelegramCommand,
   parseTelegramMessage,
   downloadTelegramVideo,
   telegramTriggerInput,
 } from './telegram-workflows';
+import { conflict } from './types';
 import { candidateCuts, parseMotion, prepareTelegramVideo } from './telegram-reference';
 
 const msg = { message_id: 1, date: 123, chat: { id: 17, type: 'private' }, from: { id: 17, is_bot: false } };
@@ -40,6 +42,12 @@ describe('Telegram workflow boundaries', () => {
     ).toBe(false);
     expect(isPendingVideoReply(parseTelegramMessage({ ...msg, text: 'create workout' })!)).toBe(false);
     expect(isPendingVideoReply(parseTelegramMessage({ ...msg, photo: [{ file_id: 'photo' }] })!)).toBe(false);
+  });
+  it('reports safe admission errors without exposing unexpected errors', () => {
+    expect(telegramAdmissionFailure(conflict('Exclusive execution is required.'))).toBe(
+      'Workflow admission: Exclusive execution is required.',
+    );
+    expect(telegramAdmissionFailure(new Error('secret-token'))).not.toContain('secret-token');
   });
   it('requires reference rights for a video trigger', () => {
     const base = {

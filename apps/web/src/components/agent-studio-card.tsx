@@ -139,6 +139,18 @@ export type Run = {
   fileId: string | null;
 };
 export type Board = {
+  telegramRequests?: {
+    id: string;
+    command: string;
+    mediaKind: string;
+    state: string;
+    detail: string;
+    runId: string | null;
+    runState: string | null;
+    runDetail: string | null;
+    workflowName: string | null;
+    createdAt: string;
+  }[];
   nodeRuns: {
     runId: string;
     videoIndex: number;

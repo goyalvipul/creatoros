@@ -1,3 +1,4 @@
+import { canRerunFromStart } from './workflow-rerun-policy';
 import { sourceManifestSchema } from './telegram-reference';
 import { verifyReferenceImage } from './reference-image';
 import { effectiveCreatorProduction, resolveCreatorProduction } from './creator-identity';
@@ -118,6 +119,7 @@ type Snapshot = {
   preparedAudio?: { videoIndex: number; audioFileId: string; durationSec?: number };
   preparedReference?: { videoIndex: number; videoId: string; fileId: string };
   trigger?: { runId: string; state: string; detail: string | null };
+  rerunOf?: string;
   telegramInputId?: string;
   telegramSource?: {
     duration: number;
@@ -671,7 +673,13 @@ export async function preflightAgentRun(ctx: Ctx, id: string) {
     revision: definition.revision,
   };
 }
-export async function startAgentRun(ctx: Ctx, id: string, scheduled = false, telegramInputId?: string) {
+export async function startAgentRun(
+  ctx: Ctx,
+  id: string,
+  scheduled = false,
+  telegramInputId?: string,
+  rerunOf?: string,
+) {
   return ctx.db.transaction(async (tx) => {
     const scoped = { ...ctx, db: tx };
     await lockOrg(scoped);
@@ -683,6 +691,21 @@ export async function startAgentRun(ctx: Ctx, id: string, scheduled = false, tel
     if (!a) throw notFound('Agent');
     const rawConfig = agentConfigSchema.parse(a.config);
     let telegramSource: Snapshot['telegramSource'];
+    let sourceInputId = telegramInputId;
+    if (rerunOf) {
+      if (scheduled || telegramInputId) throw badRequest('A rerun must be an explicit owner action.');
+      const [previous] = rows<Run>(
+        await tx.execute(sql`select * from agent_runs where id=${rerunOf} and agent_id=${id}
+          and org_id=${ctx.orgId} and owner_id=${ctx.userId} for update`),
+      );
+      if (!previous) throw notFound('Agent run');
+      if (!canRerunFromStart(previous.state))
+        throw conflict('Finish or stop the original run before starting over.');
+      if (previous.brand_id !== rawConfig.brandId)
+        throw conflict('The workflow creator changed. Start a new run from the workflow instead.');
+      telegramSource = previous.snapshot.telegramSource;
+      sourceInputId = previous.snapshot.telegramInputId;
+    }
     if (telegramInputId) {
       if (scheduled) throw badRequest('Telegram is a manual event, not a scheduled run.');
       const [existing] = rows<Run>(
@@ -853,7 +876,8 @@ export async function startAgentRun(ctx: Ctx, id: string, scheduled = false, tel
       },
       videoIndex: 1,
       trigger,
-      telegramInputId,
+      rerunOf,
+      telegramInputId: sourceInputId,
       telegramSource,
     };
     const [run] = rows<Run>(
@@ -869,6 +893,7 @@ export async function startAgentRun(ctx: Ctx, id: string, scheduled = false, tel
       agentId: id,
       slot,
       scheduled,
+      rerunOf,
     });
     return admitted;
   });
@@ -2799,5 +2824,80 @@ export async function retryAgentStage(ctx: Ctx, runId: string, taskId: string) {
       recovered,
     });
     return { runId, requestId: newTaskId, recovered };
+  });
+}
+
+/** Start a new run with the current saved workflow, leaving the original history intact. */
+export async function rerunAgentFromStart(ctx: Ctx, runId: string) {
+  const [run] = rows<{ agent_id: string }>(
+    await ctx.db.execute(sql`select agent_id from agent_runs
+      where id=${runId} and org_id=${ctx.orgId} and owner_id=${ctx.userId}`),
+  );
+  if (!run) throw notFound('Agent run');
+  return startAgentRun(ctx, run.agent_id, false, undefined, runId);
+}
+
+/** Requeue one blocked native operation after the owner has inspected its original output. */
+export async function retryNativeWorkflowStep(ctx: Ctx, runId: string, jobId: string) {
+  return ctx.db.transaction(async (tx) => {
+    const scoped = { ...ctx, db: tx };
+    await lockOrg(scoped);
+    const [run] = rows<Run>(
+      await tx.execute(sql`select * from agent_runs
+      where id=${runId} and org_id=${ctx.orgId} and owner_id=${ctx.userId} for update`),
+    );
+    if (!run) throw notFound('Agent run');
+    if (run.state !== 'BLOCKED') throw conflict('Only a blocked run can retry a native step.');
+    if (!(await isolated(scoped, run.snapshot.config.subscriptionId)))
+      throw conflict('Reconnect exclusive production first.');
+    if (
+      !rows(
+        await tx.execute(
+          sql`select id from agent_definitions where id=${run.agent_id} and archived_at is null`,
+        ),
+      ).length
+    )
+      throw conflict('Workflow is deleted.');
+    if (
+      rows(
+        await tx.execute(sql`select id from agent_runs where org_id=${ctx.orgId} and id<>${runId}
+      and state in ('ACTIVE','PAUSED') and (agent_id=${run.agent_id}
+      or (${!!run.production_run_id} and brand_id=${run.brand_id} and production_run_id is not null))`),
+      ).length
+    )
+      throw conflict('Wait for the other active execution before retrying.');
+    const [job] = rows<{ id: string; node_id: string; video_index: number }>(
+      await tx.execute(sql`select id,node_id,video_index from workflow_native_jobs
+        where id=${jobId} and run_id=${runId} and state='BLOCKED' for update`),
+    );
+    if (!job) throw conflict('Choose a blocked native step.');
+    if (
+      rows(
+        await tx.execute(sql`select id from agent_tasks t where agent_run_id=${runId}
+      and state<>'COMPLETED' and not exists(select 1 from agent_task_retries x where x.old_task_id=t.id)`),
+      ).length
+    )
+      throw conflict('Resolve other unfinished hosted tasks first.');
+    if (
+      rows(
+        await tx.execute(sql`select id from workflow_native_jobs where run_id=${runId}
+      and id<>${jobId} and state in ('BLOCKED','RUNNING','QUEUED')`),
+      ).length
+    )
+      throw conflict('Resolve other unfinished native steps first.');
+    await renewAgentReservation(scoped, runId);
+    if (run.production_run_id) await controlProductionRun(scoped, run.production_run_id, 'resume');
+    await tx.execute(sql`update workflow_native_jobs set state='QUEUED',cancel_requested=false,
+      started_at=null,finished_at=null,output=null,detail='Owner requested retry after inspection.',updated_at=now()
+      where id=${jobId}`);
+    await tx.execute(sql`update workflow_node_runs set state='PENDING',output=null,finished_at=null,
+      detail='Owner requested retry.',updated_at=now()
+      where run_id=${runId} and video_index=${job.video_index} and node_id=${job.node_id} and state='BLOCKED'`);
+    await tx.execute(sql`update agent_runs set state='ACTIVE',detail='Owner retried native step.',updated_at=now()
+      where id=${runId}`);
+    await tx.execute(sql`insert into agent_run_events(run_id,state,stage,detail)
+      values(${runId},'ACTIVE',${run.stage},${'Owner retried native step: ' + jobId})`);
+    await audit(scoped, 'agent.native.recover', { type: 'agent_run', id: runId }, undefined, { jobId });
+    return { runId, jobId };
   });
 }

@@ -603,4 +603,3 @@ UGC per-shot queue UX: read the server run and queue to display exact shot-speci
 ### UGC original product acquisition
 
 Missing original product photos with supplied direct HTTPS image URLs now enter the same durable asset queue, including dependencies of existing waiting jobs. The worker retrieves supported image bytes, imports via the configured upload root and records the actual source URL without claiming rights or independently verified SKU. Failed sources require explicit correction/requeue. No migration; deploy matching API and worker after tests.
-

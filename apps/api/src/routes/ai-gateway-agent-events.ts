@@ -216,7 +216,10 @@ export function registerAgentEvents(
   app.post(prefix + 'fail', options, async (req) => {
     const a = await auth(req, 'fail');
     const p = agentTaskFail.extend({ principal }).strict().parse(req.body);
-    return envelope(req, await failAgentTask(a, p.principal, p.requestId, p.claimToken, p.code, p.detail));
+    return envelope(
+      req,
+      await failAgentTask(a, p.principal, p.requestId, p.claimToken, p.code, p.detail, p.previewFileId),
+    );
   });
   app.post(prefix + 'status', options, async (req) => {
     const a = await auth(req, 'status');

@@ -647,7 +647,7 @@ function RunDetail({
                           Retry or recover this step
                         </Button>
                       )}
-                    {t.state === 'COMPLETED' && (
+                    {['COMPLETED', 'FAILED', 'TIMED_OUT'].includes(t.state) && (
                       <ScenePreview
                         result={t.result}
                         brandId={data.agents.find((a) => a.id === run.agentId)?.config.brandId ?? null}

@@ -1990,7 +1990,9 @@ function GeneratedScenePreview({ result, brandId }: { result: unknown; brandId: 
   const [message, setMessage] = useState('');
   if (!result || typeof result !== 'object') return null;
   const row = result as Record<string, unknown>;
-  const fileId = row.fileId;
+  const previewFileId = row.previewFileId;
+  const fileId = row.fileId ?? previewFileId;
+  const isPreview = typeof row.fileId !== 'string' && typeof previewFileId === 'string';
   if (
     row.taskType !== 'IMAGE_GENERATION' ||
     typeof fileId !== 'string' ||
@@ -2003,11 +2005,16 @@ function GeneratedScenePreview({ result, brandId }: { result: unknown; brandId: 
         <ImageThumb fileId={fileId} />
       </div>
       <div className="min-w-0 space-y-2">
-        <h5 className="text-sm font-medium">Generated scene image</h5>
+        <h5 className="text-sm font-medium">{isPreview ? 'QA candidate image' : 'Generated scene image'}</h5>
         <p className="text-xs text-muted">
-          Generated project asset. It is not automatically a canonical identity reference.
+          {isPreview
+            ? 'Shown for QA only. This candidate failed or is still awaiting acceptance; it is not a final run output.'
+            : 'Generated project asset. It is not automatically a canonical identity reference.'}
         </p>
         {typeof row.description === 'string' && <p className="break-words text-sm">{row.description}</p>}
+        {typeof row.evidence === 'string' && isPreview && (
+          <p className="break-words text-xs text-bad">QA note: {row.evidence}</p>
+        )}
         <a
           className="text-xs underline"
           href={'/api/v1/files/' + fileId + '/stream'}
@@ -2016,7 +2023,7 @@ function GeneratedScenePreview({ result, brandId }: { result: unknown; brandId: 
         >
           Open original image
         </a>
-        {brandId && (
+        {brandId && !isPreview && (
           <details>
             <summary className="cursor-pointer text-xs font-medium">Approve for future reuse</summary>
             <div className="space-y-2 pt-2">

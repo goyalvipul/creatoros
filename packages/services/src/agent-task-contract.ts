@@ -462,6 +462,10 @@ export const agentTaskFail = agentTaskClaim
       'UNKNOWN',
     ]),
     detail: z.string().trim().min(1).max(2000),
+    // A generated image may fail independent QA after it has been uploaded to the
+    // dedicated review root. Keep that candidate visible in the run log without
+    // treating it as the accepted task result.
+    previewFileId: uuid.nullable().optional(),
   })
   .strict();
 export function validateAgentResult(input: AgentTaskInput, result: unknown): AgentTaskResult {

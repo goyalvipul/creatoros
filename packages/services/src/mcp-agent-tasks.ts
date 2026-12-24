@@ -565,6 +565,7 @@ export async function withAgentTask<T>(
   principal: string,
   requestId: string,
   fn: (db: Executor, task: AgentTask) => Promise<T>,
+  options: { allowInactiveRun?: boolean } = {},
 ) {
   return auth.ctx.db.transaction(async (tx) => {
     await checkAgentConnection(tx, auth);
@@ -580,7 +581,12 @@ export async function withAgentTask<T>(
     `),
     );
     if (!task) throw notFound('Agent task');
-    if (task.run_state && !['ACTIVE', 'PAUSED'].includes(task.run_state) && task.state !== 'COMPLETED')
+    if (
+      !options.allowInactiveRun &&
+      task.run_state &&
+      !['ACTIVE', 'PAUSED'].includes(task.run_state) &&
+      task.state !== 'COMPLETED'
+    )
       throw conflict('Assigned run is no longer active.');
     return fn(tx, task);
   });
@@ -797,15 +803,55 @@ export async function failAgentTask(
   token: string,
   code: string,
   detail: string,
+  previewFileId?: string | null,
 ) {
-  return withAgentTask(auth, principal, requestId, async (db, task) => {
-    assertAgentClaim(task, token);
-    await db.execute(sql`update agent_tasks set state='FAILED',error_code=${code},progress=${detail},
-      terminal_at=now(),lease_until=null where id=${requestId}`);
-    if (code === 'CAPABILITY_UNAVAILABLE')
-      await capabilityEvidence(db, requestId, task.task_type, 'UNAVAILABLE');
-    return { requestId, state: 'FAILED' };
-  });
+  return withAgentTask(
+    auth,
+    principal,
+    requestId,
+    async (db, task) => {
+      assertAgentClaim(task, token);
+      if (previewFileId) {
+        if (task.task_type !== 'IMAGE_GENERATION' || !task.upload_request_id)
+          throw badRequest('Preview images are only supported for image-generation tasks.');
+        const [proof] = rows<{ file_id: string }>(
+          await db.execute(sql`
+            select f.id as file_id
+            from ai_gateway_requests q
+            join file_instances f on f.id=${previewFileId} and f.org_id=q.org_id
+            where q.id=${task.upload_request_id} and q.org_id=${auth.ctx.orgId}
+              and q.mode='hosted' and q.credential_hash=${auth.hash}
+              and q.operation='media.prepareImageUpload' and q.status='COMPLETED' and q.policy_authorized
+              and q.result->>'uploadState'='COMPLETE'
+              and q.result->'output'->>'fileId'=f.id::text
+              and q.input->>'brandId'=${task.brand_id}
+              and q.input->>'projectId'=${task.project_id}
+              and q.input->>'rootId'=${task.upload_root_id}
+              and f.archived_at is null and f.availability='AVAILABLE'
+              and f.file_type::text='IMAGE' and f.size>0
+          `),
+        );
+        if (!proof) throw conflict('Preview image is not a verified task upload.');
+      }
+      const failureResult =
+        previewFileId && task.task_type === 'IMAGE_GENERATION'
+          ? JSON.stringify({
+              taskType: 'IMAGE_GENERATION',
+              previewFileId,
+              evidence: detail,
+              failureCode: code,
+            })
+          : null;
+      await db.execute(sql`
+        update agent_tasks set state='FAILED',error_code=${code},progress=${detail},
+          result=${failureResult}::jsonb,terminal_at=now(),lease_until=null where id=${requestId}
+      `);
+      if (code === 'CAPABILITY_UNAVAILABLE')
+        await capabilityEvidence(db, requestId, task.task_type, 'UNAVAILABLE');
+      return { requestId, state: 'FAILED' };
+    },
+    { allowInactiveRun: true },
+  );
 }
 
 type Delivery = {

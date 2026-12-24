@@ -21,7 +21,7 @@ const MAX_SOCIAL_VIDEO_BYTES = 300 * 1024 * 1024;
 
 /** Parse one Instagram or Facebook video link from a Telegram message. */
 export function parseSocialVideoLink(text: string) {
-  const matches = text.match(/https?:\\/\\/[^\\s<>]+/gi) ?? [];
+  const matches = text.match(/https?:\/\/[^\s<>]+/gi) ?? [];
   if (matches.length !== 1) return { url: null, commandText: text };
   const candidate = matches[0]!.replace(/[),.!?;]+$/, '');
   try {

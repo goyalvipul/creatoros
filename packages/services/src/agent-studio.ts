@@ -55,6 +55,8 @@ import {
 import {
   approvedAgentAssets,
   imageFingerprint,
+  referenceFingerprint,
+  matchesReferenceFingerprint,
   isApprovedAgentAsset,
   isRunImage,
   missingAgentCapabilities,
@@ -820,7 +822,7 @@ export async function startAgentRun(
         ...(telegramSource ? [telegramSource.sourceImageId] : []),
       ])) {
         try {
-          referenceFingerprints[ref] = await imageFingerprint(tx, ctx.orgId, ref);
+          referenceFingerprints[ref] = await referenceFingerprint(tx, ctx.orgId, ref);
         } catch (e) {
           if (!(e instanceof AppError) || e.code !== 'NOT_FOUND') throw e;
           throw conflict(
@@ -1174,11 +1176,15 @@ async function sceneAssets(ctx: Ctx, r: Run, prepare: boolean): Promise<Prepared
   )
     throw conflict('LTX requires one consolidated SCENE image for every segment of this render.');
   for (const ref of refs) {
-    const fingerprint = await imageFingerprint(ctx.db, ctx.orgId, ref);
-    if (r.snapshot.referenceFingerprints?.[ref] && r.snapshot.referenceFingerprints[ref] !== fingerprint)
-      throw conflict(
-        'Canonical creator reference changed after run admission. Stop and review the creator profile.',
-      );
+    const expected = r.snapshot.referenceFingerprints?.[ref];
+    if (expected && !(await matchesReferenceFingerprint(ctx.db, ctx.orgId, ref, expected))) {
+      if (r.snapshot.referenceFileIds.includes(ref))
+        throw conflict('Canonical creator reference changed after run admission. Review the creator profile.');
+      if (r.snapshot.telegramSource?.sourceImageId === ref)
+        throw conflict('Telegram style reference changed after run admission. Review the extracted frame.');
+      throw conflict('Selected style reference changed after run admission. Review the workflow references.');
+    }
+    const fingerprint = expected ?? (await referenceFingerprint(ctx.db, ctx.orgId, ref));
     if (!r.snapshot.referenceFingerprints?.[ref]) {
       await ctx.db.execute(sql`update agent_runs set snapshot=jsonb_set(snapshot,'{referenceFingerprints}',
         coalesce(snapshot->'referenceFingerprints','{}'::jsonb)||${JSON.stringify({ [ref]: fingerprint })}::jsonb)

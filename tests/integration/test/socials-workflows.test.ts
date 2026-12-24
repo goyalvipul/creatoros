@@ -355,6 +355,31 @@ describe('workflows', () => {
     expect(s.ig.sends).toHaveLength(0);
   });
 
+  it('Mehak contextual template queues approval and supports automatic mode without changing steps', async () => {
+    const s = await setup();
+    const template = WORKFLOW_TEMPLATES.find((t) => t.key === 'mehak-contextual-dm')!;
+    const wf: any = await createWorkflow(s.org.ctx, {
+      name: template.name,
+      mode: 'APPROVAL',
+      connectionIds: [s.A],
+      definition: template.definition,
+    });
+    await activateWorkflow(s.org.ctx, wf.id);
+    await inbound(s, s.A, '❤️', { sender: 'approval-heart' });
+    expect(await listApprovals(s.org.ctx, 'PENDING')).toHaveLength(1);
+    expect(s.ig.sends).toHaveLength(0);
+    await updateWorkflow(s.org.ctx, wf.id, { mode: 'AUTOMATIC' });
+    await updateAccountSettings(s.org.ctx, s.A, { autoSendEnabled: true, perContactCooldownHours: 0 });
+    await simulateWorkflow(s.org.ctx, wf.id, { text: '❤️', connectionId: s.A });
+    await activateWorkflow(s.org.ctx, wf.id);
+    await inbound(s, s.A, '❤️', { sender: 'automatic-heart' });
+    expect(s.ig.sends).toHaveLength(1);
+    expect(s.ig.sends[0]).toMatchObject({ account: '1001', text: '❤️' });
+    expect(await listApprovals(s.org.ctx, 'PENDING')).toHaveLength(1);
+    await inbound(s, s.B, '❤️', { sender: 'outside-scope' });
+    expect(s.ig.sends).toHaveLength(1);
+  });
+
   it('historical (non-live) messages never trigger workflows', async () => {
     const s = await setup();
     const wf: any = await createWorkflow(s.org.ctx, {

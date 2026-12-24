@@ -523,7 +523,16 @@ export async function executeWorkflow(
         if (!r.pass) throw new Stop('SKIPPED', `condition "${step.condition.type}" not met`);
         continue;
       }
-      const a: Action = step.action;
+      const configured = step.action;
+      // Existing contextual templates retain their draft action; the saved mode controls delivery.
+      const a: Action =
+        configured.type === 'draft_reply' && configured.template.trim() === MEHAK_REPLY_TEMPLATE
+          ? mode === 'APPROVAL'
+            ? { type: 'queue_approval', template: configured.template }
+            : mode === 'AUTOMATIC'
+              ? { type: 'send_reply', template: configured.template }
+              : configured
+          : configured;
       const ctxT = {
         senderDisplayName: ev.senderName,
         accountUsername: username,
@@ -610,14 +619,13 @@ export async function executeWorkflow(
           let text: string;
           if (templateVariables(a.template).includes('mehak.reply')) {
             if (
-              mode !== 'DRAFT_ONLY' ||
-              a.type !== 'draft_reply' ||
+              configured.type !== 'draft_reply' ||
               a.template.trim() !== MEHAK_REPLY_TEMPLATE ||
               !['INSTAGRAM', 'FACEBOOK'].includes(sourceOf(conn))
             ) {
               throw new Stop(
                 'BLOCKED',
-                'Mehak contextual reply requires a scoped Instagram/Facebook draft-only workflow',
+                'Mehak contextual reply requires the exact template and a scoped Instagram/Facebook workflow',
               );
             }
             const history = sim

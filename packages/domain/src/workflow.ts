@@ -179,12 +179,12 @@ export function validateDefinition(
         );
         if (
           templateVariables(a.template).includes('mehak.reply') &&
-          (mode !== 'DRAFT_ONLY' || a.type !== 'draft_reply' || a.template.trim() !== '{{mehak.reply}}')
+          (a.type !== 'draft_reply' || a.template.trim() !== '{{mehak.reply}}')
         )
           issues.push({
             stepId: s.id,
             message:
-              'Mehak contextual replies require the exact {{mehak.reply}} draft template in Draft Only mode',
+              'Mehak contextual replies require the exact {{mehak.reply}} draft action; delivery follows the workflow mode',
           });
         if (bad.length)
           issues.push({ stepId: s.id, message: `Unknown template variable(s): ${bad.join(', ')}` });

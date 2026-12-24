@@ -39,12 +39,13 @@ describe('Mehak contextual drafts', () => {
   ])('holds unclear or risky %s', (text) => {
     expect(selectMehakReply(text, 'one')).toBeNull();
   });
-  it('only admits the exact contextual placeholder in draft-only mode', () => {
+  it('admits the exact contextual placeholder in all delivery modes', () => {
     const templates = WORKFLOW_TEMPLATES.filter((t) => t.key.startsWith('mehak-contextual-'));
     expect(templates).toHaveLength(2);
     for (const t of templates) {
       expect(validateDefinition(t.definition, 'DRAFT_ONLY').ok).toBe(true);
-      expect(validateDefinition(t.definition, 'AUTOMATIC').ok).toBe(false);
+      expect(validateDefinition(t.definition, 'APPROVAL').ok).toBe(true);
+      expect(validateDefinition(t.definition, 'AUTOMATIC').ok).toBe(true);
       expect(t.definition.steps[0]).toMatchObject({
         action: { type: 'draft_reply', template: MEHAK_REPLY_TEMPLATE },
       });

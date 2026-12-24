@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { buildH3Prompt, h3RenderSettings } from './h3';
+import { buildH3Prompt, hardenH3Prompt, h3RenderSettings } from './h3';
 import { h3Form } from './h3-form';
 
 const graph = JSON.parse(
@@ -58,7 +58,7 @@ describe('MiniMax H3 graph', () => {
     const task = track.tracks.find((t) => t.type === 'task')!;
     expect(task.segments[0]?.content.continuity_mode).toBe('shot');
     expect(task.segments[1]?.content.continuity_mode).toBe('context');
-    expect(task.segments[0]?.content.user_prompt).toBe('Look at <Picture 1>.');
+    expect(task.segments[0]?.content.user_prompt).toBe(hardenH3Prompt('Look at <Picture 1>.'));
     expect(prompt['29']?.inputs?.['resolution.aspect_ratio']).toBe('9:16 (Portrait Widescreen)');
     const wide = buildH3Prompt(graph, {
       projectName: 'coswide',
@@ -79,7 +79,7 @@ describe('MiniMax H3 graph', () => {
     });
     expect(wide['29']?.inputs?.['resolution.aspect_ratio']).toBe('16:9 (Widescreen)');
     expect(prompt['29']?.inputs?.['resolution.megapixels']).toBe(1);
-    expect(task.segments[1]?.content.user_prompt).toBe('Keep talking.');
+    expect(task.segments[1]?.content.user_prompt).toBe(hardenH3Prompt('Keep talking.'));
     expect(task.segments[0]?.content.ref_image_size).toBe('max');
     expect(task.segments[0]?.content.task_mode).toBe('ref');
     expect(

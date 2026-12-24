@@ -79,6 +79,33 @@ type Plan = {
 };
 const columns = sql`p.id,p.org_id as "orgId",p.run_id as "runId",p.project_id as "projectId",p.brand_id as "brandId",p.payload,p.state,p.attempt,p.job_id as "jobId",p.quality,p.detail,p.lease,p.updated_at as "updatedAt"`;
 type Form = z.output<typeof h3Form>;
+
+function creatorGenerationContract(identity: Awaited<ReturnType<typeof effectiveCreatorProduction>>) {
+  const wardrobe = identity.productionDefaults.assets
+    .filter((asset) => asset.role === 'WARDROBE' && asset.instructions.trim())
+    .map((asset) => asset.instructions.trim())
+    .join('; ');
+  return [
+    'MANDATORY CREATOR CONTINUITY CONTRACT:',
+    'Use the approved creator profile as the consistent character identity.',
+    'Create the scene/video with that creator-profile character wearing the exact wardrobe shown in the approved starting image and assigned wardrobe reference.',
+    'Wardrobe is locked: do not redesign, recolor, replace, remove, add, or reinterpret clothing, footwear, accessories, tattoos, hair, or body proportions between frames or segments.',
+    wardrobe ? 'Approved creator-profile wardrobe requirements: ' + wardrobe : '',
+    'MANDATORY MOTION CONTRACT:',
+    'Render natural real-time movement at normal human speed and the requested duration.',
+    'No slow motion, time stretching, frame interpolation, ramping, frozen poses, floaty movement, or cinematic deceleration.',
+    'Preserve continuous physically plausible motion, stable camera timing, and the native project frame rate without retiming.',
+  ]
+    .filter(Boolean)
+    .join('\\n');
+}
+
+function appendGenerationContract(prompt: string, contract: string, max: number) {
+  const value = prompt.trim();
+  const suffix = '\\n\\n' + contract;
+  return (value + suffix).slice(0, max);
+}
+
 function requirements(p: Input): QualityRequirements {
   return {
     duration: p.form.segments.reduce((n, s) => n + (s.durationSec ?? 0), 0),
@@ -371,14 +398,17 @@ async function finalFile(ctx: Ctx, p: Plan) {
 async function advance(ctx: Ctx, p: Plan, lease: string) {
   const payload = p.payload;
   if (p.state === 'PREPARING') {
+    const contract = creatorGenerationContract(await effectiveCreatorProduction(ctx, p.brandId));
     for (const [i, a] of payload.assets.entries()) {
       const correction = payload.assetCorrections?.[String(i)];
-      const image = correction
-        ? {
-            ...a.image,
-            prompt: (a.image.prompt + '\nRepair observed reference defect: ' + correction).slice(0, 4000),
-          }
-        : a.image;
+      const image = {
+        ...a.image,
+        prompt: appendGenerationContract(
+          correction ? a.image.prompt + '\nRepair observed reference defect: ' + correction : a.image.prompt,
+          contract,
+          4000,
+        ),
+      };
       await queueLocalImage(ctx, image, payload.assetIds[i]!, p.runId, payload.assetSnapshots[i]);
     }
     return finish(
@@ -439,6 +469,12 @@ async function advance(ctx: Ctx, p: Plan, lease: string) {
       payload,
       jobs.map((j) => j.fileId!),
     );
+    const contract = creatorGenerationContract(await effectiveCreatorProduction(ctx, p.brandId));
+    form.prompt = appendGenerationContract(form.prompt, contract, 12000);
+    form.segments = form.segments.map((segment) => ({
+      ...segment,
+      prompt: appendGenerationContract(segment.prompt, contract, 6000),
+    }));
     for (const segment of form.segments) {
       for (const image of segment.images) await available(ctx, image.fileId, 'IMAGE');
       await available(ctx, segment.audioFileId, 'AUDIO');

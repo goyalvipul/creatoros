@@ -52,6 +52,17 @@ import { AppError, badRequest, notFound, type Ctx, type ServiceEnv } from './typ
 
 const PROVIDER = 'comfyui-h3';
 const WORKFLOW = 'MINIMAX H3 Motion Context FINAL API.json';
+
+export const H3_MOTION_CONTRACT = [
+  'H3 HARD MOTION RULES:',
+  'Play the action in natural real time at normal human speed for the full requested duration.',
+  'No slow motion, time stretching, frame interpolation, speed ramping, frozen poses, floaty movement, or cinematic deceleration.',
+  'Keep continuous physically plausible movement, stable camera timing, and the native project frame rate without retiming.',
+].join('\\n');
+
+export function hardenH3Prompt(prompt: string) {
+  return (prompt.trim() + '\\n\\n' + H3_MOTION_CONTRACT).slice(0, 16000);
+}
 const MISSING = `The MiniMax workflow ${WORKFLOW} is not in this install.`;
 const FPS = 24;
 const MAX_SEGMENTS = 8;
@@ -208,7 +219,7 @@ export function buildH3Prompt(
       }),
       muted: false,
       volume_db: 0,
-      user_prompt: segment.prompt,
+      user_prompt: hardenH3Prompt(segment.prompt),
     },
   }));
   // Easy Media's audio_locked switch belongs to a track, but each H3 task checks

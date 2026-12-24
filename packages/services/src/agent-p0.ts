@@ -1,3 +1,4 @@
+import { contentReferenceFingerprint } from './reference-fingerprint';
 import { sql, type Executor } from '@creatoros/db';
 import { z } from 'zod';
 import { badRequest, conflict, notFound, type Ctx } from './types';
@@ -260,6 +261,32 @@ export async function imageFingerprint(db: Executor, orgId: string, fileId: stri
   );
   if (!file) throw notFound('Available image');
   return file.fingerprint;
+}
+
+/** Content hashes survive scanner metadata refreshes. Older records retain the
+ * legacy fingerprint until a verified content hash is available. */
+export async function referenceFingerprint(db: Executor, orgId: string, fileId: string) {
+  const [file] = rows<{ fullHash: string | null; hashAlg: string | null }>(
+    await db.execute(sql`select f.full_hash as "fullHash",f.hash_alg as "hashAlg"
+      from file_instances f where f.id=${fileId} and f.org_id=${orgId}
+      and f.file_type='IMAGE' and f.availability='AVAILABLE' and f.archived_at is null and f.size>0`),
+  );
+  if (!file) throw notFound('Available image');
+  return contentReferenceFingerprint(file.fullHash, file.hashAlg) ?? (await imageFingerprint(db, orgId, fileId));
+}
+
+/** Existing snapshots use the original metadata fingerprint. Never silently
+ * upgrade a mismatching legacy snapshot to the current file. */
+export async function matchesReferenceFingerprint(
+  db: Executor,
+  orgId: string,
+  fileId: string,
+  expected: string,
+) {
+  const current = expected.startsWith('sha256:')
+    ? await referenceFingerprint(db, orgId, fileId)
+    : await imageFingerprint(db, orgId, fileId);
+  return expected === current;
 }
 
 export async function agentAssetLibrary(ctx: Ctx, brandId: string, search: string) {

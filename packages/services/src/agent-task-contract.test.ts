@@ -77,6 +77,51 @@ describe('Agent task version 2', () => {
     expect(agentEventPayload(id, 'VIDEO_REVIEW', new Date(0)).data.schemaVersion).toBe(2);
     expect(agentEventPayload(id, 'IMAGE_GENERATION', new Date(0)).data.schemaVersion).toBe(1);
   });
+  it('requires ordered source evidence and complete scene instructions for reference plans', () => {
+    const input = agentTaskInput.parse({
+      ...common,
+      taskType: 'PRODUCTION_PLANNING',
+      referenceInputId: id,
+      sourceDurationSec: 61,
+      durationSec: 12,
+      aspect: '9:16',
+    });
+    const scene = {
+      prompt: 'Controlled movement',
+      durationSec: 6,
+      continuity: 'shot',
+      sourceStartSec: 2,
+      sourceEndSec: 8,
+      action: 'Lower and rise',
+      startingPose: 'Standing',
+      endingPose: 'Standing',
+      camera: 'Fixed wide shot',
+      wardrobe: 'Training clothes',
+      environment: 'Gym',
+      qualityCriteria: ['Feet remain grounded'],
+    };
+    const result = {
+      taskType: 'PRODUCTION_PLANNING',
+      title: 'Workout',
+      brief: 'Reference recreation',
+      styleBrief: 'Source movement and camera',
+      imagePrompt: 'Starting image',
+      masterPrompt: 'Preserve timing',
+      segments: [scene, { ...scene, sourceStartSec: 8, sourceEndSec: 14 }],
+    };
+    expect(validateAgentResult(input, result).taskType).toBe('PRODUCTION_PLANNING');
+    for (const second of [
+      { ...scene, sourceStartSec: 7, sourceEndSec: 14 },
+      { ...scene, sourceStartSec: 8, sourceEndSec: 62 },
+      { ...scene, sourceStartSec: 8, sourceEndSec: 8 },
+      { ...scene, sourceStartSec: 8, sourceEndSec: 14, qualityCriteria: [] },
+      { ...scene, sourceStartSec: 8, sourceEndSec: 14, action: undefined },
+    ]) {
+      expect(() => validateAgentResult(input, { ...result, segments: [scene, second] })).toThrow(
+        'agent_source_scene_details_invalid',
+      );
+    }
+  });
   it('requires exact planned duration', () => {
     const input = agentTaskInput.parse({
       ...common,

@@ -547,10 +547,9 @@ function RunDetail({
                     <a
                       className="text-xs underline"
                       href={'/api/v1/files/' + job.outputVideoFileId + '/stream'}
-                      target="_blank"
-                      rel="noreferrer"
+                      download
                     >
-                      Open original video
+                      Download video
                     </a>
                     {run.state === 'BLOCKED' &&
                       job.status === 'SUCCEEDED' &&
@@ -592,10 +591,9 @@ function RunDetail({
                       <a
                         className="text-xs underline"
                         href={'/api/v1/files/' + run.fileId + '/stream'}
-                        target="_blank"
-                        rel="noreferrer"
+                        download
                       >
-                        Open original output
+                        Download original output
                       </a>
                     </div>
                   )}

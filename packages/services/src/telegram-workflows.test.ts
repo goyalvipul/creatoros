@@ -11,6 +11,9 @@ import {
   parseTelegramMessage,
   downloadTelegramVideo,
   telegramTriggerInput,
+  telegramRunNoticeKey,
+  telegramVideoDeliveryMode,
+  telegramVideo,
 } from './telegram-workflows';
 import { conflict } from './types';
 import { candidateCuts, parseMotion, prepareTelegramVideo } from './telegram-reference';
@@ -31,6 +34,40 @@ describe('Telegram workflow boundaries', () => {
     expect(
       parseTelegramMessage({ ...msg, video: { file_id: 'x', file_size: 21 * 1024 * 1024 } })?.oversize,
     ).toBe(true);
+  });
+  it('keys notices to run stage and chooses Telegram upload only for bounded available output', () => {
+    expect(telegramRunNoticeKey('ACTIVE', 2)).toBe('ACTIVE:2');
+    expect(telegramRunNoticeKey('COMPLETED', 2)).not.toBe(telegramRunNoticeKey('ACTIVE', 2));
+    expect(telegramRunNoticeKey('READY', null)).toBe('READY');
+    const max = 50 * 1024 * 1024;
+    expect(telegramVideoDeliveryMode('file-id', max)).toBe('VIDEO');
+    expect(telegramVideoDeliveryMode('file-id', max + 1)).toBe('PROJECT_LINK');
+    expect(telegramVideoDeliveryMode(null, max)).toBe('PROJECT_LINK');
+    expect(telegramVideoDeliveryMode('file-id', null)).toBe('PROJECT_LINK');
+  });
+  it('uploads a video as multipart to the fixed Telegram endpoint', async () => {
+    const fetcher = vi.fn(
+      async (_url: RequestInfo | URL, _init?: RequestInit) =>
+        new Response(JSON.stringify({ ok: true, result: {} })),
+    );
+    await telegramVideo('token', '17', new Uint8Array([1, 2, 3]), 'Project ready', fetcher as typeof fetch);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    const [url, init] = fetcher.mock.calls[0]!;
+    expect(url).toBe('https://api.telegram.org/bottoken/sendVideo');
+    expect(init?.redirect).toBe('error');
+    const form = init?.body as FormData;
+    expect(form.get('chat_id')).toBe('17');
+    expect(form.get('caption')).toBe('Project ready');
+    expect((form.get('video') as Blob).size).toBe(3);
+  });
+  it('does not retry an uncertain Telegram upload or expose the token', async () => {
+    const fetcher = vi.fn(async () => {
+      throw new Error('secret-token');
+    });
+    await expect(
+      telegramVideo('secret-token', '17', new Uint8Array([1]), '', fetcher as typeof fetch),
+    ).rejects.toThrow('delivery failed or its result is uncertain');
+    expect(fetcher).toHaveBeenCalledTimes(1);
   });
   it('accepts only an uncaptioned video as a pending reply', () => {
     const video = parseTelegramMessage({ ...msg, video: { file_id: 'video' } })!;

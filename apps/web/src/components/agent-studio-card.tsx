@@ -139,6 +139,20 @@ export type Run = {
   fileId: string | null;
 };
 export type Board = {
+  referenceClipPlans?: {
+    runId: string;
+    originalFileId: string;
+    segments: { index: number; prompt: string; durationSec: number | null; imageFileIds: string[] }[];
+    edits: {
+      id: string;
+      index: number;
+      state: string;
+      detail: string;
+      outputFileId: string | null;
+      canRetryAssembly: boolean;
+      createdAt: string;
+    }[];
+  }[];
   telegramRequests?: {
     id: string;
     command: string;

@@ -1,6 +1,8 @@
+> Telegram reference workflow P4/P5 partial candidate: Runs exposes original video downloads. Telegram reports run stage transitions and project links and uploads a completed indexed video when available and within the upload limit. Oversized or inaccessible output falls back to the project link. Notification claims are recorded before delivery to prevent repeated uploads after uncertain responses. Offline tests cover video upload and failure boundaries, source planning validation and analysis durations. Live Telegram/GPU acceptance is pending. Per-clip editing/regeneration and a separate FFmpeg assembly stage on the processing worker are not implemented by this candidate.
+>
+> Telegram reference workflow P2/P3 candidate: source-driven planning now requires bounded per-scene source timestamps, action, start/end pose, camera, wardrobe, environment and quality criteria; server validates chronology, non-overlap, source bounds and exact output duration. Scene details feed asset planning, H3 segment prompts and scene-by-scene video review. Existing image review/correction and bounded H3 quality retry remain in force. Source timestamps from contact sheets remain estimates, not continuous-motion evidence. No migration. Workflow-owner edit UI and live acceptance remain to verify.
+
 > Runs owner action: accept one successful indexed video as imperfect. Persist the disposition on run, job and project, finish without SEO or publication, leave project IN_PROGRESS for manual review. Other render attempts stay attached and visible in Runs.
-
-
 
 > Reference fingerprint fix: new workflow snapshots prefer SHA-256 content hashes, with strict legacy fallback. Canonical, selected style and Telegram frame changes report separately. Runs displays indexed video outputs, including earlier render attempts. Existing mismatched legacy snapshots require a new run; no automatic reapproval or migration.
 

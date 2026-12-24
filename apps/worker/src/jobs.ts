@@ -377,6 +377,7 @@ export const JOB_TABLE = {
     const services = await import('@creatoros/services');
     await services.runDueLocalImages(d.db, d.env);
     await services.runDueProductionPlans(d.db, d.env);
+    await services.runDueReferenceClipEdits(d.db, d.env);
     return services.runDueProduction(d.db, d.env);
   },
   live: jobLive,

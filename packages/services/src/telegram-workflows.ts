@@ -12,6 +12,7 @@ import { prepareTelegramVideo, sourceManifestSchema, TELEGRAM_MAX_BYTES } from '
 import { analysisManifestSchema } from './telegram-video-analysis';
 import { runReferenceAnalysis, readRemoteReferencePage, referenceWorkerStatus } from './ugc-video-processing';
 import { audit } from './audit';
+import { readAgentFileBytes } from './agent-file';
 import { AppError, badRequest, conflict, notFound, type Ctx, type ServiceEnv } from './types';
 
 const rows = <T>(r: unknown) => (r as { rows: T[] }).rows;
@@ -29,7 +30,15 @@ export function parseSocialVideoLink(text: string) {
     const host = url.hostname.toLowerCase();
     if (
       url.protocol !== 'https:' ||
-      !['instagram.com', 'www.instagram.com', 'facebook.com', 'www.facebook.com', 'm.facebook.com', 'web.facebook.com', 'fb.watch'].includes(host)
+      ![
+        'instagram.com',
+        'www.instagram.com',
+        'facebook.com',
+        'www.facebook.com',
+        'm.facebook.com',
+        'web.facebook.com',
+        'fb.watch',
+      ].includes(host)
     )
       return { url: null, commandText: text };
     return { url: url.toString(), commandText: text.replace(matches[0]!, ' ') };
@@ -105,6 +114,19 @@ type InputRow = {
   manifest: unknown;
 };
 type Fetcher = typeof fetch;
+const TELEGRAM_VIDEO_UPLOAD_BYTES = 50 * 1024 * 1024;
+
+/** A run stage is part of the delivery key so repeated worker polls stay quiet. */
+export function telegramRunNoticeKey(state: string, stage: number | null) {
+  return stage === null ? state : `${state}:${stage}`;
+}
+
+export function telegramVideoDeliveryMode(fileId: string | null, size: number | null) {
+  return fileId && size !== null && size > 0 && size <= TELEGRAM_VIDEO_UPLOAD_BYTES
+    ? 'VIDEO'
+    : 'PROJECT_LINK';
+}
+
 const ownerCtx = (db: Db, env: ServiceEnv, c: { org_id: string; owner_id: string }): Ctx => ({
   db,
   env,
@@ -122,6 +144,37 @@ async function activeOwner(db: Db, c: { org_id: string; owner_id: string }) {
     ).length > 0
   );
 }
+export async function telegramVideo(
+  token: string,
+  chatId: string,
+  bytes: Uint8Array,
+  caption: string,
+  fetcher: Fetcher,
+) {
+  const form = new FormData();
+  form.set('chat_id', chatId);
+  form.set('caption', caption.slice(0, 900));
+  const videoBytes = new Uint8Array(bytes.byteLength);
+  videoBytes.set(bytes);
+  form.set('video', new Blob([videoBytes.buffer], { type: 'video/mp4' }), 'workflow-output.mp4');
+  try {
+    const response = await fetcher('https://api.telegram.org/bot' + token + '/sendVideo', {
+      method: 'POST',
+      redirect: 'error',
+      signal: AbortSignal.timeout(60000),
+      body: form,
+    });
+    if (!response.ok) throw new Error();
+    const text = await response.text();
+    if (text.length > 2_000_000 || !(JSON.parse(text) as { ok?: boolean }).ok) throw new Error();
+  } catch {
+    // A timeout may follow a successful upload. Never retry or send a second copy automatically.
+    throw conflict(
+      'Telegram video delivery failed or its result is uncertain. Open the project link in Runs.',
+    );
+  }
+}
+
 async function telegram(
   token: string,
   method: 'getMe' | 'getUpdates' | 'getFile' | 'sendMessage',
@@ -313,7 +366,15 @@ export async function downloadSocialVideo(url: string, outputPath: string) {
   const parsed = new URL(url);
   if (
     parsed.protocol !== 'https:' ||
-    !['instagram.com', 'www.instagram.com', 'facebook.com', 'www.facebook.com', 'm.facebook.com', 'web.facebook.com', 'fb.watch'].includes(parsed.hostname.toLowerCase())
+    ![
+      'instagram.com',
+      'www.instagram.com',
+      'facebook.com',
+      'www.facebook.com',
+      'm.facebook.com',
+      'web.facebook.com',
+      'fb.watch',
+    ].includes(parsed.hostname.toLowerCase())
   )
     throw badRequest('Send an Instagram or Facebook video link.');
   await mkdir(dirname(outputPath), { recursive: true });
@@ -767,38 +828,110 @@ async function start(db: Db, env: ServiceEnv, token: string) {
     }
   }
 }
-async function notifyInputs(db: Db, token: string, fetcher: Fetcher) {
+async function notifyInputs(db: Db, env: ServiceEnv, token: string, fetcher: Fetcher) {
   const key = hash(token);
-  const pending = rows<InputRow & { run_state: string | null }>(
+  const pending = rows<
+    InputRow & {
+      run_state: string | null;
+      run_stage: number | null;
+      run_detail: string | null;
+      project_id: string | null;
+      output_file_id: string | null;
+      output_size: number | null;
+    }
+  >(
     await db.execute(
-      sql`select i.*,r.state as run_state from telegram_workflow_inputs i join telegram_connections c on c.bot_key=i.bot_key and c.chat_id=i.chat_id and c.enabled left join agent_runs r on r.id=i.run_id and r.org_id=i.org_id and r.owner_id=i.owner_id where i.bot_key=${key} and (not i.acknowledged or ((i.state in ('BLOCKED','STARTED') or (i.state='READY' and (i.media_kind in ('IMAGE','AUDIO') or i.analysis_only))) and i.last_notice is distinct from coalesce(r.state,i.state))) order by i.created_at limit 5`,
+      sql`select i.*,r.state as run_state,r.stage as run_stage,r.detail as run_detail,
+          r.project_id::text as project_id,f.id::text as output_file_id,f.size::float8 as output_size
+        from telegram_workflow_inputs i
+        join telegram_connections c on c.bot_key=i.bot_key and c.chat_id=i.chat_id and c.enabled
+        left join agent_runs r on r.id=i.run_id and r.org_id=i.org_id and r.owner_id=i.owner_id
+        left join file_instances f on f.id=r.file_id and f.org_id=r.org_id
+          and f.file_type='VIDEO' and f.archived_at is null
+        where i.bot_key=${key} and (
+          not i.acknowledged or (
+            (i.state in ('BLOCKED','STARTED') or (i.state='READY' and (i.media_kind in ('IMAGE','AUDIO') or i.analysis_only)))
+            and i.last_notice is distinct from case when r.id is null then i.state else r.state || ':' || r.stage::text end
+          )
+        )
+        order by i.created_at limit 5`,
     ),
   );
   for (const i of pending) {
     if (!(await activeOwner(db, i))) continue;
     const state = i.run_state ?? i.state;
-    // Mark before sending: a lost Telegram response must not cause duplicate messages.
+    const stage = i.run_state ? (i.run_stage ?? 0) : null;
+    const noticeKey = telegramRunNoticeKey(state, stage);
+    // Claim the state transition before delivery: uncertain Telegram responses must not create duplicates.
     const claimed = rows(
       await db.execute(
-        sql`update telegram_workflow_inputs set acknowledged=true,last_notice=${state} where id=${i.id} and (not acknowledged or last_notice is distinct from ${state}) returning id`,
+        sql`update telegram_workflow_inputs set acknowledged=true,last_notice=${noticeKey}
+          where id=${i.id} and (not acknowledged or last_notice is distinct from ${noticeKey}) returning id`,
       ),
     );
     if (!claimed.length) continue;
-    const detail =
-      i.run_state === 'COMPLETED'
-        ? 'Workflow finished. Review its results in Agent Studio and any prepared publishing drafts in Kemokem.'
+
+    const projectUrl = i.project_id
+      ? env.appBaseUrl.replace(/\/$/, '') + '/production/' + i.project_id
+      : null;
+    const description = (i.run_detail ?? i.detail ?? '').trim().slice(0, 700);
+    const request = 'Request ' + i.id.slice(0, 8);
+    const text =
+      state === 'COMPLETED'
+        ? 'Kemokem: Workflow completed.' + (projectUrl ? '\nProject: ' + projectUrl : '')
         : i.run_state
-          ? 'Workflow status: ' + i.run_state + '.'
-          : i.detail;
+          ? 'Kemokem: Workflow ' +
+            state.toLowerCase() +
+            ' at stage ' +
+            (stage! + 1) +
+            (description ? ': ' + description : '.') +
+            (projectUrl ? '\nProject: ' + projectUrl : '') +
+            '\n' +
+            request
+          : 'Kemokem: ' + i.detail + '\n' + request;
     try {
-      await telegram(
-        token,
-        'sendMessage',
-        { chat_id: i.chat_id, text: ('Kemokem: ' + detail).slice(0, 3850) + '\nRequest ' + i.id.slice(0, 8) },
-        fetcher,
-      );
+      if (state === 'COMPLETED' && telegramVideoDeliveryMode(i.output_file_id, i.output_size) === 'VIDEO') {
+        try {
+          const result = await readAgentFileBytes(
+            db,
+            env,
+            i.org_id,
+            i.output_file_id!,
+            TELEGRAM_VIDEO_UPLOAD_BYTES,
+            fetcher,
+          );
+          await telegramVideo(
+            token,
+            i.chat_id,
+            result.bytes,
+            'Kemokem: Workflow completed.' + (projectUrl ? '\nProject: ' + projectUrl : ''),
+            fetcher,
+          );
+        } catch {
+          await telegram(
+            token,
+            'sendMessage',
+            { chat_id: i.chat_id, text: text + '\nOpen the Runs page to inspect delivery.' },
+            fetcher,
+          );
+        }
+      } else {
+        await telegram(
+          token,
+          'sendMessage',
+          {
+            chat_id: i.chat_id,
+            text:
+              state === 'COMPLETED'
+                ? text +
+                  '\nThe output is too large or unavailable for Telegram upload; open the project to download it.'
+                : text,
+          },
+          fetcher,
+        );
+      }
     } catch {
-      /* uncertain delivery; do not resend */
+      /* uncertain delivery; do not resend automatically */
     }
   }
 }
@@ -816,10 +949,10 @@ export async function runTelegramIntegration(db: Db, env: ServiceEnv, fetcher: F
     sql`delete from telegram_pending_video_requests where bot_key=${hash(token)} and expires_at<=now()`,
   );
   const received = await poll(db, env, token, fetcher);
-  await notifyInputs(db, token, fetcher);
+  await notifyInputs(db, env, token, fetcher);
   await prepare(db, env, token, fetcher);
   await start(db, env, token);
-  await notifyInputs(db, token, fetcher);
+  await notifyInputs(db, env, token, fetcher);
   return { received };
 }
 

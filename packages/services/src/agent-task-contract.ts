@@ -4,8 +4,9 @@ import { qualityReportSchema } from './production-quality';
 export const AGENT_EVENT = 'kemokem.task.requested';
 export const AGENT_SUBSCRIBE = 'agents.subscribe';
 export const AGENT_EXECUTE = 'agents.execute';
-export const AGENT_SCHEMA_VERSION = 4 as const;
-export function agentTaskSchemaVersion(type: string): 1 | 2 | 3 | 4 {
+export const AGENT_SCHEMA_VERSION = 5 as const;
+export function agentTaskSchemaVersion(type: string): 1 | 2 | 3 | 4 | 5 {
+  if (type === 'PRODUCTION_PLANNING') return 5;
   if (type === 'ANALYTICS_REVIEW') return 4;
   if (['ASSET_PLANNING', 'IMAGE_REVIEW'].includes(type)) return 3;
   return ['CONTENT_STRATEGY', 'SCRIPT_GENERATION', 'IMAGE_GENERATION'].includes(type) ? 1 : 2;
@@ -61,6 +62,7 @@ const planning = base
     projectId: uuid,
     durationSec: z.number().int().min(3).max(30),
     aspect: z.enum(['9:16', '16:9', '1:1']),
+    sourceDurationSec: z.number().positive().max(3600).optional(),
   })
   .strict();
 const video = base
@@ -226,6 +228,33 @@ const researchResult = z
     limitations: z.array(z.string().max(1000)).max(10),
   })
   .strict();
+const planSegmentResult = z
+  .object({
+    prompt: z.string().trim().min(1).max(6000),
+    durationSec: z.number().int().min(1).max(9),
+    continuity: z.enum(['shot', 'context']),
+    sourceStartSec: z.number().min(0).optional(),
+    sourceEndSec: z.number().positive().optional(),
+    action: z.string().trim().min(1).max(1200).optional(),
+    startingPose: z.string().trim().min(1).max(1200).optional(),
+    endingPose: z.string().trim().min(1).max(1200).optional(),
+    camera: z.string().trim().min(1).max(1200).optional(),
+    wardrobe: z.string().trim().min(1).max(1200).optional(),
+    environment: z.string().trim().min(1).max(1200).optional(),
+    qualityCriteria: z.array(z.string().trim().min(1).max(500)).max(8).optional(),
+  })
+  .strict();
+const sourcePlanSegmentResult = planSegmentResult.required({
+  sourceStartSec: true,
+  sourceEndSec: true,
+  action: true,
+  startingPose: true,
+  endingPose: true,
+  camera: true,
+  wardrobe: true,
+  environment: true,
+  qualityCriteria: true,
+});
 const planResult = z
   .object({
     taskType: z.literal('PRODUCTION_PLANNING'),
@@ -234,18 +263,7 @@ const planResult = z
     imagePrompt: z.string().trim().min(1).max(6000),
     styleBrief: z.string().trim().min(1).max(2000).optional(),
     masterPrompt: z.string().trim().min(1).max(12000),
-    segments: z
-      .array(
-        z
-          .object({
-            prompt: z.string().trim().min(1).max(6000),
-            durationSec: z.number().int().min(1).max(9),
-            continuity: z.enum(['shot', 'context']),
-          })
-          .strict(),
-      )
-      .min(1)
-      .max(8),
+    segments: z.array(planSegmentResult).min(1).max(8),
   })
   .strict();
 const videoResult = z
@@ -362,13 +380,31 @@ export type AgentTaskResult = z.infer<typeof agentTaskResult>;
 
 // The same validators that accept results also generate the machine-readable contract.
 // Native event hosts need not depend on visibility of nested MCP tool schemas.
-export function agentResultSchema(type: AgentTaskInput['taskType'], requiresStyleBrief = false) {
+export function agentResultSchema(
+  type: AgentTaskInput['taskType'],
+  requiresStyleBrief = false,
+  requiresSourceSceneDetails = false,
+) {
+  const sourcePlanResult = planResult
+    .extend({
+      segments: z.array(sourcePlanSegmentResult).min(1).max(8),
+    })
+    .strict();
+  const stylePlanResult = planResult.required({ styleBrief: true });
+  const styleSourcePlanResult = sourcePlanResult.required({ styleBrief: true });
+  const planningResult = requiresSourceSceneDetails
+    ? requiresStyleBrief
+      ? styleSourcePlanResult
+      : sourcePlanResult
+    : requiresStyleBrief
+      ? stylePlanResult
+      : planResult;
   const schemas = {
     CONTENT_STRATEGY: strategyResult,
     SCRIPT_GENERATION: scriptResult,
     IMAGE_GENERATION: imageResult,
     RESEARCH: researchResult,
-    PRODUCTION_PLANNING: requiresStyleBrief ? planResult.required({ styleBrief: true }) : planResult,
+    PRODUCTION_PLANNING: planningResult,
     VIDEO_REVIEW: videoResult,
     SEO_GENERATION: seoResult,
     ASSET_PLANNING: assetPlanResult,
@@ -493,6 +529,32 @@ export function validateAgentResult(input: AgentTaskInput, result: unknown): Age
     parsed.segments.reduce((n, s) => n + s.durationSec, 0) !== input.durationSec
   )
     throw new Error('agent_plan_duration_mismatch');
+  if (
+    input.taskType === 'PRODUCTION_PLANNING' &&
+    input.referenceInputId &&
+    parsed.taskType === 'PRODUCTION_PLANNING'
+  ) {
+    if (input.sourceDurationSec === undefined) throw new Error('agent_source_duration_missing');
+    let previousEnd = -1;
+    for (const segment of parsed.segments) {
+      if (
+        segment.sourceStartSec === undefined ||
+        segment.sourceEndSec === undefined ||
+        segment.sourceEndSec <= segment.sourceStartSec ||
+        segment.sourceEndSec > input.sourceDurationSec! ||
+        segment.sourceStartSec < previousEnd ||
+        !segment.action ||
+        !segment.startingPose ||
+        !segment.endingPose ||
+        !segment.camera ||
+        !segment.wardrobe ||
+        !segment.environment ||
+        !segment.qualityCriteria?.length
+      )
+        throw new Error('agent_source_scene_details_invalid');
+      previousEnd = segment.sourceEndSec;
+    }
+  }
   if (
     input.taskType === 'VIDEO_REVIEW' &&
     parsed.taskType === 'VIDEO_REVIEW' &&

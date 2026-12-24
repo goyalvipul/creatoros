@@ -49,6 +49,10 @@ import {
   rerunAgentFromStart,
   retryNativeWorkflowStep,
   acceptImperfectAgentVideo,
+  referenceClipInput,
+  listReferenceClipPlans,
+  createReferenceClipEdit,
+  retryReferenceClipAssembly,
   approveAgentAsset,
   approvedAgentAssets,
   agentAssetLibrary,
@@ -101,6 +105,7 @@ export function registerAgentStudio(app: FastifyInstance, deps: AppDeps) {
     production_run_id as "productionRunId",plan_id as "planId",job_id as "jobId",file_id as "fileId",created_at as "createdAt",updated_at as "updatedAt",jsonb_path_query_array(snapshot, '$.config.dag[*].id') as "stageOrder"
     from agent_runs where org_id=${ctx.orgId} and owner_id=${ctx.userId} order by created_at desc limit 100`),
         ),
+        referenceClipPlans: await listReferenceClipPlans(ctx),
         telegramRequests: rows(
           await ctx.db.execute(sql`select i.id,i.command,i.media_kind as "mediaKind",i.state,i.detail,
             i.run_id as "runId",i.created_at as "createdAt",a.name as "workflowName",
@@ -956,6 +961,29 @@ export function registerAgentStudio(app: FastifyInstance, deps: AppDeps) {
       body: z.object({ taskId: z.uuid() }).strict(),
     },
     async ({ ctx, params, body }) => retryAgentStage(ctx, params.id, body.taskId),
+  );
+  route(
+    {
+      method: 'POST',
+      url: base + '/runs/:id/reference-clips',
+      tag: 'AI Gateway',
+      summary: 'Regenerate and assemble one reference clip',
+      role: 'OWNER',
+      params,
+      body: referenceClipInput,
+    },
+    async ({ ctx, params, body }) => createReferenceClipEdit(ctx, params.id, body),
+  );
+  route(
+    {
+      method: 'POST',
+      url: base + '/reference-clips/:id/retry-assembly',
+      tag: 'AI Gateway',
+      summary: 'Retry assembly using the existing generated clip',
+      role: 'OWNER',
+      params,
+    },
+    async ({ ctx, params }) => retryReferenceClipAssembly(ctx, params.id),
   );
   route(
     {

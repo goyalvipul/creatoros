@@ -630,6 +630,7 @@ export async function getAgentTask(auth: AgentAuth, principal: string, requestId
         task.task_type,
         task.input.taskType === 'PRODUCTION_PLANNING' &&
           !!(task.input.styleReferenceId || task.input.referenceInputId),
+        task.input.taskType === 'PRODUCTION_PLANNING' && !!task.input.referenceInputId,
       ),
     };
   });

@@ -7,6 +7,24 @@ import { analysisPages, analyzeTelegramVideo, readAnalysisPage } from './telegra
 import { readFile } from 'node:fs/promises';
 
 describe('reference analysis', () => {
+  it.each([
+    ['workout short', 10],
+    ['workout complex', 30],
+    ['dance', 15],
+    ['lifestyle', 20],
+    ['long source', 61],
+  ])('covers the full %s reference without gaps', (_label, duration) => {
+    const pages = analysisPages(duration, [{ second: duration - 0.5, change: 20 }]);
+    expect(pages[0]?.start).toBe(0);
+    expect(pages.at(-1)?.end).toBe(duration);
+    for (let index = 1; index < pages.length; index++) {
+      expect(pages[index]?.start).toBe(pages[index - 1]?.end);
+    }
+    expect(pages.at(-1)?.fps).toBe(8);
+  });
+  it('rejects invalid analysis durations', () => {
+    for (const duration of [0, -1, NaN, Infinity, 1801]) expect(() => analysisPages(duration, [])).toThrow();
+  });
   it('covers the complete duration and samples fast movement more densely', () => {
     expect(analysisPages(12.5, [{ second: 6, change: 12 }])).toEqual([
       { start: 0, end: 5, fps: 4, sheets: 1 },

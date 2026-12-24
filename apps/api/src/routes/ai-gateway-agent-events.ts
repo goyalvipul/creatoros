@@ -163,7 +163,7 @@ export function registerAgentEvents(
     );
     return envelope(req, {
       schemaVersion: AGENT_SCHEMA_VERSION,
-      supportedSchemaVersions: [1, 2, 3, 4],
+      supportedSchemaVersions: [1, 2, 3, 4, 5],
       taskTypes: agentTaskTypes,
       imageTransferConfigured:
         a.scopes.includes('media.upload.image') &&

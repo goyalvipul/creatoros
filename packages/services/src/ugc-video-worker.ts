@@ -2,6 +2,7 @@
 import { createHash } from 'node:crypto';
 import { readdir } from 'node:fs/promises';
 import { analyzeTelegramVideo } from './telegram-video-analysis';
+import { assembleReferenceClip, referenceAssemblyBody } from './reference-clip-assembly';
 import { createReadStream } from 'node:fs';
 import { copyFile, readFile, writeFile, stat, rename, mkdir } from 'node:fs/promises';
 import { join, dirname, resolve } from 'node:path';
@@ -82,7 +83,67 @@ async function encoderFor(requested: VideoManifest['encoder']): Promise<UgcEncod
 async function main() {
   const jobDir = resolve(process.argv[2] ?? '');
   const raw = await readFile(join(jobDir, 'manifest.json'), 'utf8');
-  const candidate = JSON.parse(raw) as { body?: { referenceOnly?: boolean }; job?: string };
+  const candidate = JSON.parse(raw) as {
+    body?: { referenceOnly?: boolean; referenceAssembly?: boolean };
+    job?: string;
+  };
+  if (candidate.body?.referenceAssembly === true) {
+    const manifest = z
+      .object({
+        version: z.literal(1),
+        job: z.uuid(),
+        body: referenceAssemblyBody,
+        files: z
+          .object({
+            'source-0': z
+              .object({
+                sha: z.string().regex(/^[a-f0-9]{64}$/),
+                size: z
+                  .number()
+                  .int()
+                  .positive()
+                  .max(160 * 1024 * 1024),
+              })
+              .strict(),
+            'source-1': z
+              .object({
+                sha: z.string().regex(/^[a-f0-9]{64}$/),
+                size: z
+                  .number()
+                  .int()
+                  .positive()
+                  .max(160 * 1024 * 1024),
+              })
+              .strict(),
+          })
+          .strict(),
+      })
+      .strict()
+      .parse(candidate);
+    if (manifest.job !== jobDir.split(/[\\/]/).at(-1)) throw Error('Job directory mismatch.');
+    const cache = join(dirname(dirname(jobDir)), 'cache');
+    const materialize = async (name: string, dest: string) => {
+      const entry = manifest.files[name as keyof typeof manifest.files];
+      if (!entry) throw Error('Unknown assembly input.');
+      const source = join(cache, entry.sha);
+      if ((await stat(source)).size !== entry.size || (await digest(source)) !== entry.sha)
+        throw Error('Assembly input checksum mismatch.');
+      await copyFile(source, dest);
+      if ((await digest(dest)) !== entry.sha) throw Error('Assembly input changed.');
+    };
+    const status = (stage: string) => process.stdout.write(JSON.stringify({ stage }) + '\n');
+    const output = await assembleReferenceClip(manifest.body, materialize, join(jobDir, 'work'), status);
+    const result = {
+      sha: await digest(output),
+      size: (await stat(output)).size,
+      encoder: 'cpu',
+      referenceAssembly: true,
+    };
+    await rename(output, join(jobDir, 'result.mp4'));
+    await writeFile(join(jobDir, 'result.json'), JSON.stringify(result), { mode: 0o600 });
+    status('Reference revision assembled');
+    return;
+  }
   if (candidate.body?.referenceOnly === true) {
     const reference = z
       .object({

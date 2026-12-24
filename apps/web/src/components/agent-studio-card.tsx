@@ -175,6 +175,7 @@ export type Board = {
     error: string | null;
     startingImageFileId?: string | null;
     voiceProfileId?: string | null;
+    outputVideoFileId?: string | null;
   }[];
   exclusive: boolean;
   parallelReads: boolean;

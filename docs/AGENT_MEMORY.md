@@ -1,3 +1,5 @@
+> Reference fingerprint fix: new workflow snapshots prefer SHA-256 content hashes, with strict legacy fallback. Canonical, selected style and Telegram frame changes report separately. Runs displays indexed video outputs, including earlier render attempts. Existing mismatched legacy snapshots require a new run; no automatic reapproval or migration.
+
 > Runs offers owner-confirmed rerun from start using the current saved workflow and targeted recovery for blocked hosted tasks or inspected native operations. Original history remains intact. GPU/provider failures without a recoverable task require inspection and a fresh run. No migration.
 
 > Telegram execution diagnostics candidate: Execution Centre lists owner-scoped Telegram requests, including pre-admission blocks. New failures retain safe application error messages and reconcile committed runs. Historical generic errors cannot be reconstructed. No automatic retry or deployment.

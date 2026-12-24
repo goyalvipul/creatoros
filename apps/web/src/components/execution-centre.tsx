@@ -531,6 +531,28 @@ function RunDetail({
         <div className="min-w-0 space-y-3">
           {tab === 'Outputs & Review' && (
             <>
+              {(data.runGpuJobs ?? [])
+                .filter((job) => job.runId === run.id && job.outputVideoFileId)
+                .map((job) => (
+                  <section key={job.id} className="space-y-2 rounded-xl border border-border bg-panel p-3">
+                    <h4 className="text-sm font-semibold">Rendered video</h4>
+                    <video
+                      controls
+                      preload="metadata"
+                      className="max-h-80 w-full max-w-md rounded-lg bg-black"
+                      src={'/api/v1/files/' + job.outputVideoFileId + '/stream'}
+                    />
+                    <a
+                      className="text-xs underline"
+                      href={'/api/v1/files/' + job.outputVideoFileId + '/stream'}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      Open original video
+                    </a>
+                    <p className="break-all text-xs text-muted">Job {job.id}</p>
+                  </section>
+                ))}
               {run.fileId && (
                 <section className="space-y-2 rounded-xl border border-border bg-panel p-3">
                   <h4 className="flex items-center gap-2 text-sm font-semibold">

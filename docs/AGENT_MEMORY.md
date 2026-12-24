@@ -1,3 +1,7 @@
+> Runs owner action: accept one successful indexed video as imperfect. Persist the disposition on run, job and project, finish without SEO or publication, leave project IN_PROGRESS for manual review. Other render attempts stay attached and visible in Runs.
+
+
+
 > Reference fingerprint fix: new workflow snapshots prefer SHA-256 content hashes, with strict legacy fallback. Canonical, selected style and Telegram frame changes report separately. Runs displays indexed video outputs, including earlier render attempts. Existing mismatched legacy snapshots require a new run; no automatic reapproval or migration.
 
 > Runs offers owner-confirmed rerun from start using the current saved workflow and targeted recovery for blocked hosted tasks or inspected native operations. Original history remains intact. GPU/provider failures without a recoverable task require inspection and a fresh run. No migration.

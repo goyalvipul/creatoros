@@ -48,6 +48,7 @@ import {
   retryAgentStage,
   rerunAgentFromStart,
   retryNativeWorkflowStep,
+  acceptImperfectAgentVideo,
   approveAgentAsset,
   approvedAgentAssets,
   agentAssetLibrary,
@@ -139,7 +140,8 @@ export function registerAgentStudio(app: FastifyInstance, deps: AppDeps) {
               (select f.id from generation_outputs o join file_instances f on f.id=o.file_instance_id and f.org_id=o.org_id
                 where o.job_id=j.id and o.org_id=j.org_id and o.output_role in ('final','original')
                 and f.file_type='VIDEO' and f.availability='AVAILABLE' and f.archived_at is null
-                order by case when o.output_role='final' then 0 else 1 end,o.created_at desc limit 1) as "outputVideoFileId"
+                order by case when o.output_role='final' then 0 else 1 end,o.created_at desc limit 1) as "outputVideoFileId",
+              j.settings->'ownerDisposition'->>'status' as "ownerDisposition"
               from generation_jobs j join agent_runs r on r.project_id=j.project_id and r.org_id=j.org_id where r.org_id=${ctx.orgId} and r.owner_id=${ctx.userId} and j.provider in ('comfyui-qwen-tts','comfyui-voicestudio-tts','comfyui-h3','comfyui-ltx') order by j.created_at desc limit 150`,
           ),
         ),
@@ -954,6 +956,18 @@ export function registerAgentStudio(app: FastifyInstance, deps: AppDeps) {
       body: z.object({ taskId: z.uuid() }).strict(),
     },
     async ({ ctx, params, body }) => retryAgentStage(ctx, params.id, body.taskId),
+  );
+  route(
+    {
+      method: 'POST',
+      url: base + '/runs/:id/accept-imperfect',
+      tag: 'AI Gateway',
+      summary: 'Keep a selected successful video and skip SEO and publishing',
+      role: 'OWNER',
+      params,
+      body: z.object({ jobId: z.uuid(), fileId: z.uuid() }).strict(),
+    },
+    async ({ ctx, params, body }) => acceptImperfectAgentVideo(ctx, params.id, body.jobId, body.fileId),
   );
   route(
     {

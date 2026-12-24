@@ -535,7 +535,9 @@ function RunDetail({
                 .filter((job) => job.runId === run.id && job.outputVideoFileId)
                 .map((job) => (
                   <section key={job.id} className="space-y-2 rounded-xl border border-border bg-panel p-3">
-                    <h4 className="text-sm font-semibold">Rendered video</h4>
+                    <h4 className="text-sm font-semibold">
+                      {job.ownerDisposition === 'IMPERFECT' ? 'Accepted as imperfect' : 'Rendered video'}
+                    </h4>
                     <video
                       controls
                       preload="metadata"
@@ -550,6 +552,27 @@ function RunDetail({
                     >
                       Open original video
                     </a>
+                    {run.state === 'BLOCKED' &&
+                      job.status === 'SUCCEEDED' &&
+                      job.ownerDisposition !== 'IMPERFECT' && (
+                        <Button
+                          size="sm"
+                          disabled={busy}
+                          onClick={() => {
+                            if (
+                              window.confirm(
+                                'Keep this video marked as imperfect and finish without SEO or publishing? This saves your choice and creates no publishing drafts.',
+                              )
+                            )
+                              void perform('/runs/' + run.id + '/accept-imperfect', {
+                                jobId: job.id,
+                                fileId: job.outputVideoFileId,
+                              });
+                          }}
+                        >
+                          Accept as imperfect · Skip SEO
+                        </Button>
+                      )}
                     <p className="break-all text-xs text-muted">Job {job.id}</p>
                   </section>
                 ))}

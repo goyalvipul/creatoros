@@ -208,6 +208,37 @@ function ltxSceneBrief(c: AgentConfig) {
 const ltxSceneDirection =
   'LTX accepts exactly one starting still per render. Compose one coherent scene with the creator identity, selected wardrobe, environment, lighting and props. Never create a collage, contact sheet or multiple panels. Use that one scene for every planned segment of this render.';
 
+function sceneDetails(
+  segment: Extract<AgentTaskResult, { taskType: 'PRODUCTION_PLANNING' }>['segments'][number],
+  index: number,
+) {
+  const fields = [
+    segment.sourceStartSec !== undefined && segment.sourceEndSec !== undefined
+      ? 'Source evidence: ' + segment.sourceStartSec + '–' + segment.sourceEndSec + ' seconds'
+      : '',
+    segment.action ? 'Action: ' + segment.action : '',
+    segment.startingPose ? 'Starting pose: ' + segment.startingPose : '',
+    segment.endingPose ? 'Ending pose: ' + segment.endingPose : '',
+    segment.camera ? 'Camera: ' + segment.camera : '',
+    segment.wardrobe ? 'Wardrobe: ' + segment.wardrobe : '',
+    segment.environment ? 'Environment: ' + segment.environment : '',
+    segment.qualityCriteria?.length ? 'Quality checks: ' + segment.qualityCriteria.join('; ') : '',
+  ].filter(Boolean);
+  return 'Scene ' + (index + 1) + ': ' + segment.prompt + (fields.length ? '\n' + fields.join('\n') : '');
+}
+function productionPlanEvidence(plan: Extract<AgentTaskResult, { taskType: 'PRODUCTION_PLANNING' }>) {
+  return JSON.stringify({
+    title: plan.title,
+    brief: plan.brief,
+    imagePrompt: plan.imagePrompt,
+    masterPrompt: plan.masterPrompt,
+    segments: plan.segments.map((segment, index) => ({
+      ...segment,
+      sceneInstructions: sceneDetails(segment, index),
+    })),
+  });
+}
+
 function sceneReferenceIds(r: Run) {
   return [
     ...new Set([
@@ -1572,7 +1603,11 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
         ...(r.snapshot.telegramSource ? { referenceInputId: r.snapshot.telegramInputId } : {}),
         durationSec: c.durationSec,
         aspect: c.aspect,
+        ...(r.snapshot.telegramSource ? { sourceDurationSec: r.snapshot.telegramSource.duration } : {}),
         instructions: (
+          (r.snapshot.telegramSource
+            ? 'Return a source-anchored scene plan. For every segment include sourceStartSec and sourceEndSec in seconds within the supplied source duration; action; startingPose; endingPose; camera; wardrobe; environment; and qualityCriteria. Keep source ranges chronological and non-overlapping. The generated durationSec values must still total exactly the requested output duration. Use only observed evidence, label uncertainty in qualityCriteria, and never infer unseen repetitions or motion.\n\n'
+            : '') +
           (backlog?.styleReferenceId
             ? styleReferenceDirection +
               '\n\nRetrieve input.styleReferenceId using kemokem_agent_task_reference before returning the plan.\n\n'
@@ -1626,7 +1661,7 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
         segmentCount: plan.segments.length,
         maxAssets: c.maxSceneAssets,
         faceless: c.identityPolicy === 'FACELESS',
-        sceneRequirements: plan.segments.map((s) => s.prompt),
+        sceneRequirements: plan.segments.map((segment, index) => sceneDetails(segment, index)),
         candidates,
         instructions: (
           (c.identityPolicy === 'FACELESS'
@@ -2095,6 +2130,7 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
         shareVideo: false,
         segments: plan.segments.map((s, index) => ({
           ...s,
+          prompt: sceneDetails(s, index),
           taskMode: 'ref',
           refImageSize: 'max',
           audioFileId: audio?.audioFileId ?? null,
@@ -2184,7 +2220,15 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
       fileId: r.file_id!,
       referenceFileIds: [...new Set([...refs, ...(await renderAssets(ctx, r)).all])],
       frameSeconds: seconds,
-      instructions: instructions(await resultFor(ctx, r, 'PRODUCTION_PLANNING')),
+      instructions:
+        instructions(await resultFor(ctx, r, 'PRODUCTION_PLANNING')) +
+        '\n\nFor P3 scene-by-scene review, compare the generated frames with the structured production plan below. Check identity, motion, equipment, brief, continuity, audio, lip sync, artifacts, and physical accuracy when applicable. Name the failing scene and observed timestamp in evidence; distinguish visible defects from uncertainty. Never mark unobserved motion as verified. Plan: ' +
+        productionPlanEvidence(
+          (await resultFor(ctx, r, 'PRODUCTION_PLANNING')) as Extract<
+            AgentTaskResult,
+            { taskType: 'PRODUCTION_PLANNING' }
+          >,
+        ),
     });
     if (!ready) return;
     const report = await resultFor(ctx, r, reviewKey);
@@ -2940,13 +2984,14 @@ export async function acceptImperfectAgentVideo(ctx: Ctx, runId: string, jobId: 
           and f.id=${fileId} and f.file_type='VIDEO' and f.availability='AVAILABLE'
           and f.archived_at is null limit 1`),
     );
-    if (!output) throw conflict('Choose an available successful video output from this project.');
+    if (!output?.jobId || !output.fileId)
+      throw conflict('Choose an available successful video output from this project.');
     if (run.production_run_id) await controlProductionRun(scoped, run.production_run_id, 'resume');
     const disposition: NonNullable<Snapshot['ownerDisposition']> = {
       status: 'IMPERFECT',
       jobId: output.jobId,
-      fileId: output.fileId,
-      acceptedBy: ctx.userId,
+      fileId: output.fileId!,
+      acceptedBy: ctx.userId!,
       acceptedAt: new Date().toISOString(),
       seoSkipped: true,
       publicationCreated: false,

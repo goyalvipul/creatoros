@@ -1,6 +1,6 @@
+> Telegram reference workflow P2/P3 candidate: source-driven planning now requires bounded per-scene source timestamps, action, start/end pose, camera, wardrobe, environment and quality criteria; server validates chronology, non-overlap, source bounds and exact output duration. Scene details feed asset planning, H3 segment prompts and scene-by-scene video review. Existing image review/correction and bounded H3 quality retry remain in force. Source timestamps from contact sheets remain estimates, not continuous-motion evidence. No migration. Workflow-owner edit UI and live acceptance remain to verify.
+
 > Runs owner action: accept one successful indexed video as imperfect. Persist the disposition on run, job and project, finish without SEO or publication, leave project IN_PROGRESS for manual review. Other render attempts stay attached and visible in Runs.
-
-
 
 > Reference fingerprint fix: new workflow snapshots prefer SHA-256 content hashes, with strict legacy fallback. Canonical, selected style and Telegram frame changes report separately. Runs displays indexed video outputs, including earlier render attempts. Existing mismatched legacy snapshots require a new run; no automatic reapproval or migration.
 
@@ -14,7 +14,7 @@
 
 > Reference analysis candidate: see [Telegram workflow ingress](TELEGRAM_WORKFLOW_INGRESS.md) for Windows worker setup, analysis-only behavior, limits and release checks. Live Windows acceptance remains pending.
 
-> Telegram ingress P0/P1 candidate: [setup, security and release gates](TELEGRAM_WORKFLOW_INGRESS.md). Migration 0090 adds owner-only bot pairing, revision-pinned exact workflow triggers and durable requests. Native local MP4 preparation, optional CPU pose evidence and scoped planning-frame retrieval reuse Agent Studio. No production activation, paid calls or publishing. P2 workflow authoring and live acceptance remain pending.
+> Telegram ingress P0/P1 candidate: [setup, security and release gates](TELEGRAM_WORKFLOW_INGRESS.md). Migration 0090 adds owner-only bot pairing, revision-pinned exact workflow triggers and durable requests. Native local MP4 preparation, optional CPU pose evidence and scoped planning-frame retrieval reuse Agent Studio. No production activation, paid calls or publishing. P2/P3 follow-up is documented above; live acceptance and workflow-owner plan editing remain pending.
 
 > Long-video plan verification (PR #92): applying a clip plan now verifies every persisted prompt, label, timing, render mode, ordered pictures, actual reference rows and existing take paths. The editor suspends stale scene saves, waits for outstanding writes, discards drafts whose server baseline changed, and compares a fresh project read with the verified import receipt before allowing rendering. A failed readback blocks rendering in that editor until a successful reapply. Existing takes are not regenerated or deleted. The 70-section integration regression exercises the real import service; deployment and live project verification remain separate.
 

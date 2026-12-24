@@ -1,6 +1,8 @@
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { createHash, randomBytes } from 'node:crypto';
-import { readFile, readdir, rm } from 'node:fs/promises';
-import { join } from 'node:path';
+import { mkdir, readFile, readdir, rm, stat } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import { sql, type Db } from '@creatoros/db';
 import { z } from 'zod';
 import { composedExecutor } from './composed-agent-workflows';
@@ -14,6 +16,27 @@ import { AppError, badRequest, conflict, notFound, type Ctx, type ServiceEnv } f
 
 const rows = <T>(r: unknown) => (r as { rows: T[] }).rows;
 const hash = (s: string) => createHash('sha256').update(s).digest('hex');
+const execFileAsync = promisify(execFile);
+const MAX_SOCIAL_VIDEO_BYTES = 300 * 1024 * 1024;
+
+/** Parse one Instagram or Facebook video link from a Telegram message. */
+export function parseSocialVideoLink(text: string) {
+  const matches = text.match(/https?:\/\/[^\s<>]+/gi) ?? [];
+  if (matches.length !== 1) return { url: null, commandText: text };
+  const candidate = matches[0]!.replace(/[),.!?;]+$/, '');
+  try {
+    const url = new URL(candidate);
+    const host = url.hostname.toLowerCase();
+    if (
+      url.protocol !== 'https:' ||
+      !['instagram.com', 'www.instagram.com', 'facebook.com', 'www.facebook.com', 'm.facebook.com', 'web.facebook.com', 'fb.watch'].includes(host)
+    )
+      return { url: null, commandText: text };
+    return { url: url.toString(), commandText: text.replace(matches[0]!, ' ') };
+  } catch {
+    return { url: null, commandText: text };
+  }
+}
 const tokenOf = (env: ServiceEnv) => {
   const token = env.processEnv.KEMOKEM_TELEGRAM_BOT_TOKEN;
   return token && /^\d{5,20}:[A-Za-z0-9_-]{20,100}$/.test(token) ? token : null;
@@ -67,6 +90,7 @@ type InputRow = {
   media_kind: string;
   analysis_only: boolean;
   telegram_file_id: string | null;
+  source_url: string | null;
   media_mime: string | null;
   workflow_id: string | null;
   workflow_revision: number | null;
@@ -252,6 +276,7 @@ export function parseTelegramMessage(raw: unknown) {
   const m = result.data;
   if (m.chat.type !== 'private' || m.from.is_bot || m.chat.id !== m.from.id) return null;
   const text = m.caption ?? m.text ?? '';
+  const socialLink = parseSocialVideoLink(text);
   const attachment = m.video
     ? { ...m.video, mime_type: 'video/mp4' }
     : m.photo?.length
@@ -271,7 +296,8 @@ export function parseTelegramMessage(raw: unknown) {
   return {
     chatId: String(m.chat.id),
     text,
-    command: normalizeTelegramCommand(text),
+    command: normalizeTelegramCommand(socialLink.commandText),
+    mediaUrl: socialLink.url,
     kind,
     fileId: attachment?.file_id ?? null,
     mime: mime ?? null,
@@ -282,6 +308,54 @@ export function parseTelegramMessage(raw: unknown) {
 /** Only an empty-caption video may satisfy a pending video request. */
 export function isPendingVideoReply(message: NonNullable<ReturnType<typeof parseTelegramMessage>>) {
   return message.kind === 'VIDEO' && message.command === '' && !!message.fileId;
+}
+export async function downloadSocialVideo(url: string, outputPath: string) {
+  const parsed = new URL(url);
+  if (
+    parsed.protocol !== 'https:' ||
+    !['instagram.com', 'www.instagram.com', 'facebook.com', 'www.facebook.com', 'm.facebook.com', 'web.facebook.com', 'fb.watch'].includes(parsed.hostname.toLowerCase())
+  )
+    throw badRequest('Send an Instagram or Facebook video link.');
+  await mkdir(dirname(outputPath), { recursive: true });
+  await rm(outputPath, { force: true });
+  try {
+    await execFileAsync(
+      'yt-dlp',
+      [
+        '--ignore-config',
+        '--no-playlist',
+        '--no-progress',
+        '--format',
+        'best',
+        '--merge-output-format',
+        'mp4',
+        '--remux-video',
+        'mp4',
+        '--max-filesize',
+        '300M',
+        '--socket-timeout',
+        '20',
+        '--retries',
+        '2',
+        '--fragment-retries',
+        '2',
+        '--output',
+        outputPath,
+        url,
+      ],
+      { timeout: 300000, maxBuffer: 1_000_000, windowsHide: true },
+    );
+    const file = await stat(outputPath);
+    if (file.size <= 0 || file.size > MAX_SOCIAL_VIDEO_BYTES) throw new Error('invalid video size');
+    const bytes = await readFile(outputPath);
+    await rm(outputPath, { force: true });
+    return bytes;
+  } catch {
+    await rm(outputPath, { force: true }).catch(() => {});
+    throw conflict(
+      'The Instagram/Facebook video could not be downloaded. Check that the post is public and try again.',
+    );
+  }
 }
 export async function downloadTelegramVideo(token: string, fileId: string, fetcher: Fetcher = fetch) {
   const info = z
@@ -377,7 +451,7 @@ async function poll(db: Db, env: ServiceEnv, token: string, fetcher: Fetcher) {
         analysis_only: boolean;
       };
       let command = m.command;
-      const kind = m.kind;
+      const kind = m.mediaUrl ? 'VIDEO' : m.kind;
       let prompt = '';
       if (m.kind === 'TEXT' && m.command === '/cancel') {
         const cancelled = rows(
@@ -390,7 +464,7 @@ async function poll(db: Db, env: ServiceEnv, token: string, fetcher: Fetcher) {
       }
       // A configured video command sent as text asks for its attachment.
       const [videoCommand] =
-        m.kind === 'TEXT' && !prompt
+        m.kind === 'TEXT' && !m.mediaUrl && !prompt
           ? rows<Route>(
               await tx.execute(sql`
         select t.workflow_id,t.workflow_revision,a.brand_id,t.analysis_only
@@ -406,10 +480,10 @@ async function poll(db: Db, env: ServiceEnv, token: string, fetcher: Fetcher) {
           on conflict(bot_key,chat_id) do update set command=excluded.command,workflow_id=excluded.workflow_id,
           workflow_revision=excluded.workflow_revision,expires_at=excluded.expires_at`);
         prompt =
-          'Send the reference MP4 as a separate message to start this workflow. This request expires in 10 minutes. Send /cancel to cancel.';
+          'Send the reference MP4 or an Instagram/Facebook video link to start this workflow. This request expires in 10 minutes. Send /cancel to cancel.';
       }
       let pendingReply = false;
-      if (isPendingVideoReply(m) && !m.oversize) {
+      if ((isPendingVideoReply(m) || (!!m.mediaUrl && m.command === '')) && !m.oversize) {
         const [pending] = rows<{ command: string }>(
           await tx.execute(sql`select command from telegram_pending_video_requests
           where bot_key=${key} and chat_id=${m.chatId} and org_id=${c.org_id} and owner_id=${c.owner_id}
@@ -471,8 +545,8 @@ async function poll(db: Db, env: ServiceEnv, token: string, fetcher: Fetcher) {
           : 'No enabled workflow commands. Configure Integrations → Telegram.';
       }
       // Keep only exact commands; never retain unrelated private chat contents.
-      await tx.execute(sql`insert into telegram_workflow_inputs(bot_key,org_id,owner_id,update_id,chat_id,command,media_kind,telegram_file_id,media_mime,workflow_id,workflow_revision,brand_id,state,detail,analysis_only)
-        values(${key},${c.org_id},${c.owner_id},${u.update_id},${m.chatId},${accepted ? command : ['/status', '/help'].includes(m.command) ? m.command : 'unmatched'},${m.kind},${accepted ? m.fileId : null},${accepted ? m.mime : null},${accepted ? route.workflow_id : null},${accepted ? route.workflow_revision : null},${accepted ? route.brand_id : null},${accepted ? 'QUEUED' : 'UNMATCHED'},${accepted ? 'Received; queued for local preparation.' : m.oversize ? 'Attachment exceeds Telegram’s 20 MB limit.' : route && (count?.n ?? 0) >= 10 ? 'Queue full. Try again later.' : statusDetail},${accepted ? route.analysis_only : false}) on conflict do nothing`);
+      await tx.execute(sql`insert into telegram_workflow_inputs(bot_key,org_id,owner_id,update_id,chat_id,command,media_kind,telegram_file_id,source_url,media_mime,workflow_id,workflow_revision,brand_id,state,detail,analysis_only)
+        values(${key},${c.org_id},${c.owner_id},${u.update_id},${m.chatId},${accepted ? command : ['/status', '/help'].includes(m.command) ? m.command : 'unmatched'},${kind},${accepted && !m.mediaUrl ? m.fileId : null},${accepted ? m.mediaUrl : null},${accepted ? (m.mediaUrl ? 'video/mp4' : m.mime) : null},${accepted ? route.workflow_id : null},${accepted ? route.workflow_revision : null},${accepted ? route.brand_id : null},${accepted ? 'QUEUED' : 'UNMATCHED'},${accepted ? (m.mediaUrl ? 'Social video link received; queued for download.' : 'Received; queued for local preparation.') : m.oversize ? 'Attachment exceeds Telegram’s 20 MB limit.' : route && (count?.n ?? 0) >= 10 ? 'Queue full. Try again later.' : statusDetail},${accepted ? route.analysis_only : false}) on conflict do nothing`);
     }
     await tx.execute(
       sql`update telegram_connections set next_offset=${offset},updated_at=now() where bot_key=${key}`,
@@ -568,7 +642,9 @@ async function prepare(db: Db, env: ServiceEnv, token: string, fetcher: Fetcher)
         const storage = await referenceStorage(ctx);
         if (!storage.ready) throw conflict(storage.detail);
       }
-      const bytes = await downloadTelegramVideo(token, input.telegram_file_id!, fetcher);
+      const bytes = input.source_url
+        ? await downloadSocialVideo(input.source_url, join(sheetFolder(env, input.id), 'source.mp4'))
+        : await downloadTelegramVideo(token, input.telegram_file_id!, fetcher);
       const python = env.processEnv.KEMOKEM_TELEGRAM_POSE_PYTHON,
         model = env.processEnv.KEMOKEM_TELEGRAM_POSE_MODEL;
       if (input.analysis_only) {
@@ -581,7 +657,7 @@ async function prepare(db: Db, env: ServiceEnv, token: string, fetcher: Fetcher)
           true,
         );
         await db.execute(
-          sql`update telegram_workflow_inputs set state='READY',telegram_file_id=null,manifest=${JSON.stringify(manifest)}::jsonb,source_file_id=${imported.fileId},detail='Analysis complete. Review timestamped pages in Kemokem. No generation started.',updated_at=now() where id=${input.id}`,
+          sql`update telegram_workflow_inputs set state='READY',telegram_file_id=null,source_url=null,manifest=${JSON.stringify(manifest)}::jsonb,source_file_id=${imported.fileId},detail='Analysis complete. Review timestamped pages in Kemokem. No generation started.',updated_at=now() where id=${input.id}`,
         );
         return;
       }
@@ -609,7 +685,7 @@ async function prepare(db: Db, env: ServiceEnv, token: string, fetcher: Fetcher)
         await readFile(join(sheetFolder(env, input.id), 'style.jpg')),
       );
       await db.execute(
-        sql`update telegram_workflow_inputs set state='READY',telegram_file_id=null,manifest=${JSON.stringify(manifest)}::jsonb,source_file_id=${imported.fileId},source_image_id=${style.fileId},detail='Reference indexed and frame analysis ready.',updated_at=now() where id=${input.id}`,
+        sql`update telegram_workflow_inputs set state='READY',telegram_file_id=null,source_url=null,manifest=${JSON.stringify(manifest)}::jsonb,source_file_id=${imported.fileId},source_image_id=${style.fileId},detail='Reference indexed and frame analysis ready.',updated_at=now() where id=${input.id}`,
       );
     } else if (input.media_kind === 'IMAGE' || input.media_kind === 'AUDIO') {
       const rootId = z.uuid().parse(env.processEnv.AI_GATEWAY_CHATGPT_UPLOAD_ROOT_ID);
@@ -645,7 +721,7 @@ async function prepare(db: Db, env: ServiceEnv, token: string, fetcher: Fetcher)
   } catch (e) {
     // Scanner transfer may have succeeded without a receipt. Never issue another automatic upload.
     await db.execute(
-      sql`update telegram_workflow_inputs set state='BLOCKED',telegram_file_id=null,detail=${e instanceof AppError ? 'Reference preparation: ' + e.message.slice(0, 300) + ' No automatic retry.' : 'Reference preparation failed; check input, scanner, rights and storage configuration. No automatic retry.'},updated_at=now() where id=${input.id}`,
+      sql`update telegram_workflow_inputs set state='BLOCKED',telegram_file_id=null,source_url=null,detail=${e instanceof AppError ? 'Reference preparation: ' + e.message.slice(0, 300) + ' No automatic retry.' : 'Reference preparation failed; check input, scanner, rights and storage configuration. No automatic retry.'},updated_at=now() where id=${input.id}`,
     );
     await rm(sheetFolder(env, input.id), { recursive: true, force: true }).catch(() => {});
   } finally {

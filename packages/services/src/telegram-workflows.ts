@@ -347,7 +347,9 @@ export async function downloadSocialVideo(url: string, outputPath: string) {
     );
     const file = await stat(outputPath);
     if (file.size <= 0 || file.size > MAX_SOCIAL_VIDEO_BYTES) throw new Error('invalid video size');
-    return await readFile(outputPath);
+    const bytes = await readFile(outputPath);
+    await rm(outputPath, { force: true });
+    return bytes;
   } catch {
     await rm(outputPath, { force: true }).catch(() => {});
     throw conflict(

@@ -1179,7 +1179,9 @@ async function sceneAssets(ctx: Ctx, r: Run, prepare: boolean): Promise<Prepared
     const expected = r.snapshot.referenceFingerprints?.[ref];
     if (expected && !(await matchesReferenceFingerprint(ctx.db, ctx.orgId, ref, expected))) {
       if (r.snapshot.referenceFileIds.includes(ref))
-        throw conflict('Canonical creator reference changed after run admission. Review the creator profile.');
+        throw conflict(
+          'Canonical creator reference changed after run admission. Review the creator profile.',
+        );
       if (r.snapshot.telegramSource?.sourceImageId === ref)
         throw conflict('Telegram style reference changed after run admission. Review the extracted frame.');
       throw conflict('Selected style reference changed after run admission. Review the workflow references.');

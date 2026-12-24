@@ -272,7 +272,9 @@ export async function referenceFingerprint(db: Executor, orgId: string, fileId: 
       and f.file_type='IMAGE' and f.availability='AVAILABLE' and f.archived_at is null and f.size>0`),
   );
   if (!file) throw notFound('Available image');
-  return contentReferenceFingerprint(file.fullHash, file.hashAlg) ?? (await imageFingerprint(db, orgId, fileId));
+  return (
+    contentReferenceFingerprint(file.fullHash, file.hashAlg) ?? (await imageFingerprint(db, orgId, fileId))
+  );
 }
 
 /** Existing snapshots use the original metadata fingerprint. Never silently

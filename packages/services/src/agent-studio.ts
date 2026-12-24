@@ -122,6 +122,15 @@ type Snapshot = {
   preparedReference?: { videoIndex: number; videoId: string; fileId: string };
   trigger?: { runId: string; state: string; detail: string | null };
   rerunOf?: string;
+  ownerDisposition?: {
+    status: 'IMPERFECT';
+    jobId: string;
+    fileId: string;
+    acceptedBy: string;
+    acceptedAt: string;
+    seoSkipped: true;
+    publicationCreated: false;
+  };
   telegramInputId?: string;
   telegramSource?: {
     duration: number;
@@ -2894,7 +2903,6 @@ export async function retryNativeWorkflowStep(ctx: Ctx, runId: string, jobId: st
     )
       throw conflict('Resolve other unfinished native steps first.');
     await renewAgentReservation(scoped, runId);
-    if (run.production_run_id) await controlProductionRun(scoped, run.production_run_id, 'resume');
     await tx.execute(sql`update workflow_native_jobs set state='QUEUED',cancel_requested=false,
       started_at=null,finished_at=null,output=null,detail='Owner requested retry after inspection.',updated_at=now()
       where id=${jobId}`);
@@ -2907,5 +2915,73 @@ export async function retryNativeWorkflowStep(ctx: Ctx, runId: string, jobId: st
       values(${runId},'ACTIVE',${run.stage},${'Owner retried native step: ' + jobId})`);
     await audit(scoped, 'agent.native.recover', { type: 'agent_run', id: runId }, undefined, { jobId });
     return { runId, jobId };
+  });
+}
+
+/** Owner keeps one verified render as imperfect and ends the run without metadata or publishing. */
+export async function acceptImperfectAgentVideo(ctx: Ctx, runId: string, jobId: string, fileId: string) {
+  return ctx.db.transaction(async (tx) => {
+    const scoped = { ...ctx, db: tx };
+    await lockOrg(scoped);
+    const [run] = rows<Run>(
+      await tx.execute(sql`select * from agent_runs
+        where id=${runId} and org_id=${ctx.orgId} and owner_id=${ctx.userId} for update`),
+    );
+    if (!run) throw notFound('Agent run');
+    if (run.state !== 'BLOCKED') throw conflict('Only a blocked run can accept an imperfect output.');
+    if (!run.project_id) throw conflict('This run has no production project.');
+    const [output] = rows<{ jobId: string; fileId: string }>(
+      await tx.execute(sql`select j.id as "jobId",f.id as "fileId"
+        from generation_jobs j
+        join generation_outputs o on o.job_id=j.id and o.org_id=j.org_id
+        join file_instances f on f.id=o.file_instance_id and f.org_id=o.org_id
+        where j.id=${jobId} and j.project_id=${run.project_id} and j.org_id=${ctx.orgId}
+          and j.status='SUCCEEDED' and o.output_role in ('final','original')
+          and f.id=${fileId} and f.file_type='VIDEO' and f.availability='AVAILABLE'
+          and f.archived_at is null limit 1`),
+    );
+    if (!output) throw conflict('Choose an available successful video output from this project.');
+    if (run.production_run_id) await controlProductionRun(scoped, run.production_run_id, 'resume');
+    const disposition: NonNullable<Snapshot['ownerDisposition']> = {
+      status: 'IMPERFECT',
+      jobId: output.jobId,
+      fileId: output.fileId,
+      acceptedBy: ctx.userId,
+      acceptedAt: new Date().toISOString(),
+      seoSkipped: true,
+      publicationCreated: false,
+    };
+    await tx.execute(sql`update generation_jobs
+      set settings=jsonb_set(
+        coalesce(settings,'{}'::jsonb)||${JSON.stringify({ ownerDisposition: disposition })}::jsonb,
+        '{postProduction}',
+        coalesce(settings->'postProduction','{}'::jsonb)||${JSON.stringify({
+          phase: 'OWNER_ACCEPTED_IMPERFECT',
+          fileId: output.fileId,
+          detail: 'Owner retained this render with known imperfections; SEO and publishing were skipped.',
+          humanReviewRequired: true,
+          seoSkipped: true,
+        })}::jsonb,
+        true
+      ),
+      updated_at=now()
+      where id=${output.jobId} and org_id=${ctx.orgId}`);
+    await tx.execute(sql`update creative_projects set
+      metadata=jsonb_set(coalesce(metadata,'{}'::jsonb),'{ownerDisposition}',${JSON.stringify(disposition)}::jsonb,true),
+      updated_at=now()
+      where id=${run.project_id} and org_id=${ctx.orgId} and deleted_at is null`);
+    const snapshot = { ...run.snapshot, ownerDisposition: disposition };
+    await tx.execute(sql`update agent_runs set state='COMPLETED',detail='Owner accepted an imperfect video; SEO and publishing skipped.',
+      file_id=${output.fileId},job_id=${output.jobId},snapshot=${JSON.stringify(snapshot)}::jsonb,
+      updated_at=now() where id=${runId} and org_id=${ctx.orgId} and owner_id=${ctx.userId} and state='BLOCKED'`);
+    await releaseAgentReservation(tx, runId);
+    await audit(
+      scoped,
+      'agent.run.accept_imperfect',
+      { type: 'agent_run', id: runId },
+      undefined,
+      disposition,
+    );
+    return { runId, ...disposition };
   });
 }

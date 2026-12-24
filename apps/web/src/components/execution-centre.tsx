@@ -553,7 +553,7 @@ function RunDetail({
                     <p className="break-all text-xs text-muted">Job {job.id}</p>
                   </section>
                 ))}
-              {run.fileId &&
+              {run.fileId && (
                 <section className="space-y-2 rounded-xl border border-border bg-panel p-3">
                   <h4 className="flex items-center gap-2 text-sm font-semibold">
                     <ImageIcon className="size-4" />

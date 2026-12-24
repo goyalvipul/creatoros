@@ -1,0 +1,60 @@
+diff --git a/worker/index.js b/worker/index.js
+index 9ece234..53d5e9a 100644
+--- a/worker/index.js
++++ b/worker/index.js
+@@ -226,3 +226,3 @@ const agentOperations = [
+   ["task_reference", "reference", { ...agentClaim, fileId: idSchema }, "Retrieve an assigned reference as an image.", true],
+-  ["task_frames", "frames", agentClaim, "Retrieve only the frame images assigned to the claimed review.", true],
++  ["task_frames", "frames", agentClaim, "Retrieve assigned review frames or chronological planning grids under the active claim.", true],
+   ["task_upload_status", "upload-status", agentClaim, "Read the assigned binary upload session without resending bytes.", true],
+@@ -1080,5 +1080,21 @@ async function callAgentTool(config, principal, action, input) {
+     // backend-selected resultSchema and creatorContext.
+-    const { data, diagnostic } = await gateway(config, "/agent-events/" + action, { ...input, principal }, object);
++    const { data, diagnostic } = await gateway(config, "/agent-events/" + action, { ...input, principal }, object, action === "frames" ? 20000 : 8000);
+     if (action === "reference") return imageContent("references.image", data, diagnostic);
+-    if (action === "frames") return imageContent("media.keyframes", data, diagnostic);
++    if (action === "frames") {
++      const deliver = (payload, diag) => {
++        const result = imageContent("media.keyframes", payload, diag);
++        if (payload.source?.frameRate === 4) {
++          result.content[0].text += " Contact sheets in time order. Each timestamp starts a six-column grid, read across then down at 0.25 seconds per cell. Ignore end padding. Source evidence: " +
++            JSON.stringify(payload.source).slice(0, 48000);
++        }
++        return result;
++      };
++      try {
++        return deliver(data, diagnostic);
++      } catch (error) {
++        if (!data?.source || error?.diagnostic?.category !== "image_too_large") throw error;
++        const retry = await gateway(config, "/agent-events/frames", { ...input, principal, compact: true }, object, 20000);
++        return deliver(retry.data, retry.diagnostic);
++      }
++    }
+     return content(data);
+diff --git a/worker/index.test.js b/worker/index.test.js
+index aa41ed7..1230a5f 100644
+--- a/worker/index.test.js
++++ b/worker/index.test.js
+@@ -1190 +1190,22 @@ test("v5 planning contract carries style and reference scene evidence", async ()
+ });
++
++test("planning retries an oversized legacy grid once under the same claim", async t => {
++  const bindings = { ...env, KEMOKEM_AGENT_TASK_PILOT: "true" };
++  const claimToken = "a".repeat(64);
++  let count = 0;
++  t.mock.method(globalThis, "fetch", async (url, options) => {
++    const path = url.slice(env.KEMOKEM_BASE_URL.length);
++    if (path === "/status") return envelope({ mode: "hosted", exclusive: true, scopes: ["projects.read", "agents.execute"] });
++    if (path === "/tools") return envelope([]);
++    assert.equal(path, "/agent-events/frames");
++    assert.deepEqual(JSON.parse(options.body), { requestId: REQUEST_ID, claimToken, principal: "mock-owner", ...(count ? { compact: true } : {}) });
++    const bytes = Buffer.alloc(count++ ? 162016 : 348886);
++    bytes.write("ffd8ff", 0, "hex");
++    return envelope({ source: { frameRate: 4, duration: 17.134 }, frames: [{ second: 0, mime: "image/jpeg", base64: bytes.toString("base64") }] });
++  });
++  const result = (await call("kemokem_agent_task_frames", { requestId: REQUEST_ID, claimToken }, bindings)).body.result;
++  assert.equal(count, 2);
++  assert.equal(result.isError, false);
++  assert.match(result.content[0].text, /17.134/);
++  assert.equal(result.content[2].type, "image");
++});

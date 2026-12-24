@@ -476,7 +476,12 @@ export async function createAgentTask(
                 asset.instructions === style.instructions,
             ) ||
             !approvedFingerprints?.[style.fileId] ||
-            !(await matchesReferenceFingerprint(tx, ctx.orgId, style.fileId, approvedFingerprints[style.fileId]!))
+            !(await matchesReferenceFingerprint(
+              tx,
+              ctx.orgId,
+              style.fileId,
+              approvedFingerprints[style.fileId]!,
+            ))
           )
             throw badRequest('A selected style reference changed or is no longer approved; start a new run.');
           approvedStyleIds.add(style.fileId);

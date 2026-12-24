@@ -33,7 +33,17 @@ Connect one server-owned Telegram bot directly to Kemokem. No Hermes, Dot, new L
 
 Runs shows indexed video previews and a download action. Telegram sends a notice when the native run changes stage or state, including its project link and safe run detail. A completed indexed video is uploaded to the paired private chat when it fits the upload limit; otherwise the notice points to the project. Delivery is claimed before sending to avoid duplicate uploads after an uncertain response. Inspect Runs if delivery was interrupted. This does not trigger publishing.
 
-The current H3 workflow renders its planned segments in one native job. Individual segment editing and regeneration with preservation of other clips, and a separate FFmpeg assembly job on the processing worker, remain release work. Live GPU and Telegram acceptance require the owner’s configured machines and bot.
+## Clip revisions (P4)
+
+In Agent Studio → Runs → Outputs & Review, select an indexed Telegram reference run. Choose a segment, edit its prompt and optionally select a verified creator/run image. Confirm to queue one H3 clip. The original video and run remain unchanged. The processing worker assembles the selected replacement with the other original intervals, preserves the original soundtrack, verifies the output checksum and links the revision to the project for review. The revision is available to preview and download in Runs. No SEO or publishing is started. Assembly can be retried with the indexed clip without paying for another H3 generation.
+
+The assembly supports integer segments of 1–9 seconds, up to 8 segments and 30 seconds total. It uses CPU FFmpeg on the configured Windows processing root. It re-encodes the video; unchanged intervals retain their visual content but are not bit-identical. Replacement audio is discarded in favor of the original soundtrack.
+
+## Release verification (P5)
+
+Apply migrations through 0094, including 0093 if it has not been applied. Rebuild the scanner agent and the `kemokem-video-worker.cjs` bundle from the same revision. The scanner must advertise referenceAssembly and point to the rebuilt bundle. Keep the indexed processing root on the RTX 3060 and the H3 worker on the RTX 3090. Test with a short owner-authorized reference, inspect the generated clip and assembled revision in Runs, and verify that the original remains available. Live GPU, Telegram and provider acceptance requires the configured machines and bot. Do not enable publishing during this test.
+
+The automated tests cover FFmpeg replacement boundaries, duration, original audio, invalid inputs and concurrent worker claims. An interrupted assembly uses the persisted job identifier to inspect or resume the existing processing job. An uncertain H3 render is never automatically regenerated.
 
 ## Scope and release gates
 

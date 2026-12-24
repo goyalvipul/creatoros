@@ -207,7 +207,7 @@ func (s *Server) videoProcessing(w http.ResponseWriter, r *http.Request) {
 	reply := func(v any) { w.Header().Set("content-type", "application/json"); _ = json.NewEncoder(w).Encode(v) }
 	switch p.Action {
 	case "capabilities":
-		reply(map[string]any{"version": 2, "referenceAnalysis": true})
+		reply(map[string]any{"version": 3, "referenceAnalysis": true, "referenceAssembly": true})
 		return
 	case "prepare":
 		if p.CacheGB < 5 || p.CacheGB > 500 || p.RetentionDays < 1 || p.RetentionDays > 90 {

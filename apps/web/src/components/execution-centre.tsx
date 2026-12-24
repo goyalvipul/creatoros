@@ -5,6 +5,7 @@ import { Activity, CheckCircle2, ChevronRight, Clock3, Cpu, ImageIcon, Search } 
 import { Badge, Button } from '@/components/ui';
 import { ImageThumb, VideoThumb } from '@/components/video-thumb';
 import type { Board, Run } from './agent-studio-card';
+import { ReferenceClipEditor } from './reference-clip-editor';
 import { runTone, runMatches, stageRows, taskMatchesStage, runTrigger } from './execution-centre-model';
 
 const pretty = (v: string) =>
@@ -531,6 +532,11 @@ function RunDetail({
         <div className="min-w-0 space-y-3">
           {tab === 'Outputs & Review' && (
             <>
+              {data.referenceClipPlans
+                ?.filter((p) => p.runId === run.id)
+                .map((p) => (
+                  <ReferenceClipEditor key={p.runId} plan={p} busy={busy} perform={perform} />
+                ))}
               {(data.runGpuJobs ?? [])
                 .filter((job) => job.runId === run.id && job.outputVideoFileId)
                 .map((job) => (

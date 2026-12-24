@@ -4,6 +4,8 @@ import { z } from 'zod';
 import { getDeviceSigningKey, signAgentFetch } from './devices';
 import { reachableScannerEndpoint, scannerEndpoints } from './scanner-endpoints';
 import { faceAgentPath } from './face-agent-media';
+import { readAgentFileBytes } from './agent-file';
+import { referenceAssemblyBody } from './reference-clip-assembly';
 import { badRequest, AppError, type Ctx } from './types';
 import { readUgcMedia, ugcMediaNames, validateUgcMedia } from './ugc-assembly';
 import type { UgcAssembly, SmartAssemblyOptions } from './ugc-media-core';
@@ -524,5 +526,109 @@ export async function readRemoteReferencePage(
 
 export async function referenceWorkerStatus(ctx: Ctx, rootId: string) {
   const agent = await resolveAgent(ctx, rootId);
-  return call<{ version: number; referenceAnalysis: boolean }>(agent, { action: 'capabilities' });
+  return call<{ version: number; referenceAnalysis: boolean; referenceAssembly?: boolean }>(agent, {
+    action: 'capabilities',
+  });
+}
+
+export type ReferenceAssemblyProgress = {
+  job: string;
+  phase: 'STAGE' | 'DISPATCH' | 'POLL';
+  files: Record<string, { sha: string; size: number }>;
+};
+
+/** Advance one durable, idempotent step on the selected processing worker. */
+export async function advanceReferenceAssembly(
+  ctx: Ctx,
+  rootId: string,
+  progress: ReferenceAssemblyProgress,
+  input: { original: string; replacement: string; durations: number[]; index: number },
+): Promise<{
+  progress: ReferenceAssemblyProgress;
+  stage: string;
+  result?: { sha: string; size: number; name: string };
+}> {
+  const body = referenceAssemblyBody.parse({
+    referenceAssembly: true,
+    durations: input.durations,
+    index: input.index,
+  });
+  if (!z.uuid().safeParse(progress.job).success) throw badRequest('Invalid assembly job.');
+  const p = structuredClone(progress);
+  try {
+    const agent = await resolveAgent(ctx, rootId);
+    if (p.phase === 'STAGE') {
+      const ids = [input.original, input.replacement];
+      const index = ids.findIndex((_, i) => !p.files['source-' + i]);
+      if (index >= 0) {
+        const media = await readAgentFileBytes(ctx.db, ctx.env, ctx.orgId, ids[index]!, 160 * 1024 * 1024);
+        const sha = createHash('sha256').update(media.bytes).digest('hex'),
+          size = media.bytes.length;
+        if (!size) throw badRequest('Empty assembly input.');
+        let hit = await call<{ hit: boolean }>(agent, { action: 'cache', sha, size });
+        if (!hit.hit) {
+          const response = await transfer(signedFile(agent, 'upload', '.kemokem-processing/cache/' + sha), {
+            method: 'POST',
+            redirect: 'error',
+            signal: AbortSignal.timeout(300000),
+            headers: { 'content-type': 'application/octet-stream', 'content-length': String(size) },
+            body: new Uint8Array(media.bytes),
+          });
+          if (!response.ok && response.status !== 409) throw badRequest('Assembly input upload failed.');
+          hit = await call<{ hit: boolean }>(agent, { action: 'cache', sha, size });
+          if (!hit.hit) throw badRequest('Assembly input checksum failed.');
+        }
+        p.files['source-' + index] = { sha, size };
+        return { progress: p, stage: 'Staged assembly input ' + (index + 1) + '/2' };
+      }
+      p.phase = 'DISPATCH';
+    }
+    if (p.phase === 'DISPATCH') {
+      await call(agent, {
+        action: 'start',
+        job: p.job,
+        manifest: { version: 1, job: p.job, body, files: p.files },
+      });
+      p.phase = 'POLL';
+      return { progress: p, stage: 'Assembly queued' };
+    }
+    const receipt = await call<
+      Receipt & { result?: { sha: string; size: number; referenceAssembly?: boolean } }
+    >(agent, {
+      action: 'status',
+      job: p.job,
+    });
+    if (receipt.state === 'MISSING') {
+      p.phase = 'DISPATCH';
+      return { progress: p, stage: 'Restoring assembly dispatch' };
+    }
+    if (receipt.state === 'RUNNING') return { progress: p, stage: receipt.stage };
+    if (
+      receipt.state !== 'SUCCEEDED' ||
+      !receipt.result ||
+      !('referenceAssembly' in receipt.result) ||
+      receipt.result.referenceAssembly !== true ||
+      receipt.name !== 'ugc-' + p.job + '.mp4' ||
+      !/^[a-f0-9]{64}$/.test(receipt.result.sha) ||
+      !Number.isSafeInteger(receipt.result.size) ||
+      receipt.result.size <= 0 ||
+      receipt.result.size > 200 * 1024 * 1024
+    )
+      throw badRequest('Assembly failed or returned an invalid receipt. Inspect the processing job.');
+    await ctx.db.execute(sql`update storage_roots set scan_requested_at=now(),updated_at=now()
+      where id=${rootId} and org_id=${ctx.orgId} and state='ACTIVE' and retired_at is null`);
+    return {
+      progress: p,
+      stage: 'Waiting for indexed assembly',
+      result: {
+        sha: receipt.result.sha,
+        size: receipt.result.size,
+        name: receipt.name,
+      },
+    };
+  } catch (error) {
+    if (error instanceof AppError && [409, 503].includes(error.status))
+      return { progress: p, stage: 'Waiting for processing worker' };
+    throw error;
+  }
 }

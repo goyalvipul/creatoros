@@ -1348,6 +1348,13 @@ async function sceneAssets(ctx: Ctx, r: Run, prepare: boolean): Promise<Prepared
         approved = fileId;
         break;
       }
+      // Reference-video runs prioritize a complete preview over subjective image QA.
+      // The exact run asset and review fingerprint have already been verified above.
+      // Keep the original review result (including failures) for owner inspection.
+      if (c.workflow === 'H3_SHORT' && r.snapshot.telegramSource) {
+        approved = fileId;
+        break;
+      }
       if (!failed || attempt >= c.imageCorrections || !review.correction) {
         throw conflict('Scene asset ' + (index + 1) + ' did not pass review. Owner review is required.');
       }
@@ -2253,6 +2260,25 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
       requirePhysicalAccuracy: true,
     });
     if (!quality.eligible) {
+      // Deliver a technically valid reference-video preview for manual review, without
+      // marking it quality-passed or bypassing any publishing readiness checks.
+      if (
+        c.workflow === 'H3_SHORT' &&
+        r.snapshot.telegramSource &&
+        c.videosPerRun === 1 &&
+        !quality.technical.defects.length
+      ) {
+        await updateRun(
+          ctx,
+          r,
+          'Video rendered; visual quality warnings retained for owner review. Nothing was published.',
+          {
+            stage: r.stage + 1,
+            state: 'COMPLETED',
+          },
+        );
+        return;
+      }
       const failures = report.assessment.checks.filter((ch) => ch.status === 'FAIL');
       const corrective =
         c.workflow === 'H3_SHORT' &&

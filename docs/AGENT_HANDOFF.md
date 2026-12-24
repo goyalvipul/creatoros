@@ -1,3 +1,5 @@
+> Reference fingerprint fix: new workflow snapshots prefer SHA-256 content hashes, with strict legacy fallback. Canonical, selected style and Telegram frame changes report separately. Runs displays indexed video outputs, including earlier render attempts. Existing mismatched legacy snapshots require a new run; no automatic reapproval or migration.
+
 ## Workflow rerun controls
 
 Runs can start a fresh execution from the current saved workflow, retaining the original Telegram reference binding when applicable. The original run remains unchanged. Blocked hosted tasks use the existing reserved retry and upload reconciliation path. Blocked native operations require owner inspection and reuse their original job payload. Uncertain external writes and paid research must be reconciled before replay. Native GPU failures without a recoverable task require a fresh run. Verify CI and live behavior before deployment.

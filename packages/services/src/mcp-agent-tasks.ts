@@ -170,6 +170,8 @@ export async function createAgentTask(
     dailyTasks: number;
     dailyImages: number;
     vidiqCredits: number;
+    /** Owner-approved retry may continue with a reference whose content changed after admission. */
+    allowChangedReferences?: boolean;
   },
   playground?: {
     acceptResearch: boolean;
@@ -454,7 +456,11 @@ export async function createAgentTask(
       if (runIdentity?.fingerprints) {
         for (const id of canonical) {
           const expected = runIdentity.fingerprints[id];
-          if (expected && !(await matchesReferenceFingerprint(tx, ctx.orgId, id, expected)))
+          if (
+            expected &&
+            !(await matchesReferenceFingerprint(tx, ctx.orgId, id, expected)) &&
+            !binding?.allowChangedReferences
+          )
             throw conflict('Canonical creator reference content changed; review the creator profile.');
         }
       }
@@ -475,13 +481,14 @@ export async function createAgentTask(
                 asset.role === style.role &&
                 asset.instructions === style.instructions,
             ) ||
-            !approvedFingerprints?.[style.fileId] ||
-            !(await matchesReferenceFingerprint(
-              tx,
-              ctx.orgId,
-              style.fileId,
-              approvedFingerprints[style.fileId]!,
-            ))
+            (!binding?.allowChangedReferences &&
+              (!approvedFingerprints?.[style.fileId] ||
+                !(await matchesReferenceFingerprint(
+                  tx,
+                  ctx.orgId,
+                  style.fileId,
+                  approvedFingerprints[style.fileId]!,
+                ))))
           )
             throw badRequest('A selected style reference changed or is no longer approved; start a new run.');
           approvedStyleIds.add(style.fileId);
@@ -495,8 +502,9 @@ export async function createAgentTask(
         );
         if (source && input.referenceFileIds.includes(source.id)) {
           if (
-            !source.fingerprint ||
-            !(await matchesReferenceFingerprint(tx, ctx.orgId, source.id, source.fingerprint))
+            !binding?.allowChangedReferences &&
+            (!source.fingerprint ||
+              !(await matchesReferenceFingerprint(tx, ctx.orgId, source.id, source.fingerprint)))
           )
             throw conflict('Telegram style reference changed; start a new run.');
           approvedStyleIds.add(source.id);

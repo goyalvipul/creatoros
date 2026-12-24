@@ -2869,6 +2869,7 @@ export async function retryAgentStage(ctx: Ctx, runId: string, taskId: string) {
         dailyTasks: c.dailyTasks,
         dailyImages: c.dailyImages,
         vidiqCredits: c.vidiqCredits,
+        allowChangedReferences: true,
       });
       await tx.execute(sql`
         insert into agent_task_retries(old_task_id,new_task_id,approved_by)
@@ -2877,7 +2878,7 @@ export async function retryAgentStage(ctx: Ctx, runId: string, taskId: string) {
     }
     await tx.execute(sql`
       insert into agent_run_events(run_id,state,stage,detail)
-      values(${runId},'ACTIVE',${r.stage},${recovered ? 'Recovered original upload: ' + task.id : 'Targeted retry: ' + task.id + ' → ' + newTaskId})
+      values(${runId},'ACTIVE',${r.stage},${recovered ? 'Recovered original upload: ' + task.id : 'Targeted retry: ' + task.id + ' → ' + newTaskId + '; owner-approved retry may use changed reference content'})
     `);
     await audit(scoped, 'agent.task.recover', { type: 'agent_run', id: runId }, undefined, {
       taskId,

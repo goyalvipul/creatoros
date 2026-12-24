@@ -8,7 +8,12 @@ import { z } from 'zod';
 import { composedExecutor } from './composed-agent-workflows';
 import { startAgentRun } from './agent-studio';
 import { importReferenceVideo, importBinaryMedia } from './gateway-media';
-import { prepareTelegramVideo, sourceManifestSchema, TELEGRAM_MAX_BYTES } from './telegram-reference';
+import {
+  planningSheets,
+  prepareTelegramVideo,
+  sourceManifestSchema,
+  TELEGRAM_MAX_BYTES,
+} from './telegram-reference';
 import { analysisManifestSchema } from './telegram-video-analysis';
 import { runReferenceAnalysis, readRemoteReferencePage, referenceWorkerStatus } from './ugc-video-processing';
 import { audit } from './audit';
@@ -618,7 +623,7 @@ async function poll(db: Db, env: ServiceEnv, token: string, fetcher: Fetcher) {
 function sheetFolder(env: ServiceEnv, id: string) {
   return join(env.attachmentsDir, 'telegram-reference', z.uuid().parse(id));
 }
-export async function telegramReferenceSheets(ctx: Ctx, id: string) {
+export async function telegramReferenceSheets(ctx: Ctx, id: string, compact = false) {
   const [input] = rows<InputRow>(
     await ctx.db.execute(
       sql`select * from telegram_workflow_inputs where id=${id} and org_id=${ctx.orgId} and owner_id=${ctx.userId} and state in ('READY','STARTING','STARTED')`,
@@ -629,12 +634,16 @@ export async function telegramReferenceSheets(ctx: Ctx, id: string) {
   const folder = sheetFolder(ctx.env, id),
     names = (await readdir(folder)).filter((n) => /^sheet-\d\d\.jpg$/.test(n)).sort();
   if (!names.length || names.length > 4) throw conflict('Reference contact sheets are unavailable.');
-  const frames = [];
-  for (const [i, name] of names.entries()) {
-    const b = await readFile(join(folder, name));
-    if (b.length > 500_000) throw conflict('Reference sheet exceeds safe response size.');
-    frames.push({ second: i * 15, mime: 'image/jpeg', base64: b.toString('base64') });
-  }
+  if (
+    names.some((name, i) => name !== 'sheet-0' + (i + 1) + '.jpg') ||
+    manifest.duration > names.length * 15 + 0.25
+  )
+    throw conflict('Incomplete reference sheets.');
+  const frames = await planningSheets(
+    names.map((name) => join(folder, name)),
+    manifest.duration,
+    compact,
+  );
   return {
     frames,
     source: {

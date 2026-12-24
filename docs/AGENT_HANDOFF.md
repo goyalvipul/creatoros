@@ -621,3 +621,7 @@ UGC per-shot queue UX: read the server run and queue to display exact shot-speci
 ### UGC original product acquisition
 
 Missing original product photos with supplied direct HTTPS image URLs now enter the same durable asset queue, including dependencies of existing waiting jobs. The worker retrieves supported image bytes, imports via the configured upload root and records the actual source URL without claiming rights or independently verified SKU. Failed sources require explicit correction/requeue. No migration; deploy matching API and worker after tests.
+
+### Telegram planning grid transport (pending release)
+
+Kemokem serves stored grids in up to four images under 290,000 bytes each. Release the API before applying `docs/connectors/mcp-planning-frames.patch` to private connector revision `960df70` and rebuilding it. The connector retries oversized planning results once with compact mode under the same claim. Existing connectors can use the default response. Recover failed planning from the existing run after release.

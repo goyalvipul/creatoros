@@ -251,3 +251,77 @@ export function candidateCuts(duration: number, motion: { second: number; change
   }
   return cuts;
 }
+
+// Match the MCP media.keyframes envelope, including its four-image limit.
+// The saved 6 x 10 grid is immutable. Each row represents 1.5 seconds.
+export async function planningSheets(paths: string[], duration: number, compact = false) {
+  const frames: { second: number; mime: string; base64: string }[] = [];
+  const limit = compact ? 180000 : 290000;
+  if (!paths.length || paths.length > 4) throw conflict('Expected one to four reference sheets.');
+  for (const [i, path] of paths.entries()) {
+    const start = i * 15;
+    const original = await readFile(path);
+    const { stdout } = await exec(
+      'ffprobe',
+      [
+        '-v',
+        'error',
+        '-select_streams',
+        'v:0',
+        '-show_entries',
+        'stream=width,height',
+        '-of',
+        'csv=p=0',
+        path,
+      ],
+      { timeout: 5000 },
+    );
+    if (stdout.trim() !== '1440,1800') throw conflict('Unexpected reference grid dimensions.');
+    if (original.length <= limit) {
+      frames.push({ second: start, mime: 'image/jpeg', base64: original.toString('base64') });
+      continue;
+    }
+    const split = frames.length + paths.length - i < 4 && duration > start + 7.5;
+    for (const offset of split ? [0, 7.5] : [0]) {
+      const height = split ? 900 : 1800;
+      let encoded: Buffer | undefined;
+      for (const [width, q] of [
+        [1440, 6],
+        [1440, 10],
+        [1152, 14],
+        [864, 20],
+        [576, 28],
+      ] as const) {
+        const result = await exec(
+          'ffmpeg',
+          [
+            '-nostdin',
+            '-v',
+            'error',
+            '-i',
+            path,
+            '-vf',
+            'crop=1440:' + height + ':0:' + (offset ? 900 : 0) + ',scale=' + width + ':-2',
+            '-frames:v',
+            '1',
+            '-q:v',
+            String(q),
+            '-c:v',
+            'mjpeg',
+            '-f',
+            'image2pipe',
+            'pipe:1',
+          ],
+          { encoding: 'buffer', timeout: 10000, maxBuffer: 8000000 },
+        );
+        if (result.stdout.length > 0 && result.stdout.length <= limit) {
+          encoded = result.stdout;
+          break;
+        }
+      }
+      if (!encoded) throw conflict('Cannot fit reference grid within MCP image budget.');
+      frames.push({ second: start + offset, mime: 'image/jpeg', base64: encoded.toString('base64') });
+    }
+  }
+  return frames;
+}

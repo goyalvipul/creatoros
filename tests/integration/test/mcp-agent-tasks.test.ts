@@ -149,6 +149,8 @@ it('uses stable event IDs, single claims, typed completion, and no completion on
   const winner = claimed[0]!.body.data.claimed ? claimToken : 'b'.repeat(64);
   const winnerBody = { principal, requestId, claimToken: winner };
   expect((await sendSite('claim', winnerBody)).body.data.claimed).toBe(true);
+  // Compact delivery must never grant a script task access to frames.
+  expect((await sendSite('frames', { ...winnerBody, compact: true })).status).toBe(403);
   const info = await sendSite('get', winnerBody);
   expect(info.body.data.input.brandId).toBe(brandId);
   expect(

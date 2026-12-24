@@ -271,7 +271,7 @@ export function registerAgentEvents(
   });
   app.post(prefix + 'frames', options, async (req) => {
     const a = await auth(req, 'frames');
-    const p = bound.strict().parse(req.body);
+    const p = bound.extend({ compact: z.boolean().optional() }).strict().parse(req.body);
     if (!a.scopes.includes('frames.read')) throw forbidden('Frame permission required.');
     const input = await withAgentTask(a, p.principal, p.requestId, async (_db, t) => {
       assertAgentClaim(t, p.claimToken);
@@ -283,7 +283,7 @@ export function registerAgentEvents(
     if (!op) throw notFound('Frame extraction capability');
     const result =
       input.taskType === 'PRODUCTION_PLANNING' && input.referenceInputId
-        ? await telegramReferenceSheets(a.ctx, input.referenceInputId)
+        ? await telegramReferenceSheets(a.ctx, input.referenceInputId, p.compact)
         : input.taskType === 'VIDEO_REVIEW'
           ? await op.run(a.ctx, { id: input.fileId, seconds: input.frameSeconds }, 'read-only')
           : (() => {

@@ -53,8 +53,14 @@ EXPOSE 4000
 CMD ["node", "apps/api/dist/main.js"]
 
 FROM app AS worker
+ARG YT_DLP_VERSION=2026.12.12
+ARG YT_DLP_SHA256=57fb976d662123be366065e364f0f4a8924007c2987c1bca3b309201333cc7a
 USER root
-RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg fonts-dejavu-core python3 python3-venv chromium && rm -rf /var/lib/apt/lists/* \
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg fonts-dejavu-core python3 python3-venv chromium curl \
+ && curl -fsSL --retry 3 "https://github.com/yt-dlp/yt-dlp/releases/download/${YT_DLP_VERSION}/yt-dlp_linux" -o /usr/local/bin/yt-dlp \
+ && echo "${YT_DLP_SHA256}  /usr/local/bin/yt-dlp" | sha256sum -c - \
+ && chmod 0755 /usr/local/bin/yt-dlp \
+ && apt-get purge -y curl && apt-get autoremove -y && rm -rf /var/lib/apt/lists/* \
  && python3 -m venv /opt/ugc-vad \
  && /opt/ugc-vad/bin/pip install --no-cache-dir --only-binary=:all: --require-hashes -r /app/infra/docker/ugc-vad-requirements.txt
 ENV UGC_VAD_PYTHON=/opt/ugc-vad/bin/python

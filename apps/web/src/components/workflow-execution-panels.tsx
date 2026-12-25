@@ -40,7 +40,6 @@ type NodeRun = {
 type DailyLimits = { tasks: number; images: number; renders: number; credits: number };
 type Queue = {
   dailyLimits: DailyLimits;
-  dailyCeilings: DailyLimits;
   headroom: DailyLimits;
   queuedRuns: { id: string; name: string; detail: string | null }[];
   workers: Worker[];
@@ -159,12 +158,10 @@ function WorkerPolicy({ worker, onSaved }: { worker: Worker; onSaved: () => Prom
 function Capacity({
   value,
   limits,
-  ceilings,
   onSaved,
 }: {
   value: Settings;
   limits: DailyLimits;
-  ceilings: DailyLimits;
   onSaved: () => Promise<unknown>;
 }) {
   const [dailyLimits, setDailyLimits] = useState(limits);
@@ -193,11 +190,9 @@ function Capacity({
               className={field}
               type="number"
               min={0}
-              max={ceilings[key]}
               value={dailyLimits[key]}
               onChange={(e) => setDailyLimits((previous) => ({ ...previous, [key]: Number(e.target.value) }))}
             />
-            <span className="text-xs text-muted">Administrator maximum: {ceilings[key]}</span>
           </label>
         ))}
       </div>
@@ -208,7 +203,6 @@ function Capacity({
             className={field}
             type="number"
             min={1}
-            max={16}
             value={mcp}
             onChange={(e) => setMcp(Number(e.target.value))}
           />
@@ -219,7 +213,6 @@ function Capacity({
             className={field}
             type="number"
             min={1}
-            max={8}
             value={native}
             onChange={(e) => setNative(Number(e.target.value))}
           />
@@ -230,8 +223,7 @@ function Capacity({
         <input
           className={field}
           type="number"
-          min={4}
-          max={9}
+          min={1}
           value={segmentSeconds}
           onChange={(e) => setSegmentSeconds(Number(e.target.value))}
         />
@@ -245,8 +237,8 @@ function Capacity({
         Pause new queue dispatch (running work can finish)
       </label>
       <p className="text-xs text-muted">
-        Daily budgets and administrator environment ceilings remain enforced. Actual ChatGPT concurrency
-        depends on the connected host.
+        These are the workspace limits used for new admissions. Actual ChatGPT concurrency also depends on the
+        connected host.
       </p>
       <Button
         busy={busy}
@@ -448,7 +440,6 @@ export function WorkflowExecutionQueue({ brands = [] }: { brands?: Brand[] }) {
         key={JSON.stringify([data.settings, data.dailyLimits])}
         value={data.settings}
         limits={data.dailyLimits}
-        ceilings={data.dailyCeilings}
         onSaved={mutate}
       />
       <section className="rounded-lg border border-border p-3 space-y-2">

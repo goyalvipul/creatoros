@@ -30,21 +30,12 @@ export function agentResourceLimits(ctx: Ctx): AgentResources {
 }
 export const workflowDailyLimitsSchema = z
   .object({
-    tasks: z.number().int().min(0).max(1000),
-    images: z.number().int().min(0).max(1000),
-    renders: z.number().int().min(0).max(1000),
-    credits: z.number().int().min(0).max(1000),
+    tasks: z.number().int().min(0),
+    images: z.number().int().min(0),
+    renders: z.number().int().min(0),
+    credits: z.number().int().min(0),
   })
   .strict();
-export function workflowDailyLimitCeilings(ctx: Ctx): AgentResources {
-  const env = ctx.env.processEnv;
-  return {
-    tasks: Math.min(1000, agentResourceLimit(env.AI_GATEWAY_AGENT_DAILY_TASK_LIMIT, 1000)),
-    images: Math.min(1000, agentResourceLimit(env.AI_GATEWAY_DAILY_IMAGE_UPLOAD_LIMIT, 1000)),
-    renders: Math.min(1000, agentResourceLimit(env.AI_GATEWAY_DAILY_GENERATION_LIMIT, 1000)),
-    credits: Math.min(1000, agentResourceLimit(env.AI_GATEWAY_AGENT_VIDIQ_DAILY_LIMIT, 1000)),
-  };
-}
 export async function effectiveAgentResourceLimits(ctx: Ctx): Promise<AgentResources> {
   const [row] = rows<{ dailyLimits: unknown }>(
     await ctx.db.execute(sql`
@@ -52,14 +43,7 @@ export async function effectiveAgentResourceLimits(ctx: Ctx): Promise<AgentResou
   `),
   );
   const parsed = workflowDailyLimitsSchema.safeParse(row?.dailyLimits);
-  const limits = parsed.success ? parsed.data : agentResourceLimits(ctx);
-  const ceilings = workflowDailyLimitCeilings(ctx);
-  return {
-    tasks: Math.min(limits.tasks, ceilings.tasks),
-    images: Math.min(limits.images, ceilings.images),
-    renders: Math.min(limits.renders, ceilings.renders),
-    credits: Math.min(limits.credits, ceilings.credits),
-  };
+  return parsed.success ? parsed.data : agentResourceLimits(ctx);
 }
 const zero: AgentResources = { tasks: 0, images: 0, renders: 0, credits: 0 };
 /** Caller holds the organization lock. Admitted attempts are never refunded. */

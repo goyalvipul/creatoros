@@ -46,6 +46,26 @@ import { connectorContext, loadCredentials } from './integrations';
 import { AppError, badRequest, conflict, notFound, type Ctx } from './types';
 
 const rowsOf = <T>(r: unknown): T[] => (r as { rows: T[] }).rows;
+
+async function requireProductionQuality(ctx: Ctx, itemId: string) {
+  const [pending] = rowsOf<{ id: string }>(
+    await ctx.db.execute(sql`
+      select j.id
+      from publish_items i
+      join generation_outputs o on o.file_instance_id = i.file_instance_id and o.org_id = i.org_id
+      join generation_jobs j on j.id = o.job_id and j.org_id = o.org_id
+      where i.id = ${itemId} and i.org_id = ${ctx.orgId}
+        and j.settings->>'productionPlanId' is not null
+        and coalesce(j.settings->>'productionQualityPassed','false') <> 'true'
+      limit 1`),
+  );
+  if (pending)
+    throw conflict(
+      'Quality review is still pending for this production output. It is linked for review but cannot be published yet.',
+      undefined,
+      'QUALITY_REVIEW_PENDING',
+    );
+}
 const YT_UPLOAD = 'https://www.googleapis.com/auth/youtube.upload';
 const FB_VIDEO = 'pages_manage_posts';
 const IG_PUBLISH = 'instagram_business_content_publish';
@@ -368,6 +388,7 @@ export async function requestPublish(
     .from(publishItems)
     .where(and(eq(publishItems.id, input.itemId), eq(publishItems.orgId, ctx.orgId)));
   if (!item) throw notFound('Attached file');
+  await requireProductionQuality(ctx, item.id);
   const accounts = await publishAccounts(ctx);
   const account = accounts.find((a) => a.id === input.socialAccountId);
   if (!account) throw notFound('Account');
@@ -518,6 +539,7 @@ export async function schedulePublish(ctx: Ctx, input: ScheduleRequest) {
     .from(publishItems)
     .where(and(eq(publishItems.id, input.itemId), eq(publishItems.orgId, ctx.orgId)));
   if (!item) throw notFound('Attached file');
+  await requireProductionQuality(ctx, item.id);
   const accounts = await publishAccounts(ctx);
   const account = accounts.find((a) => a.id === input.socialAccountId);
   if (!account) throw notFound('Account');

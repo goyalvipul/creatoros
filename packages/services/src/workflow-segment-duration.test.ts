@@ -6,7 +6,7 @@ describe('Minimax segment timing', () => {
     expect(h3SegmentDurations(10, 8)).toEqual([8, 2]);
     expect(h3SegmentDurations(5, 8)).toEqual([5]);
     expect(h3SegmentDurations(30, 4)).toEqual([4, 4, 4, 4, 4, 4, 4, 2]);
-    expect(() => h3SegmentDurations(30, 3)).toThrow();
+    expect(h3SegmentDurations(30, 3)).toEqual([3, 3, 3, 3, 3, 3, 3, 3, 3, 3]);
   });
   it('rejects incorrect plans without changing imported legacy JSON or old run snapshots', () => {
     const config = agentConfigSchema.parse({

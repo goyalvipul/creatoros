@@ -231,7 +231,7 @@ const researchResult = z
 const planSegmentResult = z
   .object({
     prompt: z.string().trim().min(1).max(6000),
-    durationSec: z.number().int().min(1).max(9),
+    durationSec: z.number().int().min(1),
     continuity: z.enum(['shot', 'context']),
     sourceStartSec: z.number().min(0).optional(),
     sourceEndSec: z.number().positive().optional(),

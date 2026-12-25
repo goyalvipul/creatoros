@@ -8,7 +8,7 @@ const exec = promisify(execFile);
 export const referenceAssemblyBody = z
   .object({
     referenceAssembly: z.literal(true),
-    durations: z.array(z.number().int().min(1).max(9)).min(1).max(8),
+    durations: z.array(z.number().int().min(1)).min(1).max(8),
     index: z.number().int().min(0).max(7),
   })
   .strict()

@@ -54,14 +54,15 @@ const PROVIDER = 'comfyui-h3';
 const WORKFLOW = 'MINIMAX H3 Motion Context FINAL API.json';
 
 export const H3_MOTION_CONTRACT = [
-  'H3 HARD MOTION RULES:',
-  'Play the action in natural real time at normal human speed for the full requested duration.',
-  'No slow motion, time stretching, frame interpolation, speed ramping, frozen poses, floaty movement, or cinematic deceleration.',
-  'Keep continuous physically plausible movement, stable camera timing, and the native project frame rate without retiming.',
+  'H3 TIMING CONTRACT:',
+  'Use one-to-one real-time playback for the entire requested duration.',
+  'When a motion reference is attached, match its source cadence and elapsed action beats.',
+  'Keep continuous grounded movement, stable camera timing, and native 24 fps.',
+  'Preserve the action order, starting pose, ending pose, and transitions through the full clip.',
 ].join('\\n');
 
 export function hardenH3Prompt(prompt: string) {
-  return (prompt.trim() + '\\n\\n' + H3_MOTION_CONTRACT).slice(0, 16000);
+  return [prompt.trim(), H3_MOTION_CONTRACT].filter(Boolean).join('\\n\\n').slice(0, 16000);
 }
 const MISSING = `The MiniMax workflow ${WORKFLOW} is not in this install.`;
 const FPS = 24;

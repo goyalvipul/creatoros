@@ -94,11 +94,11 @@ function creatorGenerationContract(identity: Awaited<ReturnType<typeof effective
     H3_MOTION_CONTRACT,
   ]
     .filter(Boolean)
-    .join('\\n');
+    .join('\n');
 }
 function appendGenerationContract(prompt: string, contract: string, max: number) {
   const value = prompt.trim();
-  const suffix = '\\n\\n' + contract;
+  const suffix = '\n\n' + contract;
   return (value + suffix).slice(0, max);
 }
 

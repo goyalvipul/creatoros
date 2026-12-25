@@ -59,10 +59,10 @@ export const H3_MOTION_CONTRACT = [
   'When a motion reference is attached, match its source cadence and elapsed action beats.',
   'Keep continuous grounded movement, stable camera timing, and native 24 fps.',
   'Preserve the action order, starting pose, ending pose, and transitions through the full clip.',
-].join('\\n');
+].join('\n');
 
 export function hardenH3Prompt(prompt: string) {
-  return [prompt.trim(), H3_MOTION_CONTRACT].filter(Boolean).join('\\n\\n').slice(0, 16000);
+  return [prompt.trim(), H3_MOTION_CONTRACT].filter(Boolean).join('\n\n').slice(0, 16000);
 }
 const MISSING = `The MiniMax workflow ${WORKFLOW} is not in this install.`;
 const FPS = 24;

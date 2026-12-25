@@ -1200,13 +1200,9 @@ function variantFormatFor(contentFormat: string | null | undefined) {
 /** When a clip was generated for a Production project, create one publishing variant and attach later videos to that same variant. */
 async function attachLtxVariantToProject(db: Db, job: ClaimedJob) {
   if (!job.projectId) return;
-  if (
-    job.settings?.productionSuperseded ||
-    (job.settings?.productionPlanId &&
-      job.settings.productionQualityPassed !== true &&
-      job.settings.productionReviewEligible !== true)
-  )
-    return;
+  if (job.settings?.productionSuperseded) return;
+  const qualityReady =
+    !job.settings?.productionPlanId || job.settings.productionQualityPassed === true;
   const source =
     job.provider === 'comfyui-h3'
       ? 'comfyui-h3'
@@ -1259,7 +1255,7 @@ async function attachLtxVariantToProject(db: Db, job: ClaimedJob) {
       where id = ${variantId} and org_id = ${job.orgId}`);
   }
   if (variantId && assetVersionId) {
-    await linkLtxVariantFile(db, job.orgId, job.id, assetVersionId, source);
+    await linkLtxVariantFile(db, job.orgId, job.id, assetVersionId, source, qualityReady);
     await db.execute(sql`
       update generation_jobs
       set settings = settings || ${JSON.stringify({ variantId, assetId, assetVersionId })}::jsonb, updated_at = now()
@@ -1335,7 +1331,7 @@ async function attachLtxVariantToProject(db: Db, job: ClaimedJob) {
       brandId: project.brandId,
       format: variantFormatFor(project.contentFormat),
       titleMaster: title,
-      readiness: file?.fileId ? 'READY' : 'DRAFT',
+      readiness: file?.fileId && qualityReady ? 'READY' : 'DRAFT',
     })
     .returning({ id: distributionVariants.id });
   if (file?.fileId) await linkPublishVideo(db, job.orgId, variant!.id, file.fileId);
@@ -1372,6 +1368,7 @@ async function linkLtxVariantFile(
   jobId: string,
   assetVersionId: string | null,
   source = 'comfyui-ltx',
+  qualityReady = true,
 ) {
   if (!assetVersionId) return;
   const [file] = rowsOf<{ fileId: string }>(
@@ -1414,7 +1411,7 @@ async function linkLtxVariantFile(
   for (const variant of variants) await linkPublishVideo(db, orgId, variant.id, file.fileId);
   await db.execute(sql`
     update distribution_variants
-    set readiness = 'READY', asset_version_id = ${assetVersionId}, updated_at = now()
+    set readiness = case when ${qualityReady} then 'READY' else 'DRAFT' end, asset_version_id = ${assetVersionId}, updated_at = now()
     where asset_version_id = ${assetVersionId} or id = (
       select (settings->>'variantId')::uuid from generation_jobs where id = ${jobId}
     )`);
@@ -1531,7 +1528,6 @@ export async function linkRecentGeneratedOutputs(db: Db) {
         and finished_at > now() - interval '14 days'
         and (settings->>'variantId' is null or settings->>'assetVersionId' is not null)
         and coalesce(settings->>'productionSuperseded','false')<>'true'
-        and (settings->>'productionPlanId' is null or settings->>'productionQualityPassed'='true' or settings->>'productionReviewEligible'='true')
       order by finished_at desc
       limit 20`),
   );

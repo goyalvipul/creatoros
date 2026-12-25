@@ -98,6 +98,7 @@ import {
 } from './workflow-reference-media';
 import { audit } from './audit';
 import { AppError, badRequest, conflict, notFound, type Ctx, type ServiceEnv } from './types';
+import { redactSecrets } from '@creatoros/domain';
 
 const rows = <T>(v: unknown) => (v as { rows: T[] }).rows;
 type Definition = {
@@ -1060,7 +1061,12 @@ async function updateRun(
         sql`select state from production_runs where id=${r.production_run_id} and org_id=${r.org_id}`,
       ),
     );
-    if (p?.state === 'ACTIVE') await controlProductionRun(ctx, r.production_run_id, 'pause');
+    if (p?.state === 'ACTIVE') {
+      // Keep the actual stage failure on the durable production timeline. The
+      // subsequent pause is a safety action, not the cause of the failure.
+      await runEvent(ctx.db, r.org_id, r.production_run_id, 'BLOCKED', detail, r.job_id);
+      await controlProductionRun(ctx, r.production_run_id, 'pause');
+    }
   }
   if (patch.state === 'COMPLETED') await releaseAgentReservation(ctx.db, r.id);
   if (patch.state === 'BLOCKED' || patch.state === 'COMPLETED') {
@@ -1382,6 +1388,33 @@ async function renderAssets(ctx: Ctx, r: Run): Promise<PreparedAssets> {
   if (!(await isRunImage(ctx, r.id, r.project_id!, image.fileId)))
     throw conflict('Generated reference image is unavailable or outside this run.');
   return { primary: image.fileId, all: [image.fileId], sceneFiles: plan.segments.map(() => [image.fileId]) };
+}
+
+/**
+ * Review the exact references persisted with the indexed H3 job.  Re-running the
+ * earlier image-task parser here made the QA handoff fragile after a schema or
+ * fingerprint change, even though the render itself was already valid.
+ */
+async function indexedReviewReferences(ctx: Ctx, r: Run, canonical: string[]) {
+  const [job] = rows<{ segments: unknown }>(
+    await ctx.db.execute(
+      sql`select settings->'segments' as segments from generation_jobs
+        where id=${r.job_id} and org_id=${ctx.orgId} and provider='comfyui-h3' and status='SUCCEEDED'`,
+    ),
+  );
+  const extra: string[] = [];
+  if (Array.isArray(job?.segments)) {
+    for (const segment of job.segments) {
+      if (!segment || typeof segment !== 'object' || !Array.isArray((segment as { images?: unknown }).images))
+        continue;
+      for (const image of (segment as { images: unknown[] }).images) {
+        if (image && typeof image === 'object' && typeof (image as { fileId?: unknown }).fileId === 'string')
+          extra.push((image as { fileId: string }).fileId);
+      }
+    }
+  }
+  const references = [...new Set([...canonical, ...extra])].slice(0, 8);
+  return references.length ? references : null;
 }
 async function optionalStageResult(ctx: Ctx, r: Run, key: WorkflowStage) {
   if (r.snapshot.skippedStages?.includes(stageKey(r, key))) return null;
@@ -2230,13 +2263,16 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
       (x) => Math.round(x * 100) / 100,
     );
     const reviewKey = key + ':' + r.job_id;
+    const reviewReferences =
+      (await indexedReviewReferences(ctx, r, refs)) ??
+      [...new Set([...refs, ...(await renderAssets(ctx, r)).all])].slice(0, 8);
     const ready = await queueStage(ctx, r, reviewKey, {
       ...common,
       projectId: r.project_id!,
       taskType: key,
       jobId: r.job_id!,
       fileId: r.file_id!,
-      referenceFileIds: [...new Set([...refs, ...(await renderAssets(ctx, r)).all])],
+      referenceFileIds: reviewReferences,
       frameSeconds: seconds,
       instructions:
         instructions(await resultFor(ctx, r, 'PRODUCTION_PLANNING')) +
@@ -2673,13 +2709,15 @@ export async function runDueAgentStudio(db: Db, env: ServiceEnv) {
             sql`select * from agent_runs where id=${r.id} and state='ACTIVE' and stage=${r.stage} for update`,
           ),
         );
-        if (current)
+        if (current) {
+          const raw = e instanceof Error ? e.message : String(e);
           await updateRun(
             scoped,
             current,
-            e instanceof AppError ? e.message : 'Stage failed; inspect existing task or production records.',
+            redactSecrets(raw.trim() || 'Stage failed; inspect existing task or production records.'),
             { state: 'BLOCKED' },
           );
+        }
       });
     }
   }

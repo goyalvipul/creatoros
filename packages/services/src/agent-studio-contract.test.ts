@@ -58,18 +58,19 @@ describe('Agent Studio definitions', () => {
     ).toContain('Use verified assets');
   });
   it('requires source ranges to map one-to-one onto generated segment timing', () => {
-  expect(() =>
-    assertSourceReferenceTiming(12, [
-      { durationSec: 4, sourceStartSec: 0, sourceEndSec: 4 },
-      { durationSec: 8, sourceStartSec: 4, sourceEndSec: 12 },
-    ]),
-  ).not.toThrow();
-  expect(() =>
-    assertSourceReferenceTiming(12, [
-      { durationSec: 5, sourceStartSec: 0, sourceEndSec: 4 },
-      { durationSec: 7, sourceStartSec: 4, sourceEndSec: 12 },
-    ]),
-  ).toThrow(/one-to-one/);
+    expect(() =>
+      assertSourceReferenceTiming(12, [
+        { durationSec: 4, sourceStartSec: 0, sourceEndSec: 4 },
+        { durationSec: 8, sourceStartSec: 4, sourceEndSec: 12 },
+      ]),
+    ).not.toThrow();
+    expect(() =>
+      assertSourceReferenceTiming(12, [
+        { durationSec: 5, sourceStartSec: 0, sourceEndSec: 4 },
+        { durationSec: 7, sourceStartSec: 4, sourceEndSec: 12 },
+      ]),
+    ).toThrow(/one-to-one/);
+  });
 });
 });
 

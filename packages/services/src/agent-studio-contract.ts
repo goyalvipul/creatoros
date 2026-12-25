@@ -362,7 +362,7 @@ export function h3SegmentDurations(total: number, segment: number): number[] {
     throw new Error('Invalid H3 duration or segment length.');
   return Array.from({ length: Math.ceil(total / segment) }, (_, i) => Math.min(segment, total - i * segment));
 }
-export export function assertSourceReferenceTiming(
+export function assertSourceReferenceTiming(
   sourceDurationSec: number,
   segments: { durationSec: number; sourceStartSec?: number; sourceEndSec?: number }[],
 ) {

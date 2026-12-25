@@ -57,7 +57,7 @@ describe('Agent Studio definitions', () => {
       taskInstructions({ ...c, skills: [{ name: 'Safety', instructions: 'Use verified assets' }] }, null),
     ).toContain('Use verified assets');
   });
-it('requires source ranges to map one-to-one onto generated segment timing', () => {
+  it('requires source ranges to map one-to-one onto generated segment timing', () => {
   expect(() =>
     assertSourceReferenceTiming(12, [
       { durationSec: 4, sourceStartSec: 0, sourceEndSec: 4 },

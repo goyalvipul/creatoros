@@ -2,12 +2,7 @@ import { sql } from '@creatoros/db';
 import { z } from 'zod';
 import { readWorkerQueue, listWorkerLoras } from './comfy';
 import { machineMonitor, matchMachine } from './machine-monitor';
-import {
-  effectiveAgentResourceLimits,
-  resourceHeadroom,
-  workflowDailyLimitCeilings,
-  workflowDailyLimitsSchema,
-} from './agent-p0';
+import { effectiveAgentResourceLimits, resourceHeadroom, workflowDailyLimitsSchema } from './agent-p0';
 import { badRequest, notFound, type Ctx } from './types';
 
 const rows = <T>(v: unknown) => (v as { rows: T[] }).rows;
@@ -236,16 +231,17 @@ export async function workflowQueue(ctx: Ctx) {
     queuedRuns,
     settings: await workflowResourceSettings(ctx),
     dailyLimits: await effectiveAgentResourceLimits(ctx),
-    dailyCeilings: workflowDailyLimitCeilings(ctx),
     headroom: await resourceHeadroom(ctx),
   };
 }
 
 export const workflowResourceSettingsInput = z
   .object({
-    mcpConcurrency: z.number().int().min(1).max(16),
-    nativeConcurrency: z.number().int().min(1).max(8),
-    h3SegmentSeconds: z.number().int().min(4).max(9).optional(),
+    mcpConcurrency: z.number().int().min(1),
+    nativeConcurrency: z.number().int().min(1),
+    // H3's provider-specific clip limit is validated at generation time; this
+    // setting must not impose an independent administrative ceiling.
+    h3SegmentSeconds: z.number().int().min(1).optional(),
     paused: z.boolean(),
     dailyLimits: workflowDailyLimitsSchema.optional(),
   })
@@ -256,13 +252,17 @@ export async function workflowResourceSettings(ctx: Ctx) {
       sql`select mcp_concurrency as "mcpConcurrency",native_concurrency as "nativeConcurrency",h3_segment_seconds as "h3SegmentSeconds",paused from workflow_resource_settings where org_id=${ctx.orgId}`,
     ),
   );
-  const cap = ctx.env.processEnv.AI_GATEWAY_AGENT_ACTIVE_TASK_LIMIT;
-  if (cap !== undefined && cap !== '' && (!/^\d+$/.test(cap) || !Number.isSafeInteger(Number(cap))))
-    throw badRequest('Invalid administrator MCP capacity.');
-  const fallback = cap && /^\d+$/.test(cap) ? Math.min(16, Number(cap)) : 2;
+  const configuredCapacity = ctx.env.processEnv.AI_GATEWAY_AGENT_ACTIVE_TASK_LIMIT;
+  if (
+    configuredCapacity !== undefined &&
+    configuredCapacity !== '' &&
+    (!/^\d+$/.test(configuredCapacity) || !Number.isSafeInteger(Number(configuredCapacity)))
+  )
+    throw badRequest('Invalid configured MCP capacity.');
+  const fallback = configuredCapacity && /^\d+$/.test(configuredCapacity) ? Number(configuredCapacity) : 2;
   return {
     ...(v ?? { mcpConcurrency: fallback, nativeConcurrency: 2, paused: false }),
-    mcpConcurrency: Math.min(v?.mcpConcurrency ?? fallback, cap && /^\d+$/.test(cap) ? Number(cap) : 16),
+    mcpConcurrency: v?.mcpConcurrency ?? fallback,
     h3SegmentSeconds: v?.h3SegmentSeconds ?? 8,
   };
 }
@@ -271,15 +271,6 @@ export async function saveWorkflowResourceSettings(
   raw: z.infer<typeof workflowResourceSettingsInput>,
 ) {
   const v = workflowResourceSettingsInput.parse(raw);
-  const cap = ctx.env.processEnv.AI_GATEWAY_AGENT_ACTIVE_TASK_LIMIT;
-  if (cap && /^\d+$/.test(cap) && v.mcpConcurrency > Number(cap))
-    throw badRequest('MCP capacity exceeds administrator environment ceiling.');
-  if (v.dailyLimits) {
-    const ceilings = workflowDailyLimitCeilings(ctx);
-    for (const key of Object.keys(ceilings) as (keyof typeof ceilings)[])
-      if (v.dailyLimits[key] > ceilings[key])
-        throw badRequest('Daily ' + key + ' exceeds the administrator ceiling (' + ceilings[key] + ').');
-  }
   await ctx.db.transaction(async (tx) => {
     await tx.execute(sql`select id from organizations where id=${ctx.orgId} for update`);
     if (!v.paused)

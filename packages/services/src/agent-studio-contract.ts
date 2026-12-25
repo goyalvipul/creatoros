@@ -362,7 +362,33 @@ export function h3SegmentDurations(total: number, segment: number): number[] {
     throw new Error('Invalid H3 duration or segment length.');
   return Array.from({ length: Math.ceil(total / segment) }, (_, i) => Math.min(segment, total - i * segment));
 }
-export function validReferenceSegmentDurations(
+export export function assertSourceReferenceTiming(
+  sourceDurationSec: number,
+  segments: { durationSec: number; sourceStartSec?: number; sourceEndSec?: number }[],
+) {
+  const frameTolerance = 2 / 24;
+  if (!Number.isFinite(sourceDurationSec) || sourceDurationSec <= 0 || !segments.length)
+    throw new Error('Reference plan has no usable source timing.');
+  let previousEnd = 0;
+  for (const segment of segments) {
+    if (segment.sourceStartSec === undefined || segment.sourceEndSec === undefined)
+      throw new Error('Reference plan is missing source timing.');
+    const sourceSpan = segment.sourceEndSec - segment.sourceStartSec;
+    if (
+      segment.sourceStartSec < 0 ||
+      segment.sourceEndSec <= segment.sourceStartSec ||
+      Math.abs(segment.sourceStartSec - previousEnd) > frameTolerance ||
+      Math.abs(sourceSpan - segment.durationSec) > frameTolerance
+    )
+      throw new Error(
+        'Reference timing must be contiguous and one-to-one with each output segment; retiming is not allowed.',
+      );
+    previousEnd = segment.sourceEndSec;
+  }
+  if (Math.abs(previousEnd - sourceDurationSec) > frameTolerance)
+    throw new Error('Reference timing must cover the complete source clip without gaps or padding.');
+}
+function validReferenceSegmentDurations(
   total: number,
   max: number,
   segments: { durationSec: number }[],

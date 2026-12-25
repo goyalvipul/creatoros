@@ -110,7 +110,7 @@ export const agentConfigSchema = z
     aspect: z.enum(['9:16', '16:9', '1:1']),
     durationSec: z.number().int().min(3).max(30),
     durationMode: z.enum(['FIXED', 'NARRATION']).optional(),
-    h3SegmentSeconds: z.number().int().min(4).max(9).optional(),
+    h3SegmentSeconds: z.number().int().min(1).optional(),
     videosPerRun: z.number().int().positive().optional().default(1),
     research: z.enum(['NONE', 'VIDIQ', 'BACKLOG']),
     imageReviewInstructions: z.string().trim().max(2000).optional(),
@@ -356,8 +356,8 @@ export function h3SegmentDurations(total: number, segment: number): number[] {
     total < 3 ||
     total > 30 ||
     !Number.isInteger(segment) ||
-    segment < 4 ||
-    segment > 9
+    segment < 1 ||
+    segment > 30
   )
     throw new Error('Invalid H3 duration or segment length.');
   return Array.from({ length: Math.ceil(total / segment) }, (_, i) => Math.min(segment, total - i * segment));

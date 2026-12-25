@@ -1648,8 +1648,6 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
       const plan = await resultFor(ctx, r, 'PRODUCTION_PLANNING');
       if (plan.taskType !== 'PRODUCTION_PLANNING') throw conflict('Invalid production plan.');
       assertH3SegmentDurations(c, plan.segments, !!r.snapshot.telegramSource);
-    if (r.snapshot.telegramSource)
-      assertSourceReferenceTiming(r.snapshot.telegramSource.duration, plan.segments);
       if (r.snapshot.telegramSource)
         assertSourceReferenceTiming(r.snapshot.telegramSource.duration, plan.segments);
       await next();
@@ -1953,6 +1951,8 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
         'Podcast LTX requires the new reviewed scene image, not a canonical or style reference.',
       );
     assertH3SegmentDurations(c, plan.segments, !!r.snapshot.telegramSource);
+    if (r.snapshot.telegramSource)
+      assertSourceReferenceTiming(r.snapshot.telegramSource.duration, plan.segments);
     // Validate both exact project inputs before reserving a video GPU or queuing a job.
     const ltxAudio =
       c.workflow === 'LTX_SHORT' && !r.job_id

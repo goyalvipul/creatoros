@@ -570,7 +570,6 @@ describe('standalone H3 render configuration', () => {
   });
 });
 
-
 describe('H3 prompt timing contract', () => {
   it('uses positive cadence language without slow-motion trigger wording', () => {
     const prompt = hardenH3Prompt('Match the attached motion reference.');

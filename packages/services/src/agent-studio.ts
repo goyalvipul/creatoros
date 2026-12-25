@@ -10,6 +10,7 @@ import {
   agentConfigSchema,
   h3SegmentDurations,
   assertH3SegmentDurations,
+  assertSourceReferenceTiming,
   scheduleDue,
   agentRunSlot,
   workflowIdentityReferences,
@@ -1595,7 +1596,7 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
           c.durationSec +
           ' seconds, each integer segment 1–' +
           c.h3SegmentSeconds +
-          ' seconds, at most eight segments. Use motion evidence and avoid cutting mid repetition when possible. No slow motion.\n\n'
+          ' seconds, at most eight segments. Preserve one-to-one real-time cadence and avoid cutting mid repetition when possible.\n\n'
         : c.workflow === 'H3_SHORT' && c.h3SegmentSeconds !== undefined
           ? 'Authoritative workflow timing: exactly ' +
             h3SegmentDurations(c.durationSec, c.h3SegmentSeconds).join(' + ') +
@@ -1613,7 +1614,7 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
         ...(r.snapshot.telegramSource ? { sourceDurationSec: r.snapshot.telegramSource.duration } : {}),
         instructions: (
           (r.snapshot.telegramSource
-            ? 'Return a source-anchored scene plan. For every segment include sourceStartSec and sourceEndSec in seconds within the supplied source duration; action; startingPose; endingPose; camera; wardrobe; environment; and qualityCriteria. Keep source ranges chronological and non-overlapping. The generated durationSec values must still total exactly the requested output duration. Use only observed evidence, label uncertainty in qualityCriteria, and never infer unseen repetitions or motion.\n\n'
+            ? 'Return a source-anchored scene plan. For every segment include sourceStartSec and sourceEndSec in seconds within the supplied source duration; action; startingPose; endingPose; camera; wardrobe; environment; and qualityCriteria. Keep source ranges chronological, contiguous and covering the complete source clip. Each generated durationSec must equal its sourceEndSec minus sourceStartSec within two frames; the summed durations must equal the requested output duration. Use one-to-one real-time cadence with no temporal retiming. Use only observed evidence, label uncertainty in qualityCriteria, and never infer unseen repetitions or motion.\n\n'
             : '') +
           (backlog?.styleReferenceId
             ? styleReferenceDirection +
@@ -1647,6 +1648,8 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
       const plan = await resultFor(ctx, r, 'PRODUCTION_PLANNING');
       if (plan.taskType !== 'PRODUCTION_PLANNING') throw conflict('Invalid production plan.');
       assertH3SegmentDurations(c, plan.segments, !!r.snapshot.telegramSource);
+      if (r.snapshot.telegramSource)
+        assertSourceReferenceTiming(r.snapshot.telegramSource.duration, plan.segments);
       await next();
     }
     return;
@@ -1948,6 +1951,8 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
         'Podcast LTX requires the new reviewed scene image, not a canonical or style reference.',
       );
     assertH3SegmentDurations(c, plan.segments, !!r.snapshot.telegramSource);
+    if (r.snapshot.telegramSource)
+      assertSourceReferenceTiming(r.snapshot.telegramSource.duration, plan.segments);
     // Validate both exact project inputs before reserving a video GPU or queuing a job.
     const ltxAudio =
       c.workflow === 'LTX_SHORT' && !r.job_id
@@ -2133,7 +2138,7 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
         megapixels: 1,
         audioLocked: true,
         shareAudio: false,
-        videoLocked: true,
+        videoLocked: !!r.snapshot.telegramSource,
         shareVideo: false,
         segments: plan.segments.map((s, index) => ({
           ...s,
@@ -2149,6 +2154,12 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
           audioUseSec: audio ? s.durationSec : null,
           audioUploadName: null,
           audioUploadWorkerId: null,
+          videoFileId: r.snapshot.telegramSource?.sourceFileId ?? null,
+          videoUploadName: null,
+          videoUploadWorkerId: null,
+          videoTrim: !!r.snapshot.telegramSource,
+          videoStartSec: r.snapshot.telegramSource ? s.sourceStartSec! : null,
+          videoUseSec: r.snapshot.telegramSource ? s.sourceEndSec! - s.sourceStartSec! : null,
           images: [...new Set([...refs, ...images.sceneFiles[index]!])].map((fileId) => ({
             fileId,
             uploadName: null,

@@ -8,6 +8,7 @@ import {
   workflowStages,
   taskInstructions,
   plannedResources,
+  assertSourceReferenceTiming,
 } from './agent-studio-contract';
 const id = 'c17b22af-4153-4a42-abf6-f8a5934cf933';
 const base = {
@@ -55,6 +56,20 @@ describe('Agent Studio definitions', () => {
     expect(
       taskInstructions({ ...c, skills: [{ name: 'Safety', instructions: 'Use verified assets' }] }, null),
     ).toContain('Use verified assets');
+  });
+  it('requires source ranges to map one-to-one onto generated segment timing', () => {
+    expect(() =>
+      assertSourceReferenceTiming(12, [
+        { durationSec: 4, sourceStartSec: 0, sourceEndSec: 4 },
+        { durationSec: 8, sourceStartSec: 4, sourceEndSec: 12 },
+      ]),
+    ).not.toThrow();
+    expect(() =>
+      assertSourceReferenceTiming(12, [
+        { durationSec: 5, sourceStartSec: 0, sourceEndSec: 4 },
+        { durationSec: 7, sourceStartSec: 4, sourceEndSec: 12 },
+      ]),
+    ).toThrow(/one-to-one/);
   });
 });
 

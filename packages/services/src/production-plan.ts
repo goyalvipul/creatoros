@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { sql, type Db } from '@creatoros/db';
 import { redactSecrets } from '@creatoros/domain';
 import { h3Form } from './h3-form';
-import { generateH3 } from './h3';
+import { generateH3, H3_MOTION_CONTRACT } from './h3';
 import { getAiProfile, inspectProductionSemantics, aiStatus } from './ai';
 import { effectiveCreatorProduction } from './creator-identity';
 import {
@@ -91,15 +91,11 @@ function creatorGenerationContract(identity: Awaited<ReturnType<typeof effective
     'Create the scene/video with that creator-profile character wearing the exact wardrobe shown in the approved starting image and assigned wardrobe reference.',
     'Wardrobe is locked: do not redesign, recolor, replace, remove, add, or reinterpret clothing, footwear, accessories, tattoos, hair, or body proportions between frames or segments.',
     wardrobe ? 'Approved creator-profile wardrobe requirements: ' + wardrobe : '',
-    'MANDATORY MOTION CONTRACT:',
-    'Render natural real-time movement at normal human speed and the requested duration.',
-    'No slow motion, time stretching, frame interpolation, ramping, frozen poses, floaty movement, or cinematic deceleration.',
-    'Preserve continuous physically plausible motion, stable camera timing, and the native project frame rate without retiming.',
+    H3_MOTION_CONTRACT,
   ]
     .filter(Boolean)
     .join('\\n');
 }
-
 function appendGenerationContract(prompt: string, contract: string, max: number) {
   const value = prompt.trim();
   const suffix = '\\n\\n' + contract;

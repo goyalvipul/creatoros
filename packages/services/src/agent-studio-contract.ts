@@ -388,7 +388,7 @@ export function assertSourceReferenceTiming(
   if (Math.abs(previousEnd - sourceDurationSec) > frameTolerance)
     throw new Error('Reference timing must cover the complete source clip without gaps or padding.');
 }
-function validReferenceSegmentDurations(
+export function validReferenceSegmentDurations(
   total: number,
   max: number,
   segments: { durationSec: number }[],

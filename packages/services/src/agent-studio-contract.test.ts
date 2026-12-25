@@ -72,7 +72,6 @@ describe('Agent Studio definitions', () => {
     ).toThrow(/one-to-one/);
   });
 });
-});
 
 it('requires explicit provider risk acceptance and enough credits for the selected research', () => {
   const c = {

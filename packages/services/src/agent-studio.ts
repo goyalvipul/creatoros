@@ -219,6 +219,7 @@ function sceneDetails(
       ? 'Source evidence: ' + segment.sourceStartSec + '–' + segment.sourceEndSec + ' seconds'
       : '',
     segment.action ? 'Action: ' + segment.action : '',
+    segment.facialExpression ? 'Facial expression: ' + segment.facialExpression : '',
     segment.startingPose ? 'Starting pose: ' + segment.startingPose : '',
     segment.endingPose ? 'Ending pose: ' + segment.endingPose : '',
     segment.camera ? 'Camera: ' + segment.camera : '',
@@ -263,7 +264,7 @@ function sceneReferenceDirection(r: Run) {
     (r.snapshot.telegramSource
       ? ' The Telegram frame ' +
         r.snapshot.telegramSource.sourceImageId +
-        ' is a face/pose anchor only: use it for head angle, pose, wardrobe, equipment and setting, never for the person’s identity. The canonical creator reference is the only identity authority.'
+        ' is a face/pose/expression anchor only: use it for head angle, body pose, wardrobe, equipment, setting and observed facial-expression timing (eyes, brows, mouth, gaze, effort), never for the person’s identity. The canonical creator reference is the only identity authority. Do not render a blank neutral face when the source shows exertion or changing expression.'
       : '')
   );
 }
@@ -1647,7 +1648,7 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
         ...(r.snapshot.telegramSource ? { sourceDurationSec: r.snapshot.telegramSource.duration } : {}),
         instructions: (
           (r.snapshot.telegramSource
-            ? 'Return a source-anchored scene plan. For every segment include sourceStartSec and sourceEndSec in seconds within the supplied source duration; action; startingPose; endingPose; camera; wardrobe; environment; and qualityCriteria. Keep source ranges chronological, contiguous and covering the complete source clip. Each generated durationSec must equal its sourceEndSec minus sourceStartSec within two frames; the summed durations must equal the requested output duration. Use one-to-one real-time cadence with no temporal retiming. Use only observed evidence, label uncertainty in qualityCriteria, and never infer unseen repetitions or motion.\n\n'
+            ? 'Return a source-anchored scene plan. For every segment include sourceStartSec and sourceEndSec in seconds within the supplied source duration; action; facialExpression; startingPose; endingPose; camera; wardrobe; environment; and qualityCriteria. Describe the observed expression timeline precisely (focused eyes, brow tension, smile, mouth opening, exertion, breathing or recovery) and preserve its changes across the segment. Keep source ranges chronological, contiguous and covering the complete source clip. Each generated durationSec must equal its sourceEndSec minus sourceStartSec within two frames; the summed durations must equal the requested output duration. Use one-to-one real-time cadence with no temporal retiming. Use only observed evidence, label uncertainty in qualityCriteria, and never infer unseen repetitions or motion.\n\n'
             : '') +
           (backlog?.styleReferenceId
             ? styleReferenceDirection +

@@ -176,6 +176,8 @@ services:
     environment: *app-env
     volumes:
       - appdata:/data
+      # Optional local-only downloader secrets. The directory is never copied into the image.
+      - ./.secrets:/run/secrets:ro
     extra_hosts:
       - 'host.docker.internal:host-gateway'
     depends_on:

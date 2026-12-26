@@ -11,6 +11,7 @@ import {
   parseTelegramMessage,
   parseSocialVideoLink,
   socialVideoDownloaderArgs,
+  socialVideoCookiesFile,
   downloadTelegramVideo,
   telegramTriggerInput,
   telegramRunNoticeKey,
@@ -48,6 +49,18 @@ describe('Telegram workflow boundaries', () => {
       'https://www.youtube.com/shorts/abc123',
     );
     expect(parseSocialVideoLink('create a video https://example.com/video').url).toBeNull();
+  });
+  it('selects platform-specific cookies before the fallback jar', () => {
+    const env = {
+      KEMOKEM_YTDLP_YOUTUBE_COOKIES_FILE: '/run/secrets/youtube.txt',
+      KEMOKEM_YTDLP_META_COOKIES_FILE: '/run/secrets/meta.txt',
+      KEMOKEM_YTDLP_COOKIES_FILE: '/run/secrets/all.txt',
+    };
+    expect(socialVideoCookiesFile('YouTube', env)).toBe('/run/secrets/youtube.txt');
+    expect(socialVideoCookiesFile('Instagram/Facebook', env)).toBe('/run/secrets/meta.txt');
+    expect(
+      socialVideoCookiesFile('YouTube', { KEMOKEM_YTDLP_COOKIES_FILE: '/run/secrets/all.txt' }),
+    ).toBe('/run/secrets/all.txt');
   });
   it('adds the optional authenticated yt-dlp cookie file without logging its contents', () => {
     const args = socialVideoDownloaderArgs(

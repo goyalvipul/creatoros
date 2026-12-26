@@ -8,6 +8,7 @@ import {
   referenceStorage,
   telegramTriggerInput,
   saveTelegramTrigger,
+  updateTelegramTrigger,
   removeTelegramTrigger,
 } from '@creatoros/services';
 import { makeRouter, type AppDeps } from '../http';
@@ -85,6 +86,18 @@ export function registerTelegramWorkflows(app: FastifyInstance, deps: AppDeps) {
       body: telegramTriggerInput,
     },
     async ({ ctx, body }) => saveTelegramTrigger(ctx, body),
+  );
+  route(
+    {
+      method: 'PATCH',
+      url: base + '/triggers/:id',
+      tag: 'Integrations',
+      summary: 'Update a Telegram trigger',
+      role: 'OWNER',
+      params: z.object({ id: z.uuid() }),
+      body: telegramTriggerInput,
+    },
+    async ({ ctx, params, body }) => updateTelegramTrigger(ctx, params.id, body),
   );
   route(
     {

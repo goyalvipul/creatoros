@@ -13,7 +13,7 @@ import {
   Notice,
   Select,
 } from '@/components/ui';
-import { post, refresh, useApi } from '@/lib/api';
+import { patch, post, refresh, useApi } from '@/lib/api';
 
 type Status = {
   state: string;
@@ -26,6 +26,7 @@ type Status = {
     command: string;
     mediaKind: string;
     enabled: boolean;
+    rightsConfirmed: boolean;
     analysisOnly: boolean;
   }[];
   inputs: {
@@ -48,6 +49,23 @@ export function TelegramWorkflowsCard() {
   const [mediaKind, setMediaKind] = useState<'VIDEO' | 'TEXT' | 'IMAGE' | 'AUDIO'>('VIDEO');
   const [rights, setRights] = useState(false);
   const [analysisOnly, setAnalysisOnly] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const clearForm = () => {
+    setEditingId(null);
+    setCommand('');
+    setWorkflowId('');
+    setMediaKind('VIDEO');
+    setRights(false);
+    setAnalysisOnly(false);
+  };
+  const beginEdit = (trigger: Status['triggers'][number]) => {
+    setEditingId(trigger.id);
+    setCommand(trigger.command);
+    setWorkflowId(trigger.workflowId);
+    setMediaKind(trigger.mediaKind as 'VIDEO' | 'TEXT' | 'IMAGE' | 'AUDIO');
+    setRights(trigger.rightsConfirmed);
+    setAnalysisOnly(trigger.analysisOnly);
+  };
   return (
     <Card>
       <CardTitle>Telegram workflows</CardTitle>
@@ -150,24 +168,34 @@ export function TelegramWorkflowsCard() {
                   authorizes the selected processing mode.
                 </label>
               )}
-              <ActionButton
-                disabled={!workflowId || !command.trim() || (mediaKind !== 'TEXT' && !rights)}
-                confirm="Enable this exact command with the selected processing mode?"
-                onAction={async () => {
-                  await post(path + '/triggers', {
-                    workflowId,
-                    command,
-                    mediaKind,
-                    rightsConfirmed: rights,
-                    analysisOnly: mediaKind === 'VIDEO' && analysisOnly,
-                    enabled: true,
-                  });
-                  setCommand('');
-                  refresh(path);
-                }}
-              >
-                Enable exact trigger
-              </ActionButton>
+              {editingId && <p className="text-sm text-accent">Editing this Telegram trigger.</p>}
+              <div className="flex flex-wrap gap-2">
+                <ActionButton
+                  disabled={!workflowId || !command.trim() || (mediaKind !== 'TEXT' && !rights)}
+                  confirm={
+                    editingId
+                      ? 'Update this Telegram trigger with the selected workflow and input mode?'
+                      : 'Enable this exact command with the selected processing mode?'
+                  }
+                  onAction={async () => {
+                    const payload = {
+                      workflowId,
+                      command,
+                      mediaKind,
+                      rightsConfirmed: rights,
+                      analysisOnly: mediaKind === 'VIDEO' && analysisOnly,
+                      enabled: true,
+                    };
+                    if (editingId) await patch(path + '/triggers/' + editingId, payload);
+                    else await post(path + '/triggers', payload);
+                    clearForm();
+                    refresh(path);
+                  }}
+                >
+                  {editingId ? 'Update trigger' : 'Enable exact trigger'}
+                </ActionButton>
+                {editingId && <Button onClick={clearForm}>Cancel edit</Button>}
+              </div>
             </div>
             <div className="grid gap-2 border-t pt-3">
               <h3 className="font-semibold">Enabled commands</h3>
@@ -183,14 +211,23 @@ export function TelegramWorkflowsCard() {
                         {t.analysisOnly ? ' · analysis only' : ''}
                       </p>
                     </div>
-                    <ActionButton
-                      onAction={async () => {
-                        await post(path + '/triggers/' + t.id + '/remove', {});
-                        refresh(path);
-                      }}
-                    >
-                      Remove
-                    </ActionButton>
+                    <div className="flex flex-wrap gap-2">
+                      <Button size="sm" onClick={() => beginEdit(t)}>
+                        Edit
+                      </Button>
+                      <ActionButton
+                        size="sm"
+                        variant="danger"
+                        confirm="Delete this Telegram trigger?"
+                        onAction={async () => {
+                          await post(path + '/triggers/' + t.id + '/remove', {});
+                          if (editingId === t.id) clearForm();
+                          refresh(path);
+                        }}
+                      >
+                        Delete
+                      </ActionButton>
+                    </div>
                   </div>
                 ))
               )}

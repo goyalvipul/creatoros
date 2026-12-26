@@ -2163,7 +2163,11 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
       const form = {
         projectId: r.project_id,
         workerId: c.workerId,
-        imageFileId: null,
+        // Persist the approved generated scene as the primary H3 image. The
+        // per-segment image list still carries the canonical identity reference
+        // alongside it, but leaving this null made the render receipt look like
+        // no image had been handed off.
+        imageFileId: images.primary,
         imageUploadName: null,
         imageUploadWorkerId: null,
         prompt: plan.masterPrompt,
@@ -2171,7 +2175,10 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
         megapixels: 1,
         audioLocked: true,
         shareAudio: false,
-        videoLocked: !!r.snapshot.telegramSource,
+        // Telegram footage is motion/camera guidance for creator replacement.
+        // Locking it creates a locked video track and can preserve the source
+        // subject instead of rendering the approved creator image.
+        videoLocked: false,
         shareVideo: false,
         segments: plan.segments.map((s, index) => ({
           ...s,

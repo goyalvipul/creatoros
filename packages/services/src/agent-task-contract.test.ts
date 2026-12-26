@@ -93,6 +93,7 @@ describe('Agent task version 2', () => {
       sourceStartSec: 2,
       sourceEndSec: 8,
       action: 'Lower and rise',
+      facialExpression: 'Focused eyes with visible exertion; mouth opens slightly during the lift.',
       startingPose: 'Standing',
       endingPose: 'Standing',
       camera: 'Fixed wide shot',

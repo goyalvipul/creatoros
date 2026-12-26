@@ -57,7 +57,8 @@ export function parseSocialVideoLink(text: string) {
   try {
     const url = new URL(candidate);
     const host = url.hostname.toLowerCase();
-    if (url.protocol !== 'https:' || !SOCIAL_VIDEO_HOSTS.has(host)) return { url: null, commandText: text };
+    if (url.protocol !== 'https:' || !SOCIAL_VIDEO_HOSTS.has(host))
+      return { url: null, commandText: text };
     return { url: url.toString(), commandText: text.replace(matches[0]!, ' ') };
   } catch {
     return { url: null, commandText: text };
@@ -244,7 +245,7 @@ export async function telegramStatus(ctx: Ctx) {
     ),
     triggers: rows(
       await ctx.db.execute(
-        sql`select id,workflow_id as "workflowId",workflow_revision as revision,command,media_kind as "mediaKind",analysis_only as "analysisOnly",enabled from telegram_workflow_triggers where org_id=${ctx.orgId} and owner_id=${ctx.userId} order by command`,
+        sql`select id,workflow_id as "workflowId",workflow_revision as revision,command,media_kind as "mediaKind",rights_confirmed as "rightsConfirmed",analysis_only as "analysisOnly",enabled from telegram_workflow_triggers where org_id=${ctx.orgId} and owner_id=${ctx.userId} order by command`,
       ),
     ),
     inputs: rows(
@@ -289,9 +290,8 @@ export async function disconnectTelegram(ctx: Ctx) {
   );
   return { state: 'DISCONNECTED' };
 }
-export async function saveTelegramTrigger(ctx: Ctx, raw: z.input<typeof telegramTriggerInput>) {
-  const p = telegramTriggerInput.parse(raw),
-    w = await composedExecutor(ctx, p.workflowId);
+async function validateTelegramTrigger(ctx: Ctx, p: z.infer<typeof telegramTriggerInput>) {
+  const w = await composedExecutor(ctx, p.workflowId);
   if (p.enabled && !p.analysisOnly && w.definition.config.research !== 'NONE')
     throw conflict('Telegram automatic triggers must not enable paid or external research.');
   if (
@@ -301,11 +301,41 @@ export async function saveTelegramTrigger(ctx: Ctx, raw: z.input<typeof telegram
       w.definition.config.videosPerRun !== 1)
   )
     throw badRequest('Video references require one protected H3/LTX video per run.');
+  return w;
+}
+export async function saveTelegramTrigger(ctx: Ctx, raw: z.input<typeof telegramTriggerInput>) {
+  const p = telegramTriggerInput.parse(raw);
+  const w = await validateTelegramTrigger(ctx, p);
   await ctx.db
     .execute(sql`insert into telegram_workflow_triggers(org_id,owner_id,workflow_id,workflow_revision,command,media_kind,rights_confirmed,enabled,analysis_only)
     values(${ctx.orgId},${ctx.userId},${w.id},${w.revision},${p.command},${p.mediaKind},${p.rightsConfirmed},${p.enabled},${p.analysisOnly})
     on conflict(org_id,owner_id,command) do update set workflow_id=excluded.workflow_id,workflow_revision=excluded.workflow_revision,media_kind=excluded.media_kind,rights_confirmed=excluded.rights_confirmed,enabled=excluded.enabled,analysis_only=excluded.analysis_only`);
   return { saved: true };
+}
+export async function updateTelegramTrigger(ctx: Ctx, id: string, raw: z.input<typeof telegramTriggerInput>) {
+  const p = telegramTriggerInput.parse(raw);
+  const w = await validateTelegramTrigger(ctx, p);
+  const [current] = rows<{ id: string }>(
+    await ctx.db.execute(
+      sql`select id from telegram_workflow_triggers where id=${id} and org_id=${ctx.orgId} and owner_id=${ctx.userId}`,
+    ),
+  );
+  if (!current) throw notFound('Telegram trigger');
+  const [collision] = rows<{ id: string }>(
+    await ctx.db.execute(
+      sql`select id from telegram_workflow_triggers
+          where id<>${id} and org_id=${ctx.orgId} and owner_id=${ctx.userId} and command=${p.command}`,
+    ),
+  );
+  if (collision) throw conflict('Another Telegram trigger already uses that command.');
+  await ctx.db.execute(
+    sql`update telegram_workflow_triggers
+        set workflow_id=${w.id},workflow_revision=${w.revision},command=${p.command},
+            media_kind=${p.mediaKind},rights_confirmed=${p.rightsConfirmed},
+            enabled=${p.enabled},analysis_only=${p.analysisOnly}
+        where id=${id} and org_id=${ctx.orgId} and owner_id=${ctx.userId}`,
+  );
+  return { updated: true };
 }
 export async function removeTelegramTrigger(ctx: Ctx, id: string) {
   await ctx.db.execute(

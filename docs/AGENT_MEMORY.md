@@ -1,4 +1,6 @@
 > Telegram reference workflow P4/P5 partial candidate: stage notices and completed indexed video/project delivery to Telegram; download actions in Runs. Offline tests cover source timing, plan validation, upload boundaries and uncertain delivery. Live acceptance, isolated clip editing/regeneration and processing-worker FFmpeg assembly remain pending. See AGENT_HANDOFF.md.
+
+> Telegram social-link downloader update: `parseSocialVideoLink` and the pinned yt-dlp path accept Instagram, Facebook and YouTube URLs. Authorized YouTube age-restricted downloads may use an administrator-mounted Netscape cookie file via `KEMOKEM_YTDLP_COOKIES_FILE`; cookies are not stored in the repository or logs. No migration.
 >
 > Telegram reference workflow P2/P3 candidate: source-driven planning now requires bounded per-scene source timestamps, action, start/end pose, camera, wardrobe, environment and quality criteria; server validates chronology, non-overlap, source bounds and exact output duration. Scene details feed asset planning, H3 segment prompts and scene-by-scene video review. Existing image review/correction and bounded H3 quality retry remain in force. Source timestamps from contact sheets remain estimates, not continuous-motion evidence. No migration. Workflow-owner edit UI and live acceptance remain to verify.
 

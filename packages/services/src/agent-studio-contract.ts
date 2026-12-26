@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { dagSchema, validateDag } from './workflow-dag-contract';
 export const agentWorkflow = z.enum(['STRATEGY', 'SCRIPT', 'IMAGE', 'H3_SHORT', 'LTX_SHORT', 'ANALYTICS']);
 const uuid = z.uuid();
-const note = z.string().trim().min(1).max(4000);
+const note = z.string().trim().min(1);
 const stageType = z.enum([
   'RESEARCH',
   'REFERENCE_INGESTION',
@@ -52,7 +52,7 @@ const graphNode = z
   .object({
     stage: stageType,
     dependsOn: z.array(stageType).max(12),
-    instructions: z.string().trim().max(2000).optional(),
+    instructions: z.string().trim().optional(),
     condition: workflowCondition.optional(),
     mappings: z.array(workflowMapping).max(12).optional(),
   })
@@ -100,7 +100,7 @@ export const agentConfigSchema = z
       .default([]),
     learningIds: z.array(uuid).max(10).optional().default([]),
     analyticsDays: z.number().int().min(7).max(90).optional().default(30),
-    instructions: z.string().trim().min(1).max(6000),
+    instructions: z.string().trim().min(1),
     skills: z
       .array(z.object({ name: z.string().trim().min(1).max(100), instructions: note }).strict())
       .max(5),
@@ -113,7 +113,7 @@ export const agentConfigSchema = z
     h3SegmentSeconds: z.number().int().min(1).optional(),
     videosPerRun: z.number().int().positive().optional().default(1),
     research: z.enum(['NONE', 'VIDIQ', 'BACKLOG']),
-    imageReviewInstructions: z.string().trim().max(2000).optional(),
+    imageReviewInstructions: z.string().trim().optional(),
     referenceFromResearch: z
       .object({ startSec: z.number().min(0).max(600), rightsConfirmed: z.literal(true) })
       .strict()
@@ -258,17 +258,6 @@ export const agentConfigSchema = z
       ctx.addIssue({ code: 'custom', message: 'Automatic GPU selection is for video workflows.' });
     if (c.workflow !== 'H3_SHORT' && c.maxRegenerations > 0)
       ctx.addIssue({ code: 'custom', message: 'Automatic correction is available only for H3.' });
-    if (
-      [
-        c.instructions,
-        ...c.skills.flatMap((s) => [s.name, s.instructions]),
-        ...c.memory.flatMap((m) => [m.key, m.value]),
-      ].join('\n').length > 13500
-    )
-      ctx.addIssue({
-        code: 'custom',
-        message: 'Keep combined instructions, skills and memory within 13,500 characters.',
-      });
     if (
       c.research === 'VIDIQ' &&
       (!c.acceptHostCreditRisk || !c.researchQuery || c.vidiqCredits < (c.vidiqWatch ? 15 : 5))

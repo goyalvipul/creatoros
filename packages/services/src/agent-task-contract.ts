@@ -27,7 +27,9 @@ export const agentTaskTypes = [
   'ANALYTICS_REVIEW',
 ] as const;
 const uuid = z.uuid();
-const instructions = z.string().trim().min(1).max(20000);
+// Instruction length is governed by the user/workflow configuration and the
+// downstream provider, not by a hard application ceiling.
+const instructions = z.string().trim().min(1);
 const text = z.string().trim().min(1).max(20000);
 const refs = z
   .array(uuid)

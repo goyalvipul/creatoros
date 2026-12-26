@@ -228,7 +228,7 @@ export async function previewPlayground(ctx: Ctx, id: string, raw: z.infer<typeo
     input = agentTaskInput.parse({
       ...input,
       referenceFileIds,
-      instructions: [direction, input.instructions].filter(Boolean).join('\n\n').slice(0, 20000),
+      instructions: [direction, input.instructions].filter(Boolean).join('\n\n'),
     });
   }
   const executionContext = {

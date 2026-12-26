@@ -9,6 +9,9 @@ import {
   telegramAdmissionFailure,
   normalizeTelegramCommand,
   parseTelegramMessage,
+  parseSocialVideoLink,
+  socialVideoDownloaderArgs,
+  socialVideoCookiesFile,
   downloadTelegramVideo,
   telegramTriggerInput,
   telegramRunNoticeKey,
@@ -34,6 +37,43 @@ describe('Telegram workflow boundaries', () => {
     expect(
       parseTelegramMessage({ ...msg, video: { file_id: 'x', file_size: 21 * 1024 * 1024 } })?.oversize,
     ).toBe(true);
+  });
+  it('accepts YouTube watch, short and youtu.be links for social video downloads', () => {
+    expect(parseSocialVideoLink('create a video https://www.youtube.com/watch?v=abc123').url).toBe(
+      'https://www.youtube.com/watch?v=abc123',
+    );
+    expect(parseSocialVideoLink('create a video https://youtu.be/abc123?t=5').url).toBe(
+      'https://youtu.be/abc123?t=5',
+    );
+    expect(parseSocialVideoLink('create a video https://www.youtube.com/shorts/abc123').url).toBe(
+      'https://www.youtube.com/shorts/abc123',
+    );
+    expect(parseSocialVideoLink('create a video https://example.com/video').url).toBeNull();
+  });
+  it('selects platform-specific cookies before the fallback jar', () => {
+    const env = {
+      KEMOKEM_YTDLP_YOUTUBE_COOKIES_FILE: '/run/secrets/youtube.txt',
+      KEMOKEM_YTDLP_META_COOKIES_FILE: '/run/secrets/meta.txt',
+      KEMOKEM_YTDLP_COOKIES_FILE: '/run/secrets/all.txt',
+    };
+    expect(socialVideoCookiesFile('YouTube', env)).toBe('/run/secrets/youtube.txt');
+    expect(socialVideoCookiesFile('Instagram/Facebook', env)).toBe('/run/secrets/meta.txt');
+    expect(
+      socialVideoCookiesFile('YouTube', { KEMOKEM_YTDLP_COOKIES_FILE: '/run/secrets/all.txt' }),
+    ).toBe('/run/secrets/all.txt');
+  });
+  it('adds the optional authenticated yt-dlp cookie file without logging its contents', () => {
+    const args = socialVideoDownloaderArgs(
+      'https://www.youtube.com/watch?v=abc123',
+      '/tmp/source.mp4',
+      '/run/secrets/ytdlp-cookies.txt',
+    );
+    expect(args).toContain('--cookies');
+    expect(args).toContain('/run/secrets/ytdlp-cookies.txt');
+    expect(args.at(-1)).toBe('https://www.youtube.com/watch?v=abc123');
+    expect(socialVideoDownloaderArgs('https://youtu.be/abc123', '/tmp/source.mp4')).not.toContain(
+      '--cookies',
+    );
   });
   it('keys notices to run stage and chooses Telegram upload only for bounded available output', () => {
     expect(telegramRunNoticeKey('ACTIVE', 2)).toBe('ACTIVE:2');

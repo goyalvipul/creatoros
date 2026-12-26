@@ -25,7 +25,31 @@ const hash = (s: string) => createHash('sha256').update(s).digest('hex');
 const execFileAsync = promisify(execFile);
 const MAX_SOCIAL_VIDEO_BYTES = 300 * 1024 * 1024;
 
-/** Parse one Instagram or Facebook video link from a Telegram message. */
+const SOCIAL_VIDEO_HOSTS = new Set([
+  'instagram.com',
+  'www.instagram.com',
+  'facebook.com',
+  'www.facebook.com',
+  'm.facebook.com',
+  'web.facebook.com',
+  'fb.watch',
+  'youtube.com',
+  'www.youtube.com',
+  'm.youtube.com',
+  'youtu.be',
+]);
+
+type SocialVideoPlatform = 'Instagram/Facebook' | 'YouTube';
+
+const socialVideoPlatform = (url: URL): SocialVideoPlatform | null => {
+  const host = url.hostname.toLowerCase();
+  if (host === 'youtube.com' || host === 'www.youtube.com' || host === 'm.youtube.com' || host === 'youtu.be')
+    return 'YouTube';
+  if (SOCIAL_VIDEO_HOSTS.has(host)) return 'Instagram/Facebook';
+  return null;
+};
+
+/** Parse one Instagram, Facebook or YouTube video link from a Telegram message. */
 export function parseSocialVideoLink(text: string) {
   const matches = text.match(/https?:\/\/[^\s<>]+/gi) ?? [];
   if (matches.length !== 1) return { url: null, commandText: text };
@@ -33,18 +57,7 @@ export function parseSocialVideoLink(text: string) {
   try {
     const url = new URL(candidate);
     const host = url.hostname.toLowerCase();
-    if (
-      url.protocol !== 'https:' ||
-      ![
-        'instagram.com',
-        'www.instagram.com',
-        'facebook.com',
-        'www.facebook.com',
-        'm.facebook.com',
-        'web.facebook.com',
-        'fb.watch',
-      ].includes(host)
-    )
+    if (url.protocol !== 'https:' || !SOCIAL_VIDEO_HOSTS.has(host))
       return { url: null, commandText: text };
     return { url: url.toString(), commandText: text.replace(matches[0]!, ' ') };
   } catch {
@@ -319,7 +332,7 @@ export async function updateTelegramTrigger(ctx: Ctx, id: string, raw: z.input<t
     sql`update telegram_workflow_triggers
         set workflow_id=${w.id},workflow_revision=${w.revision},command=${p.command},
             media_kind=${p.mediaKind},rights_confirmed=${p.rightsConfirmed},
-            enabled=${p.enabled},analysis_only=${p.analysisOnly},updated_at=now()
+            enabled=${p.enabled},analysis_only=${p.analysisOnly}
         where id=${id} and org_id=${ctx.orgId} and owner_id=${ctx.userId}`,
   );
   return { updated: true };
@@ -396,48 +409,57 @@ export function parseTelegramMessage(raw: unknown) {
 export function isPendingVideoReply(message: NonNullable<ReturnType<typeof parseTelegramMessage>>) {
   return message.kind === 'VIDEO' && message.command === '' && !!message.fileId;
 }
-export async function downloadSocialVideo(url: string, outputPath: string) {
+export function socialVideoCookiesFile(
+  platform: SocialVideoPlatform,
+  processEnv: Record<string, string | undefined>,
+) {
+  const platformPath =
+    platform === 'YouTube'
+      ? processEnv.KEMOKEM_YTDLP_YOUTUBE_COOKIES_FILE
+      : processEnv.KEMOKEM_YTDLP_META_COOKIES_FILE;
+  return platformPath?.trim() || processEnv.KEMOKEM_YTDLP_COOKIES_FILE?.trim() || undefined;
+}
+
+export function socialVideoDownloaderArgs(url: string, outputPath: string, cookiesFile?: string) {
+  const args = [
+    '--ignore-config',
+    '--no-playlist',
+    '--no-progress',
+    '--format',
+    'best',
+    '--merge-output-format',
+    'mp4',
+    '--remux-video',
+    'mp4',
+    '--max-filesize',
+    '300M',
+    '--socket-timeout',
+    '20',
+    '--retries',
+    '2',
+    '--fragment-retries',
+    '2',
+  ];
+  const cookiePath = cookiesFile?.trim();
+  if (cookiePath) args.push('--cookies', cookiePath);
+  args.push('--output', outputPath, url);
+  return args;
+}
+
+export async function downloadSocialVideo(
+  url: string,
+  outputPath: string,
+  processEnv: Record<string, string | undefined> = {},
+) {
   const parsed = new URL(url);
-  if (
-    parsed.protocol !== 'https:' ||
-    ![
-      'instagram.com',
-      'www.instagram.com',
-      'facebook.com',
-      'www.facebook.com',
-      'm.facebook.com',
-      'web.facebook.com',
-      'fb.watch',
-    ].includes(parsed.hostname.toLowerCase())
-  )
-    throw badRequest('Send an Instagram or Facebook video link.');
+  const platform = parsed.protocol === 'https:' ? socialVideoPlatform(parsed) : null;
+  if (!platform) throw badRequest('Send an Instagram, Facebook or YouTube video link.');
   await mkdir(dirname(outputPath), { recursive: true });
   await rm(outputPath, { force: true });
   try {
     await execFileAsync(
       'yt-dlp',
-      [
-        '--ignore-config',
-        '--no-playlist',
-        '--no-progress',
-        '--format',
-        'best',
-        '--merge-output-format',
-        'mp4',
-        '--remux-video',
-        'mp4',
-        '--max-filesize',
-        '300M',
-        '--socket-timeout',
-        '20',
-        '--retries',
-        '2',
-        '--fragment-retries',
-        '2',
-        '--output',
-        outputPath,
-        url,
-      ],
+      socialVideoDownloaderArgs(url, outputPath, socialVideoCookiesFile(platform, processEnv)),
       { timeout: 300000, maxBuffer: 1_000_000, windowsHide: true },
     );
     const file = await stat(outputPath);
@@ -445,10 +467,21 @@ export async function downloadSocialVideo(url: string, outputPath: string) {
     const bytes = await readFile(outputPath);
     await rm(outputPath, { force: true });
     return bytes;
-  } catch {
+  } catch (error) {
     await rm(outputPath, { force: true }).catch(() => {});
+    const detail =
+      error && typeof error === 'object'
+        ? [
+            'message' in error && typeof error.message === 'string' ? error.message : '',
+            'stderr' in error && typeof error.stderr === 'string' ? error.stderr : '',
+          ].join(' ')
+        : '';
+    if (platform === 'YouTube' && /login_required|sign in to confirm your age|age-restricted/i.test(detail))
+      throw conflict(
+        'This YouTube video requires an authenticated yt-dlp session. Configure KEMOKEM_YTDLP_COOKIES_FILE with cookies from an account authorized to access it.',
+      );
     throw conflict(
-      'The Instagram/Facebook video could not be downloaded. Check that the post is public and try again.',
+      `The ${platform} video could not be downloaded. Check that the post is public and try again.`,
     );
   }
 }
@@ -742,7 +775,11 @@ async function prepare(db: Db, env: ServiceEnv, token: string, fetcher: Fetcher)
         if (!storage.ready) throw conflict(storage.detail);
       }
       const bytes = input.source_url
-        ? await downloadSocialVideo(input.source_url, join(sheetFolder(env, input.id), 'source.mp4'))
+        ? await downloadSocialVideo(
+            input.source_url,
+            join(sheetFolder(env, input.id), 'source.mp4'),
+            env.processEnv,
+          )
         : await downloadTelegramVideo(token, input.telegram_file_id!, fetcher);
       const python = env.processEnv.KEMOKEM_TELEGRAM_POSE_PYTHON,
         model = env.processEnv.KEMOKEM_TELEGRAM_POSE_MODEL;

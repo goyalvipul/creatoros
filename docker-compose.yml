@@ -71,6 +71,9 @@ x-app-env: &app-env
   KEMOKEM_TELEGRAM_POSE_PYTHON: ${KEMOKEM_TELEGRAM_POSE_PYTHON:-}
   KEMOKEM_TELEGRAM_POSE_MODEL: ${KEMOKEM_TELEGRAM_POSE_MODEL:-}
   KEMOKEM_TELEGRAM_BOT_TOKEN: ${KEMOKEM_TELEGRAM_BOT_TOKEN:-}
+  KEMOKEM_YTDLP_YOUTUBE_COOKIES_FILE: ${KEMOKEM_YTDLP_YOUTUBE_COOKIES_FILE:-}
+  KEMOKEM_YTDLP_META_COOKIES_FILE: ${KEMOKEM_YTDLP_META_COOKIES_FILE:-}
+  KEMOKEM_YTDLP_COOKIES_FILE: ${KEMOKEM_YTDLP_COOKIES_FILE:-}
   AI_GATEWAY_CHATGPT_UPLOAD_ROOT_ID: ${AI_GATEWAY_CHATGPT_UPLOAD_ROOT_ID:-}
   AI_GATEWAY_DAILY_GENERATION_LIMIT: ${AI_GATEWAY_DAILY_GENERATION_LIMIT:-2}
   AI_GATEWAY_AGENT_DAILY_TASK_LIMIT: ${AI_GATEWAY_AGENT_DAILY_TASK_LIMIT:-12}
@@ -175,6 +178,8 @@ services:
     environment: *app-env
     volumes:
       - appdata:/data
+      # Optional local-only downloader secrets. The directory is never copied into the image.
+      - ./.secrets:/run/secrets:ro
     extra_hosts:
       - 'host.docker.internal:host-gateway'
     depends_on:

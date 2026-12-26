@@ -228,6 +228,8 @@ describe('Telegram workflow boundaries', () => {
       expect(m.duration).toBeCloseTo(12.5, 1);
       expect(m.motion.some((f) => f.change > 0)).toBe(true);
       expect(m.candidateCuts).toHaveLength(1);
+      expect(m.faceAnchorStatus).toBe('FALLBACK');
+      expect(m.faceAnchorSecond).toBeCloseTo(6.25, 2);
       expect(m.poseStatus).toBe('NOT_CONFIGURED');
       expect((await readdir(join(dir, 'sheets'))).sort()).toEqual(['sheet-01.jpg', 'style.jpg']);
     } finally {

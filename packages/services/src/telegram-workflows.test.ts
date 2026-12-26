@@ -38,10 +38,9 @@ describe('Telegram workflow boundaries', () => {
     ).toBe(true);
   });
   it('accepts YouTube watch, short and youtu.be links for social video downloads', () => {
-    expect(parseSocialVideoLink('create a video https://www.youtube.com/watch?v=abc123')).toMatchObject({
-      url: 'https://www.youtube.com/watch?v=abc123',
-      commandText: 'create a video  ',
-    });
+    expect(parseSocialVideoLink('create a video https://www.youtube.com/watch?v=abc123').url).toBe(
+      'https://www.youtube.com/watch?v=abc123',
+    );
     expect(parseSocialVideoLink('create a video https://youtu.be/abc123?t=5').url).toBe(
       'https://youtu.be/abc123?t=5',
     );

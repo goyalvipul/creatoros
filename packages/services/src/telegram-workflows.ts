@@ -409,6 +409,17 @@ export function parseTelegramMessage(raw: unknown) {
 export function isPendingVideoReply(message: NonNullable<ReturnType<typeof parseTelegramMessage>>) {
   return message.kind === 'VIDEO' && message.command === '' && !!message.fileId;
 }
+export function socialVideoCookiesFile(
+  platform: SocialVideoPlatform,
+  processEnv: Record<string, string | undefined>,
+) {
+  const platformPath =
+    platform === 'YouTube'
+      ? processEnv.KEMOKEM_YTDLP_YOUTUBE_COOKIES_FILE
+      : processEnv.KEMOKEM_YTDLP_META_COOKIES_FILE;
+  return platformPath?.trim() || processEnv.KEMOKEM_YTDLP_COOKIES_FILE?.trim() || undefined;
+}
+
 export function socialVideoDownloaderArgs(url: string, outputPath: string, cookiesFile?: string) {
   const args = [
     '--ignore-config',
@@ -448,7 +459,7 @@ export async function downloadSocialVideo(
   try {
     await execFileAsync(
       'yt-dlp',
-      socialVideoDownloaderArgs(url, outputPath, processEnv.KEMOKEM_YTDLP_COOKIES_FILE),
+      socialVideoDownloaderArgs(url, outputPath, socialVideoCookiesFile(platform, processEnv)),
       { timeout: 300000, maxBuffer: 1_000_000, windowsHide: true },
     );
     const file = await stat(outputPath);

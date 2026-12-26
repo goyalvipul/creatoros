@@ -31,11 +31,37 @@ export const sourceManifestSchema = z
     motion: z.array(z.object({ second: z.number(), change: z.number() })).max(7200),
     candidateCuts: z.array(z.number()).max(16),
     frameSeconds: z.array(z.number()).min(1).max(4),
+    faceAnchorSecond: z.number().min(0).nullable().optional(),
+    faceAnchorStatus: z.enum(['SELECTED', 'FALLBACK', 'UNAVAILABLE']).optional(),
     poseStatus: z.enum(['NOT_CONFIGURED', 'AVAILABLE', 'UNAVAILABLE']),
     pose: z.array(poseFrame).max(240).optional(),
   })
   .strict();
 export type SourceManifest = z.infer<typeof sourceManifestSchema>;
+
+async function selectFaceAnchor(
+  python: string | undefined,
+  input: string,
+  duration: number,
+): Promise<{ second: number | null; status: 'SELECTED' | 'FALLBACK' | 'UNAVAILABLE' }> {
+  const midpoint = Number(Math.max(0, Math.min(duration - 0.05, duration / 2)).toFixed(3));
+  if (!python) return { second: midpoint, status: 'FALLBACK' };
+  try {
+    const result = await exec(
+      python,
+      [join(process.cwd(), 'infra/scripts/telegram-face.py'), input, String(duration)],
+      { timeout: 90_000, maxBuffer: 131072, env: { ...process.env, OMP_NUM_THREADS: '1' } },
+    );
+    const parsed = JSON.parse(result.stdout) as { second?: unknown };
+    const second = Number(parsed.second);
+    if (Number.isFinite(second) && second >= 0 && second <= duration)
+      return { second: Number(second.toFixed(3)), status: 'SELECTED' };
+  } catch {
+    // The detector is optional. Keep the workflow usable with a deterministic
+    // non-opening-frame fallback when its local runtime is unavailable.
+  }
+  return { second: midpoint, status: 'UNAVAILABLE' };
+}
 
 // The raw source stays in memory; only the caller's explicitly approved indexed import retains it.
 export async function prepareTelegramVideo(
@@ -123,6 +149,7 @@ export async function prepareTelegramVideo(
     const frameSeconds = Array.from({ length: Math.min(4, Math.max(1, Math.ceil(duration / 3))) }, (_, i) =>
       Number(((duration * i) / Math.min(4, Math.max(1, Math.ceil(duration / 3)))).toFixed(3)),
     );
+    const anchor = await selectFaceAnchor(poseConfig?.python, input, duration);
     if (sheetDir) {
       await mkdir(sheetDir, { recursive: true, mode: 0o700 });
       await exec(
@@ -172,6 +199,8 @@ export async function prepareTelegramVideo(
           input,
           '-map',
           '0:v:0',
+          '-ss',
+          String(anchor.second ?? duration / 2),
           '-frames:v',
           '1',
           '-vf',
@@ -210,6 +239,8 @@ export async function prepareTelegramVideo(
       motion,
       candidateCuts: candidateCuts(duration, motion),
       frameSeconds,
+      faceAnchorSecond: anchor.second,
+      faceAnchorStatus: anchor.status,
       poseStatus,
       pose,
     });

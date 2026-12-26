@@ -261,9 +261,9 @@ function sceneReferenceDirection(r: Run) {
   return (
     direction +
     (r.snapshot.telegramSource
-      ? ' The additional Telegram frame ' +
+      ? ' The Telegram frame ' +
         r.snapshot.telegramSource.sourceImageId +
-        ' is style-only: match wardrobe, equipment and setting, not the person or their identity. Use canonical creator references first.'
+        ' is a face/pose anchor only: use it for head angle, pose, wardrobe, equipment and setting, never for the person’s identity. The canonical creator reference is the only identity authority.'
       : '')
   );
 }
@@ -2200,7 +2200,16 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
           videoTrim: !!r.snapshot.telegramSource,
           videoStartSec: r.snapshot.telegramSource ? s.sourceStartSec! : null,
           videoUseSec: r.snapshot.telegramSource ? s.sourceEndSec! - s.sourceStartSec! : null,
-          images: [...new Set([...refs, ...images.sceneFiles[index]!])].map((fileId) => ({
+          // Keep canonical identity first, then the best face-bearing source
+          // frame, then the reviewed scene image. H3 receives the source MP4
+          // separately as motion/camera context only.
+          images: [
+            ...new Set([
+              ...refs,
+              ...(r.snapshot.telegramSource ? [r.snapshot.telegramSource.sourceImageId] : []),
+              ...images.sceneFiles[index]!,
+            ]),
+          ].map((fileId) => ({
             fileId,
             uploadName: null,
             uploadWorkerId: null,

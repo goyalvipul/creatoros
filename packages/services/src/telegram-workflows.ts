@@ -800,7 +800,7 @@ async function prepare(db: Db, env: ServiceEnv, token: string, fetcher: Fetcher)
       const manifest = await prepareTelegramVideo(
         bytes,
         sheetFolder(env, input.id),
-        python && model ? { python, model } : undefined,
+        python ? { python, model: model ?? '' } : undefined,
       );
       // Source material is never silently shortened to fit the current short-video workflow.
       if (manifest.duration > 30.1)

@@ -82,12 +82,20 @@ const seo = base
   .extend({
     taskType: z.literal('SEO_GENERATION'),
     projectId: uuid,
-    jobId: uuid,
+    jobId: uuid.optional(),
     fileId: uuid,
+    projectSeo: z.literal(true).optional(),
+    preparedEvidence: z.literal(true).optional(),
     accounts: z.array(account).max(20),
     frameSeconds: z.array(z.number().min(0).max(7200)).min(1).max(4).optional(),
   })
-  .strict();
+  .strict()
+  .refine(
+    (v) =>
+      (v.projectSeo ? !v.jobId && !!v.preparedEvidence : !!v.jobId) &&
+      (!v.preparedEvidence || !!v.frameSeconds?.length),
+    'Choose an exact render or project video with assigned evidence',
+  );
 const reviewCriterion = z.enum(['identity', 'wardrobe', 'equipment', 'setting', 'anatomy', 'artifacts']);
 const assetRole = z.enum(['SCENE', 'WARDROBE', 'LOCATION', 'EQUIPMENT']);
 const assetPlanning = base

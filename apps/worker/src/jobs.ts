@@ -348,6 +348,10 @@ export const JOB_TABLE = {
     const { runTelegramIntegration } = await import('@creatoros/services');
     return runTelegramIntegration(d.db, d.env, d.overrides?.fetch as typeof fetch | undefined);
   },
+  'seo-evidence': async (d: WorkerDeps) => {
+    const { prepareQueuedSeoEvidence } = await import('@creatoros/services');
+    return prepareQueuedSeoEvidence(d.db, d.env);
+  },
   'mcp-diagnostics': async (d: WorkerDeps) => {
     const { dispatchMcpDiagnostics, dispatchMcpAgentTasks } = await import('@creatoros/services');
     const diagnostics = await dispatchMcpDiagnostics(d.db, d.env.encryptionKey);

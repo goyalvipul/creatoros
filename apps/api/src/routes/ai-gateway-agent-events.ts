@@ -26,6 +26,7 @@ import {
   readBacklogStyle,
   capabilityEvidence,
   telegramReferenceSheets,
+  readSeoEvidence,
   type AgentAuth,
   badRequest,
   conflict,
@@ -276,26 +277,29 @@ export function registerAgentEvents(
     const a = await auth(req, 'frames');
     const p = bound.extend({ compact: z.boolean().optional() }).strict().parse(req.body);
     if (!a.scopes.includes('frames.read')) throw forbidden('Frame permission required.');
-    const input = await withAgentTask(a, p.principal, p.requestId, async (_db, t) => {
+    const { input, seoEvidence } = await withAgentTask(a, p.principal, p.requestId, async (_db, t) => {
       assertAgentClaim(t, p.claimToken);
-      if (t.input.taskType === 'PRODUCTION_PLANNING' && t.input.referenceInputId) return t.input;
+      if (t.input.taskType === 'PRODUCTION_PLANNING' && t.input.referenceInputId)
+        return { input: t.input, seoEvidence: null };
       if (
         t.input.taskType !== 'VIDEO_REVIEW' &&
         !(t.input.taskType === 'SEO_GENERATION' && t.input.frameSeconds?.length)
       )
         throw forbidden('Frame review is not assigned.');
-      return t.input;
+      return { input: t.input, seoEvidence: t.creator_context.seoEvidence };
     });
     const op = operations['media.keyframes'];
     if (!op) throw notFound('Frame extraction capability');
     const result =
-      input.taskType === 'PRODUCTION_PLANNING' && input.referenceInputId
-        ? await telegramReferenceSheets(a.ctx, input.referenceInputId, p.compact)
-        : input.taskType === 'VIDEO_REVIEW' || (input.taskType === 'SEO_GENERATION' && input.frameSeconds)
-          ? await op.run(a.ctx, { id: input.fileId, seconds: input.frameSeconds }, 'read-only')
-          : (() => {
-              throw forbidden('Frame review is not assigned.');
-            })();
+      input.taskType === 'SEO_GENERATION' && input.preparedEvidence
+        ? await readSeoEvidence(a.ctx, p.requestId, input.fileId, seoEvidence)
+        : input.taskType === 'PRODUCTION_PLANNING' && input.referenceInputId
+          ? await telegramReferenceSheets(a.ctx, input.referenceInputId, p.compact)
+          : input.taskType === 'VIDEO_REVIEW' || (input.taskType === 'SEO_GENERATION' && input.frameSeconds)
+            ? await op.run(a.ctx, { id: input.fileId, seconds: input.frameSeconds }, 'read-only')
+            : (() => {
+                throw forbidden('Frame review is not assigned.');
+              })();
     await withAgentTask(a, p.principal, p.requestId, async (db, t) => {
       assertAgentClaim(t, p.claimToken);
       await db.execute(sql`update agent_tasks set frames_retrieved=true where id=${t.id}`);

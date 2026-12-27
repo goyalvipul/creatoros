@@ -19,6 +19,7 @@ import {
  * delivery after a crash is safe.
  */
 const SCHEDULE: { name: JobName; every?: number; pattern?: string; tz?: string }[] = [
+  { name: 'seo-evidence', every: 10_000 },
   { name: 'mcp-diagnostics', every: 10_000 },
   { name: 'agent-studio', every: 30_000 },
   { name: 'telegram-workflows', every: 15_000 },

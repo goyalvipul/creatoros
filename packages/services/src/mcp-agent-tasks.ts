@@ -1,3 +1,11 @@
+import { seoFileFingerprint } from './seo-video-evidence';
+import {
+  applySeoDrafts,
+  ensureProjectSeoItem,
+  projectSeoAccounts,
+  requireProjectSeoFile,
+  sameSeoAccounts,
+} from './project-seo-data';
 import { effectiveCreatorProduction } from './creator-identity';
 import {
   creatorProductionDefaultsSchema,
@@ -293,7 +301,19 @@ export async function createAgentTask(
         );
     }
     if (input.taskType === 'VIDEO_REVIEW' || input.taskType === 'SEO_GENERATION') {
-      if (
+      if (input.taskType === 'SEO_GENERATION' && input.projectSeo) {
+        if (binding || playground) throw badRequest('Project SEO must use the standalone project flow.');
+        await requireProjectSeoFile(tx, ctx.orgId, input.projectId, input.fileId);
+        const accounts = await projectSeoAccounts(tx, ctx.orgId, input.brandId);
+        if (!accounts.length || !sameSeoAccounts(accounts, input.accounts))
+          throw conflict('Active creator accounts changed. Reload project SEO.');
+        const [active] = rows<{ id: string }>(
+          await tx.execute(sql`select id from agent_tasks where org_id=${ctx.orgId} and owner_id=${ctx.userId}
+          and project_id=${input.projectId} and task_type='SEO_GENERATION' and input->>'fileId'=${input.fileId}
+          and state in ('QUEUED','DISPATCHED','DELIVERED','CLAIMED','RUNNING') order by created_at desc limit 1`),
+        );
+        if (active) return { requestId: active.id };
+      } else if (
         !rows(
           await tx.execute(sql`
         select j.id from generation_jobs j join generation_outputs o on o.job_id=j.id and o.org_id=j.org_id and (o.output_role='final' and j.provider='comfyui-h3' or o.output_role='original' and j.provider='comfyui-ltx' and j.settings->>'nativeAgentRunId' is not null)
@@ -323,7 +343,7 @@ export async function createAgentTask(
       !rows(
         await tx.execute(sql`
       select id from creative_projects where org_id=${ctx.orgId} and id=${input.projectId}
-      and brand_id=${input.brandId} and deleted_at is null and stage in ('DRAFT','IN_PROGRESS')
+      and brand_id=${input.brandId} and deleted_at is null and (stage in ('DRAFT','IN_PROGRESS') or ${input.taskType === 'SEO_GENERATION' && !!input.projectSeo})
     `),
       ).length
     )
@@ -761,6 +781,34 @@ export async function finishAgentTask(
     }
     if (task.input.taskType === 'SEO_GENERATION' && task.input.frameSeconds?.length && !task.frames_retrieved)
       throw conflict('Retrieve assigned video frames before generating SEO drafts.');
+    if (task.input.taskType === 'SEO_GENERATION' && task.input.preparedEvidence) {
+      const evidence = task.creator_context.seoEvidence as { fingerprint?: string } | undefined;
+      if (
+        !evidence?.fingerprint ||
+        evidence.fingerprint !== (await seoFileFingerprint(db, auth.ctx.orgId, task.input.fileId))
+      )
+        throw conflict('SEO evidence no longer matches the assigned video.');
+    }
+    if (
+      task.input.taskType === 'SEO_GENERATION' &&
+      task.input.projectSeo &&
+      result.taskType === 'SEO_GENERATION'
+    ) {
+      const accounts = await projectSeoAccounts(db, auth.ctx.orgId, task.brand_id);
+      if (!sameSeoAccounts(accounts, task.input.accounts))
+        throw conflict('Creator accounts changed; regenerate SEO.');
+      const itemId = await ensureProjectSeoItem(
+        db,
+        auth.ctx.orgId,
+        task.input.projectId,
+        task.brand_id,
+        task.input.fileId,
+      );
+      const summary = await applySeoDrafts(db, auth.ctx.orgId, itemId, accounts, result);
+      await db.execute(
+        sql`update agent_tasks set creator_context=creator_context||${JSON.stringify({ seoDraftSummary: summary })}::jsonb,progress=${'SEO saved to ' + summary.saved + ' unsent drafts; ' + summary.protectedDrafts + ' protected drafts skipped.'} where id=${requestId}`,
+      );
+    }
     if (result.taskType === 'VIDEO_REVIEW' && !task.frames_retrieved)
       throw conflict('Retrieve assigned render frames before reporting review.');
     if (result.taskType === 'IMAGE_GENERATION') {
@@ -914,6 +962,7 @@ export async function dispatchMcpAgentTasks(db: Executor, key: Buffer) {
       and (t.agent_run_id is null or exists(select 1 from agent_runs r where r.id=t.agent_run_id and r.state='ACTIVE' and g.agent_exclusive))
       and not exists(select 1 from workflow_resource_settings q where q.org_id=t.org_id and q.paused)
       and (not exists(select 1 from workflow_playground_runs p where p.task_id=t.id) or g.agent_exclusive)
+      and (t.task_type<>'SEO_GENERATION' or coalesce(t.input->>'preparedEvidence','false')<>'true' or t.creator_context ? 'seoEvidence')
       and t.next_attempt_at<=now() and t.deadline_at>now() and t.attempts<4
       and s.revoked_at is null and s.expires_at>now() and s.callback_enc is not null and s.secret_enc is not null
       and g.enabled and g.mode='hosted' and g.hosted_hash=t.credential_hash and g.hosted_owner=t.owner_id

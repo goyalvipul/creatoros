@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useMemo, useRef, useState, type ReactNode } from 'react';
-import { Calendar, Lightbulb, Pencil, Plus, Send, Sparkles, TrendingUp } from 'lucide-react';
+import { Calendar, Lightbulb, Pencil, Plus, Sparkles, TrendingUp } from 'lucide-react';
 import { useMe } from '@/components/shell';
 import { PlatformLogo, platformLabel } from '@/components/platform-logo';
 import { api, post, refresh, useApi } from '@/lib/api';
@@ -338,13 +338,6 @@ export function TodayHome({ onPlan }: { onPlan: () => void }) {
           text="Open calendar"
         />
         <Tile
-          href="/publishing"
-          icon={<Send className="size-4" />}
-          tint="bg-[#e7eef8] text-[#2d4f78]"
-          title="Compose post"
-          text="Write and schedule"
-        />
-        <Tile
           href="/analytics"
           icon={<TrendingUp className="size-4" />}
           tint="bg-[#e8f6ef] text-[#1f7a4d]"
@@ -557,12 +550,6 @@ export function TodayHome({ onPlan }: { onPlan: () => void }) {
                 <li className="py-2 text-sm text-muted">No upcoming post is scheduled.</li>
               ) : null}
             </ul>
-            <Link
-              href="/publishing"
-              className="mt-3 inline-flex min-h-11 items-center rounded-full bg-[#203f34] px-3 text-sm font-semibold text-white"
-            >
-              Compose post
-            </Link>
           </Panel>
           <Panel title="Opportunities & revenue" href="/collaborations" link="Collaborations">
             <ul className="divide-y divide-border text-sm">

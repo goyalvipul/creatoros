@@ -418,9 +418,6 @@ export function WorkflowExecutionQueue({ brands = [] }: { brands?: Brand[] }) {
     refreshInterval: 10000,
     refreshWhenHidden: false,
   });
-  const [runFilter, setRunFilter] = useState(''),
-    [message, setMessage] = useState(''),
-    [busy, setBusy] = useState(false);
   if (error)
     return (
       <p role="alert" className="text-bad">
@@ -514,66 +511,6 @@ export function WorkflowExecutionQueue({ brands = [] }: { brands?: Brand[] }) {
             {t.detail && <p className="w-full break-words text-xs text-muted">{t.detail}</p>}
           </div>
         ))}
-      </section>
-      <section className="rounded-lg border border-border p-3 space-y-2">
-        <h4 className="font-medium">Workflow node history</h4>
-        <label className="block text-sm">
-          Filter workflow run
-          <select className={field} value={runFilter} onChange={(e) => setRunFilter(e.target.value)}>
-            <option value="">All recent runs</option>
-            {[...new Set(data.nodes.map((n) => n.runId))].map((id) => (
-              <option key={id}>{id}</option>
-            ))}
-          </select>
-        </label>
-        {runFilter && (
-          <div className="flex flex-wrap gap-2">
-            {(['pause', 'resume', 'stop'] as const).map((action) => (
-              <Button
-                key={action}
-                size="sm"
-                busy={busy}
-                onClick={async () => {
-                  setBusy(true);
-                  setMessage('');
-                  try {
-                    await post(base + '/runs/' + runFilter + '/control', { action });
-                    await mutate();
-                  } catch (e) {
-                    setMessage(e instanceof Error ? e.message : 'Run control failed.');
-                  } finally {
-                    setBusy(false);
-                  }
-                }}
-              >
-                {action}
-              </Button>
-            ))}
-          </div>
-        )}
-        {message && (
-          <p role="alert" className="text-sm text-bad">
-            {message}
-          </p>
-        )}
-        {data.nodes
-          .filter((n) => !runFilter || n.runId === runFilter)
-          .map((n) => (
-            <details
-              key={n.runId + ':' + n.videoIndex + ':' + n.nodeId}
-              className="rounded border border-border p-2"
-            >
-              <summary className="cursor-pointer text-sm break-all">
-                {n.nodeId} · video {n.videoIndex} · {n.state}
-              </summary>
-              <p className="text-xs text-muted">{n.detail ?? n.capability}</p>
-              {n.output !== null && (
-                <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-all text-xs">
-                  {JSON.stringify(n.output, null, 2)}
-                </pre>
-              )}
-            </details>
-          ))}
       </section>
       <ReferenceSources brands={brands} />
     </div>

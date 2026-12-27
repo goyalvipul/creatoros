@@ -1,0 +1,33 @@
+/** Separate creator identity and reviewed scene images from source motion evidence. */
+export function telegramH3ImageIds(canonical: string[], scenes: string[], sourceImageId: string) {
+  return [...new Set([...canonical, ...scenes])].filter((id) => id !== sourceImageId);
+}
+
+export function telegramH3Prompt(prompt: string, canonicalCount: number) {
+  return (
+    `REFERENCE AUTHORITY: The first ${canonicalCount} picture(s) are canonical creator identity; remaining pictures are approved creator scene/wardrobe/setting and opening pose. ` +
+    'The attached reference VIDEO is motion guidance only: reproduce the action timing, speed, camera motion, pose, gaze, facial expression changes (eyes, brows, mouth), breathing and visible exertion. ' +
+    'Never adopt the source performer’s identity, face, hair, tattoos or wardrobe, including at the opening frame and every cut. Render the canonical creator throughout, even when the source face is initially hidden or turned away. ' +
+    'Use natural real-time movement and reference pacing, not artificial slow motion, frozen poses or an expressionless face. Match the reference’s actual expression and effort without copying the performer’s facial features.\n\n' +
+    prompt
+  ).slice(0, 6000);
+}
+
+export function telegramQAReferenceIds(canonical: string[], rendered: string[], sourceImageId: string) {
+  return [...telegramH3ImageIds(canonical, rendered, sourceImageId).slice(0, 7), sourceImageId];
+}
+
+/** Four frame slots: opening, middle/cut evidence and the last safely addressable frame. */
+export function telegramQAFrameSeconds(durations: number[]) {
+  const total = durations.reduce((sum, duration) => sum + duration, 0);
+  const cuts = durations.slice(0, -1).map((_, i) => durations.slice(0, i + 1).reduce((sum, d) => sum + d, 0));
+  const middle =
+    cuts.length === 1
+      ? [Math.min(cuts[0]! / 2, 1.5), cuts[0]! + 0.1]
+      : cuts.length > 1
+        ? [cuts[0]! + 0.1, cuts[cuts.length - 1]! + 0.1]
+        : [total * 0.35, total * 0.65];
+  return [Math.min(0.05, total / 8), ...middle, Math.max(total - 0.25, total * 0.8)].map(
+    (seconds) => Math.round(seconds * 100) / 100,
+  );
+}

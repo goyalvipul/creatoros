@@ -2,6 +2,7 @@ import { randomUUID, createHash } from 'node:crypto';
 import { z } from 'zod';
 import { sql, type Db, logicalAssets, assetVersions, assetFileLinks } from '@creatoros/db';
 import { generateH3 } from './h3';
+import { telegramH3ImageIds, telegramH3Prompt } from './h3-reference-policy';
 import { resolvePlanForm } from './production-plan';
 import { isRunImage, isApprovedAgentAsset } from './agent-p0';
 import {
@@ -24,6 +25,8 @@ type Source = {
   payload: Payload;
   state: string;
   title: string;
+  sourceImageId: string | null;
+  canonicalFileIds: string[] | null;
 };
 export const referenceClipInput = z
   .object({
@@ -38,7 +41,7 @@ async function source(ctx: Ctx, runId: string): Promise<Source> {
   const [s] = rows<Source>(
     await ctx.db.execute(sql`
  select r.id as "runId",p.id as "planId",p.project_id as "projectId",p.brand_id as "brandId",
- p.payload,r.state,c.title,coalesce(rev.output_file_id,f.id) as "fileId"
+ p.payload,r.state,c.title,r.snapshot->'telegramSource'->>'sourceImageId' as "sourceImageId", r.snapshot->'referenceFileIds' as "canonicalFileIds",coalesce(rev.output_file_id,f.id) as "fileId"
  from agent_runs r join production_plans p on p.id=r.plan_id and p.org_id=r.org_id and p.project_id=r.project_id
  join creative_projects c on c.id=p.project_id and c.org_id=r.org_id and c.deleted_at is null
  join generation_jobs j on j.id=p.job_id and j.org_id=r.org_id and j.status='SUCCEEDED'
@@ -95,7 +98,7 @@ export async function listReferenceClipPlans(ctx: Ctx) {
   const sources = rows<Source>(
     await ctx.db.execute(sql`
  select distinct on (r.id) r.id as "runId",p.id as "planId",p.project_id as "projectId",p.brand_id as "brandId",
- p.payload,r.state,c.title,coalesce(rev.output_file_id,f.id) as "fileId",r.created_at
+ p.payload,r.state,c.title,r.snapshot->'telegramSource'->>'sourceImageId' as "sourceImageId", r.snapshot->'referenceFileIds' as "canonicalFileIds",coalesce(rev.output_file_id,f.id) as "fileId",r.created_at
  from agent_runs r join production_plans p on p.id=r.plan_id and p.org_id=r.org_id and p.project_id=r.project_id
  join creative_projects c on c.id=p.project_id and c.org_id=r.org_id and c.deleted_at is null
  join generation_jobs j on j.id=p.job_id and j.org_id=r.org_id and j.status='SUCCEEDED'
@@ -150,7 +153,7 @@ export async function listReferenceClipPlans(ctx: Ctx) {
           index,
           prompt: v.prompt,
           durationSec: v.durationSec,
-          imageFileIds: v.images.flatMap((i) => (i.fileId ? [i.fileId] : [])),
+          imageFileIds: v.images.flatMap((i) => (i.fileId && i.fileId !== s.sourceImageId ? [i.fileId] : [])),
         })),
         edits: edits.filter((e) => e.runId === s.runId),
       },
@@ -193,6 +196,8 @@ export async function createReferenceClipEdit(
       durations.reduce((a, b) => a + b, 0) > 30
     )
       throw badRequest('This plan cannot be edited by the reference clip assembler.');
+    if (input.imageFileId && input.imageFileId === s.sourceImageId)
+      throw badRequest('The source performer image is motion evidence, not an approved creator scene.');
     if (
       input.imageFileId &&
       !segment.images.some((i) => i.fileId === input.imageFileId) &&
@@ -200,18 +205,29 @@ export async function createReferenceClipEdit(
       !(await isApprovedAgentAsset(scoped, s.brandId, input.imageFileId))
     )
       throw badRequest('Choose an approved creator or run image.');
-    const images = input.imageFileId
-      ? [{ fileId: input.imageFileId, uploadName: null, uploadWorkerId: null, shared: false }]
-      : segment.images.map((i) => ({ ...i, shared: false }));
+    const canonical = [...new Set(s.canonicalFileIds ?? [])];
+    const ids = telegramH3ImageIds(
+      canonical,
+      input.imageFileId
+        ? [input.imageFileId]
+        : segment.images.flatMap((image) => (image.fileId ? [image.fileId] : [])),
+      s.sourceImageId ?? '',
+    );
+    if (!ids.length) throw conflict('Choose an approved creator scene.');
+    const images = ids.map((fileId) => ({ fileId, uploadName: null, uploadWorkerId: null, shared: false }));
+    const scene = ids.find((id) => !canonical.includes(id)) ?? ids[0]!;
+    const prompt = telegramH3Prompt(input.prompt, canonical.length);
     const edited = {
       ...form,
-      prompt: input.prompt,
+      prompt,
+      videoLocked: false,
+      ...(form.samplingMode === 'passthrough' ? { samplingMode: 'single' as const } : {}),
       shareAudio: false,
       shareVideo: false,
-      imageFileId: images[0]?.fileId ?? null,
+      imageFileId: scene,
       imageUploadName: null,
       imageUploadWorkerId: null,
-      segments: [{ ...segment, continuity: 'shot' as const, prompt: input.prompt, images }],
+      segments: [{ ...segment, continuity: 'shot' as const, prompt, taskMode: 'ref' as const, images }],
     };
     const id = randomUUID();
     const { job } = await generateH3(scoped, edited, { skipDraft: true });

@@ -1,3 +1,9 @@
+import {
+  telegramH3ImageIds,
+  telegramH3Prompt,
+  telegramQAReferenceIds,
+  telegramQAFrameSeconds,
+} from './h3-reference-policy';
 import { applySeoDrafts, seoEvidenceInstructions } from './project-seo-data';
 import { canRerunFromStart } from './workflow-rerun-policy';
 import { sourceManifestSchema } from './telegram-reference';
@@ -1409,9 +1415,10 @@ async function indexedReviewReferences(ctx: Ctx, r: Run, canonical: string[]) {
   const [job] = rows<{ segments: unknown }>(
     await ctx.db.execute(
       sql`select settings->'segments' as segments from generation_jobs
-        where id=${r.job_id} and org_id=${ctx.orgId} and provider='comfyui-h3' and status='SUCCEEDED'`,
+        where id=${r.job_id} and org_id=${ctx.orgId} and project_id=${r.project_id} and provider='comfyui-h3' and status='SUCCEEDED'`,
     ),
   );
+  if (!job && r.snapshot.telegramSource) return null;
   const extra: string[] = [];
   if (Array.isArray(job?.segments)) {
     for (const segment of job.segments) {
@@ -1423,7 +1430,9 @@ async function indexedReviewReferences(ctx: Ctx, r: Run, canonical: string[]) {
       }
     }
   }
-  const references = [...new Set([...canonical, ...extra])].slice(0, 8);
+  const references = r.snapshot.telegramSource
+    ? telegramQAReferenceIds(canonical, extra, r.snapshot.telegramSource.sourceImageId)
+    : [...new Set([...canonical, ...extra])].slice(0, 8);
   return references.length ? references : null;
 }
 async function optionalStageResult(ctx: Ctx, r: Run, key: WorkflowStage) {
@@ -1996,6 +2005,15 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
     assertH3SegmentDurations(c, plan.segments, !!r.snapshot.telegramSource);
     if (r.snapshot.telegramSource)
       assertSourceReferenceTiming(r.snapshot.telegramSource.duration, plan.segments);
+    if (
+      r.snapshot.telegramSource &&
+      (refs.includes(r.snapshot.telegramSource.sourceImageId) ||
+        images.sceneFiles.some(
+          (files) =>
+            !files.some((id) => id !== r.snapshot.telegramSource!.sourceImageId && !refs.includes(id)),
+        ))
+    )
+      throw conflict('Every reference clip needs a reviewed creator scene, not the source performer still.');
     // Validate both exact project inputs before reserving a video GPU or queuing a job.
     const ltxAudio =
       c.workflow === 'LTX_SHORT' && !r.job_id
@@ -2192,7 +2210,9 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
         shareVideo: false,
         segments: plan.segments.map((s, index) => ({
           ...s,
-          prompt: sceneDetails(s, index),
+          prompt: r.snapshot.telegramSource
+            ? telegramH3Prompt(sceneDetails(s, index), new Set(refs).size)
+            : sceneDetails(s, index),
           taskMode: 'ref',
           refImageSize: 'max',
           audioFileId: audio?.audioFileId ?? null,
@@ -2210,16 +2230,11 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
           videoTrim: !!r.snapshot.telegramSource,
           videoStartSec: r.snapshot.telegramSource ? s.sourceStartSec! : null,
           videoUseSec: r.snapshot.telegramSource ? s.sourceEndSec! - s.sourceStartSec! : null,
-          // Keep canonical identity first, then the best face-bearing source
-          // frame, then the reviewed scene image. H3 receives the source MP4
-          // separately as motion/camera context only.
-          images: [
-            ...new Set([
-              ...refs,
-              ...(r.snapshot.telegramSource ? [r.snapshot.telegramSource.sourceImageId] : []),
-              ...images.sceneFiles[index]!,
-            ]),
-          ].map((fileId) => ({
+          // The source MP4 conveys motion; source performer stills must never be H3 appearance references.
+          images: (r.snapshot.telegramSource
+            ? telegramH3ImageIds(refs, images.sceneFiles[index]!, r.snapshot.telegramSource.sourceImageId)
+            : [...new Set([...refs, ...images.sceneFiles[index]!])]
+          ).map((fileId) => ({
             fileId,
             uploadName: null,
             uploadWorkerId: null,
@@ -2285,13 +2300,25 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
     return;
   }
   if (key === 'VIDEO_REVIEW') {
-    const seconds = [0.25, 0.35 * c.durationSec, 0.65 * c.durationSec, 0.9 * c.durationSec].map(
-      (x) => Math.round(x * 100) / 100,
-    );
+    const production = (await resultFor(ctx, r, 'PRODUCTION_PLANNING')) as Extract<
+      AgentTaskResult,
+      { taskType: 'PRODUCTION_PLANNING' }
+    >;
+    const seconds = r.snapshot.telegramSource
+      ? telegramQAFrameSeconds(production.segments.map((segment) => segment.durationSec))
+      : [0.25, 0.35 * c.durationSec, 0.65 * c.durationSec, 0.9 * c.durationSec].map(
+          (x) => Math.round(x * 100) / 100,
+        );
     const reviewKey = key + ':' + r.job_id;
     const reviewReferences =
       (await indexedReviewReferences(ctx, r, refs)) ??
-      [...new Set([...refs, ...(await renderAssets(ctx, r)).all])].slice(0, 8);
+      (r.snapshot.telegramSource
+        ? telegramQAReferenceIds(
+            refs,
+            (await renderAssets(ctx, r)).all,
+            r.snapshot.telegramSource.sourceImageId,
+          )
+        : [...new Set([...refs, ...(await renderAssets(ctx, r)).all])].slice(0, 8));
     const ready = await queueStage(ctx, r, reviewKey, {
       ...common,
       projectId: r.project_id!,
@@ -2301,14 +2328,18 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
       referenceFileIds: reviewReferences,
       frameSeconds: seconds,
       instructions:
-        instructions(await resultFor(ctx, r, 'PRODUCTION_PLANNING')) +
+        (r.snapshot.telegramSource
+          ? 'IDENTITY QA: retrieve every assigned reference and sampled output frame. Canonical creator image IDs: ' +
+            refs.join(', ') +
+            '. Source performer comparison only (not identity authority): ' +
+            r.snapshot.telegramSource.sourceImageId +
+            '. Check the opening and each sampled timestamp. ' +
+            'If the source performer or another identity is visible, mark identity FAIL and name the timestamp. ' +
+            'If identity cannot be established, mark UNCERTAIN, not PASS. Compare visible expressions and effort; sampled stills cannot verify continuous motion.\n\n'
+          : '') +
+        instructions(production) +
         '\n\nFor P3 scene-by-scene review, compare the generated frames with the structured production plan below. Check identity, motion, equipment, brief, continuity, audio, lip sync, artifacts, and physical accuracy when applicable. Name the failing scene and observed timestamp in evidence; distinguish visible defects from uncertainty. Never mark unobserved motion as verified. Plan: ' +
-        productionPlanEvidence(
-          (await resultFor(ctx, r, 'PRODUCTION_PLANNING')) as Extract<
-            AgentTaskResult,
-            { taskType: 'PRODUCTION_PLANNING' }
-          >,
-        ),
+        productionPlanEvidence(production),
     });
     if (!ready) return;
     const report = await resultFor(ctx, r, reviewKey);
@@ -2332,6 +2363,20 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
       requireLipSync: c.ltx?.scenePreset === 'PODCAST',
       requirePhysicalAccuracy: true,
     });
+    if (
+      r.snapshot.telegramSource &&
+      report.assessment.checks.find((check) => check.criterion === 'identity')?.status !== 'PASS'
+    ) {
+      await updateRun(
+        ctx,
+        r,
+        'Creator identity not verified: generated video retained for owner review; SEO skipped. Regenerate or review the affected clips.',
+        {
+          state: 'BLOCKED',
+        },
+      );
+      return;
+    }
     if (!quality.eligible) {
       // Deliver a technically valid reference-video preview for manual review, without
       // marking it quality-passed or bypassing any publishing readiness checks.

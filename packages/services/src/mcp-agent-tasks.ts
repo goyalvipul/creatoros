@@ -517,10 +517,10 @@ export async function createAgentTask(
           approvedStyleIds.add(style.fileId);
         }
       }
-      if (binding && input.taskType !== 'VIDEO_REVIEW') {
+      if (binding) {
         const [source] = rows<{ id: string; fingerprint: string }>(
           await tx.execute(
-            sql`select i.source_image_id as id,r.snapshot->'referenceFingerprints'->>i.source_image_id::text as fingerprint from agent_runs r join telegram_workflow_inputs i on i.id::text=r.snapshot->>'telegramInputId' and i.org_id=r.org_id and i.owner_id=r.owner_id and i.brand_id=r.brand_id where r.id=${binding.runId} and r.org_id=${ctx.orgId} and r.owner_id=${ctx.userId} and i.state in ('STARTING','STARTED') and i.source_image_id is not null`,
+            sql`select i.source_image_id as id,r.snapshot->'referenceFingerprints'->>i.source_image_id::text as fingerprint from agent_runs r join telegram_workflow_inputs i on i.id::text=r.snapshot->>'telegramInputId' and i.org_id=r.org_id and i.owner_id=r.owner_id and i.brand_id=r.brand_id where r.id=${binding.runId} and r.org_id=${ctx.orgId} and r.owner_id=${ctx.userId} and r.project_id is not distinct from ${input.projectId ?? null}::uuid and r.brand_id=${input.brandId} and i.state in ('STARTING','STARTED') and i.source_image_id is not null`,
           ),
         );
         if (source && input.referenceFileIds.includes(source.id)) {
@@ -820,6 +820,18 @@ export async function finishAgentTask(
     }
     if (result.taskType === 'VIDEO_REVIEW' && !task.frames_retrieved)
       throw conflict('Retrieve assigned render frames before reporting review.');
+    if (
+      result.taskType === 'VIDEO_REVIEW' &&
+      task.input.taskType === 'VIDEO_REVIEW' &&
+      task.input.referenceFileIds.some((id) => !task.retrieved_image_ids.includes(id)) &&
+      rows(
+        await db.execute(sql`select r.id from agent_runs r join agent_tasks t on t.agent_run_id=r.id and t.org_id=r.org_id
+        where t.id=${requestId} and r.org_id=${auth.ctx.orgId} and r.snapshot->>'telegramInputId' is not null`),
+      ).length
+    )
+      throw conflict(
+        'Retrieve every assigned creator and source comparison image before reference video review.',
+      );
     if (result.taskType === 'IMAGE_GENERATION') {
       if (
         task.input.taskType === 'IMAGE_GENERATION' &&

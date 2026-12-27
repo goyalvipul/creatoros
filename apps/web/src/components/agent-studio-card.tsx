@@ -1,5 +1,5 @@
 'use client';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
   Bot,
@@ -360,6 +360,9 @@ export function AgentStudioCard() {
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState<Tab>('Overview');
   const [showLegacy, setShowLegacy] = useState(false);
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get('tab') === 'Runs') setTab('Runs');
+  }, []);
   const [playgroundRole, setPlaygroundRole] = useState('');
   const [playgroundNode, setPlaygroundNode] = useState<{ workflowId: string; nodeId: string } | undefined>();
   const [workflowFromRole, setWorkflowFromRole] = useState('');

@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useMemo, useRef, useState, type ReactNode } from 'react';
-import { Calendar, Lightbulb, Pencil, Plus, Sparkles, TrendingUp } from 'lucide-react';
+import { Calendar, History, Lightbulb, Pencil, Plus, Sparkles, TrendingUp } from 'lucide-react';
 import { useMe } from '@/components/shell';
 import { PlatformLogo, platformLabel } from '@/components/platform-logo';
 import { api, post, refresh, useApi } from '@/lib/api';
@@ -343,6 +343,13 @@ export function TodayHome({ onPlan }: { onPlan: () => void }) {
           tint="bg-[#e8f6ef] text-[#1f7a4d]"
           title="Track growth"
           text="View analytics"
+        />
+        <Tile
+          href="/agents?tab=Runs"
+          icon={<History className="size-4" />}
+          tint="bg-[#eee8f7] text-[#63478b]"
+          title="Agent Studio runs"
+          text="See active work and results"
         />
       </div>
 

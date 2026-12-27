@@ -5,11 +5,11 @@ import {
   fetchFacebookAudience,
   fetchFacebookPageFollows,
   fetchFacebookPageMetrics,
+  fetchFacebookPageDaily,
   fetchFacebookPostEngagement,
   fetchFacebookPostInsights,
   fetchInstagramAccountWindow,
   fetchInstagramDemographics,
-  fetchInstagramFollowerSeries,
   fetchInstagramMediaRecord,
   fetchInstagramProfile,
   fetchThreadsFollowers,
@@ -130,6 +130,21 @@ async function writeAccount(
     )`);
 }
 
+async function writeDaily(
+  ctx: Ctx,
+  accountId: string,
+  rows: { day: string; metric: string; value: number }[],
+  endpoint: string,
+) {
+  if (!rows.length) return;
+  await ctx.db.execute(sql`
+    insert into analytics_daily_metrics (org_id, social_account_id, reporting_on, metric, value, endpoint)
+    select ${ctx.orgId}, ${accountId}, x.day::date, x.metric, x.value, ${endpoint}
+    from jsonb_to_recordset(${JSON.stringify(rows)}::jsonb) as x(day text, metric text, value float8)
+    on conflict (org_id, social_account_id, reporting_on, metric)
+    do update set value = excluded.value, collected_at = now(), endpoint = excluded.endpoint`);
+}
+
 function reportWindow(nowMs: number) {
   const day = 24 * 3600_000;
   const end = new Date(nowMs - 2 * day).toISOString().slice(0, 10);
@@ -184,14 +199,18 @@ export async function syncAnalytics(
     );
     try {
       const outcome = await syncOne(ctx, account);
-      const missed = outcome.missed ? `${outcome.missed} posts were not returned by the platform.` : null;
+      const missed = outcome.missed
+        ? `${outcome.missed} posts could not be refreshed. ${outcome.errors?.[0] ?? 'The platform returned no usable metrics.'}`
+        : (outcome.errors?.[0] ?? null);
+      const status =
+        outcome.missed || outcome.errors?.length ? (outcome.updated ? 'PARTIAL' : 'FAILED') : 'OK';
       await ctx.db.execute(sql`
-        update analytics_sync_runs set status = 'OK', finished_at = now(), error = ${missed},
+        update analytics_sync_runs set status = ${status}, finished_at = now(), error = ${missed},
           stats = ${JSON.stringify({ updated: outcome.updated, missed: outcome.missed })}::jsonb
         where id = ${run!.id}`);
       results.push({
         accountId: account.id,
-        status: 'OK',
+        status,
         updated: outcome.updated,
         error: missed ?? undefined,
       });
@@ -216,18 +235,20 @@ async function syncOne(
     externalIds: string[] | null;
   },
 ) {
-  if (!account.connId) return { updated: 0, missed: 0 };
+  if (!account.connId) throw new Error('No connected platform account. Link this account in Integrations.');
   const [conn] = await ctx.db
     .select()
     .from(providerConnections)
     .where(and(eq(providerConnections.id, account.connId), eq(providerConnections.orgId, ctx.orgId)));
-  if (!conn || (conn.state !== 'ACTIVE' && conn.state !== 'PARTIAL_SYNC')) return { updated: 0, missed: 0 };
+  if (!conn || (conn.state !== 'ACTIVE' && conn.state !== 'PARTIAL_SYNC'))
+    throw new Error('Platform connection is inactive. Check Integrations.');
   const caps = connectorCapabilities(account.platform, conn.scopes);
   const available = (metric: string) => caps.find((c) => c.metric === metric)?.status === 'AVAILABLE';
   const cctx = connectorContext(ctx.db, ctx.env, conn);
   const ids = account.externalIds ?? [];
   let updated = 0;
   let missed = 0;
+  const errors: string[] = [];
   const platform = account.platform.toUpperCase();
 
   if (platform === 'YOUTUBE') {
@@ -248,6 +269,41 @@ async function syncOne(
     const period = `from ${window.start} to ${window.end}. This is not a lifetime total.`;
     let videoAnalytics = new Map<string, Record<string, number>>();
     if (available('watch_time')) {
+      // Re-query a bounded history so late platform corrections overwrite the same daily row.
+      try {
+        const startDate = new Date(ctx.now().getTime() - 180 * 86400_000).toISOString().slice(0, 10);
+        const daily = await fetchYoutubeAnalyticsReport(cctx, {
+          startDate,
+          endDate: window.end,
+          dimensions: 'day',
+          metrics: 'views,estimatedMinutesWatched,likes,comments,shares,subscribersGained,subscribersLost',
+          sort: 'day',
+        });
+        const metrics: Record<string, string> = {
+          views: 'views',
+          estimatedMinutesWatched: 'watch_minutes',
+          likes: 'likes',
+          comments: 'comments',
+          shares: 'shares',
+          subscribersGained: 'subscribers_gained',
+          subscribersLost: 'subscribers_lost',
+        };
+        const rows = daily.flatMap((row) =>
+          Object.entries(metrics).flatMap(([key, metric]) => {
+            const value = row[key];
+            return typeof row.day === 'string' &&
+              /^\d{4}-\d{2}-\d{2}$/.test(row.day) &&
+              typeof value === 'number' &&
+              Number.isFinite(value)
+              ? [{ day: row.day, metric, value }]
+              : [];
+          }),
+        );
+        await writeDaily(ctx, account.id, rows, 'youtubeAnalytics/v2 reports dimensions=day');
+      } catch (e) {
+        if (!(e instanceof ConnectorError)) throw e;
+        errors.push(`YouTube daily history: ${redact(e.message)}`);
+      }
       const rich =
         'views,estimatedMinutesWatched,averageViewDuration,averageViewPercentage,likes,comments,shares,subscribersGained,subscribersLost';
       try {
@@ -507,38 +563,23 @@ async function syncOne(
         updated += 1;
       }
     }
-    return { updated, missed };
+    return { updated, missed, errors };
   }
 
   if (platform === 'INSTAGRAM') {
     if (available('followers')) {
       try {
-        const series = await fetchInstagramFollowerSeries(cctx);
-        if (series.days.length === 0) {
-          const profile = await fetchInstagramProfile(cctx);
-          await writeAccount(
-            ctx,
-            account.id,
-            platform,
-            'followers',
-            profile.followersCount,
-            profile.followersCount != null,
-            'graph.instagram.com/me followers_count',
-            'Current follower count from the profile.',
-          );
-        }
-        for (const day of series.days)
-          await writeAccount(
-            ctx,
-            account.id,
-            platform,
-            'followers',
-            day.value,
-            true,
-            'graph.instagram.com/me/insights follower_count',
-            'Daily follower total returned by Instagram.',
-            day.date,
-          );
+        const profile = await fetchInstagramProfile(cctx);
+        await writeAccount(
+          ctx,
+          account.id,
+          platform,
+          'followers',
+          profile.followersCount,
+          profile.followersCount != null,
+          'graph.instagram.com/me followers_count',
+          'Current follower count from the profile.',
+        );
       } catch (e) {
         if (!(e instanceof ConnectorError)) throw e;
         await writeAccount(
@@ -642,7 +683,7 @@ async function syncOne(
         );
       }
     }
-    if (!available('views') && !available('likes')) return { updated, missed };
+    if (!available('views') && !available('likes')) return { updated, missed, errors };
     await mapPool(ids, 4, async (externalId) => {
       const pub = rowsOf<{ id: string }>(
         await ctx.db.execute(sql`
@@ -664,7 +705,6 @@ async function syncOne(
             comments: record.comments ?? insight.comments ?? null,
             shares: insight.shares ?? null,
             saves: insight.saved ?? null,
-            impressions: insight.reach ?? null,
             watchTimeSeconds: typeof totalMs === 'number' ? Math.round(totalMs / 1000) : null,
           },
           'graph.instagram.com media + /insights',
@@ -686,9 +726,10 @@ async function syncOne(
       } catch (e) {
         if (!(e instanceof ConnectorError)) throw e;
         missed += 1;
+        if (errors.length < 3) errors.push(redact(e.message));
       }
     });
-    return { updated, missed };
+    return { updated, missed, errors };
   }
 
   if (platform === 'FACEBOOK') {
@@ -731,6 +772,10 @@ async function syncOne(
       );
     }
     if (available('views') && account.principal) {
+      const daily = await fetchFacebookPageDaily(cctx, account.principal);
+      await writeDaily(ctx, account.id, daily.rows, 'graph.facebook.com/page/insights period=day');
+      if (!daily.rows.length && daily.failures.length)
+        errors.push(`Facebook daily history: ${redact(daily.failures[0]!)}`);
       const page = await fetchFacebookPageMetrics(cctx, account.principal);
       const pageMetrics: [string, number | null | undefined, string, string][] = [
         [
@@ -788,7 +833,7 @@ async function syncOne(
         );
       }
     }
-    if (!available('reactions') && !available('views')) return { updated, missed };
+    if (!available('reactions') && !available('views')) return { updated, missed, errors };
     for (const externalId of ids) {
       const pub = rowsOf<{ id: string }>(
         await ctx.db.execute(sql`
@@ -797,17 +842,32 @@ async function syncOne(
       )[0];
       if (!pub) continue;
       try {
-        const post = available('reactions') ? await fetchFacebookPostEngagement(cctx, externalId) : null;
+        let post: Awaited<ReturnType<typeof fetchFacebookPostEngagement>> | null = null;
+        let engagementError: string | null = null;
+        if (available('reactions')) {
+          try {
+            post = await fetchFacebookPostEngagement(cctx, externalId);
+          } catch (e) {
+            if (!(e instanceof ConnectorError)) throw e;
+            engagementError = redact(e.message);
+          }
+        }
         let insight: Record<string, number | null> = {};
         let note: string | null = null;
         if (available('views')) {
           try {
-            insight = await fetchFacebookPostInsights(cctx, externalId);
+            insight = await fetchFacebookPostInsights(cctx, externalId, (message) => {
+              note ??= redact(message);
+            });
           } catch (e) {
             if (!(e instanceof ConnectorError)) throw e;
             note = redact(e.message);
           }
         }
+        if (!post && Object.keys(insight).length === 0)
+          throw new Error(engagementError ?? note ?? 'No Facebook post metrics were returned.');
+        if (engagementError) errors.push(engagementError);
+        if (note && Object.keys(insight).length === 0) errors.push(note);
         const avgMs = insight.post_video_avg_time_watched;
         await writeContent(
           ctx,
@@ -817,7 +877,6 @@ async function syncOne(
             comments: post?.comments ?? null,
             shares: post?.shares ?? null,
             views: insight.post_media_view ?? insight.post_video_views ?? null,
-            watchTimeSeconds: typeof avgMs === 'number' ? Math.round(avgMs / 1000) : null,
           },
           'graph.facebook.com/{post-id} engagement + insights',
           {
@@ -836,11 +895,12 @@ async function syncOne(
         );
         updated += 1;
       } catch (e) {
-        if (!(e instanceof ConnectorError)) throw e;
+        if (!(e instanceof Error)) throw e;
         missed += 1;
+        if (errors.length < 3) errors.push(redact(e.message));
       }
     }
-    return { updated, missed };
+    return { updated, missed, errors };
   }
 
   if (platform === 'THREADS') {
@@ -882,7 +942,7 @@ async function syncOne(
         'Needs threads_manage_insights. Reconnect Threads and allow insights.',
       );
     }
-    if (!available('views')) return { updated, missed };
+    if (!available('views')) return { updated, missed, errors };
     await mapPool(ids, 4, async (externalId) => {
       const pub = rowsOf<{ id: string }>(
         await ctx.db.execute(sql`
@@ -913,10 +973,11 @@ async function syncOne(
       } catch (e) {
         if (!(e instanceof ConnectorError)) throw e;
         missed += 1;
+        if (errors.length < 3) errors.push(redact(e.message));
       }
     });
-    return { updated, missed };
+    return { updated, missed, errors };
   }
 
-  return { updated, missed };
+  return { updated, missed, errors };
 }

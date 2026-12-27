@@ -23,6 +23,7 @@ type Post = {
   title: string | null;
   url: string | null;
   platform: string;
+  accountId: string;
   handle: string;
   publishedAt: string | null;
   provenance: string;
@@ -60,6 +61,7 @@ type Detail = {
   range: { from: string; to: string };
   content: Post[];
   byDay: { day: string; posts: number; views: number | null }[];
+  daily: { accountId: string; day: string; metric: string; value: number }[];
   accounts: Account[];
   followers: {
     accountId: string;
@@ -80,7 +82,7 @@ function num(m: Metric) {
   return 'Unknown';
 }
 
-function Bars({ rows }: { rows: { day: string; posts: number }[] }) {
+function Bars({ rows, label = 'posts' }: { rows: { day: string; posts: number }[]; label?: string }) {
   const max = Math.max(1, ...rows.map((r) => r.posts));
   if (rows.length === 0)
     return (
@@ -89,12 +91,12 @@ function Bars({ rows }: { rows: { day: string; posts: number }[] }) {
       </EmptyState>
     );
   return (
-    <div className="flex h-36 items-end gap-1" role="img" aria-label="Posts per day">
+    <div className="flex h-36 items-end gap-1" role="img" aria-label={`${label} per day`}>
       {rows.map((r) => (
         <div
           key={r.day}
           className="flex min-w-0 flex-1 flex-col items-center gap-1"
-          title={`${r.day}: ${r.posts} posts`}
+          title={`${r.day}: ${r.posts} ${label}`}
         >
           <div
             className="w-full rounded-sm bg-accent"
@@ -134,52 +136,145 @@ export function AnalyticsBoard({
       <div className="space-y-5">
         <div className="flex flex-wrap items-center gap-2">
           <p className="text-xs text-muted">
-            {new Date(detail.range.from).toLocaleDateString()} –{' '}
-            {new Date(detail.range.to).toLocaleDateString()}
+            Activity from {detail.range.from.slice(0, 10)} to{' '}
+            {new Date(new Date(detail.range.to).getTime() - 1).toISOString().slice(0, 10)} (UTC reporting
+            dates)
           </p>
           <Button className="ml-auto" size="sm" disabled={syncing} onClick={() => void refreshNow(true)}>
             {syncing ? 'Refreshing…' : 'Refresh metrics'}
           </Button>
         </div>
-        <section className="grid grid-cols-2 gap-3 md:grid-cols-4">
-          <Card>
-            <CardTitle>Posts</CardTitle>
-            <p className="text-2xl font-semibold tabular-nums">{posts.length}</p>
-          </Card>
-          <Card>
-            <CardTitle>With views</CardTitle>
-            <p className="text-2xl font-semibold tabular-nums">
-              {posts.filter((p) => p.metrics.views.value != null).length}
-            </p>
-          </Card>
-          <Card>
-            <CardTitle>Views unavailable</CardTitle>
-            <p className="text-2xl font-semibold tabular-nums">
-              {posts.filter((p) => p.metrics.views.state === 'UNAVAILABLE').length}
-            </p>
-          </Card>
-          <Card>
-            <CardTitle>Source not recorded</CardTitle>
-            <p className="text-2xl font-semibold tabular-nums">
-              {posts.filter((p) => p.provenance === 'UNKNOWN').length}
-            </p>
-          </Card>
-        </section>
-        <Card>
-          <CardTitle>Posts per day</CardTitle>
-          <Bars rows={detail.byDay} />
-          <p className="mt-2 text-xs text-muted">
-            Each bar is a post that was published that day. It is not views gained that day.
-          </p>
-        </Card>
-        {detail.notes.map((n) => (
-          <p key={n} className="text-xs text-muted">
-            {n}
-          </p>
-        ))}
+        {detail.accounts.length === 0 && (
+          <EmptyState title="No connected accounts in this workspace">
+            Connect a channel in Integrations to collect its analytics.
+          </EmptyState>
+        )}
+        {detail.accounts.map((account) => {
+          const latest = new Map<string, (typeof detail.followers)[number]>();
+          for (const row of detail.followers)
+            if (row.accountId === account.id && row.metric !== 'demographics') latest.set(row.metric, row);
+          const metrics =
+            account.platform === 'youtube'
+              ? [
+                  'subscribers',
+                  'views_period',
+                  'watch_time',
+                  'subscribers_gained',
+                  'subscribers_lost',
+                  'avg_view_duration',
+                  'shares_period',
+                ]
+              : account.platform === 'instagram'
+                ? ['followers', 'views_28d', 'reach_28d', 'accounts_engaged_28d', 'interactions_28d']
+                : ['followers', 'page_media_views', 'page_engagements', 'page_views'];
+          const daily = (detail.daily ?? []).filter(
+            (row) =>
+              row.accountId === account.id &&
+              row.metric === 'views' &&
+              row.day >= detail.range.from.slice(0, 10),
+          );
+          const total = daily.reduce((sum, row) => sum + row.value, 0);
+          const prior = (detail.daily ?? []).filter(
+            (row) =>
+              row.accountId === account.id &&
+              row.metric === 'views' &&
+              row.day < detail.range.from.slice(0, 10),
+          );
+          const priorTotal = prior.reduce((sum, row) => sum + row.value, 0);
+          const top = posts.find((post) => post.accountId === account.id && post.metrics.views.value != null);
+          return (
+            <Card key={account.id}>
+              <div className="flex flex-wrap items-center gap-2">
+                <CardTitle>
+                  <span className="inline-flex items-center gap-2">
+                    <PlatformLogo platform={account.platform} className="size-4" />
+                    {account.handle}
+                  </span>
+                </CardTitle>
+                {account.lastStatus && account.lastStatus !== 'OK' && (
+                  <Badge tone="warn">{account.lastStatus}</Badge>
+                )}
+              </div>
+              {account.lastError && <p className="text-sm text-warn">{account.lastError}</p>}
+              <div className="mt-3 grid grid-cols-2 gap-3 md:grid-cols-4">
+                {daily.length > 0 && (
+                  <div>
+                    <p className="text-xs text-muted">Views in selected period</p>
+                    <p className="text-xl font-semibold">{total.toLocaleString()}</p>
+                    <p className="text-xs text-muted">
+                      {daily.length} reporting days available
+                      {prior.length === daily.length &&
+                      daily.length ===
+                        Math.round(
+                          (new Date(detail.range.to).getTime() - new Date(detail.range.from).getTime()) /
+                            86400_000,
+                        ) &&
+                      priorTotal > 0
+                        ? ` · ${(((total - priorTotal) / priorTotal) * 100).toFixed(1)}% vs previous period`
+                        : ''}
+                    </p>
+                  </div>
+                )}
+                {metrics.map((metric) => {
+                  const row = latest.get(metric);
+                  if (!row) return null;
+                  return (
+                    <div key={metric}>
+                      <p className="text-xs text-muted">{ACCOUNT_LABELS[metric] ?? metric}</p>
+                      <p className="text-xl font-semibold">
+                        {row.value == null ? 'Unavailable' : row.value.toLocaleString()}
+                      </p>
+                      <p className="text-xs text-muted">{new Date(row.collectedAt).toLocaleDateString()}</p>
+                    </div>
+                  );
+                })}
+              </div>
+              {daily.length > 0 && (
+                <div className="mt-4">
+                  <h4 className="text-sm font-medium">Daily views</h4>
+                  <Bars rows={daily.map((r) => ({ day: r.day, posts: r.value }))} label="views" />
+                </div>
+              )}
+              {daily.length === 0 && (
+                <p className="mt-3 text-sm text-muted">
+                  Daily activity is not available for this account and period. Snapshot metrics above retain
+                  their stated reporting windows.
+                </p>
+              )}
+              {top && (
+                <p className="mt-3 text-sm">
+                  Top content by lifetime views:{' '}
+                  {top.url ? (
+                    <a className="underline" href={top.url} target="_blank" rel="noreferrer">
+                      {top.title || 'View post'}
+                    </a>
+                  ) : (
+                    top.title || 'Untitled'
+                  )}{' '}
+                  · {top.metrics.views.value?.toLocaleString()} views. Review its format alongside other posts
+                  before drawing conclusions.
+                </p>
+              )}
+              <p className="mt-3 text-xs text-muted">
+                Last sync {account.lastSync ? new Date(account.lastSync).toLocaleString() : 'never'}
+              </p>
+            </Card>
+          );
+        })}
+        <p className="text-xs text-muted">
+          Account counts are kept separate. Platform reporting windows and delays may differ.
+        </p>
       </div>
     );
-  if (tab === 'content') return <Content posts={posts} />;
+  if (tab === 'content')
+    return (
+      <>
+        <p className="mb-3 text-sm text-muted">
+          Top content ranked by latest available lifetime views, regardless of publication date.
+        </p>
+        <Content posts={posts} />
+      </>
+    );
   if (tab === 'audience') return <Audience detail={detail} />;
   if (tab === 'platforms')
     return <Platforms detail={detail} onSync={() => void refreshNow(true)} busy={syncing} />;
@@ -226,12 +321,12 @@ const DETAIL_LABELS: Record<string, string> = {
 const ACCOUNT_LABELS: Record<string, string> = {
   followers: 'Followers',
   subscribers: 'Subscribers',
-  watch_time: 'Minutes watched',
-  views_period: 'Views in period',
-  subscribers_gained: 'Subscribers gained',
-  subscribers_lost: 'Subscribers lost',
+  watch_time: 'Minutes watched, YouTube reporting window',
+  views_period: 'Views, YouTube reporting window',
+  subscribers_gained: 'Subscribers gained, YouTube reporting window',
+  subscribers_lost: 'Subscribers lost, YouTube reporting window',
   avg_view_duration: 'Average view, seconds',
-  shares_period: 'Shares in period',
+  shares_period: 'Shares, YouTube reporting window',
   impressions_period: 'Impressions in period',
   reach_28d: 'Reach, last 28 days',
   views_28d: 'Views, last 28 days',
@@ -411,9 +506,11 @@ function Audience({ detail }: { detail: Detail }) {
             </p>
             {(latest.metric === 'followers' || latest.metric === 'subscribers') && (
               <Bars
+                label="followers"
                 rows={list
-                  .filter((r) => r.reportingOn && r.value != null)
-                  .map((r) => ({ day: r.reportingOn!, posts: r.value ?? 0 }))}
+                  .filter((r) => r.value != null)
+                  .map((r) => ({ day: r.reportingOn ?? r.collectedAt.slice(0, 10), posts: r.value ?? 0 }))
+                  .filter((r, i, all) => !all.slice(i + 1).some((a) => a.day === r.day))}
               />
             )}
           </Card>

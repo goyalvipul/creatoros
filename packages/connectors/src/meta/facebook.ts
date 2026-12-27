@@ -296,6 +296,7 @@ export async function fetchFacebookPostViews(ctx: ConnectorContext, postId: stri
 export async function fetchFacebookPostInsights(
   ctx: ConnectorContext,
   postId: string,
+  onError?: (message: string) => void,
 ): Promise<Record<string, number | null>> {
   const out: Record<string, number | null> = {};
   for (const metric of [
@@ -310,6 +311,7 @@ export async function fetchFacebookPostInsights(
       if (value != null) out[metric] = value;
     } catch (e) {
       if (!(e instanceof ConnectorError)) throw e;
+      onError?.(e.message);
     }
   }
   try {
@@ -319,6 +321,34 @@ export async function fetchFacebookPostInsights(
     if (!(e instanceof ConnectorError)) throw e;
   }
   return out;
+}
+
+/** Dated Page activity returned by Meta, excluding lifetime and rolling aggregates. */
+export async function fetchFacebookPageDaily(ctx: ConnectorContext, pageId: string) {
+  const result: { day: string; metric: string; value: number }[] = [];
+  const failures: string[] = [];
+  const metrics: Record<string, string> = {
+    page_media_view: 'views',
+    page_post_engagements: 'engagements',
+    page_views_total: 'page_views',
+  };
+  for (const [source, metric] of Object.entries(metrics)) {
+    try {
+      const response = (await facebookInsight(ctx, pageId, source, 'day')) as {
+        data?: { name?: string; values?: { value?: unknown; end_time?: string }[] }[];
+      };
+      const row = response.data?.find((item) => item.name === source);
+      for (const point of row?.values ?? []) {
+        const end = point.end_time ? Date.parse(point.end_time) : NaN;
+        if (typeof point.value === 'number' && Number.isFinite(point.value) && Number.isFinite(end))
+          result.push({ day: new Date(end - 1).toISOString().slice(0, 10), metric, value: point.value });
+      }
+    } catch (e) {
+      if (!(e instanceof ConnectorError)) throw e;
+      failures.push(e.message);
+    }
+  }
+  return { rows: result, failures };
 }
 
 /** Latest daily Page totals. Each metric is separate so one retired metric does not hide follows. */

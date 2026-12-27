@@ -341,7 +341,16 @@ export async function fetchFacebookPageDaily(ctx: ConnectorContext, pageId: stri
       for (const point of row?.values ?? []) {
         const end = point.end_time ? Date.parse(point.end_time) : NaN;
         if (typeof point.value === 'number' && Number.isFinite(point.value) && Number.isFinite(end))
-          result.push({ day: new Date(end - 1).toISOString().slice(0, 10), metric, value: point.value });
+          result.push({
+            day: new Intl.DateTimeFormat('en-CA', {
+              timeZone: 'America/Los_Angeles',
+              year: 'numeric',
+              month: '2-digit',
+              day: '2-digit',
+            }).format(new Date(end - 1)),
+            metric,
+            value: point.value,
+          });
       }
     } catch (e) {
       if (!(e instanceof ConnectorError)) throw e;

@@ -18,8 +18,8 @@ describe('Facebook dated Page metrics', () => {
               {
                 name: metric,
                 values: [
-                  { value: 8, end_time: '2026-12-25T00:00:00+0000' },
-                  { value: null, end_time: '2026-12-26T00:00:00+0000' },
+                  { value: 8, end_time: '2026-12-25T08:00:00+0000' },
+                  { value: null, end_time: '2026-12-26T08:00:00+0000' },
                 ],
               },
             ],

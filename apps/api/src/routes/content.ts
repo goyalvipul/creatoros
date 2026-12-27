@@ -51,6 +51,9 @@ import {
   uploadProjectSocialMetadata,
   getProjectScheduleRows,
   getProjectDriveAssets,
+  projectSeoStatus,
+  startProjectSeo,
+  startProjectSeoBatch,
   getProjectThumbnailBrief,
   getProjectSocialCoverStatus,
   createRecord,
@@ -528,6 +531,36 @@ export function contentRoutes(app: FastifyInstance, deps: AppDeps) {
   );
 
   // ================================================================ projects
+  route(
+    {
+      method: 'GET',
+      url: '/projects/:id/seo',
+      tag: 'Production',
+      role: 'OWNER',
+      summary: 'Project SEO evidence and task status',
+      params: idParam,
+    },
+    ({ ctx, params }) => projectSeoStatus(ctx, params.id),
+  );
+  route(
+    {
+      method: 'POST',
+      url: '/projects/:id/seo',
+      tag: 'Production',
+      role: 'OWNER',
+      summary: 'Generate SEO drafts for selected project videos',
+      params: idParam,
+      status: 202,
+      body: z.union([
+        z.object({ fileId: uuid, requestId: uuid }).strict(),
+        z.object({ videos: z.array(z.object({ fileId: uuid, requestId: uuid }).strict()).min(1) }).strict(),
+      ]),
+    },
+    ({ ctx, params, body }) =>
+      'videos' in body
+        ? startProjectSeoBatch(ctx, params.id, body.videos)
+        : startProjectSeo(ctx, params.id, body.fileId, body.requestId),
+  );
   // Project Drive Sync and social metadata import never publish anything.
   route(
     {

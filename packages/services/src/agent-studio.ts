@@ -1,3 +1,4 @@
+import { applySeoDrafts, seoEvidenceInstructions } from './project-seo-data';
 import { canRerunFromStart } from './workflow-rerun-policy';
 import { sourceManifestSchema } from './telegram-reference';
 import { verifyReferenceImage } from './reference-image';
@@ -5,7 +6,7 @@ import { effectiveCreatorProduction, resolveCreatorProduction } from './creator-
 import type { CreatorProductionDefaults } from './creator-production-defaults';
 import { styleReferenceDirection } from './backlog-style-reference';
 import { randomUUID } from 'node:crypto';
-import { sql, publishDrafts, type Db } from '@creatoros/db';
+import { sql, type Db } from '@creatoros/db';
 import {
   agentConfigSchema,
   h3SegmentDurations,
@@ -1129,13 +1130,17 @@ async function waitForDependency(ctx: Ctx, r: Run, reason: string) {
   await updateRun(ctx, r, reason);
 }
 async function imageStageAvailable(ctx: Ctx, r: Run, input: AgentTaskInput) {
-  if (!['IMAGE_GENERATION', 'IMAGE_REVIEW', 'VIDEO_REVIEW'].includes(input.taskType)) return true;
+  if (!['IMAGE_GENERATION', 'IMAGE_REVIEW', 'VIDEO_REVIEW', 'SEO_GENERATION'].includes(input.taskType))
+    return true;
   const [connection] = rows<{ hosted_scopes: string[] }>(
     await ctx.db.execute(sql`select hosted_scopes from ai_gateway_connections where org_id=${ctx.orgId}`),
   );
   const scopes = [
     ...(input.taskType === 'IMAGE_GENERATION' ? ['media.upload.image'] : []),
-    ...(input.taskType === 'VIDEO_REVIEW' ? ['frames.read'] : []),
+    ...(input.taskType === 'VIDEO_REVIEW' ||
+    (input.taskType === 'SEO_GENERATION' && input.frameSeconds?.length)
+      ? ['frames.read']
+      : []),
     ...(('referenceFileIds' in input && input.referenceFileIds.length) || input.taskType === 'IMAGE_REVIEW'
       ? ['references.read']
       : []),
@@ -1147,7 +1152,11 @@ async function imageStageAvailable(ctx: Ctx, r: Run, input: AgentTaskInput) {
         ': missing hosted permissions ' +
         scopes.filter((scope) => !connection?.hosted_scopes.includes(scope)).join(', '),
     );
-  if (r.snapshot.config.identityPolicy === 'PRESERVE' && !r.snapshot.referenceFileIds.length)
+  if (
+    input.taskType !== 'SEO_GENERATION' &&
+    r.snapshot.config.identityPolicy === 'PRESERVE' &&
+    !r.snapshot.referenceFileIds.length
+  )
     throw conflict(
       'Identity preservation requires approved canonical images. Configure the creator and start a new run, or select Generate from scratch.',
     );
@@ -2386,10 +2395,16 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
         jobId: r.job_id!,
         fileId: r.file_id!,
         accounts,
+        preparedEvidence: true,
+        frameSeconds: [0.25, 0.35 * c.durationSec, 0.65 * c.durationSec, 0.9 * c.durationSec].map(
+          (x) => Math.round(x * 100) / 100,
+        ),
         instructions: (
           (accounts.length
             ? ''
             : 'No social accounts are connected. Return drafts: [] and standalone: {title, caption, hashtags} with useful original metadata for this video, plus thumbnailPrompt. Do not invent account IDs.\n\n') +
+          seoEvidenceInstructions +
+          '\n\n' +
           instructions(await resultFor(ctx, r, 'PRODUCTION_PLANNING'))
         ).slice(0, 19000),
       })
@@ -2450,8 +2465,8 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
       await reader.cancel().catch(() => undefined);
     }
     const bytes = Buffer.concat(chunks);
+    await applySeoDrafts(ctx.db, ctx.orgId, readiness.itemId, readiness.accounts, seo, 'YES');
     for (const d of seo.drafts) {
-      const account = readiness.accounts.find((a) => a.accountId === d.accountId)!;
       const [current] = rows<{ state: string }>(
         await ctx.db.execute(
           sql`select upload_state as state from publish_drafts where org_id=${ctx.orgId} and item_id=${readiness.itemId} and social_account_id=${d.accountId} for update`,
@@ -2459,24 +2474,6 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
       );
       if (current && current.state !== 'DRAFT')
         throw conflict('An existing draft was already sent or scheduled.');
-      await ctx.db
-        .insert(publishDrafts)
-        .values({
-          orgId: ctx.orgId,
-          itemId: readiness.itemId,
-          socialAccountId: d.accountId,
-          title: d.title,
-          caption: d.caption,
-          hashtags: d.hashtags.map((x) => x.replace(/^#/, '')),
-          privacy: account.platform === 'youtube' ? 'PRIVATE' : null,
-          aiUse: 'YES',
-        })
-        .onConflictDoNothing();
-      // Preserve owner-entered text and covers. Only fill missing draft fields.
-      await ctx.db
-        .execute(sql`update publish_drafts set title=coalesce(nullif(trim(title),''),${d.title}),caption=coalesce(nullif(trim(caption),''),${d.caption}),
-     hashtags=case when cardinality(hashtags)=0 then ARRAY(select jsonb_array_elements_text(${JSON.stringify(d.hashtags.map((x) => x.replace(/^#/, '')))}::jsonb)) else hashtags end,
-     ai_use=coalesce(ai_use,'YES'),updated_at=now() where org_id=${ctx.orgId} and item_id=${readiness.itemId} and social_account_id=${d.accountId} and upload_state='DRAFT'`);
       if (!(await readSocialCover(ctx, ctx.orgId, readiness.itemId, d.accountId)))
         await saveSocialCoverBytes(ctx, r.project_id!, readiness.itemId, d.accountId, bytes);
     }

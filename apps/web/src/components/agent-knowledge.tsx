@@ -111,6 +111,21 @@ export function AgentKnowledge({
         Skill versions are immutable. Approved lessons are creator-specific and can be selected when saving a
         new agent revision. Existing runs are not changed.
       </p>
+      {section === 'memory' && (
+        <div className="rounded-lg border border-border bg-panel2 p-3 text-sm">
+          <h3 className="font-semibold">What memory is for</h3>
+          <p className="mt-1 text-muted">
+            Memory stores approved, creator-specific lessons that agents can use in future revisions. It is a
+            feedback loop for preferences such as identity, wardrobe, pacing, expressions, and QA corrections;
+            it does not rewrite completed runs.
+          </p>
+          <ul className="mt-2 list-disc space-y-1 pl-5 text-muted">
+            <li>Choose a creator and a source run to record a concrete lesson.</li>
+            <li>Include the change and the evidence or rejection reason so it can be reviewed.</li>
+            <li>Approve useful lessons, then pin them to a new agent revision when you want them applied.</li>
+          </ul>
+        </div>
+      )}
       {section !== 'memory' && (
         <>
           <div className="flex flex-wrap items-center gap-2">

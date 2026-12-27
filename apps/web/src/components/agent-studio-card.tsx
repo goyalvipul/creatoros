@@ -277,7 +277,6 @@ const tabs = [
   ['Memory', Brain],
   ['Assets', Images],
   ['Runs', History],
-  ['Queue', Workflow],
   ['Playground', Bot],
   ['Analytics', ChartNoAxesCombined],
   ['Settings', Settings2],
@@ -1497,15 +1496,24 @@ export function AgentStudioCard() {
             <div className="space-y-5">
               <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
                 {[
-                  ['Enabled', data.agents.filter((a) => a.enabled).length],
-                  ['Running', data.runs.filter((r) => r.state === 'ACTIVE').length],
-                  ['Blocked', data.runs.filter((r) => r.state === 'BLOCKED').length],
-                  ['Linked READY', data.readyProjects.length],
-                ].map(([label, n]) => (
-                  <div key={label} className="rounded-xl border border-border bg-panel p-4 sm:p-5">
+                  ['Enabled', data.agents.filter((a) => a.enabled).length, 'Agents'],
+                  ['Running', data.runs.filter((r) => r.state === 'ACTIVE').length, 'Runs'],
+                  ['Blocked', data.runs.filter((r) => r.state === 'BLOCKED').length, 'Runs'],
+                  ['Linked READY', data.readyProjects.length, 'Runs'],
+                ].map(([label, n, destination]) => (
+                  <button
+                    type="button"
+                    key={label}
+                    className="rounded-xl border border-border bg-panel p-4 text-left transition hover:border-accent hover:bg-panel2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent sm:p-5"
+                    onClick={() => navigate(destination as Tab)}
+                    aria-label={label + ': ' + n + '. Open ' + destination}
+                  >
                     <p className="text-xs text-muted">{label}</p>
                     <p className="mt-1 text-3xl font-semibold tabular-nums">{n}</p>
-                  </div>
+                    <p className="mt-2 text-xs font-medium text-accent">
+                      Open {String(destination).toLowerCase()}
+                    </p>
+                  </button>
                 ))}
               </div>
               <div className="flex items-center justify-between">
@@ -1574,7 +1582,16 @@ export function AgentStudioCard() {
                 )}
               </div>
               <div className="rounded-xl border border-border bg-panel p-4 sm:p-5 space-y-3">
-                <h2 className="font-semibold">Recent activity</h2>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="font-semibold">Recent activity</h2>
+                  <button
+                    type="button"
+                    className="text-sm font-semibold text-accent hover:underline"
+                    onClick={() => navigate('Runs')}
+                  >
+                    Open Agent Studio runs
+                  </button>
+                </div>
                 {!data.runs.length ? (
                   <p className="text-sm text-muted">No production runs yet.</p>
                 ) : (
@@ -1822,7 +1839,6 @@ export function AgentStudioCard() {
             />
           )}
           {tab === 'Assets' && <AgentAssetCatalogue brands={data.brands} />}
-          {tab === 'Queue' && <WorkflowExecutionQueue brands={data.brands} />}
           {tab === 'Playground' && (
             <WorkflowPlayground
               roles={data.reusableAgents ?? []}
@@ -1894,7 +1910,7 @@ export function AgentStudioCard() {
                   </Button>
                 </div>
               </div>
-              {capacity}
+              <WorkflowExecutionQueue brands={data.brands} />
               {
                 <div className="rounded border border-border p-2 text-sm">
                   <p>

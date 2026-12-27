@@ -21,7 +21,7 @@ import {
   backlogQuotedDialogue,
   type BacklogBrief,
 } from './content-backlog';
-import { sql, type Executor } from '@creatoros/db';
+import { sql, type Executor, type Db } from '@creatoros/db';
 import { badRequest, conflict, forbidden, notFound, type Ctx } from './types';
 import { decrypt } from './crypto';
 import { sendMcpWebhook } from './mcp-event-webhook';
@@ -307,12 +307,15 @@ export async function createAgentTask(
         const accounts = await projectSeoAccounts(tx, ctx.orgId, input.brandId);
         if (!accounts.length || !sameSeoAccounts(accounts, input.accounts))
           throw conflict('Active creator accounts changed. Reload project SEO.');
-        const [active] = rows<{ id: string }>(
-          await tx.execute(sql`select id from agent_tasks where org_id=${ctx.orgId} and owner_id=${ctx.userId}
+        const [active] = rows<{ id: string; manual: boolean }>(
+          await tx.execute(sql`select id,coalesce(input->>'projectSeo','false')='true' as manual from agent_tasks where org_id=${ctx.orgId} and owner_id=${ctx.userId}
           and project_id=${input.projectId} and task_type='SEO_GENERATION' and input->>'fileId'=${input.fileId}
           and state in ('QUEUED','DISPATCHED','DELIVERED','CLAIMED','RUNNING') order by created_at desc limit 1`),
         );
-        if (active) return { requestId: active.id };
+        if (active) {
+          if (!active.manual) throw conflict('Agent Studio is already generating SEO for this video.');
+          return { requestId: active.id };
+        }
       } else if (
         !rows(
           await tx.execute(sql`
@@ -560,14 +563,18 @@ export async function createAgentTask(
     const [count] = rows<{ daily: number; active: number }>(
       await tx.execute(sql`
       select count(*) filter(where created_at>=date_trunc('day',now() at time zone 'America/Vancouver') at time zone 'America/Vancouver')::int as daily,
-      count(*) filter(where state in ('QUEUED','DISPATCHED','DELIVERED','CLAIMED','RUNNING'))::int as active
+      count(*) filter(where state in ('QUEUED','DISPATCHED','DELIVERED','CLAIMED','RUNNING')
+      and not (state='QUEUED' and attempts=0 and coalesce(input->>'projectSeo','false')='true'))::int as active
       from agent_tasks where org_id=${ctx.orgId}
     `),
     );
     if ((count?.daily ?? 0) >= (await effectiveAgentResourceLimits(scoped)).tasks)
       throw conflict('Daily agent task safety limit reached.', undefined, 'AGENT_DAILY_LIMIT');
     const capacity = await workflowResourceSettings(scoped);
-    if (capacity.paused || (count?.active ?? 0) >= capacity.mcpConcurrency)
+    if (
+      !(input.taskType === 'SEO_GENERATION' && input.projectSeo) &&
+      (capacity.paused || (count?.active ?? 0) >= capacity.mcpConcurrency)
+    )
       throw conflict('Active agent task capacity is temporarily full.', undefined, 'AGENT_ACTIVE_CAPACITY');
     await spendAgentReservation(scoped, binding?.runId, {
       tasks: 1,
@@ -643,6 +650,7 @@ export async function claimAgentTask(auth: AgentAuth, principal: string, request
       return { requestId, claimed: false, state: task.state };
     await db.execute(sql`
       update agent_tasks set state='CLAIMED',claim_hash=${hash(token)},claimed_at=now(),
+        progress=case when input->>'projectSeo'='true' then 'ChatGPT claimed analysis request' else progress end,
         lease_until=least(deadline_at,now()+interval '15 minutes') where id=${requestId}
     `);
     return { requestId, claimed: true };
@@ -797,6 +805,7 @@ export async function finishAgentTask(
       const accounts = await projectSeoAccounts(db, auth.ctx.orgId, task.brand_id);
       if (!sameSeoAccounts(accounts, task.input.accounts))
         throw conflict('Creator accounts changed; regenerate SEO.');
+      const saveStarted = Date.now();
       const itemId = await ensureProjectSeoItem(
         db,
         auth.ctx.orgId,
@@ -806,7 +815,7 @@ export async function finishAgentTask(
       );
       const summary = await applySeoDrafts(db, auth.ctx.orgId, itemId, accounts, result);
       await db.execute(
-        sql`update agent_tasks set creator_context=creator_context||${JSON.stringify({ seoDraftSummary: summary })}::jsonb,progress=${'SEO saved to ' + summary.saved + ' unsent drafts; ' + summary.protectedDrafts + ' protected drafts skipped.'} where id=${requestId}`,
+        sql`update agent_tasks set creator_context=creator_context||${JSON.stringify({ seoDraftSummary: summary, seoDraftSaveMs: Date.now() - saveStarted })}::jsonb,progress=${'SEO saved to ' + summary.saved + ' unsent drafts; ' + summary.protectedDrafts + ' protected drafts skipped.'} where id=${requestId}`,
       );
     }
     if (result.taskType === 'VIDEO_REVIEW' && !task.frames_retrieved)
@@ -921,7 +930,7 @@ type Delivery = {
   callback_enc: string;
   secret_enc: string;
 };
-export async function dispatchMcpAgentTasks(db: Executor, key: Buffer) {
+export async function dispatchMcpAgentTasks(db: Db, key: Buffer, fallbackCapacity = 2) {
   // Inactive credentials invalidate the production subscription and all nonterminal work.
   await db.execute(sql`
     update mcp_agent_subscriptions s set revoked_at=now(),callback_enc=null,secret_enc=null
@@ -941,7 +950,7 @@ export async function dispatchMcpAgentTasks(db: Executor, key: Buffer) {
       terminal_at=now(),lease_until=null
     from mcp_agent_subscriptions s where s.id=t.subscription_id
     and t.state in ('QUEUED','DISPATCHED','DELIVERED','CLAIMED','RUNNING')
-    and (s.revoked_at is not null or (t.deadline_at<=now() and not (t.state='QUEUED' and t.attempts=0 and exists(select 1 from agent_runs r where r.id=t.agent_run_id and r.state='PAUSED') or t.state='QUEUED' and t.attempts=0 and exists(select 1 from workflow_resource_settings q where q.org_id=t.org_id and q.paused)))
+    and (s.revoked_at is not null or (t.deadline_at<=now() and not (t.state='QUEUED' and t.attempts=0 and coalesce(t.input->>'projectSeo','false')='true' or t.state='QUEUED' and t.attempts=0 and exists(select 1 from agent_runs r where r.id=t.agent_run_id and r.state='PAUSED') or t.state='QUEUED' and t.attempts=0 and exists(select 1 from workflow_resource_settings q where q.org_id=t.org_id and q.paused)))
       or (t.state in ('QUEUED','DISPATCHED') and s.expires_at<=now())
       or (t.state in ('CLAIMED','RUNNING') and t.lease_until<=now()))
   `);
@@ -950,10 +959,7 @@ export async function dispatchMcpAgentTasks(db: Executor, key: Buffer) {
     update agent_tasks set state='FAILED',error_code='delivery_attempts_exhausted',terminal_at=now()
     where state in ('QUEUED','DISPATCHED') and attempts>=4 and next_attempt_at<=now()
   `);
-  const [delivery] = rows<Delivery>(
-    await db.execute(sql`
-    with next as (
-      select t.id,s.callback_enc,s.secret_enc from agent_tasks t
+  const eligible = sql`from agent_tasks t
       join mcp_agent_subscriptions s on s.id=t.subscription_id
       join ai_gateway_connections g on g.org_id=t.org_id
       join organization_memberships m on m.org_id=g.org_id and m.user_id=g.hosted_owner
@@ -963,18 +969,42 @@ export async function dispatchMcpAgentTasks(db: Executor, key: Buffer) {
       and not exists(select 1 from workflow_resource_settings q where q.org_id=t.org_id and q.paused)
       and (not exists(select 1 from workflow_playground_runs p where p.task_id=t.id) or g.agent_exclusive)
       and (t.task_type<>'SEO_GENERATION' or coalesce(t.input->>'preparedEvidence','false')<>'true' or t.creator_context ? 'seoEvidence')
-      and t.next_attempt_at<=now() and t.deadline_at>now() and t.attempts<4
+      and t.next_attempt_at<=now() and (t.deadline_at>now() or (t.state='QUEUED' and t.attempts=0 and coalesce(t.input->>'projectSeo','false')='true')) and t.attempts<4
+      and (not (t.state='QUEUED' and t.attempts=0 and coalesce(t.input->>'projectSeo','false')='true')
+        or (select count(*) from agent_tasks a where a.org_id=t.org_id
+          and a.state in ('QUEUED','DISPATCHED','DELIVERED','CLAIMED','RUNNING')
+          and not (a.state='QUEUED' and a.attempts=0 and coalesce(a.input->>'projectSeo','false')='true'))
+        < coalesce((select q.mcp_concurrency from workflow_resource_settings q where q.org_id=t.org_id),${fallbackCapacity}))
       and s.revoked_at is null and s.expires_at>now() and s.callback_enc is not null and s.secret_enc is not null
       and g.enabled and g.mode='hosted' and g.hosted_hash=t.credential_hash and g.hosted_owner=t.owner_id
       and ${AGENT_SUBSCRIBE}=any(g.hosted_scopes) and ${AGENT_EXECUTE}=any(g.hosted_scopes)
       and m.role='OWNER' and m.status='ACTIVE' and u.status='ACTIVE'
-      order by t.next_attempt_at,t.id limit 1 for update of t skip locked
-    )
-    update agent_tasks t set state='DISPATCHED',dispatched_at=now(),attempts=attempts+1,
-      next_attempt_at=now()+interval '2 minutes' from next where next.id=t.id
-    returning t.id,t.subscription_id,t.task_type,t.created_at,t.attempts,next.callback_enc,next.secret_enc
-  `),
-  );
+`;
+  // Serialize capacity decisions with createAgentTask and other dispatchers.
+  const delivery = await db.transaction(async (tx) => {
+    const [org] = rows<{ id: string }>(
+      await tx.execute(sql`
+      select o.id from organizations o where exists(select 1 ${eligible} and t.org_id=o.id)
+      order by o.id limit 1 for update of o skip locked
+    `),
+    );
+    if (!org) return undefined;
+    const [claimed] = rows<Delivery>(
+      await tx.execute(sql`
+      with next as (
+        select t.id,s.callback_enc,s.secret_enc ${eligible} and t.org_id=${org.id}
+        order by t.next_attempt_at,t.id limit 1 for update of t skip locked
+      )
+      update agent_tasks t set state='DISPATCHED',dispatched_at=now(),attempts=attempts+1,
+        progress=case when t.input->>'projectSeo'='true' then 'Sending analysis request to ChatGPT' else t.progress end,
+        deadline_at=case when t.state='QUEUED' and t.attempts=0 and coalesce(t.input->>'projectSeo','false')='true'
+          then now()+interval '30 minutes' else t.deadline_at end,
+        next_attempt_at=now()+interval '2 minutes' from next where next.id=t.id
+      returning t.id,t.subscription_id,t.task_type,t.created_at,t.attempts,next.callback_enc,next.secret_enc
+    `),
+    );
+    return claimed;
+  });
   if (!delivery) return { dispatched: false };
   let ok = false,
     retry = false,
@@ -995,6 +1025,7 @@ export async function dispatchMcpAgentTasks(db: Executor, key: Buffer) {
   }
   await db.execute(sql`
     update agent_tasks set delivered_at=case when ${ok} then now() else delivered_at end,
+      progress=case when state='DISPATCHED' and input->>'projectSeo'='true' then case when ${ok} then 'ChatGPT event delivered; waiting for executor claim' else 'ChatGPT event delivery failed' end else progress end,
       state=case when state<>'DISPATCHED' then state when ${ok} then 'DELIVERED'
         when ${!retry || delivery.attempts >= 4} then 'FAILED' else state end,
       error_code=case when state<>'DISPATCHED' then error_code when ${ok} then null else ${error} end,

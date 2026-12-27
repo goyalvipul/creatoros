@@ -353,9 +353,13 @@ export const JOB_TABLE = {
     return prepareQueuedSeoEvidence(d.db, d.env);
   },
   'mcp-diagnostics': async (d: WorkerDeps) => {
-    const { dispatchMcpDiagnostics, dispatchMcpAgentTasks } = await import('@creatoros/services');
+    const { dispatchMcpDiagnostics, dispatchMcpAgentTasks, agentLimit } = await import('@creatoros/services');
     const diagnostics = await dispatchMcpDiagnostics(d.db, d.env.encryptionKey);
-    const agents = await dispatchMcpAgentTasks(d.db, d.env.encryptionKey);
+    const agents = await dispatchMcpAgentTasks(
+      d.db,
+      d.env.encryptionKey,
+      agentLimit(d.env.processEnv.AI_GATEWAY_AGENT_ACTIVE_TASK_LIMIT, 2),
+    );
     return { diagnostics, agents };
   },
   'agent-studio': async (d: WorkerDeps) => {

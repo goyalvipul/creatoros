@@ -57,6 +57,15 @@ export function ProjectDriveWorkflow({
   const seo = useApi<{
     files: { fileId: string; fileName: string }[];
     accounts: { accountId: string; platform: string }[];
+    capacity?: { mcpConcurrency: number; paused: boolean };
+    previousAttempts?: {
+      requestId: string;
+      fileId: string;
+      state: string;
+      errorCode: string | null;
+      progress: string | null;
+      timings?: { queuedAt?: string; finishedAt?: string };
+    }[];
     tasks: {
       requestId: string;
       fileId: string;
@@ -64,30 +73,62 @@ export function ProjectDriveWorkflow({
       errorCode: string | null;
       progress: string | null;
       audio: string | null;
+      timings?: {
+        queuedAt?: string;
+        preparingAt?: string;
+        preparedAt?: string;
+        dispatchedAt?: string;
+        deliveredAt?: string;
+        claimedAt?: string;
+        finishedAt?: string;
+        deliveryAttempts?: number;
+        draftSaveMs?: number;
+        preparation?: {
+          cacheHit?: boolean;
+          transferMs?: number;
+          visualMs?: number;
+          audioMs?: number;
+          totalMs?: number;
+        };
+      };
     }[];
   }>(`/projects/${projectId}/seo`, { refreshInterval: 3000 });
-  const [seoFile, setSeoFile] = useState('');
+  const [seoSelection, setSeoSelection] = useState<string[] | null>(null);
   const [seoBusy, setSeoBusy] = useState(false);
   const [legacyOpen, setLegacyOpen] = useState(false);
-  const selectedSeoFile = seo.data?.files.some((f) => f.fileId === seoFile)
-    ? seoFile
-    : seo.data?.files[0]?.fileId || '';
-  const selectedTask = seo.data?.tasks.find((t) => t.fileId === selectedSeoFile);
-  const seoRunning =
-    !!selectedTask &&
-    ['QUEUED', 'DISPATCHED', 'DELIVERED', 'CLAIMED', 'RUNNING'].includes(selectedTask.state);
+  const activeSeoStates = ['QUEUED', 'DISPATCHED', 'DELIVERED', 'CLAIMED', 'RUNNING'];
+  const seoTasks = seo.data?.tasks ?? [];
+  const eligibleSeoFiles = (seo.data?.files ?? []).filter(
+    (f) => !seoTasks.some((t) => t.fileId === f.fileId && activeSeoStates.includes(t.state)),
+  );
+  const selectedSeoFiles = (seoSelection ?? eligibleSeoFiles.slice(0, 1).map((f) => f.fileId)).filter((id) =>
+    eligibleSeoFiles.some((f) => f.fileId === id),
+  );
+  const completedSeo = seoTasks
+    .filter((t) => t.state === 'COMPLETED')
+    .map((t) => t.requestId)
+    .sort()
+    .join(',');
   useEffect(() => {
-    if (selectedTask?.state === 'COMPLETED')
-      void refresh(`/projects/${projectId}`, '/publishing/matrix', '/variants');
-  }, [selectedTask?.requestId, selectedTask?.state, projectId]);
+    if (completedSeo)
+      void refresh(
+        `/projects/${projectId}`,
+        `/projects/${projectId}/social-drafts`,
+        '/publishing/matrix',
+        '/variants',
+      );
+  }, [completedSeo, projectId]);
   async function generateSeo() {
     setSeoBusy(true);
     setError('');
     setNotice('');
     try {
-      await post(`/projects/${projectId}/seo`, { fileId: selectedSeoFile, requestId: crypto.randomUUID() });
+      await post(`/projects/${projectId}/seo`, {
+        videos: selectedSeoFiles.map((fileId) => ({ fileId, requestId: crypto.randomUUID() })),
+      });
+      setSeoSelection([]);
       await seo.mutate();
-      setNotice('SEO queued. Review publishing drafts when complete.');
+      setNotice(`${selectedSeoFiles.length} video(s) queued. Drafts appear independently as each finishes.`);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'SEO could not start.');
     } finally {
@@ -258,39 +299,73 @@ export function ProjectDriveWorkflow({
       <CardTitle>Generate SEO</CardTitle>
       <div className="mb-3 space-y-2">
         <p className="text-sm text-muted">
-          Analyze a linked video with ChatGPT and fill missing metadata for this creator's connected socials.
-          Nothing is scheduled or published.
+          Analyze selected linked videos with ChatGPT and fill missing metadata for this creator's connected
+          socials. Nothing is scheduled or published.
         </p>
-        <label className="block text-sm">
-          Video
-          <select
-            className="block w-full rounded border border-border bg-transparent p-2"
-            value={selectedSeoFile}
-            onChange={(e) => setSeoFile(e.target.value)}
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            onClick={() => setSeoSelection(eligibleSeoFiles.map((f) => f.fileId))}
+            disabled={!eligibleSeoFiles.length || seoBusy}
           >
-            {!seo.data?.files.length && <option value="">No available videos</option>}
-            {seo.data?.files.map((f) => (
-              <option key={f.fileId} value={f.fileId}>
-                {f.fileName}
-              </option>
-            ))}
-          </select>
-        </label>
+            Select all available
+          </Button>
+          <Button onClick={() => setSeoSelection([])} disabled={!selectedSeoFiles.length || seoBusy}>
+            Clear selection
+          </Button>
+        </div>
+        <div className="space-y-2">
+          {!seo.data?.files.length && <p className="text-sm text-muted">No available videos</p>}
+          {seo.data?.files.map((f) => {
+            const task = seoTasks.find((t) => t.fileId === f.fileId);
+            const active = !!task && activeSeoStates.includes(task.state);
+            return (
+              <label
+                key={f.fileId}
+                className="flex items-start gap-2 rounded border border-border p-3 text-sm"
+              >
+                <input
+                  type="checkbox"
+                  className="mt-1 shrink-0"
+                  checked={selectedSeoFiles.includes(f.fileId)}
+                  disabled={active || seoBusy}
+                  onChange={(e) =>
+                    setSeoSelection(
+                      e.target.checked
+                        ? [...selectedSeoFiles, f.fileId]
+                        : selectedSeoFiles.filter((id) => id !== f.fileId),
+                    )
+                  }
+                />
+                <span className="min-w-0 break-all">
+                  {f.fileName}
+                  {task && <span className="block text-muted">{task.state}</span>}
+                </span>
+              </label>
+            );
+          })}
+        </div>
         <Button
           variant="primary"
           busy={seoBusy}
-          disabled={!selectedSeoFile || !seo.data?.accounts.length || seoRunning}
+          disabled={!selectedSeoFiles.length || !seo.data?.accounts.length}
           onClick={() => void generateSeo()}
         >
-          {seoRunning
-            ? 'SEO running…'
-            : selectedTask?.state === 'FAILED' ||
-                selectedTask?.state === 'TIMED_OUT' ||
-                selectedTask?.state === 'BLOCKED'
-              ? 'Retry SEO'
-              : 'Generate SEO'}
+          Generate SEO{selectedSeoFiles.length > 1 ? ` (${selectedSeoFiles.length} videos)` : ''}
         </Button>
+        <p className="text-sm text-muted">
+          {selectedSeoFiles.length} selected · {seoTasks.filter((t) => t.state === 'QUEUED').length} queued ·{' '}
+          {seoTasks.filter((t) => activeSeoStates.includes(t.state) && t.state !== 'QUEUED').length} active ·{' '}
+          {seoTasks.filter((t) => t.state === 'COMPLETED').length} completed ·{' '}
+          {seoTasks.filter((t) => !activeSeoStates.includes(t.state) && t.state !== 'COMPLETED').length}{' '}
+          unsuccessful
+        </p>
         <p className="text-sm text-muted">{seo.data?.accounts.length ?? 0} connected social accounts</p>
+        {seo.data?.capacity && (
+          <p className="text-sm text-muted">
+            ChatGPT workspace concurrency: {seo.data.capacity.mcpConcurrency}
+            {seo.data.capacity.paused ? ' · Dispatch paused' : ''}
+          </p>
+        )}
         {seo.error && <p className="text-sm text-bad">{seo.error.message}</p>}
         {seo.data?.tasks.map((t) => (
           <div key={t.requestId} className="rounded border border-border p-2 text-sm" role="status">
@@ -300,6 +375,86 @@ export function ProjectDriveWorkflow({
             {t.errorCode && <p className="text-bad">{t.errorCode}</p>}
             {t.progress && <p className="break-words">{t.progress}</p>}
             {t.audio && <p className="text-muted">Audio: {t.audio.replaceAll('_', ' ').toLowerCase()}</p>}
+            <details className="mt-2 min-w-0">
+              <summary className="cursor-pointer font-medium">Execution log</summary>
+              <dl className="mt-2 space-y-1 break-words text-muted">
+                <div>
+                  Request: <span className="break-all">{t.requestId}</span>
+                </div>
+                {(
+                  [
+                    ['Queued', t.timings?.queuedAt],
+                    ['Preparing evidence', t.timings?.preparingAt],
+                    ['Evidence ready', t.timings?.preparedAt],
+                    ['Sent to ChatGPT', t.timings?.dispatchedAt],
+                    ['Event delivered', t.timings?.deliveredAt],
+                    ['ChatGPT claimed', t.timings?.claimedAt],
+                    ['Finished', t.timings?.finishedAt],
+                  ] as const
+                ).map(
+                  ([label, at]) =>
+                    at && (
+                      <div key={label}>
+                        {label}: {new Date(at).toLocaleString()}
+                      </div>
+                    ),
+                )}
+                {typeof t.timings?.deliveryAttempts === 'number' && (
+                  <div>Delivery attempts: {t.timings.deliveryAttempts}</div>
+                )}
+                {t.timings?.preparation?.cacheHit && <div>Reused cached evidence</div>}
+                {(
+                  [
+                    ['Transfer', t.timings?.preparation?.transferMs],
+                    ['Frame extraction', t.timings?.preparation?.visualMs],
+                    ['Audio analysis', t.timings?.preparation?.audioMs],
+                    ['Total preparation', t.timings?.preparation?.totalMs],
+                    ['Draft save', t.timings?.draftSaveMs],
+                  ] as const
+                ).map(
+                  ([label, ms]) =>
+                    typeof ms === 'number' && (
+                      <div key={label}>
+                        {label}: {(ms / 1000).toFixed(1)}s
+                      </div>
+                    ),
+                )}
+                {t.timings?.claimedAt && t.timings?.finishedAt && (
+                  <div>
+                    ChatGPT + save:{' '}
+                    {((Date.parse(t.timings.finishedAt) - Date.parse(t.timings.claimedAt)) / 1000).toFixed(1)}
+                    s
+                  </div>
+                )}
+                {t.timings?.queuedAt && t.timings?.finishedAt && (
+                  <div>
+                    End to end:{' '}
+                    {((Date.parse(t.timings.finishedAt) - Date.parse(t.timings.queuedAt)) / 1000).toFixed(1)}s
+                  </div>
+                )}
+              </dl>
+            </details>
+            {!!seo.data?.previousAttempts?.some((a) => a.fileId === t.fileId) && (
+              <details className="mt-2">
+                <summary className="cursor-pointer font-medium">Previous attempts</summary>
+                {seo.data.previousAttempts
+                  .filter((a) => a.fileId === t.fileId)
+                  .map((a) => (
+                    <div key={a.requestId} className="mt-2 border-t border-border pt-2 break-words">
+                      <p>
+                        {a.state}
+                        {a.errorCode ? ' · ' + a.errorCode : ''}
+                      </p>
+                      <p className="break-all text-muted">{a.requestId}</p>
+                      {a.timings?.queuedAt && <p>Queued: {new Date(a.timings.queuedAt).toLocaleString()}</p>}
+                      {a.timings?.finishedAt && (
+                        <p>Finished: {new Date(a.timings.finishedAt).toLocaleString()}</p>
+                      )}
+                      {a.progress && <p>{a.progress}</p>}
+                    </div>
+                  ))}
+              </details>
+            )}
           </div>
         ))}
       </div>

@@ -1,8 +1,8 @@
 import { createHash, createHmac, randomUUID } from 'node:crypto';
-import { brands, sql } from '@creatoros/db';
+import { brands, creativeProjects, channels, socialAccounts, fileInstances, sql } from '@creatoros/db';
 import { AGENT_EXECUTE, AGENT_SUBSCRIBE, dispatchMcpAgentTasks } from '@creatoros/services';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
-import { freshDb, makeApi, makeOrg } from '../src/helpers';
+import { freshDb, makeApi, makeOrg, pairTestDevice, makeRoot } from '../src/helpers';
 
 const callbacks = vi.hoisted(() => ({ verify: vi.fn(), send: vi.fn() }));
 vi.mock('../../../packages/services/src/mcp-event-webhook', async (importOriginal) => ({
@@ -319,4 +319,92 @@ it('returns a scoped creator fallback and strict result schema, then accepts a c
   expect(await history(requestId)).toMatchObject({ state: 'CLAIMED', result: null });
   expect((await sendSite('complete', bound(requestId, { result }))).status).toBe(200);
   expect(await history(requestId)).toMatchObject({ state: 'COMPLETED', result });
+});
+
+it('queues six project SEO videos atomically, keeps waiting tasks alive and dispatches only within workspace capacity', async () => {
+  await settings([AGENT_SUBSCRIBE, AGENT_EXECUTE, 'frames.read']);
+  expect((await subscribe()).status).toBe(200);
+  const db = fresh.handle.db;
+  const [org] = (
+    await db.execute(
+      sql`select org_id, hosted_owner from ai_gateway_connections where hosted_hash is not null`,
+    )
+  ).rows as { org_id: string; hosted_owner: string }[];
+  const ctx = {
+    db,
+    env: api.config.env,
+    orgId: org!.org_id,
+    userId: org!.hosted_owner,
+    actor: { type: 'user' as const, id: org!.hosted_owner },
+    now: () => new Date(),
+  };
+  const [project] = await db
+    .insert(creativeProjects)
+    .values({ orgId: ctx.orgId, brandId, title: 'Batch SEO' })
+    .returning();
+  const [channel] = await db
+    .insert(channels)
+    .values({ orgId: ctx.orgId, brandId, name: 'Batch channel' })
+    .returning();
+  await db
+    .insert(socialAccounts)
+    .values({ orgId: ctx.orgId, channelId: channel!.id, platform: 'youtube', handle: '@batch' });
+  const device = await pairTestDevice(ctx);
+  const root = await makeRoot(ctx, device.deviceId, 'D:\\SEO-batch', { projectId: project!.id });
+  const files = await db
+    .insert(fileInstances)
+    .values(
+      Array.from({ length: 6 }, (_, i) => ({
+        orgId: ctx.orgId,
+        rootId: root.id,
+        deviceId: device.deviceId,
+        displayPath: 'D:\\SEO-batch\\clip' + i + '.mp4',
+        canonicalPath: 'd:/seo-batch/clip' + i + '.mp4',
+        fileName: 'clip' + i + '.mp4',
+        fileType: 'VIDEO' as const,
+        availability: 'AVAILABLE' as const,
+        size: 1234,
+        mtime: new Date(),
+      })),
+    )
+    .returning();
+  const videos = files.map((f) => ({ fileId: f.id, requestId: randomUUID() }));
+  const path = '/api/v1/projects/' + project!.id + '/seo';
+  const enqueue = (v: typeof videos) => api.call('POST', path, { cookie, body: { videos: v } });
+  const status = async () =>
+    (await api.call('GET', path, { cookie })).body.data.tasks as {
+      requestId: string;
+      state: string;
+      timings: { queuedAt: string; dispatchedAt?: string };
+    }[];
+  expect((await enqueue([videos[0]!, { fileId: randomUUID(), requestId: randomUUID() }])).status).toBe(400);
+  expect(await status()).toHaveLength(0);
+  await db.execute(
+    sql`insert into workflow_resource_settings(org_id,mcp_concurrency,paused) values(${ctx.orgId},2,true) on conflict(org_id) do update set mcp_concurrency=2,paused=true`,
+  );
+  expect((await enqueue(videos)).status).toBe(202);
+  expect((await enqueue(videos)).status).toBe(202);
+  expect(await status()).toHaveLength(6);
+  await db.execute(sql`update agent_tasks set deadline_at=now()-interval '1 minute',
+    creator_context=creator_context||'{"seoEvidence":{}}'::jsonb where project_id=${project!.id}`);
+  callbacks.send.mockResolvedValue({ status: 202, body: '' });
+  await dispatch();
+  expect((await status()).every((t) => t.state === 'QUEUED')).toBe(true);
+  await db.execute(sql`update workflow_resource_settings set paused=false where org_id=${ctx.orgId}`);
+  await dispatch();
+  await dispatch();
+  await dispatch();
+  let tasks = await status();
+  expect(tasks.filter((t) => t.state === 'DELIVERED')).toHaveLength(2);
+  expect(tasks.filter((t) => t.state === 'QUEUED')).toHaveLength(4);
+  expect(tasks.every((t) => t.timings.queuedAt)).toBe(true);
+  const delivered = tasks.find((t) => t.state === 'DELIVERED')!;
+  expect(delivered.timings.dispatchedAt).toBeTruthy();
+  expect(
+    (await api.call('POST', admin + '/agent-tasks/' + delivered.requestId + '/cancel', { cookie })).status,
+  ).toBe(200);
+  await dispatch();
+  tasks = await status();
+  expect(tasks.filter((t) => t.state === 'DELIVERED')).toHaveLength(2);
+  expect(tasks.filter((t) => t.state === 'QUEUED')).toHaveLength(3);
 });

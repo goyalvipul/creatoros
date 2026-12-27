@@ -19,7 +19,6 @@ import {
  * delivery after a crash is safe.
  */
 const SCHEDULE: { name: JobName; every?: number; pattern?: string; tz?: string }[] = [
-  { name: 'seo-evidence', every: 10_000 },
   { name: 'mcp-diagnostics', every: 10_000 },
   { name: 'agent-studio', every: 30_000 },
   { name: 'telegram-workflows', every: 15_000 },
@@ -93,6 +92,22 @@ async function main() {
   connection.on('error', (e) => log('error', 'redis error', { err: String(e) }));
   const jobsQ = new Queue('jobs', { connection });
   const requestsQ = new Queue('requests', { connection });
+  // Media decoding/transcription must not occupy both general scheduler lanes and
+  // delay ChatGPT events, Telegram runs or publishing. Independent durable lane.
+  const seoQ = new Queue('seo-evidence', { connection });
+  await jobsQ.removeJobScheduler('sched:seo-evidence');
+  await seoQ.upsertJobScheduler(
+    'sched:seo-evidence',
+    { every: 3_000 },
+    {
+      name: 'seo-evidence',
+      opts: { removeOnComplete: 20, removeOnFail: 100, attempts: 1 },
+    },
+  );
+  const seoWorker = new Worker('seo-evidence', async () => JOB_TABLE['seo-evidence'](deps), {
+    connection,
+    concurrency: 1,
+  });
 
   for (const s of SCHEDULE) {
     await jobsQ.upsertJobScheduler(
@@ -150,12 +165,19 @@ async function main() {
     { connection, concurrency: 1 },
   );
 
-  for (const w of [jobsWorker, requestsWorker])
+  for (const w of [jobsWorker, requestsWorker, seoWorker])
     w.on('failed', (job, err) => log('error', `job failed: ${job?.name}`, { err: String(err) }));
-  log('info', 'worker started', { jobs: SCHEDULE.map((s) => s.name) });
+  log('info', 'worker started', { jobs: [...SCHEDULE.map((s) => s.name), 'seo-evidence'] });
 
   const stop = async () => {
-    await Promise.allSettled([jobsWorker.close(), requestsWorker.close(), jobsQ.close(), requestsQ.close()]);
+    await Promise.allSettled([
+      jobsWorker.close(),
+      requestsWorker.close(),
+      seoWorker.close(),
+      jobsQ.close(),
+      requestsQ.close(),
+      seoQ.close(),
+    ]);
     connection.disconnect();
     await handle.close();
     process.exit(0);

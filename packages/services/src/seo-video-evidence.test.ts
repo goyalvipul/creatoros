@@ -1,6 +1,6 @@
 import { sameSeoAccounts } from './project-seo-data';
 import { describe, it, expect, vi } from 'vitest';
-import { seoSampleTimes, prepareSeoEvidence } from './seo-video-evidence';
+import { seoSampleTimes, prepareSeoEvidence, prepareQueuedSeoEvidence } from './seo-video-evidence';
 import { agentTaskInput } from './agent-task-contract';
 describe('shared project SEO evidence', () => {
   const id = 'c17b22af-4153-4a42-abf6-f8a5934cf933';
@@ -41,10 +41,10 @@ describe('shared project SEO evidence', () => {
 });
 
 import { execFileSync } from 'node:child_process';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, mkdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { Ctx } from './types';
+import type { Ctx, Db, ServiceEnv } from './types';
 import { openAgentFile } from './agent-file';
 vi.mock('./agent-file', () => ({ openAgentFile: vi.fn() }));
 const hasFfmpeg = (() => {
@@ -106,9 +106,56 @@ it.skipIf(!hasFfmpeg)(
       ).toBe(true);
       expect(evidence.audio).toBe('NO_AUDIO');
       expect(evidence.sampleSeconds).toHaveLength(16);
+      expect(evidence.timing.totalMs).toBeGreaterThan(0);
+      expect(evidence.timing.transferMs).toBeGreaterThanOrEqual(0);
+      expect(evidence.timing.visualMs).toBeGreaterThan(0);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
   },
   60_000,
 );
+
+it('reuses existing scoped evidence without reading original video again', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'seo-cache-fixture-'));
+  try {
+    const receipt = 'c17b22af-4153-4a42-abf6-f8a5934cf933';
+    await mkdir(join(dir, 'seo-evidence', 'org'), { recursive: true });
+    await writeFile(
+      join(dir, 'seo-evidence', 'org', receipt + '.json'),
+      JSON.stringify({
+        frames: Array.from({ length: 4 }, (_, i) => ({ second: i, mime: 'image/jpeg', base64: 'fixture' })),
+      }),
+    );
+    const execute = vi
+      .fn()
+      .mockResolvedValueOnce({
+        rows: [
+          {
+            id: 'task',
+            org_id: 'org',
+            file_id: 'file',
+            owner_id: 'owner',
+            project_id: 'project',
+            brand_id: 'brand',
+            token: 'token',
+          },
+        ],
+      })
+      .mockResolvedValueOnce({ rows: [{ fingerprint: 'same' }] })
+      .mockResolvedValueOnce({ rows: [{ metadata: { fingerprint: 'same', receipt, audio: 'NO_AUDIO' } }] })
+      .mockResolvedValueOnce({ rows: [{ fingerprint: 'same' }] })
+      .mockResolvedValueOnce({ rows: [] });
+    vi.mocked(openAgentFile).mockClear();
+    expect(
+      await prepareQueuedSeoEvidence(
+        { execute } as unknown as Db,
+        { attachmentsDir: dir, processEnv: {} } as ServiceEnv,
+      ),
+    ).toEqual({ prepared: true, cacheHit: true });
+    expect(openAgentFile).not.toHaveBeenCalled();
+    expect(execute).toHaveBeenCalledTimes(5);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

@@ -1129,13 +1129,17 @@ async function waitForDependency(ctx: Ctx, r: Run, reason: string) {
   await updateRun(ctx, r, reason);
 }
 async function imageStageAvailable(ctx: Ctx, r: Run, input: AgentTaskInput) {
-  if (!['IMAGE_GENERATION', 'IMAGE_REVIEW', 'VIDEO_REVIEW'].includes(input.taskType)) return true;
+  if (!['IMAGE_GENERATION', 'IMAGE_REVIEW', 'VIDEO_REVIEW', 'SEO_GENERATION'].includes(input.taskType))
+    return true;
   const [connection] = rows<{ hosted_scopes: string[] }>(
     await ctx.db.execute(sql`select hosted_scopes from ai_gateway_connections where org_id=${ctx.orgId}`),
   );
   const scopes = [
     ...(input.taskType === 'IMAGE_GENERATION' ? ['media.upload.image'] : []),
-    ...(input.taskType === 'VIDEO_REVIEW' ? ['frames.read'] : []),
+    ...(input.taskType === 'VIDEO_REVIEW' ||
+    (input.taskType === 'SEO_GENERATION' && input.frameSeconds?.length)
+      ? ['frames.read']
+      : []),
     ...(('referenceFileIds' in input && input.referenceFileIds.length) || input.taskType === 'IMAGE_REVIEW'
       ? ['references.read']
       : []),
@@ -1147,7 +1151,11 @@ async function imageStageAvailable(ctx: Ctx, r: Run, input: AgentTaskInput) {
         ': missing hosted permissions ' +
         scopes.filter((scope) => !connection?.hosted_scopes.includes(scope)).join(', '),
     );
-  if (r.snapshot.config.identityPolicy === 'PRESERVE' && !r.snapshot.referenceFileIds.length)
+  if (
+    input.taskType !== 'SEO_GENERATION' &&
+    r.snapshot.config.identityPolicy === 'PRESERVE' &&
+    !r.snapshot.referenceFileIds.length
+  )
     throw conflict(
       'Identity preservation requires approved canonical images. Configure the creator and start a new run, or select Generate from scratch.',
     );
@@ -2386,6 +2394,9 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
         jobId: r.job_id!,
         fileId: r.file_id!,
         accounts,
+        frameSeconds: [0.25, 0.35 * c.durationSec, 0.65 * c.durationSec, 0.9 * c.durationSec].map(
+          (x) => Math.round(x * 100) / 100,
+        ),
         instructions: (
           (accounts.length
             ? ''

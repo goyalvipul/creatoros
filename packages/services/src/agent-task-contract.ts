@@ -85,6 +85,7 @@ const seo = base
     jobId: uuid,
     fileId: uuid,
     accounts: z.array(account).max(20),
+    frameSeconds: z.array(z.number().min(0).max(7200)).min(1).max(4).optional(),
   })
   .strict();
 const reviewCriterion = z.enum(['identity', 'wardrobe', 'equipment', 'setting', 'anatomy', 'artifacts']);

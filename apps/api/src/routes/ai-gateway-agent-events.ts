@@ -279,7 +279,11 @@ export function registerAgentEvents(
     const input = await withAgentTask(a, p.principal, p.requestId, async (_db, t) => {
       assertAgentClaim(t, p.claimToken);
       if (t.input.taskType === 'PRODUCTION_PLANNING' && t.input.referenceInputId) return t.input;
-      if (t.input.taskType !== 'VIDEO_REVIEW') throw forbidden('Frame review is not assigned.');
+      if (
+        t.input.taskType !== 'VIDEO_REVIEW' &&
+        !(t.input.taskType === 'SEO_GENERATION' && t.input.frameSeconds?.length)
+      )
+        throw forbidden('Frame review is not assigned.');
       return t.input;
     });
     const op = operations['media.keyframes'];
@@ -287,7 +291,7 @@ export function registerAgentEvents(
     const result =
       input.taskType === 'PRODUCTION_PLANNING' && input.referenceInputId
         ? await telegramReferenceSheets(a.ctx, input.referenceInputId, p.compact)
-        : input.taskType === 'VIDEO_REVIEW'
+        : input.taskType === 'VIDEO_REVIEW' || (input.taskType === 'SEO_GENERATION' && input.frameSeconds)
           ? await op.run(a.ctx, { id: input.fileId, seconds: input.frameSeconds }, 'read-only')
           : (() => {
               throw forbidden('Frame review is not assigned.');

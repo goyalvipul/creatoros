@@ -1,3 +1,5 @@
+> SEO frame evidence candidate: generated-video SEO tasks may require scoped video frames before completion. Arbitrary linked-video admission, direct project UI, automatic draft persistence, audio/transcript, connector deployment and live acceptance remain pending. No deployment.
+
 > Telegram reference workflow P4/P5 partial candidate: stage notices and completed indexed video/project delivery to Telegram; download actions in Runs. Offline tests cover source timing, plan validation, upload boundaries and uncertain delivery. Live acceptance, isolated clip editing/regeneration and processing-worker FFmpeg assembly remain pending. See AGENT_HANDOFF.md.
 
 > Telegram social-link downloader update: `parseSocialVideoLink` and the pinned yt-dlp path accept Instagram, Facebook and YouTube URLs. Authorized YouTube age-restricted downloads may use the local, read-only `.secrets` mount via the platform-specific `KEMOKEM_YTDLP_YOUTUBE_COOKIES_FILE` or `KEMOKEM_YTDLP_META_COOKIES_FILE` (with `KEMOKEM_YTDLP_COOKIES_FILE` as fallback); cookies are not stored in the repository, image or logs. No migration.

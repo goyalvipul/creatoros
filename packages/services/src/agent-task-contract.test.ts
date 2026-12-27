@@ -213,6 +213,10 @@ describe('Agent task version 2', () => {
       fileId: other,
       accounts: [{ accountId: id, platform: 'youtube' }],
     });
+    expect(agentTaskInput.parse({ ...input, frameSeconds: [0.25, 2] })).toMatchObject({
+      frameSeconds: [0.25, 2],
+    });
+    expect(agentTaskInput.safeParse({ ...input, frameSeconds: [0, 1, 2, 3, 4] }).success).toBe(false);
     const result = {
       taskType: 'SEO_GENERATION',
       drafts: [{ accountId: id, title: 'Title', caption: 'Caption', hashtags: ['fitness'] }],

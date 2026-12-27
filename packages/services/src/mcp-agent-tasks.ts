@@ -759,6 +759,8 @@ export async function finishAgentTask(
       )
         throw conflict('Retrieve every assigned image; reviewed candidate must remain unchanged.');
     }
+    if (task.input.taskType === 'SEO_GENERATION' && task.input.frameSeconds?.length && !task.frames_retrieved)
+      throw conflict('Retrieve assigned video frames before generating SEO drafts.');
     if (result.taskType === 'VIDEO_REVIEW' && !task.frames_retrieved)
       throw conflict('Retrieve assigned render frames before reporting review.');
     if (result.taskType === 'IMAGE_GENERATION') {

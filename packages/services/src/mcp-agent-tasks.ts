@@ -180,6 +180,8 @@ export async function createAgentTask(
     vidiqCredits: number;
     /** Owner-approved retry may continue with a reference whose content changed after admission. */
     allowChangedReferences?: boolean;
+    /** Only the owner recovery service sets this after reserving the attempt. */
+    ownerRetry?: boolean;
   },
   playground?: {
     acceptResearch: boolean;
@@ -233,11 +235,13 @@ export async function createAgentTask(
         await tx.execute(sql`
         select count(*)::int as tasks,count(*) filter(where t.task_type='IMAGE_GENERATION')::int as images
         from agent_tasks t where t.agent_run_id=${binding.runId}
+        and not exists(select 1 from agent_task_retries x where x.new_task_id=t.id)
       `),
       );
       if (
-        (usage?.tasks ?? 0) >= binding.dailyTasks ||
-        (input.taskType === 'IMAGE_GENERATION' && (usage?.images ?? 0) >= binding.dailyImages)
+        !binding.ownerRetry &&
+        ((usage?.tasks ?? 0) >= binding.dailyTasks ||
+          (input.taskType === 'IMAGE_GENERATION' && (usage?.images ?? 0) >= binding.dailyImages))
       )
         throw conflict('Workflow run task or image reservation exhausted.');
     }

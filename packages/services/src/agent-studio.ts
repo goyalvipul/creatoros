@@ -71,6 +71,7 @@ import {
   effectiveAgentResourceLimits,
   resourceHeadroom,
   reserveAgentRun,
+  reserveOwnerRetry,
   renewAgentReservation,
   releaseAgentReservation,
   spendAgentReservation,
@@ -3023,7 +3024,7 @@ export async function retryAgentStage(ctx: Ctx, runId: string, taskId: string) {
     `),
     );
     if (!recovered && (count?.n ?? 0) >= c.retrySlots)
-      throw conflict('No reserved owner retry slots remain.');
+      await reserveOwnerRetry(scoped, runId, input.taskType === 'IMAGE_GENERATION');
     if (r.production_run_id) await controlProductionRun(scoped, r.production_run_id, 'resume');
     await tx.execute(
       sql`update agent_runs set state='ACTIVE',updated_at=now(),detail=${recovered ? 'Recovered verified original upload.' : 'Owner approved targeted retry.'} where id=${runId}`,
@@ -3038,6 +3039,7 @@ export async function retryAgentStage(ctx: Ctx, runId: string, taskId: string) {
         dailyImages: c.dailyImages,
         vidiqCredits: c.vidiqCredits,
         allowChangedReferences: true,
+        ownerRetry: true,
       });
       await tx.execute(sql`
         insert into agent_task_retries(old_task_id,new_task_id,approved_by)

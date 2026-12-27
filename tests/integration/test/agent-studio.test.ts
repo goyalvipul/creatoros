@@ -281,10 +281,25 @@ it('reserves the entire run, preserves failed task history and recovers only the
     const retry = await post('/runs/' + run + '/recover', { taskId: first });
     expect(retry.status).toBe(200);
     expect(retry.body.data.requestId).not.toBe(first);
-    const second = retry.body.data.requestId;
+    let second = retry.body.data.requestId;
     expect((await post('/runs/' + run + '/recover', { taskId: first })).status).toBe(409);
     await dispatch();
     expect((await sendSite('claim', bound(second))).body.data.claimed).toBe(true);
+    expect(
+      (await sendSite('fail', bound(second, { code: 'PROVIDER_ERROR', detail: 'Second fixture failure' })))
+        .status,
+    ).toBe(200);
+    await tick();
+    // The retry count is unlimited, while configured workspace capacity is still enforced.
+    expect((await post('/runs/' + run + '/recover', { taskId: second })).status).toBe(409);
+    env.AI_GATEWAY_AGENT_DAILY_TASK_LIMIT = String(usage!.n + 4);
+    const again = await post('/runs/' + run + '/recover', { taskId: second });
+    expect(again.status).toBe(200);
+    expect(again.body.data.requestId).not.toBe(second);
+    second = again.body.data.requestId;
+    await dispatch();
+    expect((await sendSite('claim', bound(second))).body.data.claimed).toBe(true);
+
     expect(
       (
         await sendSite(

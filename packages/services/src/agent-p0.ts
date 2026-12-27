@@ -118,6 +118,23 @@ export async function renewAgentReservation(ctx: Ctx, runId: string) {
   await ctx.db.execute(sql`update agent_run_budgets set local_day=${day}
     where run_id=${runId} and org_id=${ctx.orgId}`);
 }
+/**
+ * Owner retries beyond prepaid slots reserve one additional attempt from workspace capacity.
+ * Call inside the org-locked retry transaction; never borrow future stages' reservations.
+ */
+export async function reserveOwnerRetry(ctx: Ctx, runId: string, image: boolean) {
+  const cost = { tasks: 1, images: image ? 1 : 0, renders: 0, credits: 0 };
+  checkResources(cost, await resourceHeadroom(ctx));
+  const changed = rows(
+    await ctx.db.execute(sql`
+    update agent_run_budgets set tasks_left=tasks_left+1,images_left=images_left+${cost.images},
+      planned=jsonb_set(jsonb_set(planned,'{tasks}',to_jsonb(coalesce((planned->>'tasks')::int,0)+1)),
+        '{images}',to_jsonb(coalesce((planned->>'images')::int,0)+${cost.images}::int))
+    where run_id=${runId} and org_id=${ctx.orgId} and local_day=${day} returning run_id
+  `),
+  );
+  if (!changed.length) throw conflict('Active resource reservation unavailable for this run.');
+}
 /** Converts this run's held capacity into one actual admission in the same transaction. */
 export async function spendAgentReservation(
   ctx: Ctx,

@@ -2468,7 +2468,19 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
         taskType: 'IMAGE_GENERATION',
         referenceFileIds: [...new Set([...refs, image.primary])],
         aspect: c.aspect,
-        instructions: instructions({ thumbnailPrompt: seo.thumbnailPrompt }),
+        videoEvidence: {
+          jobId: r.job_id!,
+          fileId: r.file_id!,
+          frameSeconds: [
+            0.05,
+            0.35 * c.durationSec,
+            0.65 * c.durationSec,
+            Math.max(0, c.durationSec - 0.25),
+          ].map((s) => Math.round(s * 100) / 100),
+        },
+        instructions:
+          'Retrieve the assigned finished-video frames using the task frames tool before creating the cover. These are the cover composition authority; canonical references establish creator identity. SEO thumbnailPrompt is creative direction: choose the closest assigned frame when it mentions an unassigned timestamp; never request arbitrary timestamps or file IDs.\n\n' +
+          instructions({ thumbnailPrompt: seo.thumbnailPrompt }),
       })
     )
       await next();
@@ -2923,6 +2935,28 @@ export async function retryAgentStage(ctx: Ctx, runId: string, taskId: string) {
     )
       throw conflict('Resolve the other unresolved task before retrying.');
     const input = agentTaskInput.parse(task.input);
+    // Upgrade legacy failed thumbnail tasks on targeted retry without regenerating the video.
+    if (
+      input.taskType === 'IMAGE_GENERATION' &&
+      task.stage_key.startsWith('THUMBNAIL') &&
+      !input.videoEvidence &&
+      r.job_id &&
+      r.file_id
+    ) {
+      input.videoEvidence = {
+        jobId: r.job_id,
+        fileId: r.file_id,
+        frameSeconds: [
+          0.05,
+          0.35 * c.durationSec,
+          0.65 * c.durationSec,
+          Math.max(0, c.durationSec - 0.25),
+        ].map((s) => Math.round(s * 100) / 100),
+      };
+      input.instructions =
+        'Retrieve assigned finished-video frames before making the cover. Choose the closest assigned sample to any timestamp requested in SEO prose; only assigned timestamps are authorized.\n\n' +
+        input.instructions;
+    }
     if (input.taskType === 'RESEARCH')
       throw conflict('Paid research cannot be replayed; reconcile provider usage first.');
     let recovered = false;

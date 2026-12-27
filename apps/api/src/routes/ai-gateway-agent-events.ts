@@ -283,7 +283,8 @@ export function registerAgentEvents(
         return { input: t.input, seoEvidence: null };
       if (
         t.input.taskType !== 'VIDEO_REVIEW' &&
-        !(t.input.taskType === 'SEO_GENERATION' && t.input.frameSeconds?.length)
+        !(t.input.taskType === 'SEO_GENERATION' && t.input.frameSeconds?.length) &&
+        !(t.input.taskType === 'IMAGE_GENERATION' && t.input.videoEvidence)
       )
         throw forbidden('Frame review is not assigned.');
       return { input: t.input, seoEvidence: t.creator_context.seoEvidence };
@@ -295,11 +296,17 @@ export function registerAgentEvents(
         ? await readSeoEvidence(a.ctx, p.requestId, input.fileId, seoEvidence)
         : input.taskType === 'PRODUCTION_PLANNING' && input.referenceInputId
           ? await telegramReferenceSheets(a.ctx, input.referenceInputId, p.compact)
-          : input.taskType === 'VIDEO_REVIEW' || (input.taskType === 'SEO_GENERATION' && input.frameSeconds)
-            ? await op.run(a.ctx, { id: input.fileId, seconds: input.frameSeconds }, 'read-only')
-            : (() => {
-                throw forbidden('Frame review is not assigned.');
-              })();
+          : input.taskType === 'IMAGE_GENERATION' && input.videoEvidence
+            ? await op.run(
+                a.ctx,
+                { id: input.videoEvidence.fileId, seconds: input.videoEvidence.frameSeconds },
+                'read-only',
+              )
+            : input.taskType === 'VIDEO_REVIEW' || (input.taskType === 'SEO_GENERATION' && input.frameSeconds)
+              ? await op.run(a.ctx, { id: input.fileId, seconds: input.frameSeconds }, 'read-only')
+              : (() => {
+                  throw forbidden('Frame review is not assigned.');
+                })();
     await withAgentTask(a, p.principal, p.requestId, async (db, t) => {
       assertAgentClaim(t, p.claimToken);
       await db.execute(sql`update agent_tasks set frames_retrieved=true where id=${t.id}`);

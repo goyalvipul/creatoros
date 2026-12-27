@@ -44,6 +44,10 @@ const image = base
     projectId: uuid,
     referenceFileIds: refs,
     aspect: z.enum(['1:1', '9:16', '16:9', '4:5', '3:2', '2:3']),
+    videoEvidence: z
+      .object({ jobId: uuid, fileId: uuid, frameSeconds: z.array(z.number().min(0).max(30)).min(1).max(4) })
+      .strict()
+      .optional(),
   })
   .strict();
 const research = base

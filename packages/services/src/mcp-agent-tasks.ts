@@ -300,6 +300,25 @@ export async function createAgentTask(
           'Review only an approved creator asset or completed image from this run and project.',
         );
     }
+    if (input.taskType === 'IMAGE_GENERATION' && input.videoEvidence) {
+      if (
+        !binding ||
+        !rows(
+          await tx.execute(sql`
+        select r.id from agent_runs r join generation_jobs j on j.id=r.job_id and j.org_id=r.org_id and j.project_id=r.project_id
+        join generation_outputs o on o.job_id=j.id and o.org_id=j.org_id
+        join file_instances f on f.id=o.file_instance_id and f.org_id=j.org_id
+        where r.id=${binding.runId} and r.org_id=${ctx.orgId} and r.owner_id=${ctx.userId}
+        and r.brand_id=${input.brandId} and r.project_id=${input.projectId}
+        and j.id=${input.videoEvidence.jobId} and j.status='SUCCEEDED'
+        and f.id=${input.videoEvidence.fileId} and f.file_type='VIDEO' and f.availability='AVAILABLE' and f.archived_at is null
+        and (o.output_role='final' and j.provider='comfyui-h3' or o.output_role='original' and j.provider='comfyui-ltx')
+        and coalesce(j.settings->>'productionSuperseded','false')<>'true'
+      `),
+        ).length
+      )
+        throw badRequest('Thumbnail video evidence must be the current indexed render assigned to this run.');
+    }
     if (input.taskType === 'VIDEO_REVIEW' || input.taskType === 'SEO_GENERATION') {
       if (input.taskType === 'SEO_GENERATION' && input.projectSeo) {
         if (binding || playground) throw badRequest('Project SEO must use the standalone project flow.');
@@ -832,6 +851,8 @@ export async function finishAgentTask(
       throw conflict(
         'Retrieve every assigned creator and source comparison image before reference video review.',
       );
+    if (task.input.taskType === 'IMAGE_GENERATION' && task.input.videoEvidence && !task.frames_retrieved)
+      throw conflict('Retrieve the assigned finished-video frames before completing thumbnail generation.');
     if (result.taskType === 'IMAGE_GENERATION') {
       if (
         task.input.taskType === 'IMAGE_GENERATION' &&

@@ -1,6 +1,7 @@
 import { createHash, createHmac, randomUUID } from 'node:crypto';
 import { brands, creativeProjects, channels, socialAccounts, fileInstances, sql } from '@creatoros/db';
 import { AGENT_EXECUTE, AGENT_SUBSCRIBE, dispatchMcpAgentTasks } from '@creatoros/services';
+import { operations } from '../../../apps/api/src/routes/ai-gateway-operations';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import { freshDb, makeApi, makeOrg, pairTestDevice, makeRoot } from '../src/helpers';
 
@@ -151,6 +152,50 @@ it('uses stable event IDs, single claims, typed completion, and no completion on
   expect((await sendSite('claim', winnerBody)).body.data.claimed).toBe(true);
   // Compact delivery must never grant a script task access to frames.
   expect((await sendSite('frames', { ...winnerBody, compact: true })).status).toBe(403);
+  // Thumbnail tasks can read only their server-assigned finished-video evidence.
+  await settings([AGENT_SUBSCRIBE, AGENT_EXECUTE, 'frames.read']);
+  const original = (await fresh.handle.db.execute(sql`select input from agent_tasks where id=${requestId}`))
+    .rows[0] as { input: object };
+  const videoId = randomUUID();
+  const assigned = {
+    taskType: 'IMAGE_GENERATION',
+    brandId,
+    projectId: randomUUID(),
+    instructions: 'Cover',
+    referenceFileIds: [],
+    aspect: '9:16',
+    videoEvidence: { jobId: randomUUID(), fileId: videoId, frameSeconds: [0.05, 6.4] },
+  };
+  await fresh.handle.db.execute(
+    sql`update agent_tasks set input=${JSON.stringify(assigned)}::jsonb where id=${requestId}`,
+  );
+  const unauthorized = await api.call('POST', admin + '/agent-tasks', {
+    cookie,
+    body: { subscriptionId, requestId: randomUUID(), input: assigned },
+  });
+  expect(unauthorized.status).toBe(400);
+  const extract = vi.spyOn(operations['media.keyframes']!, 'run').mockResolvedValue({ frames: [] });
+  try {
+    expect((await sendSite('frames', { ...winnerBody, fileId: randomUUID(), seconds: [29] })).status).toBe(
+      400,
+    );
+    expect(extract).not.toHaveBeenCalled();
+    expect((await sendSite('frames', winnerBody)).status).toBe(200);
+    expect(extract).toHaveBeenCalledWith(
+      expect.anything(),
+      { id: videoId, seconds: [0.05, 6.4] },
+      'read-only',
+    );
+    expect(
+      (await fresh.handle.db.execute(sql`select frames_retrieved from agent_tasks where id=${requestId}`))
+        .rows[0],
+    ).toMatchObject({ frames_retrieved: true });
+  } finally {
+    extract.mockRestore();
+    await fresh.handle.db.execute(
+      sql`update agent_tasks set input=${JSON.stringify(original.input)}::jsonb,frames_retrieved=false where id=${requestId}`,
+    );
+  }
   const info = await sendSite('get', winnerBody);
   expect(info.body.data.input.brandId).toBe(brandId);
   expect(

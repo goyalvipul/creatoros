@@ -20,6 +20,7 @@ import {
 import { AnalyticsBoard } from '@/components/analytics-board';
 import { patch, post, refresh, useApi } from '@/lib/api';
 import { title as titleCase } from '@/lib/format';
+import { useWorkspace } from '@/lib/workspace';
 
 const PERIODS = ['WEEK', 'MONTH', 'QUARTER', 'YEAR'];
 const METRICS = [
@@ -47,7 +48,21 @@ const VIEWS = [
 export default function AnalyticsPage() {
   const [tab, setTab] = useState<(typeof VIEWS)[number]>('overview');
   const [platform, setPlatform] = useState('');
-  const res = useApi<any>('/analytics', { query: platform ? { platform } : {} });
+  const [days, setDays] = useState('28');
+  const workspace = useWorkspace();
+  const [endDate, setEndDate] = useState(() =>
+    new Date(Date.now() - 2 * 86400_000).toISOString().slice(0, 10),
+  );
+  const [startDate, setStartDate] = useState(() =>
+    new Date(Date.now() - 29 * 86400_000).toISOString().slice(0, 10),
+  );
+  const query = {
+    ...(platform ? { platform } : {}),
+    ...(workspace.id ? { brandId: workspace.id } : {}),
+    from: `${startDate}T00:00:00.000Z`,
+    to: new Date(new Date(`${endDate}T00:00:00.000Z`).getTime() + 86400_000).toISOString(),
+  };
+  const res = useApi<any>('/analytics', { query });
   return (
     <>
       <PageHeader
@@ -64,6 +79,56 @@ export default function AnalyticsPage() {
           <option value="facebook">Facebook</option>
           <option value="youtube">YouTube</option>
         </Select>
+        <label htmlFor="analytics-period" className="text-sm text-muted">
+          Period
+        </label>
+        <Select
+          id="analytics-period"
+          value={days}
+          onChange={(e) => {
+            const value = e.target.value;
+            setDays(value);
+            if (value !== 'custom')
+              setStartDate(
+                new Date(new Date(`${endDate}T00:00:00.000Z`).getTime() - (Number(value) - 1) * 86400_000)
+                  .toISOString()
+                  .slice(0, 10),
+              );
+          }}
+        >
+          <option value="7">7 days</option>
+          <option value="28">28 days</option>
+          <option value="90">90 days</option>
+          <option value="custom">Custom</option>
+        </Select>
+        <label className="text-sm text-muted">
+          From{' '}
+          <Input
+            type="date"
+            value={startDate}
+            max={endDate}
+            onChange={(e) => {
+              if (e.target.value) {
+                setStartDate(e.target.value);
+                setDays('custom');
+              }
+            }}
+          />
+        </label>
+        <label className="text-sm text-muted">
+          To{' '}
+          <Input
+            type="date"
+            value={endDate}
+            min={startDate}
+            onChange={(e) => {
+              if (e.target.value) {
+                setEndDate(e.target.value);
+                setDays('custom');
+              }
+            }}
+          />
+        </label>
       </div>
       <Tabs
         tabs={[

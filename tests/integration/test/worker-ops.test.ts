@@ -169,6 +169,50 @@ describe('worker jobs', () => {
       expect.arrayContaining(['events', 'actions', 'backup', 'restore-test']),
     );
   });
+
+  it('maintenance prunes aged scan observations and terminal webhooks without deleting active ones', async () => {
+    const org = await makeOrg(h);
+    const dev = await pairTestDevice(org.ctx);
+    const [root] = rows<{ id: string }>(
+      await h.db.execute(sql`
+        insert into storage_roots (org_id, device_id, display_path, canonical_path, path_os, access_method, state, read_only)
+        values (${org.orgId}, ${dev.deviceId}, 'D:\\Media', 'd:\\media', 'WINDOWS', 'AGENT_LOCAL', 'ACTIVE', true)
+        returning id`),
+    );
+    const rootId = root!.id;
+    await h.db.execute(sql`
+      insert into scan_observations (org_id, root_id, agent_event_id, sequence, kind, path, received_at)
+      values
+        (${org.orgId}, ${rootId}, 'old-obs', 1, 'FILE', 'a.mp4', now() - interval '35 days'),
+        (${org.orgId}, ${rootId}, 'new-obs', 2, 'FILE', 'b.mp4', now() - interval '2 days')`);
+    await h.db.execute(sql`
+      insert into provider_webhook_events (provider, dedupe_key, payload, status, received_at)
+      values
+        ('facebook', 'old-ignored', '{}'::jsonb, 'IGNORED', now() - interval '10 days'),
+        ('facebook', 'new-ignored', '{}'::jsonb, 'IGNORED', now() - interval '2 days'),
+        ('instagram', 'old-processed', '{}'::jsonb, 'PROCESSED', now() - interval '35 days'),
+        ('instagram', 'new-processed', '{}'::jsonb, 'PROCESSED', now() - interval '10 days'),
+        ('instagram', 'old-failed', '{}'::jsonb, 'FAILED', now() - interval '45 days'),
+        ('instagram', 'old-pending', '{}'::jsonb, 'PENDING', now() - interval '45 days')`);
+
+    const res = await jobMaintenance(deps(org.env));
+    expect(res.scanObservationsDeleted).toBeGreaterThanOrEqual(1);
+    expect(res.webhookEventsDeleted).toBeGreaterThanOrEqual(2);
+
+    const obs = rows<{ agent_event_id: string }>(
+      await h.db.execute(
+        sql`select agent_event_id from scan_observations where root_id = ${rootId} order by agent_event_id`,
+      ),
+    ).map((r) => r.agent_event_id);
+    expect(obs).toEqual(['new-obs']);
+
+    const wh = rows<{ dedupe_key: string }>(
+      await h.db.execute(
+        sql`select dedupe_key from provider_webhook_events where dedupe_key in ('old-ignored','new-ignored','old-processed','new-processed','old-failed','old-pending') order by dedupe_key`,
+      ),
+    ).map((r) => r.dedupe_key);
+    expect(wh).toEqual(['new-ignored', 'new-processed', 'old-failed', 'old-pending']);
+  });
 });
 
 describe('backup and restore', () => {

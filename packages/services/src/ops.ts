@@ -221,14 +221,37 @@ export async function createBackup(
   const dumpFile = path.join(env.backupDir, `creatoros-${stamp}.dump`);
   const [row] = await db.insert(backupRuns).values({ kind, state: 'RUNNING', target: dumpFile }).returning();
   try {
-    const pg = pgArgs(env.databaseUrl);
-    await run('pg_dump', [...pg.args, '--format=custom', '--no-owner', '--dbname', pg.db], {
-      env: pg.env,
-      stdoutFile: dumpFile,
-    });
-    const size = (await fsp.stat(dumpFile)).size;
-    if (size < 1024) throw new Error('Backup file is suspiciously small; refusing to mark it successful');
-    const checksum = await sha256File(dumpFile);
+    const { dumpSize, checksum, counts, mig, relationCounts } = await db.transaction(
+      async (tx) => {
+        const [{ snap }] = rowsOf<{ snap: string }>(
+          await tx.execute(sql`select pg_export_snapshot() as snap`),
+        );
+        const pg = pgArgs(env.databaseUrl!);
+        await run(
+          'pg_dump',
+          [...pg.args, '--format=custom', '--no-owner', `--snapshot=${snap}`, '--dbname', pg.db],
+          { env: pg.env, stdoutFile: dumpFile },
+        );
+        const size = (await fsp.stat(dumpFile)).size;
+        if (size < 1024) throw new Error('Backup file is suspiciously small; refusing to mark it successful');
+        const sum = await sha256File(dumpFile);
+        // Count on the same repeatable-read snapshot as pg_dump so live writes cannot cause false restore mismatches.
+        const c = rowsOf<{ t: string; n: number }>(
+          await tx.execute(
+            sql`select 'users' as t, count(*)::int as n from users union all select 'file_instances', count(*)::int from file_instances union all select 'assets', count(*)::int from logical_assets union all select 'projects', count(*)::int from creative_projects union all select 'publications', count(*)::int from publication_records union all select 'deals', count(*)::int from deals union all select 'messages', count(*)::int from messages`,
+          ),
+        );
+        const m = rowsOf<{ n: number }>(
+          await tx
+            .execute(sql`select count(*)::int as n from drizzle.__drizzle_migrations`)
+            .catch(() => ({ rows: [{ n: 0 }] })),
+        )[0]!.n;
+        const rel = rowsOf<{ t: string; n: number }>(await tx.execute(sql.raw(RELATION_SQL)));
+        return { dumpSize: size, checksum: sum, counts: c, mig: m, relationCounts: rel };
+      },
+      { isolationLevel: 'repeatable read', accessMode: 'read only' },
+    );
+    const size = dumpSize;
     let attachmentsArchive: string | null = null;
     try {
       const files = await fsp.readdir(env.attachmentsDir);
@@ -237,16 +260,6 @@ export async function createBackup(
         await run('tar', ['-czf', attachmentsArchive, '-C', env.attachmentsDir, '.']);
       }
     } catch {}
-    const counts = rowsOf<{ t: string; n: number }>(
-      await db.execute(
-        sql`select 'users' as t, count(*)::int as n from users union all select 'file_instances', count(*)::int from file_instances union all select 'assets', count(*)::int from logical_assets union all select 'projects', count(*)::int from creative_projects union all select 'publications', count(*)::int from publication_records union all select 'deals', count(*)::int from deals union all select 'messages', count(*)::int from messages`,
-      ),
-    );
-    const mig = rowsOf<{ n: number }>(
-      await db
-        .execute(sql`select count(*)::int as n from drizzle.__drizzle_migrations`)
-        .catch(() => ({ rows: [{ n: 0 }] })),
-    )[0]!.n;
     const manifest: BackupManifest = {
       app: 'creatoros',
       createdAt: new Date().toISOString(),
@@ -257,9 +270,7 @@ export async function createBackup(
       sizeBytes: size,
       migrations: mig,
       rowCounts: Object.fromEntries(counts.map((c) => [c.t, c.n])),
-      relationCounts: Object.fromEntries(
-        rowsOf<{ t: string; n: number }>(await db.execute(sql.raw(RELATION_SQL))).map((c) => [c.t, c.n]),
-      ),
+      relationCounts: Object.fromEntries(relationCounts.map((c) => [c.t, c.n])),
       note: 'Preview cache excluded (rebuildable). Original media files are never part of the backup; they stay on their machines.',
     };
     await fsp.writeFile(dumpFile + '.manifest.json', JSON.stringify(manifest, null, 2));
@@ -378,10 +389,29 @@ export async function restoreTest(
   }
 }
 
-/** Keep the newest `daily` backups, one per week for `weekly` weeks, one per month for `monthly` months. */
+export interface BackupRetentionPolicy {
+  daily: number;
+  weekly: number;
+  monthly: number;
+  /** Keep `-attachments.tar.gz` only for the newest `attachmentsDaily` backups. */
+  attachmentsDaily?: number;
+}
+
+export const DEFAULT_BACKUP_RETENTION: Required<BackupRetentionPolicy> = {
+  daily: 30,
+  weekly: 4,
+  monthly: 3,
+  attachmentsDaily: 7,
+};
+
+/**
+ * Keep the newest `daily` DB dumps, one per week for `weekly` weeks, and one per month for `monthly` months.
+ * Attachment tarballs (often several GB each) are kept only for the newest `attachmentsDaily` backups so 30 days
+ * of DB history stays cheap on disk.
+ */
 export async function pruneBackups(
   env: ServiceEnv,
-  keep = { daily: 7, weekly: 4, monthly: 6 },
+  keep: BackupRetentionPolicy = DEFAULT_BACKUP_RETENTION,
   now = new Date(),
 ) {
   let names: string[] = [];
@@ -391,8 +421,12 @@ export async function pruneBackups(
       .sort()
       .reverse();
   } catch {
-    return { removed: [] as string[], kept: [] as string[] };
+    return { removed: [] as string[], attachmentsRemoved: [] as string[], kept: [] as string[] };
   }
+  const attachmentsKeep = Math.min(
+    keep.attachmentsDaily ?? DEFAULT_BACKUP_RETENTION.attachmentsDaily,
+    keep.daily,
+  );
   const keepSet = new Set<string>();
   const weeks = new Set<string>();
   const months = new Set<string>();
@@ -411,15 +445,111 @@ export async function pruneBackups(
     }
   });
   const removed: string[] = [];
-  for (const n of names) {
-    if (keepSet.has(n)) continue;
+  const attachmentsRemoved: string[] = [];
+  for (let i = 0; i < names.length; i++) {
+    const n = names[i]!;
     const base = path.join(env.backupDir, n);
+    const att = base.replace(/\.dump$/, '-attachments.tar.gz');
+    if (keepSet.has(n)) {
+      if (i >= attachmentsKeep) {
+        const exists = await fsp
+          .access(att)
+          .then(() => true)
+          .catch(() => false);
+        if (exists) {
+          await fsp.rm(att, { force: true });
+          attachmentsRemoved.push(path.basename(att));
+        }
+      }
+      continue;
+    }
     await fsp.rm(base, { force: true });
     await fsp.rm(base + '.manifest.json', { force: true });
-    await fsp.rm(base.replace(/\.dump$/, '-attachments.tar.gz'), { force: true });
+    await fsp.rm(att, { force: true });
     removed.push(n);
   }
-  return { removed, kept: [...keepSet] };
+  return { removed, attachmentsRemoved, kept: [...keepSet] };
+}
+
+export interface DbRetentionPolicy {
+  scanObservationDays?: number;
+  ignoredWebhookDays?: number;
+  processedWebhookDays?: number;
+  batchSize?: number;
+  maxBatches?: number;
+}
+
+export const DEFAULT_DB_RETENTION: Required<DbRetentionPolicy> = {
+  scanObservationDays: 30,
+  ignoredWebhookDays: 7,
+  processedWebhookDays: 30,
+  batchSize: 50_000,
+  maxBatches: 20,
+};
+
+async function deleteBatched(
+  db: Db,
+  batchSize: number,
+  maxBatches: number,
+  runBatch: (limit: number) => Promise<number>,
+): Promise<number> {
+  let total = 0;
+  for (let i = 0; i < maxBatches; i++) {
+    const deleted = await runBatch(batchSize);
+    total += deleted;
+    if (deleted < batchSize) break;
+  }
+  return total;
+}
+
+/**
+ * Bounded, index-friendly pruning for high-churn tables that only exist for idempotency and diagnostics.
+ * Never deletes PENDING, PROCESSING, or FAILED webhook events.
+ */
+export async function pruneRetentionRows(db: Db, policy: DbRetentionPolicy = {}) {
+  const cfg = { ...DEFAULT_DB_RETENTION, ...policy };
+  const rowCount = (r: unknown) => (r as { rowCount?: number | null }).rowCount ?? 0;
+
+  const scanObservationsDeleted = await deleteBatched(db, cfg.batchSize, cfg.maxBatches, async (limit) =>
+    rowCount(
+      await db.execute(sql`
+        delete from scan_observations
+        where id in (
+          select id from scan_observations
+          where received_at < now() - make_interval(days => ${cfg.scanObservationDays})
+          limit ${limit}
+        )`),
+    ),
+  );
+
+  const ignoredWebhooksDeleted = await deleteBatched(db, cfg.batchSize, cfg.maxBatches, async (limit) =>
+    rowCount(
+      await db.execute(sql`
+        delete from provider_webhook_events
+        where id in (
+          select id from provider_webhook_events
+          where status = 'IGNORED' and received_at < now() - make_interval(days => ${cfg.ignoredWebhookDays})
+          limit ${limit}
+        )`),
+    ),
+  );
+
+  const processedWebhooksDeleted = await deleteBatched(db, cfg.batchSize, cfg.maxBatches, async (limit) =>
+    rowCount(
+      await db.execute(sql`
+        delete from provider_webhook_events
+        where id in (
+          select id from provider_webhook_events
+          where status = 'PROCESSED' and received_at < now() - make_interval(days => ${cfg.processedWebhookDays})
+          limit ${limit}
+        )`),
+    ),
+  );
+
+  return {
+    scanObservationsDeleted,
+    webhookEventsDeleted: ignoredWebhooksDeleted + processedWebhooksDeleted,
+  };
 }
 
 export async function listBackups(ctx: Ctx) {

@@ -37,6 +37,8 @@ describe('MiniMax H3 graph', () => {
       megapixels: 1,
       audioLocked: true,
     });
+    expect(prompt['21']?.inputs?.suppress_default_preview).toBe(false);
+    expect(graph['21']?.inputs?.suppress_default_preview).toBe(true);
     expect(prompt['37']).toBeUndefined();
     expect(prompt['38']).toBeUndefined();
     expect(prompt['11']?.inputs?.unet_name).toBe('Minimax-h3_Singularity_ref2va_v1.3_int8.safetensors');

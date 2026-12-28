@@ -6,6 +6,7 @@ import { Badge, Button } from '@/components/ui';
 import { ImageThumb, VideoThumb } from '@/components/video-thumb';
 import type { Board, Run } from './agent-studio-card';
 import { ReferenceClipEditor } from './reference-clip-editor';
+import { ComfyLivePreview } from './comfy-live-preview';
 import { runTone, runMatches, stageRows, taskMatchesStage, runTrigger } from './execution-centre-model';
 
 const pretty = (v: string) =>
@@ -532,6 +533,16 @@ function RunDetail({
         <div className="min-w-0 space-y-3">
           {tab === 'Outputs & Review' && (
             <>
+              {(data.runGpuJobs ?? [])
+                .filter(
+                  (job) =>
+                    job.runId === run.id &&
+                    job.provider === 'comfyui-h3' &&
+                    ['RUNNING', 'QUEUED'].includes(job.status),
+                )
+                .map((job) => (
+                  <ComfyLivePreview key={job.id} jobId={job.id} status={job.status} />
+                ))}
               {data.referenceClipPlans
                 ?.filter((p) => p.runId === run.id)
                 .map((p) => (

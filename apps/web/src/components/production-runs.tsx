@@ -5,6 +5,7 @@ import { Activity, ChevronDown, FileText, Pause, Play, RefreshCw, Square, Workfl
 import { useState } from 'react';
 import { useApi, post } from '@/lib/api';
 import { ActionButton } from '@/components/ui';
+import { ComfyLivePreview } from './comfy-live-preview';
 
 type Post = {
   phase: string;
@@ -159,6 +160,7 @@ function JobCard({ j, refresh }: { j: Job; refresh: () => Promise<unknown> }) {
         {j.error ?? j.post?.detail ?? j.progress?.detail ?? 'Awaiting processing.'}
         {j.scanStatus ? ' · ' + words(j.scanStatus) : ''}
       </p>
+      <ComfyLivePreview jobId={j.id} status={j.status} />
       {j.post?.humanReviewRequired && (
         <p className="mt-1 text-xs font-medium text-muted">
           Human review required

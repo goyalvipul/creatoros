@@ -45,6 +45,7 @@ export * from './comfy';
 export * from './autogen';
 export * from './qwen';
 export * from './h3';
+export * from './comfy-live-preview';
 export * from './production-run';
 export * from './production-postprocess';
 export * from './long-videos';

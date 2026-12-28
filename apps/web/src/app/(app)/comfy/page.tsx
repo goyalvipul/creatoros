@@ -15,6 +15,7 @@ import {
 } from 'react';
 import { ApiError, api, del, post, put, refresh, useApi } from '@/lib/api';
 import { FileDownload } from '@/components/file-download';
+import { ComfyLivePreview } from '@/components/comfy-live-preview';
 import { VideoTrim } from '@/components/video-trim';
 import { VideoThumb, SizedFrame } from '@/components/video-thumb';
 import {
@@ -5187,6 +5188,7 @@ function H3Tab({ onHistory = () => {}, active = true }: { onHistory?: () => void
         const other = recent.find((job) => job.id !== shown?.id) ?? null;
         const formPane = (
           <div>
+            {shown && <ComfyLivePreview jobId={shown.id} status={shown.status} />}
             {!uxV5() && (
               <>
                 <CardTitle>MiniMax H3</CardTitle>

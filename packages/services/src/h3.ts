@@ -48,7 +48,7 @@ import {
 import { notifyGenerationReady } from './notifications';
 import { requestH3OutputScan } from './h3-output-scan';
 import { assertRunSubmission, runEvent, setAutomatedProjectStage } from './production-run';
-import { AppError, badRequest, notFound, type Ctx, type ServiceEnv } from './types';
+import { AppError, badRequest, type Ctx, type ServiceEnv } from './types';
 
 const PROVIDER = 'comfyui-h3';
 const WORKFLOW = 'MINIMAX H3 Motion Context FINAL API.json';
@@ -186,6 +186,10 @@ export function buildH3Prompt(
   if (input.samplingMode === 'passthrough' && input.segments.some((segment) => !segment.videoName))
     throw badRequest('Passthrough requires a reference video for every segment.');
   const copy = structuredClone(graph) as Graph;
+  // Allow standard sampler preview packets alongside the optional ComfyUI node widget.
+  const preview = copy['21'];
+  if (preview?.class_type === 'ModelPreviewOverrideKJ' && preview.inputs)
+    preview.inputs.suppress_default_preview = false;
   delete copy['37'];
   delete copy['38'];
   const frames = input.segments.map((a) => Math.max(1, Math.round(a.durationSec * FPS)));
@@ -1602,6 +1606,21 @@ export async function pollRunningH3(db: Db, env: ServiceEnv) {
           set settings = settings || ${JSON.stringify({ progress: { phase: 'rendering', detail: queued ? 'Rendering on that PC.' : 'Waiting for the finished video.' } })}::jsonb,
               updated_at = now()
           where id = ${job.id}`);
+      continue;
+    }
+    if (job.settings?.cancelRequested && entry.completed) {
+      await db.execute(sql`update generation_jobs set status='CANCELLED',
+        error='Owner requested render interruption.',finished_at=now(),updated_at=now()
+        where id=${job.id} and status='RUNNING'`);
+      await runEvent(
+        db,
+        job.orgId,
+        job.settings.productionRunId,
+        'CANCELLED',
+        'Owner stopped the render; any completed GPU files remain on the worker.',
+        job.id,
+      );
+      updated += 1;
       continue;
     }
     if (entry.status === 'error' || (entry.completed && entry.error && !entry.outputs.length)) {

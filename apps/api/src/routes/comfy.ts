@@ -57,6 +57,9 @@ import {
   qwenPresetInput,
   qwenPresetStatus,
   getH3Studio,
+  h3LivePreview,
+  h3LiveFrame,
+  stopH3LiveRender,
   faceStudio,
   faceIdentityProfile,
   ltxFaceSource,
@@ -1450,6 +1453,37 @@ export async function comfyRoutes(app: FastifyInstance, deps: AppDeps): Promise<
       mime: incoming.mimetype,
     });
     return reply.send({ data: saved, meta: { requestId: req.correlationId }, error: null });
+  });
+
+  route(
+    {
+      method: 'GET',
+      url: '/comfy/h3/jobs/:id/live-preview',
+      tag: 'ComfyUI',
+      summary: 'Read the live sampler preview for one H3 job',
+      role: 'OWNER',
+      params: idParam,
+    },
+    ({ ctx, params }) => h3LivePreview(ctx, params.id),
+  );
+  route(
+    {
+      method: 'POST',
+      url: '/comfy/h3/jobs/:id/live-stop',
+      tag: 'ComfyUI',
+      summary: 'Stop one confirmed H3 render',
+      role: 'OWNER',
+      params: idParam,
+    },
+    ({ ctx, params }) => stopH3LiveRender(ctx, params.id),
+  );
+
+  app.get('/comfy/h3/jobs/:id/live-frame', async (req, reply) => {
+    if (!req.session) throw unauthorized();
+    if (req.session.role !== 'OWNER') throw forbidden();
+    const { id } = idParam.parse(req.params);
+    const frame = await h3LiveFrame(ctxFor(deps, req), id);
+    return reply.header('cache-control', 'private, no-store').type(frame.mime).send(frame.bytes);
   });
 
   app.get('/comfy/jobs/:id/audio', async (req, reply) => {

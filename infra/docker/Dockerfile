@@ -56,14 +56,21 @@ FROM app AS worker
 ARG YT_DLP_VERSION=2026.12.12
 ARG YT_DLP_SHA256=57fb976d662123be366065e364f0f4a8924007c2988c7b1ca3b309201333cc7a
 USER root
-RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg fonts-dejavu-core python3 python3-venv chromium curl \
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg fonts-dejavu-core python3 python3-venv chromium curl libgl1 libglib2.0-0 \
  && curl -fsSL --retry 3 "https://github.com/yt-dlp/yt-dlp/releases/download/${YT_DLP_VERSION}/yt-dlp_linux" -o /usr/local/bin/yt-dlp \
  && echo "${YT_DLP_SHA256}  /usr/local/bin/yt-dlp" | sha256sum -c - \
  && chmod 0755 /usr/local/bin/yt-dlp \
- && apt-get purge -y curl && apt-get autoremove -y && rm -rf /var/lib/apt/lists/* \
  && python3 -m venv /opt/ugc-vad \
- && /opt/ugc-vad/bin/pip install --no-cache-dir --only-binary=:all: --require-hashes -r /app/infra/docker/ugc-vad-requirements.txt
+ && /opt/ugc-vad/bin/pip install --no-cache-dir --only-binary=:all: --require-hashes -r /app/infra/docker/ugc-vad-requirements.txt \
+ && python3 -m venv /opt/ugc-face \
+ && /opt/ugc-face/bin/pip install --no-cache-dir --only-binary=:all: mediapipe==0.10.35 opencv-contrib-python==4.12.0.88 \
+ && mkdir -p /opt/kemokem-models \
+ && curl -fsSL --retry 3 'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task' -o /opt/kemokem-models/face_landmarker.task \
+ && echo '64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff  /opt/kemokem-models/face_landmarker.task' | sha256sum -c - \
+ && apt-get purge -y curl && apt-get autoremove -y && rm -rf /var/lib/apt/lists/*
 ENV UGC_VAD_PYTHON=/opt/ugc-vad/bin/python
+ENV KEMOKEM_FACE_PYTHON=/opt/ugc-face/bin/python
+ENV KEMOKEM_FACE_MODEL=/opt/kemokem-models/face_landmarker.task
 ENV UGC_CREATIVE_RENDERER=/app/apps/web/creative-renderer/render.mjs
 ENV UGC_CHROME=/usr/bin/chromium
 USER node

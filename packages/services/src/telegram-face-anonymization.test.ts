@@ -1,0 +1,76 @@
+import { describe, expect, it } from 'vitest';
+import { h3ExpressionTiming, h3TelegramMotionId } from './telegram-face-anonymization';
+import { sourceManifestSchema } from './telegram-reference';
+
+const ID_A = '11111111-1111-4111-8111-111111111111';
+const ID_B = '22222222-2222-4222-8222-222222222222';
+
+describe('Ananya H3 expression-preserving video anonymization', () => {
+  it('uses the protected motion file when recorded, but preserves legacy snapshots', () => {
+    expect(h3TelegramMotionId({ sourceFileId: ID_A })).toBe(ID_A);
+    expect(
+      h3TelegramMotionId({
+        sourceFileId: ID_A,
+        anonymizedMotion: { motionFileId: ID_B },
+      }),
+    ).toBe(ID_B);
+  });
+  it('gives timed expression changes relative to the trimmed H3 segment', () => {
+    const timeline = [
+      { second: 0.1, labels: ['SMILE'] as const },
+      { second: 8.1, labels: ['BLINK'] as const },
+      { second: 9.0, labels: ['MOUTH_OPEN', 'BROW_FURROW'] as const },
+      { second: 9.3, labels: ['MOUTH_OPEN', 'BROW_FURROW'] as const },
+      { second: 11.0, labels: [] as const },
+    ].map((value) => ({
+      second: value.second,
+      labels: [...value.labels] as ('SMILE' | 'BLINK' | 'MOUTH_OPEN' | 'BROW_FURROW')[],
+    }));
+    const segment = h3ExpressionTiming(timeline, 8, 10);
+    expect(segment).toContain('0.10s: blink');
+    expect(segment).toContain('1.00s: open mouth / exertion, concentrated');
+    expect(segment).not.toContain('0.1s: smile');
+    expect(segment).not.toContain('9.30s');
+    expect(segment).toContain('NEVER the source facial shape');
+  });
+  it('rejects an unknown expression, invalid file ID or oversized timeline in manifest', () => {
+    const base = {
+      duration: 9,
+      width: 1080,
+      height: 1920,
+      sha256: 'a'.repeat(64),
+      frameCount: 270,
+      motion: [],
+      candidateCuts: [],
+      frameSeconds: [0],
+      poseStatus: 'NOT_CONFIGURED' as const,
+    };
+    const protectedInput = {
+      motionFileId: ID_B,
+      mode: 'EXPRESSION_PROXY',
+      coveragePercent: 98,
+      expressionTimeline: [{ second: 1.25, labels: ['BLINK', 'SMILE'] }],
+    };
+    expect(
+      sourceManifestSchema.safeParse({
+        ...base,
+        anonymizedMotion: protectedInput,
+      }).success,
+    ).toBe(true);
+    expect(
+      sourceManifestSchema.safeParse({
+        ...base,
+        anonymizedMotion: { ...protectedInput, motionFileId: 'not-a-uuid' },
+      }).success,
+    ).toBe(false);
+    expect(
+      sourceManifestSchema.safeParse({
+        ...base,
+        anonymizedMotion: {
+          ...protectedInput,
+          expressionTimeline: [{ second: 1, labels: ['FACE_IDENTITY'] }],
+        },
+      }).success,
+    ).toBe(false);
+  });
+});

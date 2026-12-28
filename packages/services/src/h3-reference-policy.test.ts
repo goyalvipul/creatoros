@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  telegramScenePoseDirection,
   telegramH3ImageIds,
   telegramH3Prompt,
   telegramQAFrameSeconds,
@@ -45,5 +46,31 @@ describe('Telegram creator replacement reference policy', () => {
     expect(telegramQAFrameSeconds([6, 3])).toEqual([0.05, 1.5, 6.1, 8.75]);
     expect(telegramQAFrameSeconds([8])).toEqual([0.05, 2.8, 5.2, 7.75]);
     expect(telegramQAFrameSeconds([3, 3, 3])).toEqual([0.05, 3.1, 6.1, 8.75]);
+  });
+});
+
+describe('Telegram scene pose direction', () => {
+  it('uses the earliest assigned scene and preserves identity authority', () => {
+    const direction = telegramScenePoseDirection(
+      [
+        {
+          startingPose: 'hands low',
+          camera: 'vertical medium',
+          environment: 'brick street',
+          sourceStartSec: 0,
+        },
+        { startingPose: 'hand near face', sourceStartSec: 6 },
+      ],
+      [1, 0],
+    );
+    expect(direction).toContain('opening pose: hands low');
+    expect(direction).toContain('vertical medium');
+    expect(direction).toContain('brick street');
+    expect(direction).toContain('0 seconds');
+    expect(direction).not.toContain('hand near face');
+    expect(direction).toContain('Do not copy the source performer identity');
+  });
+  it('rejects an unassigned scene', () => {
+    expect(() => telegramScenePoseDirection([], [0])).toThrow('Missing source scene');
   });
 });

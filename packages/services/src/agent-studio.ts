@@ -1,4 +1,5 @@
 import {
+  telegramScenePoseDirection,
   telegramH3ImageIds,
   telegramH3Prompt,
   telegramQAReferenceIds,
@@ -272,7 +273,7 @@ function sceneReferenceDirection(r: Run) {
     (r.snapshot.telegramSource
       ? ' The Telegram frame ' +
         r.snapshot.telegramSource.sourceImageId +
-        ' is a face/pose/expression anchor only: use it for head angle, body pose, wardrobe, equipment, setting and observed facial-expression timing (eyes, brows, mouth, gaze, effort), never for the person’s identity. The canonical creator reference is the only identity authority. Do not render a blank neutral face when the source shows exertion or changing expression.'
+        ' is a pose and composition reference only: use it for head angle, body pose, wardrobe, equipment, setting and observed facial expression (eyes, brows, mouth, gaze, effort), never for the person’s identity or hair. The canonical creator reference is the only identity authority. Do not render a blank neutral face when the source shows exertion or changing expression.'
       : '')
   );
 }
@@ -827,6 +828,11 @@ export async function startAgentRun(
     // Snapshot the timing policy once. Later resource edits affect new runs, not in-flight prompts.
     if (c.workflow === 'H3_SHORT')
       c.h3SegmentSeconds ??= (await workflowResourceSettings(scoped)).h3SegmentSeconds;
+    // Source-driven H3 needs a reviewed scene before video dispatch.
+    if (telegramSource && c.workflow === 'H3_SHORT' && !c.assetQuality) {
+      if (c.graph || c.dag) throw conflict('Enable scene quality review in the reference-video workflow.');
+      c.assetQuality = true;
+    }
     // For a source-driven H3 clip without a separately timed audio track, follow the observed duration.
     if (
       telegramSource &&
@@ -1279,6 +1285,7 @@ async function sceneAssets(ctx: Ctx, r: Run, prepare: boolean): Promise<Prepared
       const existingReview = await getTask(ctx, r, reviewKey);
       const imageTask = await getTask(ctx, r, imageKey);
       const canReuse =
+        !(r.snapshot.telegramSource && asset.role === 'SCENE' && c.assetMode !== 'LIBRARY_ONLY') &&
         c.assetMode !== 'GENERATE_NEW' &&
         attempt === 0 &&
         asset.reuseFileId &&
@@ -1301,6 +1308,9 @@ async function sceneAssets(ctx: Ctx, r: Run, prepare: boolean): Promise<Prepared
           'Required for scene(s): ' + asset.segmentIndexes.map((i) => i + 1).join(', '),
           plan.styleBrief && 'Observed style only: ' + plan.styleBrief,
           'Exact visual requirement: ' + asset.requirement,
+          r.snapshot.telegramSource &&
+            asset.role === 'SCENE' &&
+            telegramScenePoseDirection(plan.segments, asset.segmentIndexes),
           correction && 'Repair only the observed defect: ' + correction,
         ]
           .filter(Boolean)
@@ -1349,6 +1359,9 @@ async function sceneAssets(ctx: Ctx, r: Run, prepare: boolean): Promise<Prepared
             taskInstructions(c, { role: asset.role, requirement: asset.requirement }),
             sceneReferenceDirection(r),
             c.ltx?.scenePreset === 'PODCAST' && podcastSceneDirection,
+            r.snapshot.telegramSource &&
+              asset.role === 'SCENE' &&
+              'Verify canonical creator identity and compare the scene with the planned opening pose, framing and background. Mark identity FAIL or UNCERTAIN if the creator cannot be verified. Provide actionable corrections. Never approve the source performer as the creator.',
             c.imageReviewInstructions,
           ]
             .filter(Boolean)
@@ -1365,24 +1378,26 @@ async function sceneAssets(ctx: Ctx, r: Run, prepare: boolean): Promise<Prepared
         record?.reviewed_image_fingerprint !== (await imageFingerprint(ctx.db, ctx.orgId, fileId))
       )
         throw conflict('Reviewed image changed. Do not render.');
-      const failed = review.checks.some((ch) => ch.status === 'FAIL');
+      const failed = review.checks.some(
+        (ch) =>
+          ch.status === 'FAIL' ||
+          (r.snapshot.telegramSource && asset.role === 'SCENE' && ch.status === 'UNCERTAIN'),
+      );
       if (
         imageReviewAccepted({ ...asset, requiredChecks, faceless: c.identityPolicy === 'FACELESS' }, review)
       ) {
         approved = fileId;
         break;
       }
-      // Reference-video runs prioritize a complete preview over subjective image QA.
-      // The exact run asset and review fingerprint have already been verified above.
-      // Keep the original review result (including failures) for owner inspection.
-      if (c.workflow === 'H3_SHORT' && r.snapshot.telegramSource) {
-        approved = fileId;
-        break;
-      }
-      if (!failed || attempt >= c.imageCorrections || !review.correction) {
+      const repair =
+        review.correction ||
+        (r.snapshot.telegramSource && asset.role === 'SCENE' && failed
+          ? 'Restore the canonical creator identity and match the planned opening pose and framing. Keep the source performer identity out of the scene.'
+          : '');
+      if (!failed || attempt >= c.imageCorrections || !repair) {
         throw conflict('Scene asset ' + (index + 1) + ' did not pass review. Owner review is required.');
       }
-      correction = review.correction;
+      correction = repair;
     }
     if (!approved) throw conflict('Scene asset did not pass review.');
     if (!primary && asset.role === 'SCENE' && asset.segmentIndexes.includes(0)) primary = approved;

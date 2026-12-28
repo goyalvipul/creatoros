@@ -31,3 +31,26 @@ export function telegramQAFrameSeconds(durations: number[]) {
     (seconds) => Math.round(seconds * 100) / 100,
   );
 }
+
+/** The first assigned pose anchors the still. Later poses guide continuity only. */
+export function telegramScenePoseDirection(
+  segments: { startingPose?: string; camera?: string; environment?: string; sourceStartSec?: number }[],
+  indexes: number[],
+) {
+  const first = [...indexes].sort((a, b) => a - b)[0];
+  const segment = first === undefined ? undefined : segments[first];
+  if (!segment) throw new Error('Missing source scene for pose matching.');
+  return [
+    'Create one coherent creator still for the opening of scene ' + (first! + 1) + '.',
+    'Use the assigned source frame for pose and composition only. Preserve the canonical creator face, hair and identifying marks.',
+    segment.sourceStartSec !== undefined
+      ? 'Source scene begins at ' + segment.sourceStartSec + ' seconds.'
+      : '',
+    segment.startingPose ? 'Match this opening pose: ' + segment.startingPose : '',
+    segment.camera ? 'Match this camera framing and angle: ' + segment.camera : '',
+    segment.environment ? 'Match this environment: ' + segment.environment : '',
+    'Match body orientation, hand position, camera distance and visible background as closely as the evidence supports. Do not copy the source performer identity. Do not make a collage.',
+  ]
+    .filter(Boolean)
+    .join('\n');
+}

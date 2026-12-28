@@ -15,6 +15,7 @@ import {
   TELEGRAM_MAX_BYTES,
 } from './telegram-reference';
 import { analysisManifestSchema } from './telegram-video-analysis';
+import { anonymizeTelegramH3Video } from './telegram-face-anonymization';
 import { runReferenceAnalysis, readRemoteReferencePage, referenceWorkerStatus } from './ugc-video-processing';
 import { audit } from './audit';
 import { readAgentFileBytes } from './agent-file';
@@ -57,8 +58,7 @@ export function parseSocialVideoLink(text: string) {
   try {
     const url = new URL(candidate);
     const host = url.hostname.toLowerCase();
-    if (url.protocol !== 'https:' || !SOCIAL_VIDEO_HOSTS.has(host))
-      return { url: null, commandText: text };
+    if (url.protocol !== 'https:' || !SOCIAL_VIDEO_HOSTS.has(host)) return { url: null, commandText: text };
     return { url: url.toString(), commandText: text.replace(matches[0]!, ' ') };
   } catch {
     return { url: null, commandText: text };
@@ -807,12 +807,31 @@ async function prepare(db: Db, env: ServiceEnv, token: string, fetcher: Fetcher)
         throw conflict(
           'Reference is longer than the current 30-second production workflow. Long-video composition is not enabled.',
         );
+      // Only the exact owner-approved Ananya universal trigger uses protected motion.
+      // Analyze first, then anonymize. A tracking failure BLOCKS admission; raw video
+      // must never be substituted for the protected input without explicit opt-out.
+      const protectFace =
+        input.command === 'create ananya video' && env.processEnv.KEMOKEM_H3_FACE_ANONYMIZATION !== '0';
+      const protectedMotion = protectFace ? await anonymizeTelegramH3Video(bytes) : null;
       const imported = await importReferenceVideo(
         ctx,
         { rootId, brandId: input.brand_id!, fileName: 'telegram-reference.mp4', mime: 'video/mp4' },
         input.id,
         bytes,
       );
+      const protectedMedia = protectedMotion
+        ? await importReferenceVideo(
+            ctx,
+            {
+              rootId,
+              brandId: input.brand_id!,
+              fileName: 'telegram-motion-anonymized.mp4',
+              mime: 'video/mp4',
+            },
+            input.id,
+            protectedMotion.video,
+          )
+        : null;
       const style = await importBinaryMedia(
         ctx,
         { rootId, brandId: input.brand_id!, fileName: 'telegram-style.jpg', mime: 'image/jpeg' },
@@ -820,8 +839,21 @@ async function prepare(db: Db, env: ServiceEnv, token: string, fetcher: Fetcher)
         'IMAGE',
         await readFile(join(sheetFolder(env, input.id), 'style.jpg')),
       );
+      const protectedManifest = {
+        ...manifest,
+        ...(protectedMedia && protectedMotion
+          ? {
+              anonymizedMotion: {
+                motionFileId: protectedMedia.fileId,
+                mode: protectedMotion.report.mode,
+                coveragePercent: protectedMotion.report.coveragePercent,
+                expressionTimeline: protectedMotion.report.expressionTimeline,
+              },
+            }
+          : {}),
+      };
       await db.execute(
-        sql`update telegram_workflow_inputs set state='READY',telegram_file_id=null,source_url=null,manifest=${JSON.stringify(manifest)}::jsonb,source_file_id=${imported.fileId},source_image_id=${style.fileId},detail='Reference indexed and frame analysis ready.',updated_at=now() where id=${input.id}`,
+        sql`update telegram_workflow_inputs set state='READY',telegram_file_id=null,source_url=null,manifest=${JSON.stringify(protectedManifest)}::jsonb,source_file_id=${imported.fileId},source_image_id=${style.fileId},detail=${protectedMedia ? 'Ananya expression motion proxy indexed; original video kept only for analysis.' : 'Reference indexed and frame analysis ready.'},updated_at=now() where id=${input.id}`,
       );
     } else if (input.media_kind === 'IMAGE' || input.media_kind === 'AUDIO') {
       const rootId = z.uuid().parse(env.processEnv.AI_GATEWAY_CHATGPT_UPLOAD_ROOT_ID);

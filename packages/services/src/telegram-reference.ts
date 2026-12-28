@@ -33,6 +33,38 @@ export const sourceManifestSchema = z
     frameSeconds: z.array(z.number()).min(1).max(4),
     faceAnchorSecond: z.number().min(0).nullable().optional(),
     faceAnchorStatus: z.enum(['SELECTED', 'FALLBACK', 'UNAVAILABLE']).optional(),
+    // Video used by H3 in place of the original performer. The original file remains analysis-only.
+    anonymizedMotion: z
+      .object({
+        motionFileId: z.uuid(),
+        mode: z.literal('EXPRESSION_PROXY'),
+        coveragePercent: z.number().min(0).max(100),
+        expressionTimeline: z
+          .array(
+            z
+              .object({
+                second: z.number().nonnegative().max(31),
+                labels: z
+                  .array(
+                    z.enum([
+                      'BLINK',
+                      'SMILE',
+                      'MOUTH_OPEN',
+                      'BROW_RAISE',
+                      'BROW_FURROW',
+                      'EYES_WIDE',
+                      'PUCKER',
+                      'SQUINT',
+                    ]),
+                  )
+                  .max(8),
+              })
+              .strict(),
+          )
+          .max(360),
+      })
+      .strict()
+      .optional(),
     poseStatus: z.enum(['NOT_CONFIGURED', 'AVAILABLE', 'UNAVAILABLE']),
     pose: z.array(poseFrame).max(240).optional(),
   })

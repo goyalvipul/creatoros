@@ -1,0 +1,237 @@
+"""Fail-closed local face anonymizer for H3 motion conditioning.
+
+Face landmarks and expression blendshapes are extracted from the original video BEFORE
+painting over the face. The replacement video contains no unmasked detected face frames.
+The original remains the private analysis source, never the H3 motion file.
+"""
+import json
+import math
+import subprocess
+import sys
+
+import cv2
+import mediapipe as mp
+import numpy as np
+from mediapipe.tasks.python import BaseOptions
+from mediapipe.tasks.python.vision import (
+    FaceLandmarker,
+    FaceLandmarkerOptions,
+    RunningMode,
+)
+
+MAX_GAP_SECONDS = 0.70
+MAX_SECONDS = 31
+DETECTION_FPS = 20.0  # Capture short blinks without running expensive landmark inference at 60+ fps.
+LABELS = {
+    "eyeBlinkLeft": ("BLINK", 0.55),
+    "eyeBlinkRight": ("BLINK", 0.55),
+    "mouthSmileLeft": ("SMILE", 0.43),
+    "mouthSmileRight": ("SMILE", 0.43),
+    "jawOpen": ("MOUTH_OPEN", 0.38),
+    "browInnerUp": ("BROW_RAISE", 0.45),
+    "browDownLeft": ("BROW_FURROW", 0.50),
+    "browDownRight": ("BROW_FURROW", 0.50),
+    "eyeWideLeft": ("EYES_WIDE", 0.46),
+    "eyeWideRight": ("EYES_WIDE", 0.46),
+    "mouthPucker": ("PUCKER", 0.48),
+    "eyeSquintLeft": ("SQUINT", 0.55),
+    "eyeSquintRight": ("SQUINT", 0.55),
+}
+
+
+def face_box(landmarks, width, height):
+    xy = np.asarray([(p.x * width, p.y * height) for p in landmarks], dtype=np.float32)
+    left, top = xy.min(axis=0)
+    right, bottom = xy.max(axis=0)
+    w, h = max(1., right - left), max(1., bottom - top)
+    if w < 8 or h < 9:
+        raise ValueError("Face too small to anonymize reliably.")
+    # Protect entire facial region, including forehead, temples and jaw. Hair is
+    # deliberately not included in v1; H3 must still use canonical image identity.
+    return (float((left + right) / 2), float((top + bottom) / 2),
+            float(w * 0.83), float(h * 0.83))
+
+
+def expressions(blendshapes):
+    scores = {shape.category_name: shape.score for shape in blendshapes}
+    active = sorted({label for category, (label, threshold) in LABELS.items()
+                     if scores.get(category, 0) >= threshold})
+    return active
+
+
+def proxy(frame, box, labels):
+    cx, cy, rx, ry = box
+    x, y = round(cx), round(cy)
+    radius_x = max(8, round(rx))
+    radius_y = max(12, round(ry))
+    h, w = frame.shape[:2]
+    # Opaque, constant-colour face proxy avoids transferring the source person's
+    # eyes/nose/mouth texture or geometry; its shape follows head movement.
+    mask = np.zeros((h, w), dtype=np.uint8)
+    cv2.ellipse(mask, (x, y), (radius_x, radius_y), 0, 0, 360, 255, -1)
+    mask = cv2.GaussianBlur(mask, (0, 0), sigmaX=max(2, radius_x * 0.07))
+    alpha = mask.astype(np.float32)[:, :, None] / 255.0
+    neutral = np.full_like(frame, (137, 149, 162), dtype=np.uint8)
+    frame[:] = (frame.astype(np.float32) * (1 - alpha) +
+                neutral.astype(np.float32) * alpha).astype(np.uint8)
+
+    # Standardized expression guide: positions do NOT come from facial feature
+    # landmarks (identity). Only temporal blendshape states drive the shapes.
+    ink = (58, 64, 70)
+    lx, rx_eye = round(cx - rx * .32), round(cx + rx * .32)
+    eye_y = round(cy - ry * .16)
+    eye_h = max(1, round(ry * (.03 if "BLINK" in labels else
+                                   .14 if "EYES_WIDE" in labels else .075)))
+    for ex in (lx, rx_eye):
+        cv2.ellipse(frame, (ex, eye_y), (max(2, round(rx*.13)), eye_h),
+                    0, 0, 360, ink, -1)
+        brow_y = round(eye_y - ry * (.24 if "BROW_RAISE" in labels else .16))
+        brow_tilt = round(ry*.08) if "BROW_FURROW" in labels else 0
+        cv2.line(frame, (ex - round(rx*.15), brow_y + brow_tilt),
+                 (ex + round(rx*.15), brow_y - brow_tilt), ink,
+                 max(2, round(rx*.035)))
+    mouth_y = round(cy + ry*.39)
+    mouth_rx = max(3, round(rx * (.18 if "PUCKER" in labels else
+                                      .38 if "SMILE" in labels else .27)))
+    mouth_ry = max(2, round(ry * (.23 if "MOUTH_OPEN" in labels else
+                                      .09 if "SMILE" in labels else .035)))
+    cv2.ellipse(frame, (x, mouth_y), (mouth_rx, mouth_ry), 0, 0, 180 if "SMILE" in labels
+                and "MOUTH_OPEN" not in labels else 360, ink,
+                max(2, round(rx*.035)) if "MOUTH_OPEN" not in labels else -1)
+    return frame
+
+
+def main(source, target, model):
+    cv2.setNumThreads(1)
+    capture = cv2.VideoCapture(source)
+    if not capture.isOpened():
+        raise ValueError("Cannot decode reference video.")
+    fps = capture.get(cv2.CAP_PROP_FPS)
+    width = round(capture.get(cv2.CAP_PROP_FRAME_WIDTH))
+    height = round(capture.get(cv2.CAP_PROP_FRAME_HEIGHT))
+    if not math.isfinite(fps) or not 4 <= fps <= 120 or not 1 <= width <= 4096 or not 1 <= height <= 4096:
+        raise ValueError("Unsupported video frame rate or dimensions.")
+    options = FaceLandmarkerOptions(
+        base_options=BaseOptions(model_asset_path=model),
+        running_mode=RunningMode.VIDEO,
+        num_faces=2,
+        output_face_blendshapes=True,
+        min_face_detection_confidence=0.45,
+        min_face_presence_confidence=0.45,
+        min_tracking_confidence=0.45,
+    )
+    tracked = []
+    detections = 0
+    sampled_frames = 0
+    next_detection = 0.0
+    timeline = []
+    previous_state = None
+    last_record = -1.
+    index = 0
+    try:
+        with FaceLandmarker.create_from_options(options) as detector:
+            while True:
+                ok, frame = capture.read()
+                if not ok:
+                    break
+                second = index / fps
+                if second > MAX_SECONDS or index > MAX_SECONDS * 120:
+                    raise ValueError("Reference exceeds face preprocessing duration limit.")
+                if second + 1e-6 < next_detection:
+                    tracked.append(None)  # Filled from adjacent measured head positions below.
+                    index += 1
+                    continue
+                next_detection = second + 1.0 / DETECTION_FPS
+                sampled_frames += 1
+                scale = min(1.0, 640 / max(width, height))
+                small = cv2.resize(frame, (round(width * scale), round(height * scale))) if scale < 1 else frame
+                rgb = cv2.cvtColor(small, cv2.COLOR_BGR2RGB)
+                image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
+                result = detector.detect_for_video(image, max(0, round(second * 1000)))
+                if len(result.face_landmarks) > 1:
+                    raise ValueError("Multiple visible faces: cannot isolate the source performer safely.")
+                if result.face_landmarks:
+                    detections += 1
+                    box = face_box(result.face_landmarks[0], width, height)
+                    state = expressions(result.face_blendshapes[0] if result.face_blendshapes else [])
+                    if state != previous_state or second - last_record >= 0.7:
+                        timeline.append({"second": round(second, 3), "labels": state})
+                        last_record = second
+                        previous_state = state
+                    tracked.append((box, state))
+                else:
+                    tracked.append(None)
+                index += 1
+    finally:
+        capture.release()
+    if not tracked or not detections:
+        raise ValueError("No reliably trackable face; original video will NOT be passed to H3.")
+    # Interpolate across short occlusions/head turns, including at the opening.
+    known = [i for i, entry in enumerate(tracked) if entry is not None]
+    from bisect import bisect_left
+    for i, entry in enumerate(tracked):
+        if entry is not None:
+            continue
+        pos = bisect_left(known, i)
+        before = known[pos - 1] if pos > 0 else None
+        after = known[pos] if pos < len(known) else None
+        closest = min((j for j in (before, after) if j is not None), key=lambda j: abs(i-j))
+        if abs(i - closest) / fps > MAX_GAP_SECONDS:
+            raise ValueError("Face tracking gap too long; original video will NOT be passed to H3.")
+        box, state = tracked[closest]
+        if before is not None and after is not None and before != after:
+            # Expand across *both* observed head positions on an occluded interval:
+            # nearest-neighbour masking could expose the face during a fast turn.
+            first_box = tracked[before][0]
+            last_box = tracked[after][0]
+            fraction = (i - before) / (after - before)
+            box = (
+                first_box[0] + (last_box[0] - first_box[0]) * fraction,
+                first_box[1] + (last_box[1] - first_box[1]) * fraction,
+                max(first_box[2], last_box[2]) * 1.12 + abs(last_box[0] - first_box[0]) * .5,
+                max(first_box[3], last_box[3]) * 1.12 + abs(last_box[1] - first_box[1]) * .5,
+            )
+        tracked[i] = (box, state)
+    if len(timeline) > 360:
+        raise ValueError("Expression timeline exceeds resource budget.")
+    capture = cv2.VideoCapture(source)
+    process = subprocess.Popen(
+        ["ffmpeg", "-nostdin", "-v", "error", "-y",
+         "-f", "rawvideo", "-pix_fmt", "bgr24", "-s:v", f"{width}x{height}",
+         "-r", str(fps), "-i", "pipe:0", "-i", source,
+         "-map", "0:v:0", "-map", "1:a:0?", "-c:v", "libx264",
+         "-preset", "veryfast", "-crf", "24", "-pix_fmt", "yuv420p",
+         "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", target],
+        stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
+    try:
+        for box, state in tracked:
+            ok, frame = capture.read()
+            if not ok:
+                raise ValueError("Video frame count changed between analysis and anonymization.")
+            rendered = proxy(frame, box, state)
+            process.stdin.write(rendered.tobytes())
+        process.stdin.close()
+        if process.wait(timeout=90) != 0:
+            raise ValueError("Face-anonymized MP4 encoding failed.")
+    except Exception:
+        process.kill()
+        process.wait()
+        raise
+    finally:
+        capture.release()
+    print(json.dumps({
+        "mode": "EXPRESSION_PROXY",
+        "trackedFrames": len(tracked),
+        "detectedFrames": detections,
+        "coveragePercent": round(100 * detections / sampled_frames, 1),
+        "expressionTimeline": timeline,
+    }, allow_nan=False))
+
+
+if __name__ == "__main__":
+    try:
+        main(*sys.argv[1:4])
+    except Exception as error:
+        print(f"Ananya face anonymization: {error}", file=sys.stderr)
+        sys.exit(1)

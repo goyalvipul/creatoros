@@ -8,6 +8,7 @@ import {
 import { applySeoDrafts, seoEvidenceInstructions } from './project-seo-data';
 import { canRerunFromStart } from './workflow-rerun-policy';
 import { sourceManifestSchema } from './telegram-reference';
+import { h3ExpressionTiming, h3TelegramMotionId } from './telegram-face-anonymization';
 import { verifyReferenceImage } from './reference-image';
 import { effectiveCreatorProduction, resolveCreatorProduction } from './creator-identity';
 import type { CreatorProductionDefaults } from './creator-production-defaults';
@@ -149,6 +150,7 @@ type Snapshot = {
     candidateCuts: number[];
     sourceFileId: string;
     sourceImageId: string;
+    anonymizedMotion?: NonNullable<import('./telegram-reference').SourceManifest['anonymizedMotion']>;
   };
   dependencyWait?: { stage: string; reason: string; since: number };
 };
@@ -793,6 +795,7 @@ export async function startAgentRun(
           candidateCuts: m.candidateCuts,
           sourceFileId: input.source_file_id,
           sourceImageId: input.source_image_id,
+          anonymizedMotion: m.anonymizedMotion,
         };
       }
     }
@@ -2227,7 +2230,18 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
         segments: plan.segments.map((s, index) => ({
           ...s,
           prompt: r.snapshot.telegramSource
-            ? telegramH3Prompt(sceneDetails(s, index), new Set(refs).size)
+            ? telegramH3Prompt(
+                // Timed expression instructions precede the generic scene description
+                // so H3's prompt truncation cannot discard this critical evidence.
+                (r.snapshot.telegramSource.anonymizedMotion
+                  ? h3ExpressionTiming(
+                      r.snapshot.telegramSource.anonymizedMotion.expressionTimeline,
+                      s.sourceStartSec ?? 0,
+                      s.sourceEndSec ?? s.durationSec,
+                    ) + '\n\n'
+                  : '') + sceneDetails(s, index),
+                new Set(refs).size,
+              )
             : sceneDetails(s, index),
           taskMode: 'ref',
           refImageSize: 'max',
@@ -2240,7 +2254,9 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
           audioUseSec: audio ? s.durationSec : null,
           audioUploadName: null,
           audioUploadWorkerId: null,
-          videoFileId: r.snapshot.telegramSource?.sourceFileId ?? null,
+          // Protected new Ananya runs must use the indexed anonymized motion file.
+          // Pre-existing snapshots retain their historical source path.
+          videoFileId: r.snapshot.telegramSource ? h3TelegramMotionId(r.snapshot.telegramSource) : null,
           videoUploadName: null,
           videoUploadWorkerId: null,
           videoTrim: !!r.snapshot.telegramSource,

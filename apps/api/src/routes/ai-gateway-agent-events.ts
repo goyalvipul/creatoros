@@ -307,11 +307,17 @@ export function registerAgentEvents(
               : (() => {
                   throw forbidden('Frame review is not assigned.');
                 })();
+    if (!result || typeof result !== 'object' || Array.isArray(result))
+      throw conflict('Frame evidence response unavailable.');
     await withAgentTask(a, p.principal, p.requestId, async (db, t) => {
       assertAgentClaim(t, p.claimToken);
       await db.execute(sql`update agent_tasks set frames_retrieved=true where id=${t.id}`);
     });
-    return envelope(req, result);
+    return envelope(req, {
+      ...result,
+      evidenceNote:
+        'Frame second identifies the assigned slot. actualSecond, when present, is the extracted timestamp after EOF adjustment. Cite actualSecond in evidence; never claim unobserved motion. Keep assigned frameSeconds in the task result.',
+    });
   });
   // Native binary media remains on the existing importer. Only the task's reserved ID,
   // project, creator and dedicated root may be used here. No arbitrary tool invocation.

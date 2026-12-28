@@ -1,3 +1,4 @@
+import { extractVideoFrame } from './video-frame';
 import { createHash, randomUUID } from 'node:crypto';
 import { sql, type Executor } from '@creatoros/db';
 import { mkdir, mkdtemp, readFile, writeFile, rm, rename, stat } from 'node:fs/promises';
@@ -67,49 +68,38 @@ export async function prepareSeoEvidence(
       (
         await exec(
           'ffprobe',
-          ['-v', 'error', ...io, '-show_entries', 'format=duration:stream=codec_type', '-of', 'json', input],
+          [
+            '-v',
+            'error',
+            ...io,
+            '-show_entries',
+            'format=duration:stream=codec_type,duration',
+            '-of',
+            'json',
+            input,
+          ],
           { timeout: 30_000, maxBuffer: 64 * 1024 },
         )
       ).stdout,
-    ) as { format?: { duration?: string }; streams?: { codec_type: string }[] };
+    ) as { format?: { duration?: string }; streams?: { codec_type: string; duration?: string }[] };
     if (!probe.streams?.some((s) => s.codec_type === 'video')) throw Error('No video stream.');
-    const duration = Number(probe.format?.duration);
+    const streamDuration = Number(probe.streams?.find((stream) => stream.codec_type === 'video')?.duration);
+    const duration =
+      Number.isFinite(streamDuration) && streamDuration > 0 ? streamDuration : Number(probe.format?.duration);
     const sampleSeconds = seoSampleTimes(duration);
     await onProgress?.('Extracting visual evidence and analyzing audio in parallel');
     const visual = async () => {
       for (const [i, sec] of sampleSeconds.entries()) {
         const dest = join(dir, 'cell-' + String(i).padStart(2, '0') + '.jpg');
-        const extract = (at: number) =>
-          exec(
-            ffmpeg,
-            [
-              '-nostdin',
-              '-v',
-              'error',
-              '-y',
-              '-threads',
-              '1',
-              ...io,
-              '-ss',
-              String(at),
-              '-i',
-              input,
-              '-frames:v',
-              '1',
-              '-vf',
-              'scale=320:320:force_original_aspect_ratio=decrease,pad=320:320:(ow-iw)/2:(oh-ih)/2',
-              '-q:v',
-              '4',
-              dest,
-            ],
-            { timeout: 30_000, maxBuffer: 64 * 1024 },
-          );
-        await extract(sec);
-        if (!(await stat(dest).catch(() => null))?.size) {
-          const earlier = i === 0 ? 0 : sampleSeconds[i - 1]!;
-          await extract(earlier);
-          sampleSeconds[i] = earlier;
-        }
+        const { actualSecond } = await extractVideoFrame(
+          input,
+          dest,
+          sec,
+          duration,
+          'scale=320:320:force_original_aspect_ratio=decrease,pad=320:320:(ow-iw)/2:(oh-ih)/2',
+          ffmpeg,
+        );
+        sampleSeconds[i] = actualSecond;
       }
       await exec(
         ffmpeg,

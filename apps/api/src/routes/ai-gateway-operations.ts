@@ -41,6 +41,8 @@ import {
   getSocialThread,
   replyToThread,
   gatewayMediaBytes,
+  videoFrameDuration,
+  extractVideoFrame,
   referenceImage,
   workerQueue,
   startProductionRun,
@@ -110,10 +112,7 @@ import { prepareBinaryUpload, binaryUploadSchema } from './ai-gateway-binary';
 import { readFile, mkdtemp, rm, writeFile, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
 
-const exec = promisify(execFile);
 const uuid = z.uuid();
 const empty = z.object({}).strict();
 const id = z.object({ id: uuid }).strict();
@@ -247,40 +246,20 @@ async function keyframes(ctx: Ctx, p: { id: string; seconds: number[] }) {
   const dir = await mkdtemp(join(tmpdir(), 'kk-gateway-'));
   try {
     await writeFile(join(dir, 'input'), await gatewayMediaBytes(ctx, p.id, 'VIDEO', 64 * 1024 * 1024));
+    const input = join(dir, 'input');
+    const duration = await videoFrameDuration(input);
     const frames = [];
     for (const second of p.seconds) {
-      const out = join(dir, 'frame.jpg');
-      await exec(
-        'ffmpeg',
-        [
-          '-nostdin',
-          '-v',
-          'error',
-          '-y',
-          '-threads',
-          '1',
-          '-protocol_whitelist',
-          'file,pipe',
-          '-format_whitelist',
-          'mov,matroska,avi,mpegts,mpeg,flv',
-          '-ss',
-          String(second),
-          '-i',
-          join(dir, 'input'),
-          '-frames:v',
-          '1',
-          '-vf',
-          'scale=640:640:force_original_aspect_ratio=decrease',
-          '-q:v',
-          '5',
-          out,
-        ],
-        { timeout: 15000, maxBuffer: 65536 },
+      const { bytes, actualSecond } = await extractVideoFrame(
+        input,
+        join(dir, 'frame.jpg'),
+        second,
+        duration,
+        'scale=640:640:force_original_aspect_ratio=decrease',
+        ctx.env.processEnv.UGC_FFMPEG || 'ffmpeg',
       );
-      const bytes = await readFile(out);
       if (bytes.length > 300000) throw badRequest('Frame exceeds limit.');
-      frames.push({ second, mime: 'image/jpeg', base64: bytes.toString('base64') });
-      await rm(out);
+      frames.push({ second, actualSecond, mime: 'image/jpeg', base64: bytes.toString('base64') });
     }
     return { frames };
   } finally {

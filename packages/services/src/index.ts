@@ -148,3 +148,5 @@ export * from './telegram-video-analysis';
 export * from './project-seo';
 
 export * from './seo-video-evidence';
+
+export { videoFrameDuration, extractVideoFrame } from './video-frame';

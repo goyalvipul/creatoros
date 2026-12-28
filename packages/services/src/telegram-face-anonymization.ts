@@ -83,7 +83,7 @@ export function h3ExpressionTiming(samples: ExpressionSample[], start: number, e
       )
       .join('; ') +
     '. Transfer the timing and emotion to the canonical creator, NEVER the source facial shape. ' +
-    'The reference video face is deliberately replaced by an expression proxy; do not render that proxy.'
+    'The reference video FULL HEAD AND HAIR are deliberately replaced by an expression proxy; do not render that proxy or use source hairstyle.'
   );
 }
 

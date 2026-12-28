@@ -1,4 +1,4 @@
-# Ananya: anonymized H3 motion reference (experimental)
+# Creator replacement: head-and-hair-anonymized H3 motion reference (experimental)
 
 ## Goal
 
@@ -6,7 +6,7 @@ Preserve a reference performance's **body motion and expression timing** without
 
 ## Scope
 
-Only the exact enabled Telegram trigger `create ananya video` (the universal Ananya Agent Studio workflow) is changed. The older `create ananya workout video` and unrelated creators are unchanged. New source uploads only; existing runs keep their historical snapshots.
+The exact enabled Telegram triggers `create ananya video` and `create mehak video` use the head proxy. This does not create a Mehak trigger or change unrelated/legacy triggers; Mehak must already have the exact enabled video trigger. The older `create ananya workout video` remains unchanged. New source uploads only; existing runs keep their historical snapshots.
 
 ## Machine and tools
 
@@ -18,7 +18,7 @@ Only the exact enabled Telegram trigger `create ananya video` (the universal Ana
 
 1. The original MP4 is downloaded and analyzed as today (contact sheets, scene cuts, original expression evidence).
 2. Before any face obfuscation, MediaPipe tracks the face and saves time-labelled blendshape states (blink, smile, mouth opening, raised/furrowed brows, eye widening, pucker and squint).
-3. Python decodes the source again and paints an opaque **generic face proxy** over each facial region. Its generic eye/mouth drawings respond to measured expression states; the actual source's eye, nose and mouth texture/geometry is never used for the proxy. The body, gesture speed, head trajectory, framing and source audio remain.
+3. Python decodes the source again and paints an opaque **generic full-head/hair-envelope proxy** estimated from the facial landmarks. Its generic eye/mouth drawings respond to measured expression states; the actual source's eye, nose and mouth texture/geometry is never used for the proxy. The body, gesture speed, head trajectory, framing and source audio remain.
 4. On missing detections, the tracker reuses nearby landmarks for at most 0.70s. Untrackable frames, multiple faces, missing models or encoder errors **block** that Telegram input instead of silently sending the raw source to H3.
 5. The original and anonymized MP4s are imported as **separate indexed files**. The original remains available for planning/analysis; the anonymized file ID and expression timeline are saved in the immutable run input manifest.
 6. Ananya's canonical identity and the approved scene image remain H3's picture references. H3's `videoFileId` is switched **only** to the anonymized MP4. Timed expression cues are added relative to each H3 segment's source start.
@@ -49,3 +49,7 @@ Set `KEMOKEM_H3_FACE_ANONYMIZATION=0` and redeploy the worker to test the previo
 - Running MediaPipe on Guardobox uses CPU and memory. Do not concurrently run heavy analysis jobs on this small host during initial testing.
 - Source hair, skin outside the face mask and body shape remain in the reference video. Further identity leakage may require a larger head mask or masked-motion conditioning if this test is insufficient.
 - Nothing is automatically published; the owner still reviews the video and publishing assets.
+
+## Hair expansion and limits
+
+The landmark-derived masking region extends above the forehead to cover the crown and beyond the cheeks to cover ears and side hair; it uses an almost hard edge to prevent source texture blending. The ellipse moves with tracked head position. Timestamped expressions are extracted before any masking. Hair extending down onto shoulders or torso cannot be reliably removed without hair segmentation; those clips require visual source-proxy QA before rendering. The Mehak branch is opt-in only for an already configured `create mehak video` trigger. Creator-specific prompt contracts are derived only from the protected manifest (not free-form source text). Never substitute raw source video after a protected preprocessing failure.

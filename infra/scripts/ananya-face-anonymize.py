@@ -1,7 +1,7 @@
-"""Fail-closed local face anonymizer for H3 motion conditioning.
+"""Fail-closed full-head appearance anonymizer for H3 motion conditioning.
 
 Face landmarks and expression blendshapes are extracted from the original video BEFORE
-painting over the face. The replacement video contains no unmasked detected face frames.
+painting over the full head and estimated hair region. Motion and expression timing survive.
 The original remains the private analysis source, never the H3 motion file.
 """
 import json
@@ -46,10 +46,14 @@ def face_box(landmarks, width, height):
     w, h = max(1., right - left), max(1., bottom - top)
     if w < 8 or h < 9:
         raise ValueError("Face too small to anonymize reliably.")
-    # Protect entire facial region, including forehead, temples and jaw. Hair is
-    # deliberately not included in v1; H3 must still use canonical image identity.
-    return (float((left + right) / 2), float((top + bottom) / 2),
-            float(w * 0.83), float(h * 0.83))
+    # Approximate a full hair/head envelope from the face landmarks: crown above
+    # forehead, ears and side hair outside cheeks, chin and a short neck margin.
+    # No source hair texture or head silhouette should remain near the face.
+    # Hair cascading onto the shoulders can fall outside this conservative
+    # envelope; a separate semantic hair segmenter is needed for that case.
+    cx = float((left + right) / 2)
+    cy = float((top + bottom) / 2 - h * 0.34)
+    return (cx, cy, float(w * 1.25), float(h * 1.37))
 
 
 def expressions(blendshapes):
@@ -65,11 +69,13 @@ def proxy(frame, box, labels):
     radius_x = max(8, round(rx))
     radius_y = max(12, round(ry))
     h, w = frame.shape[:2]
-    # Opaque, constant-colour face proxy avoids transferring the source person's
-    # eyes/nose/mouth texture or geometry; its shape follows head movement.
+    # Opaque neutral head proxy removes source forehead, face and visible crown.
+    # The tracked ellipse still follows head movement. No source identity pixels
+    # are intentionally retained within the interior of the mask.
     mask = np.zeros((h, w), dtype=np.uint8)
     cv2.ellipse(mask, (x, y), (radius_x, radius_y), 0, 0, 360, 255, -1)
-    mask = cv2.GaussianBlur(mask, (0, 0), sigmaX=max(2, radius_x * 0.07))
+    # Very narrow antialias band: broad feathering would leak original hair.
+    mask = cv2.GaussianBlur(mask, (3, 3), sigmaX=0.55)
     alpha = mask.astype(np.float32)[:, :, None] / 255.0
     neutral = np.full_like(frame, (137, 149, 162), dtype=np.uint8)
     frame[:] = (frame.astype(np.float32) * (1 - alpha) +
@@ -233,5 +239,5 @@ if __name__ == "__main__":
     try:
         main(*sys.argv[1:4])
     except Exception as error:
-        print(f"Ananya face anonymization: {error}", file=sys.stderr)
+        print(f"Creator head anonymization: {error}", file=sys.stderr)
         sys.exit(1)

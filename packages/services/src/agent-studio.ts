@@ -2,6 +2,7 @@ import {
   telegramScenePoseDirection,
   telegramH3ImageIds,
   telegramH3Prompt,
+  creatorAppearanceContract,
   telegramQAReferenceIds,
   telegramQAFrameSeconds,
 } from './h3-reference-policy';
@@ -1307,6 +1308,7 @@ async function sceneAssets(ctx: Ctx, r: Run, prepare: boolean): Promise<Prepared
           taskInstructions(c, null, 'IMAGE_GENERATION'),
           c.workflow === 'LTX_SHORT' && ltxSceneBrief(c),
           sceneReferenceDirection(r),
+          creatorAppearanceContract(r.snapshot.telegramSource?.anonymizedMotion?.creator ?? null),
           'Asset role: ' + asset.role,
           'Required for scene(s): ' + asset.segmentIndexes.map((i) => i + 1).join(', '),
           plan.styleBrief && 'Observed style only: ' + plan.styleBrief,
@@ -2241,6 +2243,7 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
                     ) + '\n\n'
                   : '') + sceneDetails(s, index),
                 new Set(refs).size,
+                r.snapshot.telegramSource.anonymizedMotion?.creator ?? null,
               )
             : sceneDetails(s, index),
           taskMode: 'ref',

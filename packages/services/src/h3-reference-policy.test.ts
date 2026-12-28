@@ -3,6 +3,7 @@ import {
   telegramScenePoseDirection,
   telegramH3ImageIds,
   telegramH3Prompt,
+  creatorAppearanceContract,
   telegramQAFrameSeconds,
   telegramQAReferenceIds,
 } from './h3-reference-policy';
@@ -72,5 +73,15 @@ describe('Telegram scene pose direction', () => {
   });
   it('rejects an unassigned scene', () => {
     expect(() => telegramScenePoseDirection([], [0])).toThrow('Missing source scene');
+  });
+});
+
+describe('creator appearance contracts', () => {
+  it('locks Ananya hair and neck tattoo, and Mehak hair and temple/chest tattoos', () => {
+    expect(telegramH3Prompt('perform a dance', 1, 'ANANYA')).toContain('tight curls');
+    expect(creatorAppearanceContract('ANANYA')).toContain('coiled-snake-and-leaves');
+    expect(telegramH3Prompt('perform a dance', 1, 'MEHAK')).toContain('temple tattoo');
+    expect(creatorAppearanceContract('MEHAK')).toContain('upper chest');
+    expect(telegramH3Prompt('move', 1)).not.toContain('ANANYA');
   });
 });

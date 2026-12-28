@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { h3ExpressionTiming, h3TelegramMotionId } from './telegram-face-anonymization';
 import { sourceManifestSchema } from './telegram-reference';
+import { protectedCreatorFromCommand } from './telegram-workflows';
 
 const ID_A = '11111111-1111-4111-8111-111111111111';
 const ID_B = '22222222-2222-4222-8222-222222222222';
@@ -72,5 +73,14 @@ describe('Ananya H3 expression-preserving video anonymization', () => {
         },
       }).success,
     ).toBe(false);
+  });
+});
+
+describe('creator protected Telegram commands', () => {
+  it('protects only exact Ananya and Mehak creator replacement commands', () => {
+    expect(protectedCreatorFromCommand('create ananya video')).toBe('ANANYA');
+    expect(protectedCreatorFromCommand('create mehak video')).toBe('MEHAK');
+    expect(protectedCreatorFromCommand('create ananya workout video')).toBeNull();
+    expect(protectedCreatorFromCommand('create my video')).toBeNull();
   });
 });

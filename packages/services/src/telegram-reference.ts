@@ -36,6 +36,7 @@ export const sourceManifestSchema = z
     // Video used by H3 in place of the original performer. The original file remains analysis-only.
     anonymizedMotion: z
       .object({
+        creator: z.enum(['ANANYA', 'MEHAK']).optional(),
         motionFileId: z.uuid(),
         mode: z.literal('EXPRESSION_PROXY'),
         coveragePercent: z.number().min(0).max(100),

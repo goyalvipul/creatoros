@@ -3,12 +3,26 @@ export function telegramH3ImageIds(canonical: string[], scenes: string[], source
   return [...new Set([...canonical, ...scenes])].filter((id) => id !== sourceImageId);
 }
 
-export function telegramH3Prompt(prompt: string, canonicalCount: number) {
+export type CreatorAppearance = 'ANANYA' | 'MEHAK' | null;
+
+/** Text reinforces actual approved images; never infer tattoos from source motion. */
+export function creatorAppearanceContract(creator: CreatorAppearance) {
+  if (creator === 'ANANYA')
+    return 'CREATOR APPEARANCE LOCK — ANANYA: Preserve the approved Ananya facial identity, naturally voluminous long dark-brown tight curls with realistic individually moving strands, and the exact fine-line coiled-snake-and-leaves tattoo on her LEFT neck below the jaw (viewer right). Never adopt the source hairstyle, hairline, straight hair, neck marks or skin markings. Do not invent a tattoo when its position is obscured by pose or curls.';
+  if (creator === 'MEHAK')
+    return 'CREATOR APPEARANCE LOCK — MEHAK: Preserve the approved Mehak facial identity, long realistic wavy/curly dark-brown hair with caramel-blonde highlights, the small ornamental temple tattoo and the approved Nordic geometric tattoos on the neck and upper chest. Match actual reference placement and shape; do not copy the source hair, hairline, tattoos or accessories. Tattoos may be occluded by hair or wardrobe; do not move or invent them.';
+  return '';
+}
+
+export function telegramH3Prompt(prompt: string, canonicalCount: number, creator: CreatorAppearance = null) {
   return (
     `REFERENCE AUTHORITY: The first ${canonicalCount} picture(s) are canonical creator identity; remaining pictures are approved creator scene/wardrobe/setting and opening pose. ` +
     'The attached reference VIDEO is motion guidance only: reproduce the action timing, speed, camera motion, pose, gaze, facial expression changes (eyes, brows, mouth), breathing and visible exertion. ' +
     'Never adopt the source performer’s identity, face, hair, tattoos or wardrobe, including at the opening frame and every cut. Render the canonical creator throughout, even when the source face is initially hidden or turned away. ' +
+    'The motion-video head is intentionally replaced with an opaque generic proxy, INCLUDING its hair region. Never reproduce this proxy. Take creator hair, hairline, tattoos and skin details ONLY from the canonical creator and approved scene pictures. ' +
     'Use natural real-time movement and reference pacing, not artificial slow motion, frozen poses or an expressionless face. Match the reference’s actual expression and effort without copying the performer’s facial features.\n\n' +
+    creatorAppearanceContract(creator) +
+    '\n\n' +
     prompt
   ).slice(0, 6000);
 }

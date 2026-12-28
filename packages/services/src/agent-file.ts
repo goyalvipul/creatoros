@@ -44,12 +44,9 @@ export async function openAgentFile(
   if (!f) throw new AppError(404, 'NOT_FOUND', 'File not found');
   if (f.rootState === 'RETIRED' || f.availability === 'PERMISSION_DENIED')
     throw new AppError(403, 'FILE_ACCESS_DENIED', 'Storage access is disabled for this file.');
-  if (f.deviceState !== 'ONLINE' || f.rootState === 'UNREACHABLE')
-    throw new AppError(
-      503,
-      'DEVICE_OFFLINE',
-      'The machine that holds this file is offline right now. It is not missing; publish again when it is back.',
-    );
+  // Heartbeat state is a snapshot, not proof that the signed storage endpoint
+  // is unreachable. Try the authenticated scanner before declaring failure.
+  // Retired roots and permission-denied originals remain blocked above.
   if (['CONFIRMED_MISSING', 'MISSING_CANDIDATE'].includes(f.availability))
     throw new AppError(410, 'FILE_MISSING', 'This file was not found on its machine during the last scan.');
   const key = await getDeviceSigningKey(env, f.deviceId, db);

@@ -10,7 +10,7 @@ import { applySeoDrafts, seoEvidenceInstructions } from './project-seo-data';
 import { canRerunFromStart } from './workflow-rerun-policy';
 import { sourceManifestSchema } from './telegram-reference';
 import { h3ExpressionTiming, h3TelegramMotionId } from './telegram-face-anonymization';
-import { defaultSourceAudioFileId } from './telegram-source-audio';
+import { defaultSourceAudioFileId, sourceAudioDurationAdequate } from './telegram-source-audio';
 import { verifyReferenceImage } from './reference-image';
 import { effectiveCreatorProduction, resolveCreatorProduction } from './creator-identity';
 import type { CreatorProductionDefaults } from './creator-production-defaults';
@@ -339,6 +339,7 @@ async function verifyCreatorAudio(
   c: AgentConfig,
   a: { audioFileId: string; audioStartSec: number },
   projectId?: string,
+  allowSourceRounding = false,
 ) {
   const [audio] = rows<{ duration: number | null }>(
     await ctx.db.execute(sql`
@@ -349,8 +350,17 @@ async function verifyCreatorAudio(
   where f.id=${a.audioFileId} and f.org_id=${ctx.orgId} and b.brand_id=${c.brandId} and not b.is_archived and (${projectId ?? null}::uuid is null or b.project_id=${projectId ?? null}::uuid)
   and f.archived_at is null and f.availability='AVAILABLE' and f.file_type='AUDIO' and f.size>0 limit 1`),
   );
-  if (!audio?.duration || audio.duration / 1000 < a.audioStartSec + c.durationSec)
-    throw badRequest('Choose verified creator audio with sufficient measured duration.');
+  const seconds = (audio?.duration ?? 0) / 1000;
+  const required = a.audioStartSec + c.durationSec;
+  if (
+    !seconds ||
+    (allowSourceRounding ? !sourceAudioDurationAdequate(seconds, required) : seconds < required)
+  )
+    throw badRequest(
+      allowSourceRounding
+        ? 'Reference-video soundtrack is shorter than the requested H3 duration beyond safe rounding tolerance.'
+        : 'Choose verified creator audio with sufficient measured duration.',
+    );
 }
 /** Validate an imported draft without creating a definition, revision, reservation or run. */
 export async function previewAgentDefinition(ctx: Ctx, raw: unknown) {
@@ -2216,7 +2226,14 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
       const audio = h3RunAudio(r);
       if ((c.h3Audio || c.referenceAudio || c.referenceFromResearch || c.ttsAudio) && !audio)
         throw conflict('Audio preparation is incomplete.');
-      if (audio) await verifyCreatorAudio(ctx, c, audio, c.ttsAudio ? r.project_id! : undefined);
+      if (audio)
+        await verifyCreatorAudio(
+          ctx,
+          c,
+          audio,
+          c.ttsAudio ? r.project_id! : undefined,
+          r.snapshot.telegramSource?.sourceAudioFileId === audio.audioFileId,
+        );
       // Preserve project creation/audit and existing production plan idempotency. No billable fallback.
       await ctx.db.execute(
         sql`update creative_projects set title=${plan.title},brief=${plan.brief},updated_at=now() where id=${r.project_id} and org_id=${r.org_id} and stage='DRAFT'`,

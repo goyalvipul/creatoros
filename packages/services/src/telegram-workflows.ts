@@ -16,6 +16,7 @@ import {
 } from './telegram-reference';
 import { analysisManifestSchema } from './telegram-video-analysis';
 import { anonymizeTelegramH3Video } from './telegram-face-anonymization';
+import { extractTelegramSourceAudio } from './telegram-source-audio';
 import { runReferenceAnalysis, readRemoteReferencePage, referenceWorkerStatus } from './ugc-video-processing';
 import { audit } from './audit';
 import { readAgentFileBytes } from './agent-file';
@@ -820,6 +821,9 @@ async function prepare(db: Db, env: ServiceEnv, token: string, fetcher: Fetcher)
       const protectedCreator = protectedCreatorFromCommand(input.command);
       const protectHead = !!protectedCreator && env.processEnv.KEMOKEM_H3_FACE_ANONYMIZATION !== '0';
       const protectedMotion = protectHead ? await anonymizeTelegramH3Video(bytes) : null;
+      // Extract ORIGINAL soundtrack (not generated H3 sound) only for protected
+      // creator replacement. Input trigger already requires rights confirmation.
+      const sourceAudio = protectHead ? await extractTelegramSourceAudio(bytes, manifest.duration) : null;
       const imported = await importReferenceVideo(
         ctx,
         { rootId, brandId: input.brand_id!, fileName: 'telegram-reference.mp4', mime: 'video/mp4' },
@@ -839,6 +843,15 @@ async function prepare(db: Db, env: ServiceEnv, token: string, fetcher: Fetcher)
             protectedMotion.video,
           )
         : null;
+      const importedAudio = sourceAudio
+        ? await importBinaryMedia(
+            ctx,
+            { rootId, brandId: input.brand_id!, fileName: 'telegram-source-audio.mp3', mime: 'audio/mpeg' },
+            input.id,
+            'AUDIO',
+            sourceAudio,
+          )
+        : null;
       const style = await importBinaryMedia(
         ctx,
         { rootId, brandId: input.brand_id!, fileName: 'telegram-style.jpg', mime: 'image/jpeg' },
@@ -848,6 +861,7 @@ async function prepare(db: Db, env: ServiceEnv, token: string, fetcher: Fetcher)
       );
       const protectedManifest = {
         ...manifest,
+        ...(importedAudio ? { sourceAudioFileId: importedAudio.fileId } : {}),
         ...(protectedMedia && protectedMotion
           ? {
               anonymizedMotion: {

@@ -33,6 +33,9 @@ export const sourceManifestSchema = z
     frameSeconds: z.array(z.number()).min(1).max(4),
     faceAnchorSecond: z.number().min(0).nullable().optional(),
     faceAnchorStatus: z.enum(['SELECTED', 'FALLBACK', 'UNAVAILABLE']).optional(),
+    // Original soundtrack extracted and indexed separately for H3's locked audio
+    // track. Absent if source is silent; no artificial soundtrack is uploaded.
+    sourceAudioFileId: z.uuid().optional(),
     // Video used by H3 in place of the original performer. The original file remains analysis-only.
     anonymizedMotion: z
       .object({

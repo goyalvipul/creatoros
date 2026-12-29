@@ -18,6 +18,23 @@ import { badRequest, conflict, notFound, type Ctx } from './types';
 
 const rows = <T>(r: unknown) => (r as { rows: T[] }).rows;
 export const productionFinalizeSchema = z.object({ jobId: z.uuid(), fileId: z.uuid() }).strict();
+/** Only a signed-in owner's exact successful-output disposition can replace
+ * semantic review eligibility. It does not override storage or render checks. */
+export function ownerPublishingApproval(raw: unknown, jobId: string, fileId: string) {
+  const parsed = z
+    .object({
+      status: z.literal('ACCEPTED_FOR_PUBLISHING'),
+      jobId: z.uuid(),
+      fileId: z.uuid(),
+      acceptedBy: z.uuid(),
+      acceptedAt: z.string().datetime(),
+      seoSkipped: z.literal(false),
+      publicationCreated: z.literal(false),
+    })
+    .safeParse(raw);
+  return parsed.success && parsed.data.jobId === jobId && parsed.data.fileId === fileId;
+}
+
 export const productionQualityReportSchema = productionFinalizeSchema
   .extend({
     assessment: qualityReportSchema,
@@ -289,8 +306,16 @@ export async function submitChatGPTQualityReport(ctx: Ctx, input: Report) {
 async function inspectReadiness(ctx: Ctx, o: Output) {
   const missing: string[] = [];
   const report = o.settings.qualityReport as Stored | undefined;
-  const review = reviewEligibility(report);
-  if (!matches(o, report) || !review.eligible) missing.push('QUALITY_REPORT_ELIGIBLE');
+  const accepted = ownerPublishingApproval(o.settings.ownerDisposition, o.jobId, o.fileId);
+  const reviewed = reviewEligibility(report);
+  const review = accepted
+    ? {
+        eligible: true,
+        humanReviewRequired: true,
+        unresolvedChecks: ['OWNER_ACCEPTED_VISUAL_REVIEW', ...reviewed.unresolvedChecks],
+      }
+    : reviewed;
+  if ((!matches(o, report) || !review.eligible) && !accepted) missing.push('QUALITY_REPORT_ELIGIBLE');
   if (
     o.settings.dispatchPaused === true ||
     o.settings.productionStopped === true ||

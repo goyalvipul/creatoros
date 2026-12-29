@@ -1200,7 +1200,6 @@ function Assets({ onOpen }: { onOpen: (id: string) => void }) {
   const [q, setQ] = useState('');
   const [kind, setKind] = useState<(typeof ASSET_CATS)[number]['id']>('VIDEO');
   const [deviceId, setDeviceId] = useState('');
-  const [assetLayout, setAssetLayout] = useState<'gallery' | 'list'>('gallery');
   const machines = useApi<{ id: string; name: string }[]>('/assets/machines');
   const assets = useApi<any[]>('/assets', {
     query: { q: q || undefined, kind, deviceId: deviceId || undefined, limit: 200 },
@@ -1247,24 +1246,6 @@ function Assets({ onOpen }: { onOpen: (id: string) => void }) {
           <Plus className="size-4" /> New asset
         </Button>
       </div>
-      {(kind === 'IMAGE' || kind === 'VIDEO') && (
-        <div className="mb-3 flex justify-end gap-1" role="group" aria-label="Asset layout">
-          <Button
-            size="sm"
-            variant={assetLayout === 'gallery' ? 'primary' : 'ghost'}
-            onClick={() => setAssetLayout('gallery')}
-          >
-            Gallery
-          </Button>
-          <Button
-            size="sm"
-            variant={assetLayout === 'list' ? 'primary' : 'ghost'}
-            onClick={() => setAssetLayout('list')}
-          >
-            List
-          </Button>
-        </div>
-      )}
       <Async
         res={assets}
         empty={
@@ -1274,79 +1255,38 @@ function Assets({ onOpen }: { onOpen: (id: string) => void }) {
           </EmptyState>
         }
       >
-        {(rows) =>
-          (kind === 'IMAGE' || kind === 'VIDEO') && assetLayout === 'gallery' ? (
-            <ul
-              className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5"
-              aria-label={`${cat} gallery`}
-            >
-              {rows.map((a) => (
-                <li key={a.id} className="min-w-0 overflow-hidden rounded-xl border border-border bg-panel">
-                  <button
-                    type="button"
-                    onClick={() => setView(a)}
-                    className="block w-full text-left hover:bg-panel2"
-                    aria-label={`Open ${a.title}`}
-                  >
-                    <div className="aspect-square w-full overflow-hidden bg-panel2">
-                      {a.previewFileId ? (
-                        kind === 'IMAGE' ? (
-                          <LibraryImage
-                            fileId={a.previewFileId}
-                            alt={a.title}
-                            className="h-full w-full"
-                            compact
-                          />
+        {(rows) => (
+          <Table head={['Asset', 'Machine', 'Modified', 'Files']}>
+            {rows.map((a) => (
+              <tr key={a.id} className="hover:bg-panel2">
+                <Td>
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    {kind === 'IMAGE' && (
+                      <span className="block size-12 shrink-0 overflow-hidden rounded-md bg-panel2">
+                        {a.previewFileId ? (
+                          <LibraryImage fileId={a.previewFileId} alt="" className="size-12" compact />
                         ) : (
-                          <VideoThumb
-                            fileId={a.previewFileId}
-                            interactive={false}
-                            compact
-                            className="h-full w-full"
-                          />
-                        )
-                      ) : (
-                        <span className="flex h-full items-center justify-center text-muted">
-                          {kind === 'IMAGE' ? (
-                            <FileImage className="size-8" />
-                          ) : (
-                            <FileVideo className="size-8" />
-                          )}
-                        </span>
-                      )}
-                    </div>
-                    <div className="min-w-0 space-y-1 p-2.5">
-                      <div className="truncate text-sm font-medium" title={a.title}>
-                        {a.title}
-                      </div>
-                      <div className="truncate text-xs text-muted">
-                        {a.deviceName ?? '—'} · {a.fileCount ?? 0} files
-                      </div>
-                    </div>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <Table head={['Asset', 'Machine', 'Modified', 'Files']}>
-              {rows.map((a) => (
-                <tr key={a.id} className="hover:bg-panel2">
-                  <Td>
+                          <span className="grid size-12 place-items-center text-muted">
+                            <FileImage className="size-5" />
+                          </span>
+                        )}
+                      </span>
+                    )}
                     <button
-                      className="text-left font-medium text-accent hover:underline"
+                      className="min-w-0 break-words text-left font-medium text-accent hover:underline"
                       onClick={() => setView(a)}
                     >
                       {a.title}
                     </button>
-                  </Td>
-                  <Td>{a.deviceName ?? '—'}</Td>
-                  <Td>{a.lastModified ? when(a.lastModified) : '—'}</Td>
-                  <Td>{a.fileCount}</Td>
-                </tr>
-              ))}
-            </Table>
-          )
-        }
+                  </div>
+                </Td>
+                <Td>{a.deviceName ?? '—'}</Td>
+                <Td>{a.lastModified ? when(a.lastModified) : '—'}</Td>
+                <Td>{a.fileCount}</Td>
+              </tr>
+            ))}
+          </Table>
+        )}
       </Async>
       <FormDialog
         open={adding}
@@ -1408,9 +1348,6 @@ function AssetFiles({
   const [confirmFolder, setConfirmFolder] = useState(false);
   const [q, setQ] = useState('');
   const [cursors, setCursors] = useState<(string | undefined)[]>([undefined]);
-  const [fileLayout, setFileLayout] = useState<'gallery' | 'table'>(
-    asset.kind === 'IMAGE' || asset.kind === 'VIDEO' ? 'gallery' : 'table',
-  );
   const [attach, setAttach] = useState<any | null>(null);
   const filters = {
     assetId: asset.id,
@@ -1464,27 +1401,8 @@ function AssetFiles({
         </Notice>
         <p className="break-all font-mono text-xs text-muted">{asset.folderPath}</p>
       </FormDialog>
-      {(asset.kind === 'IMAGE' || asset.kind === 'VIDEO') && (
-        <div className="mb-3 flex justify-end gap-1" role="group" aria-label="File layout">
-          <Button
-            size="sm"
-            variant={fileLayout === 'gallery' ? 'primary' : 'ghost'}
-            onClick={() => setFileLayout('gallery')}
-          >
-            Gallery
-          </Button>
-          <Button
-            size="sm"
-            variant={fileLayout === 'table' ? 'primary' : 'ghost'}
-            onClick={() => setFileLayout('table')}
-          >
-            List
-          </Button>
-        </div>
-      )}
       {cursors.map((cursor, i) => (
         <FilePage
-          view={fileLayout}
           key={`${i}-${asset.id}-${q}`}
           filters={filters}
           cursor={cursor}

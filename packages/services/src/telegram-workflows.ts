@@ -870,6 +870,9 @@ async function prepare(db: Db, env: ServiceEnv, token: string, fetcher: Fetcher)
                 mode: protectedMotion.report.mode,
                 coveragePercent: protectedMotion.report.coveragePercent,
                 expressionTimeline: protectedMotion.report.expressionTimeline,
+                sections: protectedMotion.report.sections,
+                trackingGaps: protectedMotion.report.trackingGaps,
+                motionOnlySpans: protectedMotion.report.motionOnlySpans,
               },
             }
           : {}),

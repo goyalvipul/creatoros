@@ -41,7 +41,7 @@ export const sourceManifestSchema = z
       .object({
         creator: z.enum(['ANANYA', 'MEHAK']).optional(),
         motionFileId: z.uuid(),
-        mode: z.literal('EXPRESSION_PROXY'),
+        mode: z.enum(['EXPRESSION_PROXY', 'MOTION_ONLY']),
         coveragePercent: z.number().min(0).max(100),
         expressionTimeline: z
           .array(
@@ -66,6 +66,26 @@ export const sourceManifestSchema = z
               .strict(),
           )
           .max(360),
+        sections: z
+          .array(
+            z
+              .object({
+                start: z.number().nonnegative(),
+                end: z.number().positive(),
+                faceDetected: z.boolean(),
+              })
+              .strict(),
+          )
+          .max(32)
+          .optional(),
+        trackingGaps: z
+          .array(z.object({ start: z.number().nonnegative(), end: z.number().positive() }).strict())
+          .max(1000)
+          .optional(),
+        motionOnlySpans: z
+          .array(z.object({ start: z.number().nonnegative(), end: z.number().positive() }).strict())
+          .max(1000)
+          .optional(),
       })
       .strict()
       .optional(),

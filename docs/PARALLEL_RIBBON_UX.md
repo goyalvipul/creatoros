@@ -1,63 +1,62 @@
 # Parallel Kemokem Ribbon UX App
 
-This lets you run the new **Kemokem Ribbon UX** (`Create` cyan · `Produce` violet · `Publish` magenta · `Grow` orange) **side by side on live `guardobox` data** — sharing the exact same `api`, Postgres database, Redis, auth, Creative Studio, and unbuffered video streams (`/api/v1/files/{id}/stream`) **without modifying or restarting your production `web` or `caddy` containers**.
+This lets you run the new **Kemokem Ribbon UX** (`Create` cyan · `Produce` violet · `Publish` magenta · `Grow` orange) **side by side on live `guardobox` data without merging to `main`** — sharing the exact same `api`, Postgres database, Redis, auth, Creative Studio, and unbuffered video streams (`/api/v1/files/{id}/stream`) **without modifying or restarting your production `web` or `caddy` containers**.
 
-## How it works
+## 1. Deploy directly from the branch (no merge to `main` needed)
 
-Two opt-in services live under the Compose profile `ribbon`:
-
-- `web-ribbon` — built from the exact same `apps/web` source with `NEXT_PUBLIC_CREATOROS_UX_RIBBON=1` (zero code duplication, zero schema changes).
-- `caddy-ribbon` — lightweight proxy bound to `127.0.0.1:${RIBBON_HTTP_PORT:-8088}` using `infra/docker/Caddyfile.ribbon` so `/api/*` hits the live `api:4000` and everything else hits `web-ribbon:3000`.
-
-Your existing production `web` (`v5`) and `caddy` (`:8080`) remain untouched unless you choose to switch over.
-
-## 1. Deploy alongside the running app (on `guardobox`)
-
-After merging this PR and pulling `main`:
+On `guardobox`, create a separate git worktree so `/home/vipul/workspace/creatoros` stays cleanly on `main`:
 
 ```bash
 cd /home/vipul/workspace/creatoros
-git pull origin main
-docker compose --profile ribbon up -d --build web-ribbon caddy-ribbon
+git fetch origin feat/kemokem-ribbon-parallel-ux
+git worktree add ../creatoros-ribbon origin/feat/kemokem-ribbon-parallel-ux
+cd /home/vipul/workspace/creatoros-ribbon
+docker compose -f docker-compose.ribbon.yml up -d --build
 ```
 
-Check health:
+Verify health:
 
 ```bash
-docker compose --profile ribbon ps web-ribbon caddy-ribbon
+docker compose -f docker-compose.ribbon.yml ps
 curl -sf http://127.0.0.1:8088/healthz
 ```
 
-## 2. Expose safely over HTTPS with Tailscale Serve
+`docker-compose.ribbon.yml` runs under its own Compose project name (`creatoros-ribbon`) and attaches directly to the existing external `creatoros_default` network (`api:4000`).
 
-Because the API sets `Secure` session cookies on HTTPS requests (and Chrome requires HTTPS for microphone Dictate), map a second Tailscale Serve port to `127.0.0.1:8088` without touching your existing root mapping:
+## 2. Expose safely over HTTPS with Tailscale Serve (separate port!)
+
+Because `guardobox` already serves live Kemokem on `:8443` (`http://127.0.0.1:8080`), expose Ribbon on **`:8444`**:
 
 ```bash
-sudo tailscale serve --bg --https=8443 http://127.0.0.1:8088
+sudo tailscale serve --bg --https=8444 http://127.0.0.1:8088
 tailscale serve status
 ```
 
-Open `https://<your-guardobox-tailnet-host>:8443` right next to your live Kemokem tab to compare every screen side by side:
+Open both side by side:
 
-- Sign in normally (same owner account, same live data, same video previews).
-- A subtle **`Ribbon Preview`** pill in the top header confirms which window you are looking at.
-- Any real edit (projects, tasks, publishing, Creative Studio renders) writes to the same live database.
+- **Live (`main`):** `https://gaurdo-box.tail4c4d02.ts.net:8443`
+- **Ribbon UX (branch):** `https://gaurdo-box.tail4c4d02.ts.net:8444`
 
-## 3. Tear down the parallel preview (any time)
+The **`Ribbon Preview`** pill in the top header confirms which app you're viewing. Any real edit (projects, tasks, publishing, Creative Studio renders) writes to the same live database.
+
+## 3. Tear down cleanly (any time)
 
 ```bash
-docker compose --profile ribbon rm -sf web-ribbon caddy-ribbon
-sudo tailscale serve --https=8443 off
+sudo tailscale serve --https=8444 off
+cd /home/vipul/workspace/creatoros-ribbon
+docker compose -f docker-compose.ribbon.yml down
+cd /home/vipul/workspace/creatoros
+git worktree remove ../creatoros-ribbon
 ```
 
-## 4. Transition Ribbon to your main app (when approved)
+## 4. Merge & promote later (only when you approve every screen)
 
-Once you are happy with every screen, you can promote Ribbon to the default `web` build with zero downtime risk by setting:
+Once you've validated everything side by side and want Ribbon to replace `v5` as the main app:
 
-```yaml
-# in docker-compose.yml under services.web.build.args
-NEXT_PUBLIC_CREATOROS_UX_V5: '0'
-NEXT_PUBLIC_CREATOROS_UX_RIBBON: '1'
-```
-
-Rebuild `web` (`docker compose up -d --build web`) and remove the temporary `ribbon` profile & Tailscale `:8443` mapping whenever you're ready.
+1. Merge PR #125 into `main`.
+2. In `docker-compose.yml` under `services.web.build.args`, set:
+   ```yaml
+   NEXT_PUBLIC_CREATOROS_UX_V5: '0'
+   NEXT_PUBLIC_CREATOROS_UX_RIBBON: '1'
+   ```
+3. Rebuild `web` (`docker compose up -d --build web`) and remove the temporary `creatoros-ribbon` worktree and `:8444` Tailscale mapping.

@@ -137,12 +137,12 @@ type Snapshot = {
   trigger?: { runId: string; state: string; detail: string | null };
   rerunOf?: string;
   ownerDisposition?: {
-    status: 'IMPERFECT';
+    status: 'IMPERFECT' | 'ACCEPTED_FOR_PUBLISHING';
     jobId: string;
     fileId: string;
     acceptedBy: string;
     acceptedAt: string;
-    seoSkipped: true;
+    seoSkipped: boolean;
     publicationCreated: false;
   };
   telegramInputId?: string;
@@ -1269,8 +1269,22 @@ async function sceneAssets(ctx: Ctx, r: Run, prepare: boolean): Promise<Prepared
         throw conflict(
           'Canonical creator reference changed after run admission. Review the creator profile.',
         );
-      if (r.snapshot.telegramSource?.sourceImageId === ref)
-        throw conflict('Telegram style reference changed after run admission. Review the extracted frame.');
+      if (r.snapshot.telegramSource?.sourceImageId === ref) {
+        // The source frame is a pose/composition hint, NOT the H3 identity
+        // input. Once its independently approved scene image exists and the
+        // workflow advances to RENDER, scanner metadata changes must not
+        // invalidate that reviewed scene or orphan a paid GPU render.
+        const renderIndex = workflowStages(c).indexOf('RENDER');
+        if (
+          renderIndex >= 0 &&
+          (r.stage >= renderIndex ||
+            r.dagNode?.stage === 'RENDER' ||
+            r.dagNode?.stage === 'VIDEO_REVIEW' ||
+            r.dagNode?.stage === 'THUMBNAIL')
+        )
+          continue;
+        throw conflict('Telegram style reference changed before scene approval. Review the extracted frame.');
+      }
       throw conflict('Selected style reference changed after run admission. Review the workflow references.');
     }
     const fingerprint = expected ?? (await referenceFingerprint(ctx.db, ctx.orgId, ref));
@@ -2027,6 +2041,43 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
     return;
   }
   if (key === 'RENDER') {
+    // An H3 submission is immutable: poll its existing production plan and job
+    // without re-reading source style fingerprints or regenerating scene assets.
+    // Scanner metadata can change after submission even while ComfyUI renders.
+    if (c.workflow === 'H3_SHORT' && r.plan_id) {
+      const [submitted] = rows<{ state: string; job_id: string | null }>(
+        await ctx.db.execute(sql`select state,job_id from production_plans
+          where id=${r.plan_id} and org_id=${r.org_id} and project_id=${r.project_id}`),
+      );
+      if (submitted?.job_id) {
+        const [activeJob] = rows<{ status: string; file_id: string | null }>(
+          await ctx.db.execute(sql`select j.status,
+            (select f.id from generation_outputs o join file_instances f
+              on f.id=o.file_instance_id and f.org_id=o.org_id
+              where o.job_id=j.id and o.org_id=j.org_id and o.output_role='final'
+              and f.availability='AVAILABLE' and f.archived_at is null and f.file_type='VIDEO'
+              order by o.created_at desc limit 1) as file_id
+            from generation_jobs j where j.id=${submitted.job_id} and j.org_id=${r.org_id}
+            and j.project_id=${r.project_id}`),
+        );
+        if (!activeJob || ['FAILED', 'CANCELLED'].includes(activeJob.status))
+          throw conflict('Render failed; inspect exact job before retrying.');
+        if (
+          activeJob.status !== 'SUCCEEDED' ||
+          !activeJob.file_id ||
+          !['QUALITY', 'REVIEW', 'PASSED'].includes(submitted.state)
+        ) {
+          await updateRun(ctx, r, 'Waiting for indexed H3 output.');
+          return;
+        }
+        await updateRun(ctx, r, 'Exact render indexed.', {
+          stage: r.stage + 1,
+          jobId: submitted.job_id,
+          fileId: activeJob.file_id,
+        });
+        return;
+      }
+    }
     const plan = await resultFor(ctx, r, 'PRODUCTION_PLANNING');
     if (plan.taskType !== 'PRODUCTION_PLANNING') throw conflict('Missing verified render inputs.');
     const images = await renderAssets(ctx, r);
@@ -3263,5 +3314,102 @@ export async function acceptImperfectAgentVideo(ctx: Ctx, runId: string, jobId: 
       disposition,
     );
     return { runId, ...disposition };
+  });
+}
+
+/** Explicit owner approval of an already indexed render. Do not falsify its
+ * failed semantic review; continue with SEO and publishing drafts for human
+ * review only. Never trigger a new H3 job or publish a post. */
+export async function acceptAgentVideoAndContinue(ctx: Ctx, runId: string, jobId: string, fileId: string) {
+  return ctx.db.transaction(async (tx) => {
+    const scoped = { ...ctx, db: tx };
+    await lockOrg(scoped);
+    const [run] = rows<Run>(
+      await tx.execute(sql`select * from agent_runs
+      where id=${runId} and org_id=${ctx.orgId} and owner_id=${ctx.userId} for update`),
+    );
+    if (!run) throw notFound('Agent run');
+    if (run.state !== 'BLOCKED') throw conflict('Only a blocked run can use the owner review override.');
+    if (!run.project_id || !run.plan_id || !run.production_run_id)
+      throw conflict('The run has no authoritative production plan.');
+    if (run.snapshot.ownerDisposition) throw conflict('An owner disposition already exists for this run.');
+    if (run.snapshot.config.workflow !== 'H3_SHORT')
+      throw conflict('Owner continuation is supported only for H3 video runs.');
+    const stages = workflowStages(agentConfigSchema.parse(run.snapshot.config));
+    const seoStage = stages.indexOf('SEO_GENERATION');
+    const reviewStage = stages.indexOf('VIDEO_REVIEW');
+    if (seoStage < 0 || reviewStage < 0 || seoStage <= reviewStage)
+      throw conflict('This workflow has no SEO continuation after video review.');
+    const [output] = rows<{ id: string }>(
+      await tx.execute(sql`
+      select j.id from production_plans p join generation_jobs j
+        on j.id=p.job_id and j.org_id=p.org_id and j.project_id=p.project_id
+      join generation_outputs o on o.job_id=j.id and o.org_id=j.org_id
+      join file_instances f on f.id=o.file_instance_id and f.org_id=o.org_id
+      where p.id=${run.plan_id} and p.org_id=${ctx.orgId} and p.project_id=${run.project_id}
+      and p.run_id=${run.production_run_id} and j.id=${jobId} and j.status='SUCCEEDED'
+      and o.output_role='final' and f.id=${fileId} and f.file_type='VIDEO'
+      and f.availability='AVAILABLE' and f.archived_at is null and f.size>0 limit 1`),
+    );
+    if (!output) throw conflict('Choose the successful indexed H3 final output for this exact run.');
+    const [job] = rows<{ quality: unknown }>(
+      await tx.execute(sql`select settings->'qualityReport' as quality
+      from generation_jobs where id=${jobId} and org_id=${ctx.orgId}`),
+    );
+    const technical = (job?.quality as { technical?: { defects?: string[] } } | null)?.technical;
+    if (technical?.defects?.length)
+      throw conflict('Technical video defects need correction; visual approval cannot bypass them.');
+    if (
+      rows(
+        await tx.execute(sql`select id from generation_jobs where org_id=${ctx.orgId}
+      and project_id=${run.project_id} and status in ('QUEUED','RUNNING')`),
+      ).length
+    )
+      throw conflict('Wait for all GPU rendering to finish before approving the result.');
+    if (
+      rows(
+        await tx.execute(sql`select id from agent_runs where org_id=${ctx.orgId}
+      and id<>${runId} and state in ('ACTIVE','PAUSED') and agent_id=${run.agent_id}`),
+      ).length
+    )
+      throw conflict('Another active execution owns this agent.');
+    await renewAgentReservation(scoped, runId);
+    await controlProductionRun(scoped, run.production_run_id, 'resume');
+    const disposition: NonNullable<Snapshot['ownerDisposition']> = {
+      status: 'ACCEPTED_FOR_PUBLISHING',
+      jobId,
+      fileId,
+      acceptedBy: ctx.userId!,
+      acceptedAt: new Date().toISOString(),
+      seoSkipped: false,
+      publicationCreated: false,
+    };
+    await tx.execute(sql`update generation_jobs set settings=
+      coalesce(settings,'{}'::jsonb)||${JSON.stringify({ ownerDisposition: disposition })}::jsonb,
+      updated_at=now() where id=${jobId} and org_id=${ctx.orgId}`);
+    await tx.execute(sql`update creative_projects set metadata=jsonb_set(
+      coalesce(metadata,'{}'::jsonb),'{ownerDisposition}',${JSON.stringify(disposition)}::jsonb,true),
+      updated_at=now() where id=${run.project_id} and org_id=${ctx.orgId}`);
+    if (run.snapshot.config.dag) {
+      await tx.execute(sql`update workflow_node_runs set state='COMPLETED',
+        output=${JSON.stringify({ jobId, fileId, ownerAccepted: true })}::jsonb,
+        detail='Owner accepted rendered video for SEO continuation.',finished_at=now(),updated_at=now()
+        where run_id=${runId} and video_index=${run.snapshot.videoIndex ?? 1}
+        and node_id in ('RENDER','VIDEO_REVIEW') and state in ('BLOCKED','WAITING','PENDING','COMPLETED')`);
+    }
+    await tx.execute(sql`update agent_runs set state='ACTIVE',stage=${seoStage},
+      job_id=${jobId},file_id=${fileId},snapshot=${JSON.stringify({ ...run.snapshot, ownerDisposition: disposition })}::jsonb,
+      detail='Owner approved rendered video; continue with SEO, thumbnail and publishing drafts.',
+      updated_at=now() where id=${runId} and org_id=${ctx.orgId} and state='BLOCKED'`);
+    await tx.execute(sql`insert into agent_run_events(run_id,state,stage,detail)
+      values(${runId},'ACTIVE',${seoStage},'Owner accepted imperfect video for SEO and publishing drafts; original review warnings retained.')`);
+    await audit(
+      scoped,
+      'agent.run.accept_for_publishing',
+      { type: 'agent_run', id: runId },
+      undefined,
+      disposition,
+    );
+    return { runId, ...disposition, state: 'ACTIVE', nextStage: 'SEO_GENERATION' };
   });
 }

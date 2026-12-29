@@ -49,6 +49,7 @@ import {
   rerunAgentFromStart,
   retryNativeWorkflowStep,
   acceptImperfectAgentVideo,
+  acceptAgentVideoAndContinue,
   referenceClipInput,
   listReferenceClipPlans,
   createReferenceClipEdit,
@@ -996,6 +997,18 @@ export function registerAgentStudio(app: FastifyInstance, deps: AppDeps) {
       body: z.object({ jobId: z.uuid(), fileId: z.uuid() }).strict(),
     },
     async ({ ctx, params, body }) => acceptImperfectAgentVideo(ctx, params.id, body.jobId, body.fileId),
+  );
+  route(
+    {
+      method: 'POST',
+      url: base + '/runs/:id/accept-and-continue',
+      tag: 'AI Gateway',
+      summary: 'Owner accepts an indexed H3 video and continues to SEO and publishing drafts',
+      role: 'OWNER',
+      params,
+      body: z.object({ jobId: z.uuid(), fileId: z.uuid() }).strict(),
+    },
+    async ({ ctx, params, body }) => acceptAgentVideoAndContinue(ctx, params.id, body.jobId, body.fileId),
   );
   route(
     {

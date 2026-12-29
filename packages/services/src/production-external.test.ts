@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { socialCoverLimit, decodeSocialCoverBase64 } from './social-cover';
-import { productionQualityReportSchema, constrainEvidence, reviewEligibility } from './production-external';
+import {
+  productionQualityReportSchema,
+  constrainEvidence,
+  reviewEligibility,
+  ownerPublishingApproval,
+} from './production-external';
 import { qualityCriteria, qualityDecision, type SemanticQuality } from './production-quality';
 const MiB = 1024 * 1024;
 const requirements = {
@@ -120,5 +125,26 @@ describe('production package readiness is not creative approval', () => {
     };
     expect(reviewEligibility(r).eligible).toBe(false);
     expect(qualityDecision(r.technical, r.semantic, r.requirements).verdict).toBe('FAIL');
+  });
+});
+
+describe('owner acceptance for publishing', () => {
+  const jobId = '00000000-0000-4000-8000-000000000011';
+  const fileId = '00000000-0000-4000-8000-000000000012';
+  const accepted = {
+    status: 'ACCEPTED_FOR_PUBLISHING',
+    jobId,
+    fileId,
+    acceptedBy: '00000000-0000-4000-8000-000000000013',
+    acceptedAt: '2026-12-29T03:00:00.000Z',
+    seoSkipped: false,
+    publicationCreated: false,
+  };
+  it('accepts only an owner disposition for the exact video output', () => {
+    expect(ownerPublishingApproval(accepted, jobId, fileId)).toBe(true);
+    expect(ownerPublishingApproval(accepted, jobId, '00000000-0000-4000-8000-000000000014')).toBe(false);
+    expect(ownerPublishingApproval({ ...accepted, status: 'IMPERFECT' }, jobId, fileId)).toBe(false);
+    expect(ownerPublishingApproval({ ...accepted, seoSkipped: true }, jobId, fileId)).toBe(false);
+    expect(ownerPublishingApproval({ ...accepted, acceptedBy: 'not-a-uuid' }, jobId, fileId)).toBe(false);
   });
 });

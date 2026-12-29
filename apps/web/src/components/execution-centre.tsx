@@ -553,7 +553,11 @@ function RunDetail({
                 .map((job) => (
                   <section key={job.id} className="space-y-2 rounded-xl border border-border bg-panel p-3">
                     <h4 className="text-sm font-semibold">
-                      {job.ownerDisposition === 'IMPERFECT' ? 'Accepted as imperfect' : 'Rendered video'}
+                      {job.ownerDisposition === 'IMPERFECT'
+                        ? 'Accepted as imperfect'
+                        : job.ownerDisposition === 'ACCEPTED_FOR_PUBLISHING'
+                          ? 'Owner accepted · SEO continuing'
+                          : 'Rendered video'}
                     </h4>
                     <video
                       controls
@@ -570,7 +574,30 @@ function RunDetail({
                     </a>
                     {run.state === 'BLOCKED' &&
                       job.status === 'SUCCEEDED' &&
-                      job.ownerDisposition !== 'IMPERFECT' && (
+                      job.ownerDisposition !== 'IMPERFECT' &&
+                      job.ownerDisposition !== 'ACCEPTED_FOR_PUBLISHING' && (
+                        <Button
+                          size="sm"
+                          disabled={busy}
+                          onClick={() => {
+                            if (
+                              window.confirm(
+                                'Accept this exact rendered video despite review warnings and continue with SEO, thumbnail and Publishing drafts? Nothing will be published automatically.',
+                              )
+                            )
+                              void perform('/runs/' + run.id + '/accept-and-continue', {
+                                jobId: job.id,
+                                fileId: job.outputVideoFileId,
+                              });
+                          }}
+                        >
+                          Accept video · Continue SEO &amp; Publishing
+                        </Button>
+                      )}
+                    {run.state === 'BLOCKED' &&
+                      job.status === 'SUCCEEDED' &&
+                      job.ownerDisposition !== 'IMPERFECT' &&
+                      job.ownerDisposition !== 'ACCEPTED_FOR_PUBLISHING' && (
                         <Button
                           size="sm"
                           disabled={busy}

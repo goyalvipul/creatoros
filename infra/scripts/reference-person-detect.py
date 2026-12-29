@@ -69,8 +69,14 @@ def main(path, model_path, sha):
     with open(model_path, 'rb') as stream:
         for block in iter(lambda: stream.read(1024 * 1024), b''):
             model_hash.update(block)
-    # Official ONNX Runtime GPU extras install CUDA/cuDNN DLLs in isolated site-packages.
-    # Windows does not add these to PATH automatically for a worker subprocess.
+    # Isolated pip NVIDIA wheels contain cuDNN sublibraries loaded lazily.
+    # preload_dlls alone does not expose those dependencies to Windows LoadLibrary.
+    # Keep directory handles alive until inference completes.
+    from pathlib import Path
+    site_packages = Path(ort.__file__).resolve().parent.parent
+    cuda_dirs = [str(path) for path in site_packages.glob('nvidia/*/bin')]
+    dll_handles = [os.add_dll_directory(path) for path in cuda_dirs] if os.name == 'nt' else []
+    os.environ['PATH'] = os.pathsep.join(cuda_dirs + [os.environ.get('PATH', '')])
     if hasattr(ort, 'preload_dlls'):
         ort.preload_dlls(directory='')
     providers = ort.get_available_providers()

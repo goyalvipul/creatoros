@@ -1,8 +1,9 @@
 """Opt-in P1 person detector for the Windows processing worker.
 
-Use a locally provisioned, commercially cleared YOLOv8-style person-detection ONNX.
-No model downloads, remote calls, face recognition, or persistent identity claims.
-Usage: python reference-person-detect.py <video.mp4> <model.onnx> <sha256>.
+Supports a locally provisioned Apache-2.0 RF-DETR Nano checkpoint (.pth) on CUDA,
+or a commercially licensed 84-channel YOLO-compatible ONNX. No model downloads,
+remote calls, facial recognition, or persistent identity claims.
+Usage: python reference-person-detect.py <video.mp4> <model.pth|model.onnx> <sha256>.
 """
 import hashlib
 import json
@@ -16,7 +17,7 @@ import numpy as np
 SAMPLE_FPS = 2.0
 INPUT_SIZE = 640
 CONFIDENCE = 0.35
-MAX_PERSONS = 20
+MAX_PERSONS = 12
 
 
 def decode_persons(raw, width, height):
@@ -64,32 +65,84 @@ def main(path, model_path, sha):
         raise ValueError('Invalid source checksum')
     if not os.path.isfile(model_path):
         raise ValueError('Person detector model is not provisioned')
-    import onnxruntime as ort
     model_hash = hashlib.sha256()
     with open(model_path, 'rb') as stream:
         for block in iter(lambda: stream.read(1024 * 1024), b''):
             model_hash.update(block)
-    # Isolated pip NVIDIA wheels contain cuDNN sublibraries loaded lazily.
-    # preload_dlls alone does not expose those dependencies to Windows LoadLibrary.
-    # Keep directory handles alive until inference completes.
-    from pathlib import Path
-    site_packages = Path(ort.__file__).resolve().parent.parent
-    cuda_dirs = [str(path) for path in site_packages.glob('nvidia/*/bin')]
-    dll_handles = [os.add_dll_directory(path) for path in cuda_dirs] if os.name == 'nt' else []
-    os.environ['PATH'] = os.pathsep.join(cuda_dirs + [os.environ.get('PATH', '')])
-    if hasattr(ort, 'preload_dlls'):
-        ort.preload_dlls(directory='')
-    providers = ort.get_available_providers()
     requested = os.environ.get('KEMOKEM_PERSON_DEVICE', 'cuda').lower()
-    if requested == 'cuda' and 'CUDAExecutionProvider' not in providers:
-        raise ValueError('CUDA provider unavailable on the RTX 3060 worker')
-    provider = 'CUDAExecutionProvider' if requested == 'cuda' else 'CPUExecutionProvider'
-    session = ort.InferenceSession(model_path, providers=[provider])
-    if session.get_providers()[0] != provider:
-        raise ValueError('Person detector provider fallback is not permitted')
-    inputs = session.get_inputs()
-    if len(inputs) != 1 or inputs[0].shape[-2:] != [INPUT_SIZE, INPUT_SIZE]:
-        raise ValueError('Expected fixed 640x640 detector input')
+    if requested not in ('cuda', 'cpu'):
+        raise ValueError('Unknown person detector execution device')
+    native_rfdetr = model_path.lower().endswith('.pth')
+    if native_rfdetr:
+        import contextlib
+        import torch
+        from rfdetr import RFDETRNano
+        if requested == 'cuda' and not torch.cuda.is_available():
+            raise ValueError('CUDA Torch backend unavailable on RTX 3060')
+        backend = 'PyTorchCUDA' if requested == 'cuda' else 'PyTorchCPU'
+        # Official Apache-2.0 RF-DETR Nano weights must already be provisioned;
+        # loading a local checkpoint avoids runtime downloads on any request.
+        with contextlib.redirect_stdout(sys.stderr):
+            model = RFDETRNano(device=requested, pretrain_weights=model_path, cuda_graphs=False)
+        def detect(frame, width, height):
+            rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+            with contextlib.redirect_stdout(sys.stderr):
+                predictions = model.predict(rgb, threshold=CONFIDENCE,
+                                            include_source_image=False)
+            output = []
+            class_names = predictions.data.get('class_name') if predictions.data else None
+            for i, (xyxy, conf) in enumerate(zip(predictions.xyxy, predictions.confidence)):
+                label = str(class_names[i]).lower() if class_names is not None else ''
+                # RF-DETR pretrained COCO class 0 is person; class_name is preferred.
+                if label != 'person' and (class_names is not None or int(predictions.class_id[i]) != 0):
+                    continue
+                x1, y1, x2, y2 = map(float, xyxy)
+                box = [max(0., x1 / width), max(0., y1 / height),
+                       min(1., x2 / width), min(1., y2 / height)]
+                if box[2] > box[0] and box[3] > box[1]:
+                    output.append((box, float(conf)))
+            return sorted(output, key=lambda item: item[1], reverse=True)[:MAX_PERSONS]
+    else:
+        if not model_path.lower().endswith('.onnx'):
+            raise ValueError('Unsupported person detector model format')
+        import onnxruntime as ort
+        from pathlib import Path
+        site_packages = Path(ort.__file__).resolve().parent.parent
+        cuda_dirs = [str(path) for path in site_packages.glob('nvidia/*/bin')]
+        dll_handles = [os.add_dll_directory(path) for path in cuda_dirs] if os.name == 'nt' else []
+        os.environ['PATH'] = os.pathsep.join(cuda_dirs + [os.environ.get('PATH', '')])
+        if hasattr(ort, 'preload_dlls'):
+            ort.preload_dlls(directory='')
+        provider = 'CUDAExecutionProvider' if requested == 'cuda' else 'CPUExecutionProvider'
+        if provider not in ort.get_available_providers():
+            raise ValueError('Requested ONNX provider unavailable')
+        session = ort.InferenceSession(model_path, providers=[provider])
+        if session.get_providers()[0] != provider:
+            raise ValueError('Person detector provider fallback is not permitted')
+        inputs = session.get_inputs()
+        if len(inputs) != 1 or inputs[0].shape[-2:] != [INPUT_SIZE, INPUT_SIZE]:
+            raise ValueError('Expected fixed 640x640 detector input')
+        backend = provider
+        def detect(frame, width, height):
+            scale = min(INPUT_SIZE / width, INPUT_SIZE / height)
+            new_w, new_h = round(width * scale), round(height * scale)
+            resized = cv2.resize(frame, (new_w, new_h))
+            left, top = (INPUT_SIZE - new_w) // 2, (INPUT_SIZE - new_h) // 2
+            padded = np.full((INPUT_SIZE, INPUT_SIZE, 3), 114, dtype=np.uint8)
+            padded[top:top+new_h, left:left+new_w] = resized
+            rgb = cv2.cvtColor(padded, cv2.COLOR_BGR2RGB)
+            tensor = np.transpose(rgb, (2, 0, 1))[None].astype(np.float32) / 255
+            raw = session.run(None, {inputs[0].name: tensor})[0]
+            output = []
+            for box, confidence in decode_persons(raw, width, height):
+                x1, y1, x2, y2 = box
+                new_box = [max(0., min(1., (x1 * INPUT_SIZE - left) / new_w)),
+                           max(0., min(1., (y1 * INPUT_SIZE - top) / new_h)),
+                           max(0., min(1., (x2 * INPUT_SIZE - left) / new_w)),
+                           max(0., min(1., (y2 * INPUT_SIZE - top) / new_h))]
+                if new_box[2] > new_box[0] and new_box[3] > new_box[1]:
+                    output.append((new_box, confidence))
+            return output
     cap = cv2.VideoCapture(path)
     if not cap.isOpened():
         raise ValueError('Could not decode reference video')
@@ -113,29 +166,13 @@ def main(path, model_path, sha):
             section = int(second)
             cell = sections.setdefault(section, {'start': float(section), 'end': min(float(section + 1), duration),
                                                  'maxPeople': 0, 'framesWithPeople': 0, 'evaluatedFrames': 0})
-            # Preserve aspect ratio using letterboxing; map boxes back to source coordinates.
             h, w = frame.shape[:2]
-            scale = min(INPUT_SIZE / w, INPUT_SIZE / h)
-            new_w, new_h = round(w * scale), round(h * scale)
-            resized = cv2.resize(frame, (new_w, new_h))
-            left, top = (INPUT_SIZE - new_w) // 2, (INPUT_SIZE - new_h) // 2
-            padded = np.full((INPUT_SIZE, INPUT_SIZE, 3), 114, dtype=np.uint8)
-            padded[top:top+new_h, left:left+new_w] = resized
-            rgb = cv2.cvtColor(padded, cv2.COLOR_BGR2RGB)
-            tensor = np.transpose(rgb, (2, 0, 1))[None].astype(np.float32) / 255
-            raw = session.run(None, {inputs[0].name: tensor})[0]
-            boxes = decode_persons(raw, w, h)
-            count = 0
+            boxes = detect(frame, w, h)
+            count = len(boxes)
             for box, confidence in boxes:
-                x1, y1, x2, y2 = box
-                x1 = max(0., min(1., (x1*INPUT_SIZE-left)/new_w))
-                x2 = max(0., min(1., (x2*INPUT_SIZE-left)/new_w))
-                y1 = max(0., min(1., (y1*INPUT_SIZE-top)/new_h))
-                y2 = max(0., min(1., (y2*INPUT_SIZE-top)/new_h))
-                if x2 <= x1 or y2 <= y1:
-                    continue
-                observations.append({'second': round(second, 3), 'box': [x1, y1, x2, y2], 'confidence': confidence})
-                count += 1
+                observations.append({'second': round(second, 3),
+                                     'box': [round(float(x), 5) for x in box],
+                                     'confidence': round(float(confidence), 5)})
             cell['maxPeople'] = max(cell['maxPeople'], count)
             cell['evaluatedFrames'] += 1
             cell['framesWithPeople'] += int(count > 0)
@@ -147,7 +184,7 @@ def main(path, model_path, sha):
         raise ValueError('No decodable reference frames')
     maximum = max(s['maxPeople'] for s in sections.values())
     report = {'version': 1, 'sourceSha256': sha, 'modelSha256': model_hash.hexdigest(),
-              'backend': provider, 'sampledFps': fps/step, 'duration': duration,
+              'backend': backend, 'sampledFps': fps/step, 'duration': duration,
               'framesEvaluated': evaluated, 'sections': list(sections.values()),
               'observations': observations,
               'status': 'NO_PERSON' if maximum == 0 else 'SINGLE_PERSON' if maximum == 1 else 'MULTIPLE_PEOPLE'}

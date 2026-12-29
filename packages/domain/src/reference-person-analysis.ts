@@ -21,7 +21,7 @@ export const personAnalysisSchema = z
     version: z.literal(1),
     sourceSha256: z.string().regex(/^[a-f0-9]{64}$/),
     modelSha256: z.string().regex(/^[a-f0-9]{64}$/),
-    backend: z.enum(['CUDAExecutionProvider', 'CPUExecutionProvider']),
+    backend: z.enum(['CUDAExecutionProvider', 'CPUExecutionProvider', 'PyTorchCUDA', 'PyTorchCPU']),
     sampledFps: z.number().positive().max(10),
     duration: z.number().positive().max(1800),
     framesEvaluated: z.number().int().positive().max(18000),

@@ -38,6 +38,29 @@ describe('Ananya H3 expression-preserving video anonymization', () => {
     expect(segment).not.toContain('9.30s');
     expect(segment).toContain('NEVER the source facial shape');
   });
+  it('accepts time-stamped face-free motion-only evidence in the source manifest', () => {
+    const parsed = sourceManifestSchema.safeParse({
+      duration: 2,
+      width: 320,
+      height: 240,
+      sha256: 'a'.repeat(64),
+      frameCount: 20,
+      motion: [],
+      candidateCuts: [],
+      frameSeconds: [0],
+      poseStatus: 'NOT_CONFIGURED',
+      anonymizedMotion: {
+        motionFileId: ID_B,
+        mode: 'MOTION_ONLY',
+        coveragePercent: 0,
+        expressionTimeline: [],
+        sections: [{ start: 0, end: 2, faceDetected: false }],
+        trackingGaps: [{ start: 0, end: 2 }],
+        motionOnlySpans: [{ start: 0, end: 2 }],
+      },
+    });
+    expect(parsed.success).toBe(true);
+  });
   it('rejects an unknown expression, invalid file ID or oversized timeline in manifest', () => {
     const base = {
       duration: 9,

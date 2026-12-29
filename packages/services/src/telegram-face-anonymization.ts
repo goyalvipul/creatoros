@@ -30,11 +30,24 @@ export const expressionSampleSchema = z
   .strict();
 const reportSchema = z
   .object({
-    mode: z.literal('EXPRESSION_PROXY'),
+    mode: z.enum(['EXPRESSION_PROXY', 'MOTION_ONLY']),
     trackedFrames: z.number().int().positive(),
-    detectedFrames: z.number().int().positive(),
+    detectedFrames: z.number().int().nonnegative(),
     coveragePercent: z.number().min(0).max(100),
     expressionTimeline: z.array(expressionSampleSchema).max(360),
+    sections: z
+      .array(
+        z
+          .object({ start: z.number().nonnegative(), end: z.number().positive(), faceDetected: z.boolean() })
+          .strict(),
+      )
+      .max(32),
+    trackingGaps: z
+      .array(z.object({ start: z.number().nonnegative(), end: z.number().positive() }).strict())
+      .max(1000),
+    motionOnlySpans: z
+      .array(z.object({ start: z.number().nonnegative(), end: z.number().positive() }).strict())
+      .max(1000),
   })
   .strict();
 export type ExpressionSample = z.infer<typeof expressionSampleSchema>;
@@ -141,7 +154,11 @@ export async function anonymizeTelegramH3Video(bytes: Buffer): Promise<{
     const report = reportSchema.parse(JSON.parse(stdout));
     // A high proportion of detected frames is not required if the short tracked gaps
     // were filled, but every output frame must have an anonymization box.
-    if (report.detectedFrames > report.trackedFrames || report.coveragePercent <= 0)
+    if (
+      report.detectedFrames > report.trackedFrames ||
+      (report.mode === 'EXPRESSION_PROXY' && report.coveragePercent <= 0) ||
+      (report.mode === 'MOTION_ONLY' && (report.detectedFrames !== 0 || !report.motionOnlySpans.length))
+    )
       throw conflict('Invalid face-anonymization coverage receipt.');
     const video = await readFile(output);
     if (video.length < 512 || video.length > 50 * 1024 * 1024 || video.toString('ascii', 4, 8) !== 'ftyp')

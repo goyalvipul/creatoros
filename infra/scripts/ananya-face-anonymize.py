@@ -82,6 +82,35 @@ def mask_head_only(frame, box):
     return frame
 
 
+def motion_only_frame(frame):
+    """Identity-safe coarse motion conditioning: no readable face or hair pixels.
+
+    This fallback is used only when detection offers no reliable head location.
+    Whole-frame low-pass filtering retains large body movements and timing while
+    removing identity-bearing fine texture. Never substitute the raw frame.
+    """
+    height, width = frame.shape[:2]
+    small_width = max(1, (width + 47) // 48)
+    small_height = max(1, (height + 47) // 48)
+    coarse = cv2.resize(frame, (small_width, small_height), interpolation=cv2.INTER_AREA)
+    return cv2.resize(coarse, (width, height), interpolation=cv2.INTER_LINEAR)
+
+
+def intervals(indices, fps):
+    """Compact inclusive timestamp spans for detection gaps and fallback regions."""
+    if not indices:
+        return []
+    groups = []
+    start = last = indices[0]
+    for idx in indices[1:]:
+        if idx != last + 1:
+            groups.append({"start": round(start / fps, 3), "end": round((last + 1) / fps, 3)})
+            start = idx
+        last = idx
+    groups.append({"start": round(start / fps, 3), "end": round((last + 1) / fps, 3)})
+    return groups
+
+
 def proxy(frame, box, labels):
     mask_head_only(frame, box)
     cx, cy, rx, ry = box
@@ -139,6 +168,7 @@ def main(source, target, model):
     last_ts_ms = -1
     detections = 0
     sampled_frames = 0
+    detected_indices = []
     next_detection = 0.0
     timeline = []
     previous_state = None
@@ -190,6 +220,7 @@ def main(source, target, model):
                     _, primary_box, primary_blend = valid_faces[0]
                     others = [item[1] for item in valid_faces[1:]]
                     detections += 1
+                    detected_indices.append(index)
                     state = expressions(primary_blend)
                     if state != previous_state or second - last_record >= 0.7:
                         timeline.append({"second": round(second, 3), "labels": state})
@@ -214,24 +245,44 @@ def main(source, target, model):
                 index += 1
     finally:
         capture.release()
-    if not tracked or not detections:
-        raise ValueError("No reliably trackable face; original video will NOT be passed to H3.")
-    # Interpolate across short occlusions/head turns, including at the opening.
+    if not tracked:
+        raise ValueError("No decodable video frames.")
+    # The detector is always run even when zero faces appear. Split into measured
+    # 1-second sections rather than assuming any performer must face the camera.
+    section_stats = []
+    for first in range(0, len(tracked), max(1, round(fps))):
+        last = min(len(tracked), first + max(1, round(fps)))
+        count = sum(1 for idx in detected_indices if first <= idx < last)
+        section_stats.append({"start": round(first / fps, 3),
+                              "end": round(last / fps, 3),
+                              "faceDetected": count > 0})
     known = [i for i, entry in enumerate(tracked) if entry is not None]
+    # Measured detection gaps are recorded even when interpolation can bridge them.
+    gap_indices = [i for i, entry in enumerate(tracked) if entry is None]
+    gap_times = intervals(gap_indices, fps)
+    # Keep measured boxes when present. For short gaps interpolate with expanded
+    # masks; for long/uncertain sections use identity-safe coarse-motion frames.
+    # Neither case is allowed to return the original video to H3.
     from bisect import bisect_left
+    fallback_indices = []
     for i, entry in enumerate(tracked):
         if entry is not None:
             continue
         pos = bisect_left(known, i)
         before = known[pos - 1] if pos > 0 else None
         after = known[pos] if pos < len(known) else None
-        closest = min((j for j in (before, after) if j is not None), key=lambda j: abs(i-j))
-        if abs(i - closest) / fps > MAX_GAP_SECONDS:
-            raise ValueError("Face tracking gap too long; original video will NOT be passed to H3.")
+        candidates = [j for j in (before, after) if j is not None]
+        if not candidates:
+            fallback_indices.append(i)
+            continue
+        closest = min(candidates, key=lambda j: abs(i - j))
+        # Only a short, contiguous, well-bounded gap may extrapolate a head mask.
+        # A distant box is not a defensible source-face location.
+        if abs(i - closest) / fps > min(MAX_GAP_SECONDS, 0.35):
+            fallback_indices.append(i)
+            continue
         box, state = tracked[closest]
         if before is not None and after is not None and before != after:
-            # Expand across *both* observed head positions on an occluded interval:
-            # nearest-neighbour masking could expose the face during a fast turn.
             first_box = tracked[before][0]
             last_box = tracked[after][0]
             fraction = (i - before) / (after - before)
@@ -242,6 +293,8 @@ def main(source, target, model):
                 max(first_box[3], last_box[3]) * 1.12 + abs(last_box[1] - first_box[1]) * .5,
             )
         tracked[i] = (box, state)
+    fallback_set = set(fallback_indices)
+    fallback_times = intervals(fallback_indices, fps)
     if len(timeline) > 360:
         raise ValueError("Expression timeline exceeds resource budget.")
     capture = cv2.VideoCapture(source)
@@ -255,13 +308,17 @@ def main(source, target, model):
         stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
     )
     try:
-        for (box, state), others in zip(tracked, secondary_masks):
+        for frame_idx, (entry, others) in enumerate(zip(tracked, secondary_masks)):
             ok, frame = capture.read()
             if not ok:
                 raise ValueError("Video frame count changed between analysis and anonymization.")
-            for other_box in others:
-                mask_head_only(frame, other_box)
-            rendered = proxy(frame, box, state)
+            if frame_idx in fallback_set or entry is None:
+                rendered = motion_only_frame(frame)
+            else:
+                box, state = entry
+                for other_box in others:
+                    mask_head_only(frame, other_box)
+                rendered = proxy(frame, box, state)
             process.stdin.write(rendered.tobytes())
         process.stdin.close()
         if process.wait(timeout=90) != 0:
@@ -273,11 +330,14 @@ def main(source, target, model):
     finally:
         capture.release()
     print(json.dumps({
-        "mode": "EXPRESSION_PROXY",
+        "mode": "EXPRESSION_PROXY" if detections else "MOTION_ONLY",
         "trackedFrames": len(tracked),
         "detectedFrames": detections,
-        "coveragePercent": round(100 * detections / sampled_frames, 1),
+        "coveragePercent": round(100 * detections / sampled_frames, 1) if sampled_frames else 0,
         "expressionTimeline": timeline,
+        "sections": section_stats,
+        "trackingGaps": gap_times,
+        "motionOnlySpans": fallback_times,
     }, allow_nan=False))
 
 

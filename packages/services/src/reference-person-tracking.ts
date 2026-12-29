@@ -25,9 +25,6 @@ function attachBotSortTracks(input: PersonAnalysis, cuts: number[]) {
     group.push(observation);
     grouped.set(trackId, group);
   }
-  if (input.trackingBackend === 'botsort' && input.observations.length > 0 && input.observations.every((o) => Boolean(o.trackId)))
-    return attachBotSortTracks(input, [...new Set(sceneCuts.filter((s) => Number.isFinite(s) && s > 0 && s < input.duration))].sort((a, b) => a - b));
-
   const shotAt = (time: number) => {
     let low = 0, high = cuts.length;
     while (low < high) {
@@ -52,6 +49,9 @@ function attachBotSortTracks(input: PersonAnalysis, cuts: number[]) {
 }
 
 export function attachPersonTracks(input: PersonAnalysis, sceneCuts: number[]) {
+  if (input.trackingBackend === 'botsort' && input.observations.length > 0 && input.observations.every((o) => Boolean(o.trackId)))
+    return attachBotSortTracks(input, [...new Set(sceneCuts.filter((s) => Number.isFinite(s) && s > 0 && s < input.duration))].sort((a, b) => a - b));
+
   const cuts = [...new Set(sceneCuts.filter((s) => Number.isFinite(s) && s > 0 && s < input.duration))].sort(
     (a, b) => a - b,
   );

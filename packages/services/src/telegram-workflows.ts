@@ -792,7 +792,9 @@ async function prepare(db: Db, env: ServiceEnv, token: string, fetcher: Fetcher)
       const python = env.processEnv.KEMOKEM_TELEGRAM_POSE_PYTHON,
         model = env.processEnv.KEMOKEM_TELEGRAM_POSE_MODEL;
       if (input.analysis_only) {
-        const manifest = await runReferenceAnalysis(ctx, rootId, input.id, bytes);
+        const manifest = await runReferenceAnalysis(ctx, rootId, input.id, bytes, {
+          personDetection: env.processEnv.KEMOKEM_REFERENCE_PERSON_DETECTION === '1',
+        });
         const imported = await importReferenceVideo(
           ctx,
           { rootId, brandId: input.brand_id!, fileName: 'telegram-reference.mp4', mime: 'video/mp4' },

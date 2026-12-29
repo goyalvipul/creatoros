@@ -1,16 +1,17 @@
 /** Standalone, fixed-recipe media processor. No database, credentials, network, shell, or arbitrary commands. */
 import { createHash } from 'node:crypto';
-import { readdir } from 'node:fs/promises';
+import { readdir, unlink } from 'node:fs/promises';
 import { analyzeTelegramVideo } from './telegram-video-analysis';
 import { assembleReferenceClip, referenceAssemblyBody } from './reference-clip-assembly';
 import { createReadStream } from 'node:fs';
 import { copyFile, readFile, writeFile, stat, rename, mkdir } from 'node:fs/promises';
-import { join, dirname, resolve } from 'node:path';
+import { join, dirname, resolve, isAbsolute } from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { z } from 'zod';
 import { processUgcMedia, ugcAssemblyInput, type SmartAssemblyOptions } from './ugc-media-core';
 import type { SmartPlan, SmartReport } from '@creatoros/domain/ugc-model';
+import { personAnalysisSchema } from '@creatoros/domain';
 import { creativeRecipeSchema, type CreativeComposition } from '@creatoros/domain/ugc-creative';
 import { processCreativeMedia, processCaptionTranscript } from './ugc-creative-core';
 import type { UgcEncoder } from './ugc-smart-edit';
@@ -84,7 +85,7 @@ async function main() {
   const jobDir = resolve(process.argv[2] ?? '');
   const raw = await readFile(join(jobDir, 'manifest.json'), 'utf8');
   const candidate = JSON.parse(raw) as {
-    body?: { referenceOnly?: boolean; referenceAssembly?: boolean };
+    body?: { referenceOnly?: boolean; referenceAssembly?: boolean; personDetection?: boolean };
     job?: string;
   };
   if (candidate.body?.referenceAssembly === true) {
@@ -149,7 +150,7 @@ async function main() {
       .object({
         version: z.literal(1),
         job: z.uuid(),
-        body: z.object({ referenceOnly: z.literal(true) }).strict(),
+        body: z.object({ referenceOnly: z.literal(true), personDetection: z.boolean().optional() }).strict(),
         files: z
           .object({
             'source-0': z
@@ -182,6 +183,39 @@ async function main() {
       directory,
       python && model ? { python, model } : undefined,
     );
+    if (reference.body.personDetection) {
+      const personPython = process.env.KEMOKEM_PERSON_PYTHON;
+      const personModel = process.env.KEMOKEM_PERSON_MODEL;
+      const personScript = process.env.KEMOKEM_PERSON_SCRIPT;
+      if (
+        !personPython ||
+        !personModel ||
+        !personScript ||
+        ![personPython, personModel, personScript].every(
+          (file) => file && file.length < 1024 && isAbsolute(file),
+        )
+      )
+        throw Error('P1 person detector not configured on this worker.');
+      const sourcePath = join(jobDir, 'person-source.mp4');
+      await writeFile(sourcePath, bytes, { mode: 0o600 });
+      try {
+        status('RTX 3060: evaluating people in reference sections');
+        const output = await promisify(execFile)(
+          personPython,
+          [personScript, sourcePath, personModel, entry.sha],
+          { timeout: 20 * 60_000, maxBuffer: 8 * 1024 * 1024, windowsHide: true },
+        );
+        const personAnalysis = personAnalysisSchema.parse(JSON.parse(output.stdout));
+        if (
+          personAnalysis.sourceSha256 !== entry.sha ||
+          Math.abs(personAnalysis.duration - result.duration) > 0.5
+        )
+          throw Error('Person detector source or duration mismatch.');
+        result.personAnalysis = personAnalysis;
+      } finally {
+        await unlink(sourcePath).catch(() => {});
+      }
+    }
     const artifacts: NonNullable<typeof result.artifacts> = {};
     for (const name of await readdir(directory)) {
       const data = await readFile(join(directory, name));

@@ -435,7 +435,13 @@ export async function cancelVideoProcessing(ctx: Ctx, p: ProcessingRun) {
 }
 
 /** Reference analysis shares the signed Windows video worker and its checksum cache. */
-export async function runReferenceAnalysis(ctx: Ctx, rootId: string, job: string, bytes: Buffer) {
+export async function runReferenceAnalysis(
+  ctx: Ctx,
+  rootId: string,
+  job: string,
+  bytes: Buffer,
+  options: { personDetection?: boolean } = {},
+) {
   const { analysisManifestSchema } = await import('./telegram-video-analysis');
   if (!z.uuid().safeParse(job).success || !bytes.length || bytes.length > 20 * 1024 * 1024)
     throw badRequest('Invalid reference analysis input.');
@@ -464,7 +470,7 @@ export async function runReferenceAnalysis(ctx: Ctx, rootId: string, job: string
       manifest: {
         version: 1,
         job,
-        body: { referenceOnly: true },
+        body: { referenceOnly: true, ...(options.personDetection ? { personDetection: true } : {}) },
         files: { 'source-0': { sha, size } },
       },
     },
@@ -478,7 +484,7 @@ export async function runReferenceAnalysis(ctx: Ctx, rootId: string, job: string
   if (current.state !== 'SUCCEEDED' || !current.result?.referenceOnly)
     throw badRequest('Reference worker did not complete. Inspect the processing job before retrying.');
   const manifest = analysisManifestSchema.parse(current.result.manifest);
-  if (manifest.sha256 !== sha || !manifest.artifacts)
+  if (manifest.sha256 !== sha || !manifest.artifacts || (options.personDetection && !manifest.personAnalysis))
     throw badRequest('Reference receipt checksum mismatch.');
   return { ...manifest, storageRootId: rootId };
 }

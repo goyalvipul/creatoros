@@ -8,6 +8,7 @@ import { promisify } from 'node:util';
 import { z } from 'zod';
 import { badRequest, conflict } from './types';
 import { TELEGRAM_MAX_BYTES } from './telegram-reference';
+import { personAnalysisSchema } from '@creatoros/domain';
 
 const exec = promisify(execFile);
 // Operational resource budget for analysis. Telegram's download limit still applies.
@@ -57,6 +58,7 @@ export const analysisManifestSchema = z.object({
     .optional(),
   poseStatus: z.enum(['NOT_CONFIGURED', 'AVAILABLE', 'UNAVAILABLE']),
   pose: z.array(posePoint).max(7200).optional(),
+  personAnalysis: personAnalysisSchema.optional(),
 });
 export type AnalysisManifest = z.infer<typeof analysisManifestSchema>;
 

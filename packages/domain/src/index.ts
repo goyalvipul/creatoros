@@ -33,3 +33,4 @@ export * from './ai';
 export * from './string-safety';
 
 export * as ugc from './ugc-model';
+export * from './reference-person-analysis';

@@ -934,7 +934,23 @@ async function cutAudio(bytes: Buffer, name: string, start: number, use: number)
     const err = await new Promise<string>((resolve) => {
       const child = spawn(
         'ffmpeg',
-        ['-y', '-v', 'error', '-i', src, '-ss', String(start), '-t', String(use), '-vn', '-c:a', 'flac', out],
+        [
+          '-y',
+          '-v',
+          'error',
+          '-i',
+          src,
+          '-ss',
+          String(start),
+          '-af',
+          'apad',
+          '-t',
+          String(use),
+          '-vn',
+          '-c:a',
+          'flac',
+          out,
+        ],
         {
           stdio: ['ignore', 'ignore', 'pipe'],
         },

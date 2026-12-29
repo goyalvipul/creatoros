@@ -14,6 +14,10 @@ export const personObservationSchema = z
     second: z.number().nonnegative(),
     box: normalizedBox,
     confidence: z.number().min(0).max(1),
+    trackId: z
+      .string()
+      .regex(/^s[1-9]\d*-p[1-9]\d*$/)
+      .optional(),
   })
   .strict();
 export const personAnalysisSchema = z
@@ -41,6 +45,23 @@ export const personAnalysisSchema = z
       .max(1800),
     observations: z.array(personObservationSchema).max(72000),
     status: z.enum(['NO_PERSON', 'SINGLE_PERSON', 'MULTIPLE_PEOPLE']),
+    trackingVersion: z.literal(1).optional(),
+    sceneCuts: z.array(z.number().positive()).max(10000).optional(),
+    tracks: z
+      .array(
+        z
+          .object({
+            trackId: z.string().regex(/^s[1-9]\d*-p[1-9]\d*$/),
+            shotIndex: z.number().int().nonnegative(),
+            start: z.number().nonnegative(),
+            end: z.number().nonnegative(),
+            observations: z.number().int().positive(),
+            meanConfidence: z.number().min(0).max(1),
+          })
+          .strict(),
+      )
+      .max(72000)
+      .optional(),
   })
   .strict()
   .superRefine((r, ctx) => {

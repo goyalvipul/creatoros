@@ -18,6 +18,7 @@ import { analysisManifestSchema } from './telegram-video-analysis';
 import { anonymizeTelegramH3Video } from './telegram-face-anonymization';
 import { extractTelegramSourceAudio } from './telegram-source-audio';
 import { runReferenceAnalysis, readRemoteReferencePage, referenceWorkerStatus } from './ugc-video-processing';
+import { validateSubjectSelection } from './reference-person-tracking';
 import { audit } from './audit';
 import { readAgentFileBytes } from './agent-file';
 import { AppError, badRequest, conflict, notFound, type Ctx, type ServiceEnv } from './types';
@@ -1090,6 +1091,53 @@ export async function runTelegramIntegration(db: Db, env: ServiceEnv, fetcher: F
   return { received };
 }
 
+export const telegramSubjectApprovalInput = z
+  .object({
+    mode: z.enum(['MOTION_ONLY', 'SELECTED_PERSONS']),
+    selectedTrackIds: z.array(z.string().regex(/^s[1-9]\d*-p[1-9]\d*$/)).max(360),
+  })
+  .strict();
+
+/** P3 records a human choice against an immutable analysis source, not an H3 render approval. */
+export async function approveTelegramReferenceSubject(
+  ctx: Ctx,
+  id: string,
+  submission: z.infer<typeof telegramSubjectApprovalInput>,
+) {
+  return ctx.db.transaction(async (tx) => {
+    const [input] = rows<InputRow>(
+      await tx.execute(sql`
+      select * from telegram_workflow_inputs where id=${id} and org_id=${ctx.orgId}
+      and owner_id=${ctx.userId} and analysis_only and state='READY' for update`),
+    );
+    if (!input) throw notFound('Ready reference analysis');
+    const manifest = analysisManifestSchema.parse(input.manifest);
+    const person = manifest.personAnalysis;
+    if (!person || person.sourceSha256 !== manifest.sha256 || !person.tracks || person.trackingVersion !== 1)
+      throw conflict('Person tracking evidence is unavailable. Reanalyze using the person detector.');
+    if (manifest.subjectApproval)
+      throw conflict('Subject selection is already approved; reanalyze to make a new choice.');
+    let unique: string[];
+    try {
+      unique = validateSubjectSelection(person, submission);
+    } catch (error) {
+      throw badRequest(error instanceof Error ? error.message : 'Invalid subject selection.');
+    }
+    const approval = {
+      status: 'APPROVED' as const,
+      mode: submission.mode,
+      selectedTrackIds: unique,
+      sourceSha256: manifest.sha256,
+      approvedAt: new Date().toISOString(),
+    };
+    const updated = { ...manifest, subjectApproval: approval };
+    await tx.execute(sql`update telegram_workflow_inputs set manifest=${JSON.stringify(updated)}::jsonb,
+      detail='Reference subject selection approved. No generation started.', updated_at=now()
+      where id=${id} and org_id=${ctx.orgId} and owner_id=${ctx.userId}`);
+    return approval;
+  });
+}
+
 /** Owner-scoped analysis pages, never exposed through the generation executor. */
 export async function telegramAnalysisPage(ctx: Ctx, id: string, page: number) {
   const [input] = rows<InputRow>(
@@ -1107,6 +1155,22 @@ export async function telegramAnalysisPage(ctx: Ctx, id: string, page: number) {
     pageCount: manifest.pages.length,
     candidateCuts: manifest.candidateCuts.filter((t) => t >= page * 5 && t < (page + 1) * 5),
     poseStatus: manifest.poseStatus,
+    personAnalysis: manifest.personAnalysis
+      ? {
+          sourceSha256: manifest.personAnalysis.sourceSha256,
+          status: manifest.personAnalysis.status,
+          trackingVersion: manifest.personAnalysis.trackingVersion ?? null,
+          sceneCuts: manifest.personAnalysis.sceneCuts ?? [],
+          tracks: manifest.personAnalysis.tracks ?? [],
+          sections: manifest.personAnalysis.sections.filter(
+            (section) => section.start < (page + 1) * 5 && section.end > page * 5,
+          ),
+          observations: manifest.personAnalysis.observations.filter(
+            (observation) => observation.second >= page * 5 && observation.second < (page + 1) * 5,
+          ),
+        }
+      : null,
+    subjectApproval: manifest.subjectApproval ?? null,
     motion: manifest.seconds.filter((t) => t.second >= page * 5 && t.second < (page + 1) * 5),
     page: await readRemoteReferencePage(ctx, z.uuid().parse(manifest.storageRootId), id, manifest, page),
   };

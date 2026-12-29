@@ -443,6 +443,7 @@ export async function runReferenceAnalysis(
   options: { personDetection?: boolean } = {},
 ) {
   const { analysisManifestSchema } = await import('./telegram-video-analysis');
+  const { attachPersonTracks } = await import('./reference-person-tracking');
   if (!z.uuid().safeParse(job).success || !bytes.length || bytes.length > 20 * 1024 * 1024)
     throw badRequest('Invalid reference analysis input.');
   const agent = await resolveAgent(ctx, rootId);
@@ -486,7 +487,13 @@ export async function runReferenceAnalysis(
   const manifest = analysisManifestSchema.parse(current.result.manifest);
   if (manifest.sha256 !== sha || !manifest.artifacts || (options.personDetection && !manifest.personAnalysis))
     throw badRequest('Reference receipt checksum mismatch.');
-  return { ...manifest, storageRootId: rootId };
+  return {
+    ...manifest,
+    personAnalysis: manifest.personAnalysis
+      ? attachPersonTracks(manifest.personAnalysis, manifest.candidateCuts)
+      : undefined,
+    storageRootId: rootId,
+  };
 }
 
 export async function readRemoteReferencePage(

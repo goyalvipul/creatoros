@@ -59,6 +59,16 @@ export const analysisManifestSchema = z.object({
   poseStatus: z.enum(['NOT_CONFIGURED', 'AVAILABLE', 'UNAVAILABLE']),
   pose: z.array(posePoint).max(7200).optional(),
   personAnalysis: personAnalysisSchema.optional(),
+  subjectApproval: z
+    .object({
+      status: z.literal('APPROVED'),
+      mode: z.enum(['MOTION_ONLY', 'SELECTED_PERSONS']),
+      selectedTrackIds: z.array(z.string().regex(/^s[1-9]\d*-p[1-9]\d*$/)).max(360),
+      sourceSha256: z.string().regex(/^[a-f0-9]{64}$/),
+      approvedAt: z.string().datetime(),
+    })
+    .strict()
+    .optional(),
 });
 export type AnalysisManifest = z.infer<typeof analysisManifestSchema>;
 

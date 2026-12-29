@@ -8,7 +8,7 @@ const inter = Inter({
   subsets: ['latin'],
   variable: '--font-inter',
   display: 'swap',
-  weight: ['500', '600', '700', '800'],
+  weight: ['400', '500', '600', '700', '800'],
 });
 
 export const metadata: Metadata = {
@@ -36,8 +36,12 @@ export const viewport: Viewport = {
   themeColor: '#f7f7f3',
 };
 
-// Applied before first paint so the theme never flashes.
-const themeScript = `try{var t=localStorage.getItem('cos-theme');if(!t){t=matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'}document.documentElement.dataset.theme=t;var m=document.querySelector('meta[name="theme-color"]');if(m)m.setAttribute('content',t==='dark'?'#101816':'#f7f7f3');${process.env.NEXT_PUBLIC_CREATOROS_UX_V5 === '1' ? "document.documentElement.dataset.ux='v5';" : ''}}catch(e){}`;
+// Applied before first paint so the theme and UX variant never flash.
+const isRibbon = process.env.NEXT_PUBLIC_CREATOROS_UX_RIBBON === '1';
+const isV5 = process.env.NEXT_PUBLIC_CREATOROS_UX_V5 === '1' && !isRibbon;
+const lightThemeColor = isRibbon ? '#f6f8fc' : '#f7f7f3';
+const darkThemeColor = isRibbon ? '#0c101b' : '#101816';
+const themeScript = `try{var t=localStorage.getItem('cos-theme');if(!t){t=matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'}document.documentElement.dataset.theme=t;var m=document.querySelector('meta[name="theme-color"]');if(m)m.setAttribute('content',t==='dark'?'${darkThemeColor}':'${lightThemeColor}');${isRibbon ? "document.documentElement.dataset.ux='ribbon';" : isV5 ? "document.documentElement.dataset.ux='v5';" : ''}}catch(e){}`;
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (

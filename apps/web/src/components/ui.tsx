@@ -18,7 +18,7 @@ import {
 } from 'react';
 import { ApiError } from '@/lib/api';
 import { title as titleCase } from '@/lib/format';
-import { uxV5 } from './ux-v5-flag';
+import { uxRibbon, uxV5 } from './ux-v5-flag';
 
 /* ---------- Buttons ---------- */
 type BtnProps = ButtonHTMLAttributes<HTMLButtonElement> & {
@@ -168,25 +168,40 @@ export function PageHeader({
   title,
   subtitle,
   actions,
+  stage,
+  stageLabel,
 }: {
   title: string;
   subtitle?: ReactNode;
   actions?: ReactNode;
+  stage?: string;
+  stageLabel?: string;
 }) {
   const v5 = uxV5();
+  const ribbon = uxRibbon();
   return (
     <header className="mb-5 flex flex-wrap items-start justify-between gap-5">
       <div className="min-w-0">
+        {ribbon && stageLabel ? (
+          <div className="mb-2">
+            <span className="kk-stage-crumb" data-stage={stage ?? 'home'}>
+              <span className="kk-stage-dot" aria-hidden />
+              {stageLabel}
+            </span>
+          </div>
+        ) : null}
         <h1
           className={
-            v5
-              ? 'font-serif text-[33px] leading-tight font-medium tracking-tight'
-              : 'text-xl font-semibold tracking-tight md:text-2xl'
+            ribbon
+              ? 'text-[26px] leading-tight font-bold tracking-[-0.025em] text-text'
+              : v5
+                ? 'font-serif text-[33px] leading-tight font-medium tracking-tight'
+                : 'text-xl font-semibold tracking-tight md:text-2xl'
           }
         >
           {title}
         </h1>
-        {subtitle && <p className="mt-2 max-w-3xl text-[13px] leading-relaxed text-muted">{subtitle}</p>}
+        {subtitle && <p className="mt-1.5 max-w-3xl text-[13.5px] leading-relaxed text-muted">{subtitle}</p>}
       </div>
       {actions && <div className="flex flex-wrap items-center justify-end gap-2">{actions}</div>}
     </header>
@@ -410,7 +425,20 @@ const STATE_TONES: Record<string, keyof typeof tones> = {
 };
 export function StateBadge({ state }: { state?: string | null }) {
   if (!state) return <Badge>—</Badge>;
-  return <Badge tone={STATE_TONES[state] ?? 'neutral'}>{titleCase(state)}</Badge>;
+  const ribbon = uxRibbon();
+  const displayLabel =
+    ribbon && state === 'PUBLISHED_VERIFIED'
+      ? 'Live'
+      : ribbon && state === 'BLOCKED'
+        ? 'Needs your eye'
+        : ribbon && state === 'PARTIAL_SYNC'
+          ? 'Waiting on approval'
+          : ribbon && state === 'CONFIRMED_MISSING'
+            ? 'Missing'
+            : ribbon && state === 'UNCERTAIN'
+              ? 'Check manually'
+              : titleCase(state);
+  return <Badge tone={STATE_TONES[state] ?? 'neutral'}>{displayLabel}</Badge>;
 }
 
 const PROV: Record<string, { tone: keyof typeof tones; text: string; hint: string }> = {
@@ -792,13 +820,20 @@ export function Table({
   children: ReactNode;
   className?: string;
 }) {
+  const ribbon = uxRibbon();
   return (
-    <div className={clsx('overflow-x-auto rounded-xl border border-border', className)}>
+    <div
+      className={clsx(
+        'overflow-auto rounded-xl border border-border',
+        ribbon && 'max-h-[72vh] shadow-[0_1px_2px_rgba(18,32,59,0.04)]',
+        className,
+      )}
+    >
       <table className="w-full min-w-[32rem] text-left text-sm">
         <thead className="bg-panel2 text-xs text-muted">
           <tr>
             {head.map((h, i) => (
-              <th key={i} className="px-3 py-2 font-medium whitespace-nowrap">
+              <th key={i} className="px-3 py-2.5 font-medium whitespace-nowrap">
                 {h}
               </th>
             ))}

@@ -730,3 +730,239 @@ textarea {
     transition-duration: 0.001ms !important;
   }
 }
+
+/* ==========================================================================
+   Kemokem Parallel Ribbon UX (NEXT_PUBLIC_CREATOROS_UX_RIBBON=1)
+   Colors sampled from apps/web/public/brand/kemokem-symbol-transparent.png:
+     CREATE  — Cyan     #0FAECC (text-safe #06738C)
+     PRODUCE — Violet   #7025BB (text-safe #5D1DA1)
+     PUBLISH — Magenta  #DF2C91 (text-safe #B31C71)
+     GROW    — Orange   #FB8623 (text-safe #B85000)
+     INK     — Deep Navy #123267
+   Zero impact on existing v5 or classic builds.
+   ========================================================================== */
+[data-ux='ribbon']:not([data-theme='dark']) {
+  --bg: #f6f8fc;
+  --panel: #ffffff;
+  --panel-2: #f1f4f9;
+  --border: #e4e9f2;
+  --border-strong: #ced6e6;
+  --text: #12203b;
+  --muted: #61708c;
+  --brand-ink: #123267;
+  --accent: #7025bb;
+  --accent-fg: #ffffff;
+  --nav: #5d1da1;
+  --ok: #0c7c59;
+  --info: #06738c;
+  --warn: #b85000;
+  --bad: #c01e4a;
+
+  --stage-create: #0faecc;
+  --stage-create-text: #06738c;
+  --stage-create-soft: #e6f7fb;
+  --stage-create-border: #bae7f1;
+  --stage-produce: #7025bb;
+  --stage-produce-text: #5d1da1;
+  --stage-produce-soft: #f2ebfc;
+  --stage-produce-border: #dbcaf7;
+  --stage-publish: #df2c91;
+  --stage-publish-text: #b31c71;
+  --stage-publish-soft: #fcebf5;
+  --stage-publish-border: #f5c1de;
+  --stage-grow: #fb8623;
+  --stage-grow-text: #b85000;
+  --stage-grow-soft: #fff2e6;
+  --stage-grow-border: #fcd0a7;
+  color-scheme: light;
+}
+
+[data-ux='ribbon'][data-theme='dark'] {
+  --bg: #0c101b;
+  --panel: #131929;
+  --panel-2: #1a2236;
+  --border: #25304a;
+  --border-strong: #354467;
+  --text: #eef2fb;
+  --muted: #8b9ab9;
+  --brand-ink: #e8efff;
+  --accent: #b287ff;
+  --accent-fg: #0d101b;
+  --nav: #c29dff;
+  --ok: #46d9a2;
+  --info: #5be0f5;
+  --warn: #ffb978;
+  --bad: #ff7b9a;
+
+  --stage-create: #28d1eb;
+  --stage-create-text: #5be0f5;
+  --stage-create-soft: rgba(40, 209, 235, 0.13);
+  --stage-create-border: rgba(40, 209, 235, 0.32);
+  --stage-produce: #9f67f5;
+  --stage-produce-text: #c29dff;
+  --stage-produce-soft: rgba(159, 103, 245, 0.15);
+  --stage-produce-border: rgba(159, 103, 245, 0.34);
+  --stage-publish: #f059ad;
+  --stage-publish-text: #ff8bc8;
+  --stage-publish-soft: rgba(240, 89, 173, 0.15);
+  --stage-publish-border: rgba(240, 89, 173, 0.34);
+  --stage-grow: #ff9d47;
+  --stage-grow-text: #ffb978;
+  --stage-grow-soft: rgba(255, 157, 71, 0.15);
+  --stage-grow-border: rgba(255, 157, 71, 0.34);
+  color-scheme: dark;
+}
+
+[data-ux='ribbon'] body {
+  font-family:
+    var(--font-inter),
+    Inter,
+    ui-sans-serif,
+    -apple-system,
+    BlinkMacSystemFont,
+    'Segoe UI',
+    sans-serif;
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+
+[data-ux='ribbon'] [data-stage='create'] {
+  --sc: var(--stage-create);
+  --sc-text: var(--stage-create-text);
+  --sc-soft: var(--stage-create-soft);
+  --sc-border: var(--stage-create-border);
+}
+[data-ux='ribbon'] [data-stage='produce'] {
+  --sc: var(--stage-produce);
+  --sc-text: var(--stage-produce-text);
+  --sc-soft: var(--stage-produce-soft);
+  --sc-border: var(--stage-produce-border);
+}
+[data-ux='ribbon'] [data-stage='publish'] {
+  --sc: var(--stage-publish);
+  --sc-text: var(--stage-publish-text);
+  --sc-soft: var(--stage-publish-soft);
+  --sc-border: var(--stage-publish-border);
+}
+[data-ux='ribbon'] [data-stage='grow'] {
+  --sc: var(--stage-grow);
+  --sc-text: var(--stage-grow-text);
+  --sc-soft: var(--stage-grow-soft);
+  --sc-border: var(--stage-grow-border);
+}
+[data-ux='ribbon'] [data-stage='home'],
+[data-ux='ribbon'] [data-stage='system'] {
+  --sc: var(--brand-ink);
+  --sc-text: var(--text);
+  --sc-soft: var(--panel-2);
+  --sc-border: var(--border);
+}
+
+.kk-ribbon-bar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 3px;
+  background: linear-gradient(90deg, #0faecc 0%, #7025bb 36%, #df2c91 70%, #fb8623 100%);
+  pointer-events: none;
+}
+
+.kk-ribbon-btn {
+  background: linear-gradient(135deg, #6426c4 0%, #a524a8 58%, #df2c91 100%) !important;
+  color: #ffffff !important;
+  border: 0 !important;
+  box-shadow: 0 4px 12px rgba(112, 37, 187, 0.24);
+}
+.kk-ribbon-btn:hover {
+  opacity: 0.93;
+}
+
+.kk-stage-crumb {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: var(--sc-soft, var(--panel-2));
+  color: var(--sc-text, var(--muted));
+  border: 1px solid var(--sc-border, var(--border));
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.kk-stage-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--sc, var(--muted));
+  flex-shrink: 0;
+}
+
+.kk-journey-card {
+  position: relative;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  border-radius: 14px;
+  transition:
+    transform 0.14s ease,
+    box-shadow 0.14s ease,
+    border-color 0.14s ease;
+}
+.kk-journey-card::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 3px;
+  background: var(--sc);
+}
+.kk-journey-card:hover {
+  transform: translateY(-2px);
+  border-color: var(--sc-border);
+  box-shadow: 0 6px 18px rgba(18, 32, 59, 0.06);
+}
+
+.kk-next-hero {
+  background: var(--panel);
+  background-image: linear-gradient(110deg, var(--sc-soft, var(--panel)) 0%, var(--panel) 60%);
+  border: 1px solid var(--sc-border, var(--border));
+  border-radius: 18px;
+}
+
+[data-ux='ribbon'] .kk-nav-active {
+  background: var(--sc-soft, var(--panel-2));
+  color: var(--sc-text, var(--text));
+  font-weight: 600;
+}
+[data-ux='ribbon'] .kk-nav-active::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 6px;
+  bottom: 6px;
+  width: 3px;
+  border-radius: 999px;
+  background: var(--sc, var(--accent));
+}
+
+[data-ux='ribbon'] table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--panel-2);
+  border-bottom: 1px solid var(--border-strong);
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+[data-ux='ribbon'] table tbody tr:hover td {
+  background: color-mix(in srgb, var(--panel-2) 60%, transparent);
+}

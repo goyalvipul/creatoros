@@ -1,0 +1,53 @@
+{
+	admin off
+	auto_https off
+	servers {
+		# Tailscale Serve and Docker NAT connect from private addresses; trust X-Forwarded-Proto
+		# so Secure cookies work identically when served over HTTPS.
+		trusted_proxies static private_ranges
+	}
+}
+
+:80 {
+	encode zstd gzip
+
+	header {
+		X-Content-Type-Options nosniff
+		Referrer-Policy same-origin
+		X-Frame-Options SAMEORIGIN
+		Permissions-Policy "camera=(), microphone=(self), geolocation=()"
+		-Server
+	}
+
+	# Same live API & unbuffered media/video streaming as production.
+	handle /api/* {
+		reverse_proxy api:4000 {
+			flush_interval -1
+			transport http {
+				response_header_timeout 5m
+			}
+		}
+	}
+
+	# Parallel Ribbon UX Next.js container.
+	handle {
+		reverse_proxy web-ribbon:3000
+	}
+
+	log {
+		output stdout
+		format filter {
+			request>uri query {
+				replace hub.verify_token REDACTED
+				replace hub_verify_token REDACTED
+				replace hub.challenge REDACTED
+				replace access_token REDACTED
+				replace refresh_token REDACTED
+				replace client_secret REDACTED
+				replace code REDACTED
+				replace state REDACTED
+			}
+			wrap console
+		}
+	}
+}

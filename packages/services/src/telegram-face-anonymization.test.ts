@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { h3ExpressionTiming, h3TelegramMotionId } from './telegram-face-anonymization';
+import {
+  extractSafeAnonymizationReason,
+  h3ExpressionTiming,
+  h3TelegramMotionId,
+} from './telegram-face-anonymization';
 import { sourceManifestSchema } from './telegram-reference';
 import { protectedCreatorFromCommand } from './telegram-workflows';
 
@@ -82,5 +86,19 @@ describe('creator protected Telegram commands', () => {
     expect(protectedCreatorFromCommand('create mehak video')).toBe('MEHAK');
     expect(protectedCreatorFromCommand('create ananya workout video')).toBeNull();
     expect(protectedCreatorFromCommand('create my video')).toBeNull();
+  });
+
+  it('extracts only safe, path-free anonymizer stderr reason lines', () => {
+    expect(
+      extractSafeAnonymizationReason(
+        'WARNING: xnnpack\nCreator head anonymization: Face tracking gap too long; original video will NOT be passed to H3.\n',
+      ),
+    ).toBe('Face tracking gap too long; original video will NOT be passed to H3.');
+    expect(
+      extractSafeAnonymizationReason('Creator head anonymization: Cannot open /tmp/secret/source.mp4'),
+    ).toBeNull();
+    expect(extractSafeAnonymizationReason('Traceback (most recent call last):')).toBeNull();
+    expect(extractSafeAnonymizationReason('')).toBeNull();
+    expect(extractSafeAnonymizationReason(undefined)).toBeNull();
   });
 });

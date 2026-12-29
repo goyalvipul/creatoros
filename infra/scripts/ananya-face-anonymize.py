@@ -19,7 +19,9 @@ from mediapipe.tasks.python.vision import (
     RunningMode,
 )
 
-MAX_GAP_SECONDS = 0.70
+MAX_GAP_SECONDS = 2.0  # Tolerate brief turns, hair swings, or equipment occlusions via expanded interpolation.
+SECONDARY_HOLD_SECONDS = 0.50  # Carry background-face masks across un-sampled frames between detections.
+MAX_FACES = 5
 MAX_SECONDS = 31
 DETECTION_FPS = 20.0  # Capture short blinks without running expensive landmark inference at 60+ fps.
 LABELS = {
@@ -63,23 +65,27 @@ def expressions(blendshapes):
     return active
 
 
-def proxy(frame, box, labels):
+def mask_head_only(frame, box):
+    """Paint an opaque neutral head/hair oval without drawing synthetic expression features."""
     cx, cy, rx, ry = box
     x, y = round(cx), round(cy)
-    radius_x = max(8, round(rx))
-    radius_y = max(12, round(ry))
+    radius_x = max(6, round(rx))
+    radius_y = max(8, round(ry))
     h, w = frame.shape[:2]
-    # Opaque neutral head proxy removes source forehead, face and visible crown.
-    # The tracked ellipse still follows head movement. No source identity pixels
-    # are intentionally retained within the interior of the mask.
     mask = np.zeros((h, w), dtype=np.uint8)
     cv2.ellipse(mask, (x, y), (radius_x, radius_y), 0, 0, 360, 255, -1)
-    # Very narrow antialias band: broad feathering would leak original hair.
     mask = cv2.GaussianBlur(mask, (3, 3), sigmaX=0.55)
     alpha = mask.astype(np.float32)[:, :, None] / 255.0
     neutral = np.full_like(frame, (137, 149, 162), dtype=np.uint8)
     frame[:] = (frame.astype(np.float32) * (1 - alpha) +
                 neutral.astype(np.float32) * alpha).astype(np.uint8)
+    return frame
+
+
+def proxy(frame, box, labels):
+    mask_head_only(frame, box)
+    cx, cy, rx, ry = box
+    x = round(cx)
 
     # Standardized expression guide: positions do NOT come from facial feature
     # landmarks (identity). Only temporal blendshape states drive the shapes.
@@ -120,13 +126,17 @@ def main(source, target, model):
     options = FaceLandmarkerOptions(
         base_options=BaseOptions(model_asset_path=model),
         running_mode=RunningMode.VIDEO,
-        num_faces=2,
+        num_faces=MAX_FACES,
         output_face_blendshapes=True,
-        min_face_detection_confidence=0.45,
-        min_face_presence_confidence=0.45,
-        min_tracking_confidence=0.45,
+        min_face_detection_confidence=0.40,
+        min_face_presence_confidence=0.40,
+        min_tracking_confidence=0.40,
     )
     tracked = []
+    secondary_masks = []
+    last_secondary = []
+    last_secondary_second = -999.0
+    last_ts_ms = -1
     detections = 0
     sampled_frames = 0
     next_detection = 0.0
@@ -145,6 +155,10 @@ def main(source, target, model):
                     raise ValueError("Reference exceeds face preprocessing duration limit.")
                 if second + 1e-6 < next_detection:
                     tracked.append(None)  # Filled from adjacent measured head positions below.
+                    active_secondary = (
+                        last_secondary if second - last_secondary_second <= SECONDARY_HOLD_SECONDS else []
+                    )
+                    secondary_masks.append(active_secondary)
                     index += 1
                     continue
                 next_detection = second + 1.0 / DETECTION_FPS
@@ -153,20 +167,50 @@ def main(source, target, model):
                 small = cv2.resize(frame, (round(width * scale), round(height * scale))) if scale < 1 else frame
                 rgb = cv2.cvtColor(small, cv2.COLOR_BGR2RGB)
                 image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
-                result = detector.detect_for_video(image, max(0, round(second * 1000)))
-                if len(result.face_landmarks) > 1:
-                    raise ValueError("Multiple visible faces: cannot isolate the source performer safely.")
-                if result.face_landmarks:
+                ts_ms = max(last_ts_ms + 1, round(second * 1000))
+                last_ts_ms = ts_ms
+                result = detector.detect_for_video(image, ts_ms)
+                valid_faces = []
+                for face_idx, landmarks in enumerate(result.face_landmarks or []):
+                    try:
+                        cand_box = face_box(landmarks, width, height)
+                        blend = (
+                            result.face_blendshapes[face_idx]
+                            if result.face_blendshapes and face_idx < len(result.face_blendshapes)
+                            else []
+                        )
+                        valid_faces.append((cand_box[2] * cand_box[3], cand_box, blend))
+                    except ValueError:
+                        # Skip tiny background face noise when evaluating candidates.
+                        continue
+                if valid_faces:
+                    # Largest visible face is treated as the primary performer; all other
+                    # detected faces (mirrors, bystanders, posters) are masked silently too.
+                    valid_faces.sort(key=lambda item: item[0], reverse=True)
+                    _, primary_box, primary_blend = valid_faces[0]
+                    others = [item[1] for item in valid_faces[1:]]
                     detections += 1
-                    box = face_box(result.face_landmarks[0], width, height)
-                    state = expressions(result.face_blendshapes[0] if result.face_blendshapes else [])
+                    state = expressions(primary_blend)
                     if state != previous_state or second - last_record >= 0.7:
                         timeline.append({"second": round(second, 3), "labels": state})
                         last_record = second
                         previous_state = state
-                    tracked.append((box, state))
+                    tracked.append((primary_box, state))
+                    if others:
+                        last_secondary = others
+                        last_secondary_second = second
+                        secondary_masks.append(others)
+                    else:
+                        active_secondary = (
+                            last_secondary if second - last_secondary_second <= SECONDARY_HOLD_SECONDS else []
+                        )
+                        secondary_masks.append(active_secondary)
                 else:
                     tracked.append(None)
+                    active_secondary = (
+                        last_secondary if second - last_secondary_second <= SECONDARY_HOLD_SECONDS else []
+                    )
+                    secondary_masks.append(active_secondary)
                 index += 1
     finally:
         capture.release()
@@ -211,10 +255,12 @@ def main(source, target, model):
         stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
     )
     try:
-        for box, state in tracked:
+        for (box, state), others in zip(tracked, secondary_masks):
             ok, frame = capture.read()
             if not ok:
                 raise ValueError("Video frame count changed between analysis and anonymization.")
+            for other_box in others:
+                mask_head_only(frame, other_box)
             rendered = proxy(frame, box, state)
             process.stdin.write(rendered.tobytes())
         process.stdin.close()

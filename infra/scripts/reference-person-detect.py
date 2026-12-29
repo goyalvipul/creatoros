@@ -1,3 +1,4 @@
+
 """Opt-in P1 person detector for the Windows processing worker.
 
 Supports a locally provisioned Apache-2.0 RF-DETR Nano checkpoint (.pth) on CUDA,
@@ -14,7 +15,7 @@ import sys
 import cv2
 import numpy as np
 
-SAMPLE_FPS = 2.0
+SAMPLE_FPS = float(os.getenv('KEMOKEM_PERSON_SAMPLE_FPS', '4.0'))
 INPUT_SIZE = 640
 CONFIDENCE = 0.35
 MAX_PERSONS = 12
@@ -151,7 +152,12 @@ def main(path, model_path, sha):
     duration = total / fps if math.isfinite(fps) and fps > 0 else 0
     if not 0 < duration <= 1800 or total <= 0:
         raise ValueError('Invalid source duration')
+    from reference_person_p2 import VisionAnalyzer, BotSortAdapter
+    vision = VisionAnalyzer()
+    tracker = BotSortAdapter()
     observations, sections = [], {}
+    detector_ms = 0.0
+    tracking_ms = 0.0
     evaluated, index = 0, 0
     step = max(1, round(fps / SAMPLE_FPS))
     try:
@@ -167,12 +173,23 @@ def main(path, model_path, sha):
             cell = sections.setdefault(section, {'start': float(section), 'end': min(float(section + 1), duration),
                                                  'maxPeople': 0, 'framesWithPeople': 0, 'evaluatedFrames': 0})
             h, w = frame.shape[:2]
+            import time
+            started = time.perf_counter()
             boxes = detect(frame, w, h)
+            detector_ms += (time.perf_counter() - started) * 1000
+            track_started = time.perf_counter()
+            track_ids = tracker.assign(frame, boxes, second)
+            tracking_ms += (time.perf_counter() - track_started) * 1000
+            evidence = vision.analyze(frame, [item[0] for item in boxes])
+            for item, track_id in zip(evidence, track_ids):
+                if track_id:
+                    item['trackId'] = track_id
             count = len(boxes)
-            for box, confidence in boxes:
+            for item, (box, confidence) in zip(evidence, boxes):
                 observations.append({'second': round(second, 3),
                                      'box': [round(float(x), 5) for x in box],
-                                     'confidence': round(float(confidence), 5)})
+                                     'confidence': round(float(confidence), 5),
+                                     **item})
             cell['maxPeople'] = max(cell['maxPeople'], count)
             cell['evaluatedFrames'] += 1
             cell['framesWithPeople'] += int(count > 0)
@@ -187,7 +204,10 @@ def main(path, model_path, sha):
               'backend': backend, 'sampledFps': fps/step, 'duration': duration,
               'framesEvaluated': evaluated, 'sections': list(sections.values()),
               'observations': observations,
-              'status': 'NO_PERSON' if maximum == 0 else 'SINGLE_PERSON' if maximum == 1 else 'MULTIPLE_PEOPLE'}
+              'status': 'NO_PERSON' if maximum == 0 else 'SINGLE_PERSON' if maximum == 1 else 'MULTIPLE_PEOPLE',
+              'trackingVersion': 2, 'trackingBackend': 'botsort',
+              'analysisPerformance': {'detectorMs': detector_ms, 'faceMs': vision.face_ms,
+                                     'poseMs': vision.pose_ms, 'trackingMs': tracking_ms}}
     print(json.dumps(report, allow_nan=False))
 
 

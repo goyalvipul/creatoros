@@ -118,6 +118,25 @@ export function ProjectDriveWorkflow({
         '/variants',
       );
   }, [completedSeo, projectId]);
+  async function retrySeo(fileId: string) {
+    if (seoBusy) return;
+    setSeoBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      await post(`/projects/${projectId}/seo`, {
+        videos: [{ fileId, requestId: crypto.randomUUID() }],
+      });
+      await seo.mutate();
+      setNotice(
+        'SEO retried. Existing verified video evidence will be reused when available; unsent drafts are preserved.',
+      );
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'SEO retry could not start.');
+    } finally {
+      setSeoBusy(false);
+    }
+  }
   async function generateSeo() {
     setSeoBusy(true);
     setError('');
@@ -374,7 +393,21 @@ export function ProjectDriveWorkflow({
             </p>
             {t.errorCode && <p className="text-bad">{t.errorCode}</p>}
             {t.progress && <p className="break-words">{t.progress}</p>}
-            {t.audio && <p className="text-muted">Audio: {t.audio.replaceAll('_', ' ').toLowerCase()}</p>}
+            {t.audio === 'TRANSCRIPTION_NOT_CONFIGURED' ? (
+              <p className="text-muted">
+                Audio transcription skipped (not configured); visual SEO analysis can still proceed.
+              </p>
+            ) : t.audio && t.audio !== 'NO_AUDIO' ? (
+              <p className="text-muted">Audio: {t.audio.replaceAll('_', ' ').toLowerCase()}</p>
+            ) : null}
+            {['TIMED_OUT', 'FAILED', 'BLOCKED'].includes(t.state) &&
+              !seoTasks.some(
+                (other) => other.fileId === t.fileId && activeSeoStates.includes(other.state),
+              ) && (
+                <Button size="sm" disabled={seoBusy} onClick={() => void retrySeo(t.fileId)}>
+                  Retry SEO
+                </Button>
+              )}
             <details className="mt-2 min-w-0">
               <summary className="cursor-pointer font-medium">Execution log</summary>
               <dl className="mt-2 space-y-1 break-words text-muted">

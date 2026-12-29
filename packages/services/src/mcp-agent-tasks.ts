@@ -674,7 +674,8 @@ export async function claimAgentTask(auth: AgentAuth, principal: string, request
     await db.execute(sql`
       update agent_tasks set state='CLAIMED',claim_hash=${hash(token)},claimed_at=now(),
         progress=case when input->>'projectSeo'='true' then 'ChatGPT claimed analysis request' else progress end,
-        lease_until=least(deadline_at,now()+interval '15 minutes') where id=${requestId}
+        lease_until=case when task_type='SEO_GENERATION' and input->>'projectSeo'='true'
+          then deadline_at else least(deadline_at,now()+interval '15 minutes') end where id=${requestId}
     `);
     return { requestId, claimed: true };
   });
@@ -711,7 +712,8 @@ export async function progressAgentTask(
     assertAgentClaim(task, token);
     await db.execute(sql`
       update agent_tasks set state='RUNNING',progress=coalesce(${detail ?? null},progress),
-        lease_until=least(deadline_at,now()+interval '15 minutes') where id=${requestId}
+        lease_until=case when task_type='SEO_GENERATION' and input->>'projectSeo'='true'
+          then deadline_at else least(deadline_at,now()+interval '15 minutes') end where id=${requestId}
     `);
     return { requestId, state: 'RUNNING' };
   });
@@ -984,6 +986,9 @@ export async function dispatchMcpAgentTasks(db: Db, key: Buffer, fallbackCapacit
   await db.execute(sql`
     update agent_tasks t set state=case when s.revoked_at is not null then 'BLOCKED' else 'TIMED_OUT' end,
       error_code=case when s.revoked_at is not null then 'subscription_revoked' else 'task_timeout' end,
+      progress=case when s.revoked_at is null and t.task_type='SEO_GENERATION' and t.input->>'projectSeo'='true'
+        then 'ChatGPT did not complete SEO analysis before its deadline. Retry SEO to reuse the verified video frames; existing unsent drafts are protected.'
+        else t.progress end,
       terminal_at=now(),lease_until=null
     from mcp_agent_subscriptions s where s.id=t.subscription_id
     and t.state in ('QUEUED','DISPATCHED','DELIVERED','CLAIMED','RUNNING')

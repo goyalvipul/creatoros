@@ -5,7 +5,17 @@ import { COUNT_DEFINITIONS } from '@creatoros/domain';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { Suspense, useEffect, useState } from 'react';
-import { Copy, FileVideo, Film, FileAudio, FileImage, File as FileIcon, Plus, Search } from 'lucide-react';
+import {
+  Copy,
+  FileVideo,
+  Film,
+  FileAudio,
+  FileImage,
+  File as FileIcon,
+  Plus,
+  Search,
+  Trash2,
+} from 'lucide-react';
 import { useMe } from '@/components/shell';
 import {
   ActionButton,
@@ -1200,6 +1210,9 @@ function Assets({ onOpen }: { onOpen: (id: string) => void }) {
   const [q, setQ] = useState('');
   const [kind, setKind] = useState<(typeof ASSET_CATS)[number]['id']>('VIDEO');
   const [deviceId, setDeviceId] = useState('');
+  const me = useMe();
+  const toast = useToast();
+  const [folderToDelete, setFolderToDelete] = useState<any | null>(null);
   const machines = useApi<{ id: string; name: string }[]>('/assets/machines');
   const assets = useApi<any[]>('/assets', {
     query: { q: q || undefined, kind, deviceId: deviceId || undefined, limit: 200 },
@@ -1278,6 +1291,16 @@ function Assets({ onOpen }: { onOpen: (id: string) => void }) {
                     >
                       {a.title}
                     </button>
+                    {me.data?.user?.role === 'OWNER' && a.source === 'folder' && a.folderPath ? (
+                      <button
+                        type="button"
+                        className="inline-flex shrink-0 min-h-10 items-center gap-1 rounded-md px-2 text-xs font-medium text-bad hover:bg-panel2"
+                        aria-label={`Delete entire folder ${a.title}`}
+                        onClick={() => setFolderToDelete(a)}
+                      >
+                        <Trash2 className="size-4" /> <span className="hidden sm:inline">Delete folder</span>
+                      </button>
+                    ) : null}
                   </div>
                 </Td>
                 <Td>{a.deviceName ?? '—'}</Td>
@@ -1288,6 +1311,31 @@ function Assets({ onOpen }: { onOpen: (id: string) => void }) {
           </Table>
         )}
       </Async>
+      <FormDialog
+        open={!!folderToDelete}
+        onClose={() => setFolderToDelete(null)}
+        title="Permanently delete this entire folder?"
+        submitLabel="Delete folder and files"
+        danger
+        onSubmit={async () => {
+          if (!folderToDelete) return;
+          await post(`/assets/${folderToDelete.id}/delete-folder`);
+          toast.ok('Folder deletion queued on the source PC');
+          setFolderToDelete(null);
+          await refresh('/assets');
+        }}
+      >
+        <Notice tone="warn" title="This permanently deletes the folder and everything inside">
+          Includes all videos, other files and subfolders, not just the files listed in this tab. Nothing goes
+          to the Recycle Bin. Published posts remain unchanged.
+        </Notice>
+        <p className="text-sm font-semibold">{folderToDelete?.title}</p>
+        <p className="text-xs text-muted">
+          Machine: {folderToDelete?.deviceName ?? 'Unknown'} · Indexed files:{' '}
+          {folderToDelete?.fileCount ?? 'Unknown'}
+        </p>
+        <p className="break-all font-mono text-xs text-muted">{folderToDelete?.folderPath}</p>
+      </FormDialog>
       <FormDialog
         open={adding}
         onClose={() => setAdding(false)}

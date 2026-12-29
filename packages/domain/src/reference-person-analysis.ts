@@ -14,6 +14,9 @@ export const personObservationSchema = z
     second: z.number().nonnegative(),
     box: normalizedBox,
     confidence: z.number().min(0).max(1),
+    /** Optional P2 evidence; absence is valid when a face is not visible. */
+    face: z.object({ detected: z.boolean(), confidence: z.number().min(0).max(1).optional(), box: normalizedBox.optional(), yaw: z.number().min(-180).max(180).optional(), pitch: z.number().min(-180).max(180).optional(), roll: z.number().min(-180).max(180).optional() }).strict().optional(),
+    pose: z.object({ detected: z.boolean(), keypoints: z.array(z.object({ x: z.number().min(0).max(1), y: z.number().min(0).max(1), confidence: z.number().min(0).max(1) }).strict()).max(40).optional(), orientation: z.enum(['FRONT','THREE_QUARTER','SIDE','BACK','UNKNOWN']).optional() }).strict().optional(),
     trackId: z
       .string()
       .regex(/^s[1-9]\d*-p[1-9]\d*$/)
@@ -45,7 +48,9 @@ export const personAnalysisSchema = z
       .max(1800),
     observations: z.array(personObservationSchema).max(72000),
     status: z.enum(['NO_PERSON', 'SINGLE_PERSON', 'MULTIPLE_PEOPLE']),
-    trackingVersion: z.literal(1).optional(),
+    trackingVersion: z.union([z.literal(1), z.literal(2)]).optional(),
+    trackingBackend: z.enum(['deterministic','botsort']).optional(),
+    analysisPerformance: z.object({ detectorMs: z.number().nonnegative(), faceMs: z.number().nonnegative(), poseMs: z.number().nonnegative(), trackingMs: z.number().nonnegative(), peakVramMiB: z.number().nonnegative().optional() }).strict().optional(),
     sceneCuts: z.array(z.number().positive()).max(10000).optional(),
     tracks: z
       .array(

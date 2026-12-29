@@ -69,6 +69,10 @@ def main(path, model_path, sha):
     with open(model_path, 'rb') as stream:
         for block in iter(lambda: stream.read(1024 * 1024), b''):
             model_hash.update(block)
+    # Official ONNX Runtime GPU extras install CUDA/cuDNN DLLs in isolated site-packages.
+    # Windows does not add these to PATH automatically for a worker subprocess.
+    if hasattr(ort, 'preload_dlls'):
+        ort.preload_dlls(directory='')
     providers = ort.get_available_providers()
     requested = os.environ.get('KEMOKEM_PERSON_DEVICE', 'cuda').lower()
     if requested == 'cuda' and 'CUDAExecutionProvider' not in providers:

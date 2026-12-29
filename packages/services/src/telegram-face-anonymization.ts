@@ -87,6 +87,28 @@ export function h3ExpressionTiming(samples: ExpressionSample[], start: number, e
   );
 }
 
+const REASON_PREFIX = 'Creator head anonymization: ';
+const SAFE_REASON_PATTERN = /^[\w\s.,:;()'%-]+$/;
+
+/**
+ * Extract only the script's intentional, path-free error line from stderr.
+ * Never expose raw tracebacks, temp paths, or MediaPipe/ffmpeg internals.
+ */
+export function extractSafeAnonymizationReason(stderr: unknown): string | null {
+  if (typeof stderr !== 'string' || !stderr.trim()) return null;
+  const line = stderr
+    .split(/\r?\n/)
+    .map((entry) => entry.trim())
+    .reverse()
+    .find((entry) => entry.startsWith(REASON_PREFIX));
+  if (!line) return null;
+  const raw = line.slice(REASON_PREFIX.length).trim();
+  if (!raw || raw.length > 180) return null;
+  if (/(\/|\\|[A-Za-z]:\\|tmp|var\/|home\/|app\/)/.test(raw)) return null;
+  if (!SAFE_REASON_PATTERN.test(raw)) return null;
+  return raw;
+}
+
 export async function anonymizeTelegramH3Video(bytes: Buffer): Promise<{
   video: Buffer;
   report: AnonymizedMotionReport;
@@ -107,10 +129,13 @@ export async function anonymizeTelegramH3Video(bytes: Buffer): Promise<{
         [join(process.cwd(), 'infra/scripts/ananya-face-anonymize.py'), input, output, model],
         { timeout: 240_000, maxBuffer: 1024 * 1024, env: { ...process.env, OMP_NUM_THREADS: '1' } },
       ));
-    } catch {
-      // Do not log source paths, media contents or pass the unmasked video to H3.
+    } catch (error) {
+      // Surface only the sanitized reason line; never log source paths, media contents, or pass raw video to H3.
+      const reason = extractSafeAnonymizationReason((error as { stderr?: unknown } | null)?.stderr);
       throw conflict(
-        'Face anonymization failed or tracking was incomplete. H3 was NOT given the original performer video. Inspect reference face visibility and worker tools.',
+        reason
+          ? `Face anonymization failed: ${reason} H3 was NOT given the original performer video.`
+          : 'Face anonymization failed or tracking was incomplete. H3 was NOT given the original performer video. Inspect reference face visibility and worker tools.',
       );
     }
     const report = reportSchema.parse(JSON.parse(stdout));

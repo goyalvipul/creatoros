@@ -1140,7 +1140,8 @@ export async function approveTelegramReferenceSubject(
     };
     const updated = { ...manifest, subjectApproval: approval };
     await tx.execute(sql`update telegram_workflow_inputs set manifest=${JSON.stringify(updated)}::jsonb,
-      detail='Reference subject selection approved. No generation started.', updated_at=now()
+      detail='Reference subject selection approved. No generation started.',
+      acknowledged=false,last_notice=null,updated_at=now()
       where id=${id} and org_id=${ctx.orgId} and owner_id=${ctx.userId}`);
     return approval;
   });

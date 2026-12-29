@@ -10,6 +10,7 @@ import { applySeoDrafts, seoEvidenceInstructions } from './project-seo-data';
 import { canRerunFromStart } from './workflow-rerun-policy';
 import { sourceManifestSchema } from './telegram-reference';
 import { h3ExpressionTiming, h3TelegramMotionId } from './telegram-face-anonymization';
+import { defaultSourceAudioFileId } from './telegram-source-audio';
 import { verifyReferenceImage } from './reference-image';
 import { effectiveCreatorProduction, resolveCreatorProduction } from './creator-identity';
 import type { CreatorProductionDefaults } from './creator-production-defaults';
@@ -151,6 +152,7 @@ type Snapshot = {
     candidateCuts: number[];
     sourceFileId: string;
     sourceImageId: string;
+    sourceAudioFileId?: string;
     anonymizedMotion?: NonNullable<import('./telegram-reference').SourceManifest['anonymizedMotion']>;
   };
   dependencyWait?: { stage: string; reason: string; since: number };
@@ -796,6 +798,7 @@ export async function startAgentRun(
           candidateCuts: m.candidateCuts,
           sourceFileId: input.source_file_id,
           sourceImageId: input.source_image_id,
+          sourceAudioFileId: m.sourceAudioFileId,
           anonymizedMotion: m.anonymizedMotion,
         };
       }
@@ -1466,7 +1469,17 @@ function h3RunAudio(r: Run) {
   const prepared = r.snapshot.preparedAudio;
   if (prepared && prepared.videoIndex === (r.snapshot.videoIndex ?? 1))
     return { audioFileId: prepared.audioFileId, audioStartSec: 0, rightsConfirmed: true as const };
-  return undefined;
+  const sourceFileId = defaultSourceAudioFileId({
+    sourceAudioFileId: r.snapshot.telegramSource?.sourceAudioFileId,
+    h3Audio: r.snapshot.config.h3Audio,
+    referenceAudio: r.snapshot.config.referenceAudio,
+    referenceFromResearch: r.snapshot.config.referenceFromResearch,
+    ttsAudio: r.snapshot.config.ttsAudio,
+    preparedAudio: r.snapshot.preparedAudio,
+  });
+  return sourceFileId
+    ? { audioFileId: sourceFileId, audioStartSec: 0, rightsConfirmed: true as const }
+    : undefined;
 }
 async function dependencyOutput(ctx: Ctx, r: Run, stage: WorkflowStage) {
   if (r.snapshot.skippedStages?.includes(stageKey(r, stage))) return null;

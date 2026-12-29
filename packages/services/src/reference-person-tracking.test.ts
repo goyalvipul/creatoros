@@ -18,6 +18,29 @@ const person = (second: number, left: number) => ({
   second,
   box: [left, 0.1, left + 0.2, 0.8] as [number, number, number, number],
   confidence: 0.9,
+  it('preserves BoT-SORT IDs and aggregates face/pose evidence per track', () => {
+    const result = attachPersonTracks(
+      {
+        ...base,
+        trackingVersion: 2,
+        trackingBackend: 'botsort',
+        observations: [
+          { ...person(0, 0.1), trackId: 's1-p7', face: { detected: true, confidence: 0.92 }, pose: { detected: true, orientation: 'FRONT', keypoints: [] } },
+          { ...person(0.5, 0.12), trackId: 's1-p7', face: { detected: false }, pose: { detected: false, orientation: 'UNKNOWN', keypoints: [] } },
+          { ...person(0, 0.7), trackId: 's1-p8', face: { detected: true, confidence: 0.88 }, pose: { detected: true, orientation: 'LEFT', keypoints: [] } },
+        ],
+      },
+      [],
+    );
+    expect(result.trackingVersion).toBe(2);
+    expect(result.trackingBackend).toBe('botsort');
+    expect(result.observations.map((o) => o.trackId)).toEqual(['s1-p7', 's1-p7', 's1-p8']);
+    expect(result.tracks?.map((track) => [track.trackId, track.observations])).toEqual([
+      ['s1-p7', 2],
+      ['s1-p8', 1],
+    ]);
+  });
+
 });
 
 describe('P2 conservative person association', () => {

@@ -18,6 +18,9 @@ const person = (second: number, left: number) => ({
   second,
   box: [left, 0.1, left + 0.2, 0.8] as [number, number, number, number],
   confidence: 0.9,
+});
+
+describe('P2 conservative person association', () => {
   it('preserves BoT-SORT IDs and aggregates face/pose evidence per track', () => {
     const result = attachPersonTracks(
       {
@@ -40,10 +43,6 @@ const person = (second: number, left: number) => ({
       ['s1-p8', 1],
     ]);
   });
-
-});
-
-describe('P2 conservative person association', () => {
   it('treats zero people as a valid tracked case', () => {
     const result = attachPersonTracks({ ...base, status: 'NO_PERSON', observations: [] }, []);
     expect(result.tracks).toEqual([]);

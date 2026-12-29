@@ -30,3 +30,12 @@ No target selection is inferred from the largest person. Person observations are
 ## Known constraints
 
 Sampling is 2 fps, not frame-accurate tracking; scene cuts and occlusions still need later stages. CPU/GPU execution and ONNX packaging must be verified on the actual machine. Job failure is isolated and does not fall back to raw video as H3 motion. The 20 MiB analysis-input limit is inherited from the existing reference-only path.
+
+## RTX 3060 provisioning performed (2026-12-29)
+
+- Verified existing **12GB Machine** scanner device online, with active `D:\KemokemProcessing` root over the existing authenticated Tailscale route. No second agent or listener created.
+- Created isolated Python 3.11 virtual environment at `D:\services\kemokem-person-detector\.venv` using the already available local Python 3.11 runtime; no dependencies were added to VoiceStudio or ComfyUI environments.
+- Installed NumPy 2.4.6, OpenCV headless 4.14.0, ONNX Runtime GPU 1.26.0 with CUDA 12/cuDNN 9 wheels and transitive NVIDIA dependencies, and ONNX 1.20.0 for model diagnostics.
+- Deployed `reference-person-detect.py` and standalone decoder test script to `D:\services\kemokem-person-detector`. Decoder fixtures passed (3/3), `pip check` passed, and a real ONNX Conv execution trace showed `CUDAExecutionProvider` on the RTX 3060 (CPU fallback was detected and corrected by adding Windows DLL search directories).
+- **Still missing**: an approved commercially licensed person-detector ONNX model in `D:\services\kemokem-person-detector\models`, a real-video person-detection acceptance test, and the matched Windows scanner/worker release deployment. No production feature flag or service environment variables enabled yet. Keep PR #133 open until these gates are satisfied.
+- After commercial model approval, configure the _existing_ scanner agent, not a new service: `KEMOKEM_PERSON_PYTHON=D:\services\kemokem-person-detector\.venv\Scripts\python.exe`, `KEMOKEM_PERSON_SCRIPT=D:\services\kemokem-person-detector\reference-person-detect.py`, `KEMOKEM_PERSON_MODEL=<absolute approved model path>`, `KEMOKEM_PERSON_DEVICE=cuda`. Set the Guardobox opt-in flag only after on-device acceptance.

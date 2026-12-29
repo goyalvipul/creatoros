@@ -1011,6 +1011,10 @@ async function notifyInputs(db: Db, env: ServiceEnv, token: string, fetcher: Fet
       : null;
     const description = (i.run_detail ?? i.detail ?? '').trim().slice(0, 700);
     const request = 'Request ' + i.id.slice(0, 8);
+    const approvalUrl =
+      i.analysis_only && state === 'READY'
+        ? env.appBaseUrl.replace(/\/$/, '') + '/settings?tab=system&activity=telegram&subject=' + i.id
+        : null;
     const text =
       state === 'COMPLETED'
         ? 'Kemokem: Workflow completed.' + (projectUrl ? '\nProject: ' + projectUrl : '')
@@ -1023,7 +1027,11 @@ async function notifyInputs(db: Db, env: ServiceEnv, token: string, fetcher: Fet
             (projectUrl ? '\nProject: ' + projectUrl : '') +
             '\n' +
             request
-          : 'Kemokem: ' + i.detail + '\n' + request;
+          : 'Kemokem: ' +
+            i.detail +
+            '\n' +
+            request +
+            (approvalUrl ? '\nReview reference and select the performer: ' + approvalUrl : '');
     try {
       if (state === 'COMPLETED' && telegramVideoDeliveryMode(i.output_file_id, i.output_size) === 'VIDEO') {
         try {

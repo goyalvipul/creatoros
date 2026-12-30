@@ -1367,6 +1367,7 @@ export async function submitH3Job(db: Db, env: ServiceEnv, jobId: string) {
             output: part.output,
             durationSec: built[part.index]!.durationSec,
           })),
+          await masterAudioForShortShots(db, env, claimed),
         );
         const outputs = [{ node: '25', ...final }];
         await db.transaction(async (tx) => {
@@ -1614,8 +1615,24 @@ async function stillQueued(baseUrl: string, promptId: string) {
   }
 }
 
+async function masterAudioForShortShots(db: Db, env: ServiceEnv, job: H3Job) {
+  const parts = job.settings.segments ?? [];
+  const first = parts[0];
+  if (!first?.audioFileId || job.settings.audioLocked === false) return undefined;
+  const startSec = first.audioStartSec ?? 0;
+  let cursor = startSec;
+  for (const [index, segment] of parts.entries()) {
+    if (segment.audioFileId !== first.audioFileId || segment.audioLocked === false || !segment.audioTrim ||
+        segment.audioStartSec == null || Math.abs(segment.audioStartSec - cursor) > 2 / 24)
+      throw new Error('Locked master audio is not contiguous at shot ' + (index + 1) + '.');
+    cursor += segment.durationSec ?? 0;
+  }
+  const audio = await readAgentFileBytes(db, env, job.orgId, first.audioFileId, 100 * 1024 * 1024);
+  if (!audio.mime.startsWith('audio/')) throw new Error('Locked master must be an audio file.');
+  return { bytes: audio.bytes, startSec };
+}
+
 export async function pollRunningH3(db: Db, env: ServiceEnv) {
-  void env;
   const running = rowsOf<H3Job>(
     await db.execute(sql`
       select id, org_id as "orgId", prompt_id as "promptId", settings, started_at as "startedAt"
@@ -1849,6 +1866,7 @@ export async function pollRunningH3(db: Db, env: ServiceEnv) {
             output: part.output,
             durationSec: state.built[part.index]!.durationSec,
           })),
+          await masterAudioForShortShots(db, env, job),
         );
         const outputs = [{ node: '25', ...final }];
         await db.transaction(async (tx) => {

@@ -300,7 +300,7 @@ export async function prepareTelegramVideo(
       sha256: createHash('sha256').update(bytes).digest('hex'),
       frameCount: motion.length,
       motion,
-      candidateCuts: cutEvidence.slice(0, 16).map((cut) => cut.second),
+      candidateCuts: cutEvidence.slice(0, 16).map((cut) => cut.second).sort((a, b) => a - b),
       cutEvidence,
       frameSeconds,
       faceAnchorSecond: anchor.second,
@@ -333,9 +333,9 @@ export function parseMotion(raw: string) {
 async function sourceSceneCuts(input: string) {
   const { stderr } = await exec('ffmpeg', [
     '-nostdin', '-hide_banner', '-v', 'info', '-i', input, '-map', '0:v:0',
-    '-vf', "select='gt(scene,0.35)',showinfo", '-an', '-f', 'null', '-',
+    '-vf', "select=gt(scene\\,0.35),showinfo", '-an', '-f', 'null', '-',
   ], { timeout: 45_000, maxBuffer: 1024 * 1024 });
-  return [...stderr.matchAll(/pts_time:([\\d.]+)/g)].map((item) => Number(item[1])).filter(Number.isFinite);
+  return [...stderr.matchAll(/pts_time:([\d.]+)/g)].map((item) => Number(item[1])).filter(Number.isFinite);
 }
 async function sourceAudioOnsets(input: string) {
   const metadata = input + '.rms.txt';
@@ -347,10 +347,10 @@ async function sourceAudioOnsets(input: string) {
   const raw = await readFile(metadata, 'utf8');
   const onsets: number[] = [];
   let second = 0, previous = -90, last = -1;
-  for (const line of raw.split('\\n')) {
-    const time = /pts_time:([\\d.]+)/.exec(line);
+  for (const line of raw.split('\n')) {
+    const time = /pts_time:([\d.]+)/.exec(line);
     if (time) second = Number(time[1]);
-    const rms = /^lavfi\\.astats\\.Overall\\.RMS_level=([-\\d.]+)/.exec(line);
+    const rms = /^lavfi\.astats\.Overall\.RMS_level=([-\d.]+)/.exec(line);
     if (!rms) continue;
     const level = Number(rms[1]);
     if (Number.isFinite(level) && level - previous > 7 && level > -38 && second - last > 0.25) {

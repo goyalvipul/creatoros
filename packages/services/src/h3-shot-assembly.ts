@@ -102,6 +102,7 @@ export async function stitchH3Shots(
   origin: string,
   id: string,
   shots: { output: H3ShotOutput; durationSec: number }[],
+  masterAudio?: { bytes: Buffer; startSec: number },
 ) {
   if (!shots.length || shots.length > 8) throw new Error('Invalid short-shot assembly.');
   const dir = await mkdtemp(join(tmpdir(), 'kk-h3-join-'));
@@ -171,9 +172,29 @@ export async function stitchH3Shots(
     const expected = shots.reduce((sum, shot) => sum + shot.durationSec, 0);
     if (!Number.isFinite(duration) || Math.abs(duration - expected) > 0.5)
       throw new Error('Assembled duration does not match the original timing.');
+    let delivery = final;
+    if (masterAudio) {
+      // Audio is mastered ONCE from the source; H3 segments are video only in
+      // this final mux. No silence/gain reset or encoder delay at shot joins.
+      const audio = join(dir, 'master-audio');
+      await writeFile(audio, masterAudio.bytes);
+      const total = shots.reduce((sum, shot) => sum + shot.durationSec, 0);
+      const audioInfo = await probe(audio);
+      const available = Number(audioInfo.format.duration ?? 0) - masterAudio.startSec;
+      if (!Number.isFinite(available) || available + 2 / 24 < total)
+        throw new Error('Locked master soundtrack is shorter than the video; audio continuity cannot be guaranteed.');
+      const mastered = join(dir, 'mastered.mp4');
+      await ffmpeg([
+        '-i', final, '-i', audio,
+        '-filter_complex', '[1:a:0]atrim=start=' + masterAudio.startSec + ':duration=' + total + ',asetpts=PTS-STARTPTS[a]',
+        '-map', '0:v:0', '-map', '[a]', '-c:v', 'copy', '-c:a', 'aac', '-ar', '48000', '-ac', '2',
+        '-t', String(total), '-movflags', '+faststart', mastered,
+      ]);
+      delivery = mastered;
+    }
     return upload(
       origin,
-      await readFile(final),
+      await readFile(delivery),
       'cos_' + id + '_assembled.mp4',
       'output',
       'video/mp4',

@@ -7,6 +7,7 @@ import {
   agentTaskTypes,
   validateAgentResult,
   imageReviewAccepted,
+  sourceSceneReviewAccepted,
   mandatoryAssetChecks,
 } from './agent-task-contract';
 const id = 'c17b22af-4153-4a42-abf6-f8a5934cf933';
@@ -390,4 +391,36 @@ it('requires only relevant mandatory image checks for faceless scenes without re
   expect(mandatoryAssetChecks('WARDROBE', true)).toEqual(['wardrobe', 'artifacts']);
   expect(mandatoryAssetChecks('SCENE')).toContain('identity');
   expect(mandatoryAssetChecks('SCENE')).toContain('anatomy');
+});
+
+it('allows an obscured source-scene face without accepting observed defects', () => {
+  const checks = (['identity', 'anatomy', 'setting', 'artifacts', 'wardrobe', 'equipment'] as const).map(
+    (criterion) => ({
+      criterion,
+      status: criterion === 'identity' ? ('UNCERTAIN' as const) : ('PASS' as const),
+      evidence: 'Visible crop',
+    }),
+  );
+  const review = { taskType: 'IMAGE_REVIEW' as const, fileId: id, checks, correction: '' };
+  expect(sourceSceneReviewAccepted({ requiredChecks: [] }, review)).toBe(true);
+  for (const criterion of ['identity', 'anatomy', 'setting', 'artifacts'] as const) {
+    const failed = {
+      ...review,
+      checks: checks.map((check) =>
+        check.criterion === criterion ? { ...check, status: 'FAIL' as const } : check,
+      ),
+    };
+    expect(sourceSceneReviewAccepted({ requiredChecks: [] }, failed)).toBe(false);
+  }
+  expect(
+    sourceSceneReviewAccepted(
+      { requiredChecks: ['identity', 'wardrobe'] },
+      {
+        ...review,
+        checks: checks.map((check) =>
+          check.criterion === 'wardrobe' ? { ...check, status: 'UNCERTAIN' as const } : check,
+        ),
+      },
+    ),
+  ).toBe(false);
 });

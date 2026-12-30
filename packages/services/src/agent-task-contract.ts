@@ -461,6 +461,25 @@ export function imageReviewAccepted(
     required.every((criterion) => review.checks.some((c) => c.criterion === criterion && c.status === 'PASS'))
   );
 }
+/** Source-video crops can hide the face. Keep uncertainty in the review
+ * evidence while allowing generation to proceed when no defect was observed.
+ * Explicit failures and missing required evidence still block the scene. */
+export function sourceSceneReviewAccepted(
+  input: { requiredChecks: z.infer<typeof reviewCriterion>[] },
+  review: z.infer<typeof imageReviewResult>,
+) {
+  const required = new Set([...mandatoryAssetChecks('SCENE'), ...input.requiredChecks]);
+  return (
+    !review.checks.some((check) => check.status === 'FAIL') &&
+    [...required].every((criterion) =>
+      review.checks.some(
+        (check) =>
+          check.criterion === criterion &&
+          (check.status === 'PASS' || (criterion === 'identity' && check.status === 'UNCERTAIN')),
+      ),
+    )
+  );
+}
 export const agentTaskClaim = z
   .object({ requestId: uuid, claimToken: z.string().regex(/^[a-f0-9]{64}$/) })
   .strict();

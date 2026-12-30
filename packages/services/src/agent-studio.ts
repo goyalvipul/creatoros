@@ -38,6 +38,7 @@ import {
   agentTaskInput,
   agentTaskResult,
   imageReviewAccepted,
+  sourceSceneReviewAccepted,
   AGENT_EXECUTE,
   AGENT_SUBSCRIBE,
   type AgentTaskInput,
@@ -1393,7 +1394,7 @@ async function sceneAssets(ctx: Ctx, r: Run, prepare: boolean): Promise<Prepared
             c.ltx?.scenePreset === 'PODCAST' && podcastSceneDirection,
             r.snapshot.telegramSource &&
               asset.role === 'SCENE' &&
-              'Verify canonical creator identity and compare the scene with the planned opening pose, framing and background. Mark identity FAIL or UNCERTAIN if the creator cannot be verified. Provide actionable corrections. Never approve the source performer as the creator.',
+              'Verify canonical creator identity where visible and compare the planned opening pose, framing and background. Mark identity FAIL only for an observed mismatch. Use UNCERTAIN when the source crop or angle obscures the face. Hair type and natural texture should match the creator, while hairstyle may follow the source. Do not fail solely for an obscured face or a compatible hairstyle. Never approve an observed source-performer identity.',
             c.imageReviewInstructions,
           ]
             .filter(Boolean)
@@ -1410,14 +1411,18 @@ async function sceneAssets(ctx: Ctx, r: Run, prepare: boolean): Promise<Prepared
         record?.reviewed_image_fingerprint !== (await imageFingerprint(ctx.db, ctx.orgId, fileId))
       )
         throw conflict('Reviewed image changed. Do not render.');
+      const sourceScene = Boolean(r.snapshot.telegramSource && asset.role === 'SCENE');
       const failed = review.checks.some(
-        (ch) =>
-          ch.status === 'FAIL' ||
-          (r.snapshot.telegramSource && asset.role === 'SCENE' && ch.status === 'UNCERTAIN'),
+        (ch) => ch.status === 'FAIL' || (!sourceScene && ch.status === 'UNCERTAIN'),
       );
-      if (
-        imageReviewAccepted({ ...asset, requiredChecks, faceless: c.identityPolicy === 'FACELESS' }, review)
-      ) {
+      const accepted = sourceScene
+        ? sourceSceneReviewAccepted({ requiredChecks }, review)
+        : imageReviewAccepted(
+            { ...asset, requiredChecks, faceless: c.identityPolicy === 'FACELESS' },
+            review,
+          );
+      if (accepted) {
+        // Preserve the original review, including any uncertainty, for owner inspection.
         approved = fileId;
         break;
       }

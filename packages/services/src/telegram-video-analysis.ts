@@ -49,12 +49,25 @@ export const analysisManifestSchema = z.object({
   storageRootId: z.uuid().optional(),
   artifacts: z
     .record(
-      z.string().regex(/^page-\d{3}-(?:[12]|detail)\.jpg$/),
+      z.string().regex(/^(?:page-\d{3}-(?:[12]|detail)\.jpg|sam2-mask\.mp4)$/),
       z.object({
         sha: z.string().regex(/^[a-f0-9]{64}$/),
-        size: z.number().int().positive().max(500000),
+        size: z.number().int().positive().max(250 * 1024 * 1024),
       }),
     )
+    .optional(),
+  sam2Mask: z
+    .object({
+      version: z.literal(1),
+      backend: z.string().max(80),
+      selectedTrackIds: z.array(z.string().regex(/^s[1-9]\d*-p[1-9]\d*$/)).max(360),
+      frames: z.number().int().positive(),
+      sourceFrames: z.number().int().positive(),
+      coveredFrames: z.number().int().nonnegative(),
+      coveragePercent: z.number().min(0).max(100),
+      checkpoint: z.string().max(200),
+    })
+    .strict()
     .optional(),
   poseStatus: z.enum(['NOT_CONFIGURED', 'AVAILABLE', 'UNAVAILABLE']),
   pose: z.array(posePoint).max(7200).optional(),

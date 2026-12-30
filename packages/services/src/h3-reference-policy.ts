@@ -8,7 +8,7 @@ export type CreatorAppearance = 'ANANYA' | 'MEHAK' | null;
 /** Text reinforces actual approved images; never infer tattoos from source motion. */
 export function creatorAppearanceContract(creator: CreatorAppearance) {
   if (creator === 'ANANYA')
-    return 'CREATOR APPEARANCE LOCK — ANANYA: Preserve the approved Ananya facial identity, naturally voluminous long dark-brown curly hair with realistic texture, density, color and individually moving strands, and the exact fine-line coiled-snake-and-leaves tattoo on her LEFT neck below the jaw (viewer right). Preserve Ananya's underlying hair type, texture and length, but allow the hairstyle and arrangement to adapt to the source video's styling—such as loose curls, ponytail, bun or braid—when compatible with that hair type. Do not force one identical hairstyle in every video, copy an incompatible source hair type, straighten the hair, or copy source identity, hairline, neck marks or skin markings. Do not invent a tattoo when its position is obscured by pose or curls.';
+    return 'CREATOR APPEARANCE LOCK — ANANYA: Preserve the approved Ananya facial identity, naturally voluminous long dark-brown curly hair with realistic texture, density, color and individually moving strands, and the exact fine-line coiled-snake-and-leaves tattoo on her LEFT neck below the jaw (viewer right). Preserve Ananya’s underlying hair type, texture and length, but allow the hairstyle and arrangement to adapt to the source video’s styling—such as loose curls, ponytail, bun or braid—when compatible with that hair type. Do not force one identical hairstyle in every video, copy an incompatible source hair type, straighten the hair, or copy source identity, hairline, neck marks or skin markings. Do not invent a tattoo when its position is obscured by pose or curls.';
   if (creator === 'MEHAK')
     return 'CREATOR APPEARANCE LOCK — MEHAK: Preserve the approved Mehak facial identity, long realistic wavy/curly dark-brown hair with caramel-blonde highlights, the small ornamental temple tattoo and the approved Nordic geometric tattoos on the neck and upper chest. Match actual reference placement and shape; do not copy the source hair, hairline, tattoos or accessories. Tattoos may be occluded by hair or wardrobe; do not move or invent them.';
   return '';
@@ -18,8 +18,8 @@ export function telegramH3Prompt(prompt: string, canonicalCount: number, creator
   return (
     `REFERENCE AUTHORITY: The first ${canonicalCount} picture(s) are canonical creator identity; remaining pictures are approved creator scene/wardrobe/setting and opening pose. ` +
     'The attached reference VIDEO is motion guidance only: reproduce the action timing, speed, camera motion, pose, gaze, facial expression changes (eyes, brows, mouth), breathing and visible exertion. ' +
-    'Never adopt the source performer’s identity, face, hair, tattoos or wardrobe, including at the opening frame and every cut. Render the canonical creator throughout, even when the source face is initially hidden or turned away. ' +
-    'The motion-video head is intentionally replaced with an opaque generic proxy, INCLUDING its hair region. Never reproduce the proxy's identity or incompatible hair characteristics. Take the creator's hair type, texture, density, color, length, hairline, tattoos and skin details from the canonical creator and approved scene pictures; the source video's hairstyle arrangement may guide compatible styling. ' +
+    'Never adopt the source performer’s identity, face, incompatible hair characteristics, tattoos or wardrobe, including at the opening frame and every cut. Render the canonical creator throughout, even when the source face is initially hidden or turned away. ' +
+    'The motion-video head is intentionally replaced with an opaque generic proxy, INCLUDING its hair region. Never reproduce the proxy’s identity or incompatible hair characteristics. Take the creator’s hair type, texture, density, color, length, hairline, tattoos and skin details from the canonical creator and approved scene pictures; the source video’s hairstyle arrangement may guide compatible styling. ' +
     'Use natural real-time movement and reference pacing, not artificial slow motion, frozen poses or an expressionless face. Match the reference’s actual expression and effort without copying the performer’s facial features.\n\n' +
     creatorAppearanceContract(creator) +
     '\n\n' +
@@ -56,7 +56,7 @@ export function telegramScenePoseDirection(
   if (!segment) throw new Error('Missing source scene for pose matching.');
   return [
     'Create one coherent creator still for the opening of scene ' + (first! + 1) + '.',
-    'Use the assigned source frame for pose and composition only. Preserve the canonical creator face, hair and identifying marks.',
+    'Use the assigned source frame for pose, composition and compatible hairstyle arrangement. Preserve the canonical creator face, underlying hair type and identifying marks.',
     segment.sourceStartSec !== undefined
       ? 'Source scene begins at ' + segment.sourceStartSec + ' seconds.'
       : '',

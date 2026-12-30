@@ -78,7 +78,9 @@ describe('Telegram scene pose direction', () => {
 
 describe('creator appearance contracts', () => {
   it('locks Ananya hair and neck tattoo, and Mehak hair and temple/chest tattoos', () => {
-    expect(telegramH3Prompt('perform a dance', 1, 'ANANYA')).toContain('tight curls');
+    expect(telegramH3Prompt('perform a dance', 1, 'ANANYA')).toContain('underlying hair type');
+    expect(telegramH3Prompt('perform a dance', 1, 'ANANYA')).toContain('allow the hairstyle and arrangement to adapt');
+    expect(telegramH3Prompt('perform a dance', 1, 'ANANYA')).not.toContain('Never adopt the source hairstyle');
     expect(creatorAppearanceContract('ANANYA')).toContain('coiled-snake-and-leaves');
     expect(telegramH3Prompt('perform a dance', 1, 'MEHAK')).toContain('temple tattoo');
     expect(creatorAppearanceContract('MEHAK')).toContain('upper chest');

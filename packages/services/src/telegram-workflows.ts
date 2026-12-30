@@ -1121,7 +1121,12 @@ export async function approveTelegramReferenceSubject(
     if (!input) throw notFound('Ready reference analysis');
     const manifest = analysisManifestSchema.parse(input.manifest);
     const person = manifest.personAnalysis;
-    if (!person || person.sourceSha256 !== manifest.sha256 || !person.tracks || (person.trackingVersion !== 1 && person.trackingVersion !== 2))
+    if (
+      !person ||
+      person.sourceSha256 !== manifest.sha256 ||
+      !person.tracks ||
+      (person.trackingVersion !== 1 && person.trackingVersion !== 2)
+    )
       throw conflict('Person tracking evidence is unavailable. Reanalyze using the person detector.');
     if (manifest.subjectApproval)
       throw conflict('Subject selection is already approved; reanalyze to make a new choice.');
@@ -1152,18 +1157,29 @@ export async function approveTelegramReferenceSubject(
   });
 
   if (approved.approval.mode === 'SELECTED_PERSONS' && approved.sourceFileId && approved.rootId) {
-    const media = await readAgentFileBytes(ctx.db, ctx.env, ctx.orgId, approved.sourceFileId, TELEGRAM_MAX_BYTES);
+    const media = await readAgentFileBytes(
+      ctx.db,
+      ctx.env,
+      ctx.orgId,
+      approved.sourceFileId,
+      TELEGRAM_MAX_BYTES,
+    );
     const enriched = await runReferenceAnalysis(ctx, approved.rootId, id, media.bytes, {
       personDetection: true,
       sam2MaskTrackIds: approved.approval.selectedTrackIds,
     });
-    if (enriched.sha256 !== approved.bytesHash || !enriched.sam2Mask || !enriched.artifacts?.['sam2-mask.mp4'])
+    if (
+      enriched.sha256 !== approved.bytesHash ||
+      !enriched.sam2Mask ||
+      !enriched.artifacts?.['sam2-mask.mp4']
+    )
       throw conflict('SAM2 mask generation completed without a verified mask artifact.');
     const finalManifest = {
       ...enriched,
       subjectApproval: approved.approval,
     };
-    await ctx.db.execute(sql`update telegram_workflow_inputs set manifest=${JSON.stringify(finalManifest)}::jsonb,
+    await ctx.db
+      .execute(sql`update telegram_workflow_inputs set manifest=${JSON.stringify(finalManifest)}::jsonb,
       detail='Subject approved. SAM2 selective mask is ready for P4 H3 replacement.',
       acknowledged=false,last_notice=null,updated_at=now()
       where id=${id} and org_id=${ctx.orgId} and owner_id=${ctx.userId}`);

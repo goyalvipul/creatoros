@@ -15,7 +15,6 @@ const overlap = (a: Box, b: Box) => {
 const distance = (a: Box, b: Box) =>
   Math.hypot((a[0] + a[2] - b[0] - b[2]) / 2, (a[1] + a[3] - b[1] - b[3]) / 2);
 
-
 function attachBotSortTracks(input: PersonAnalysis, cuts: number[]) {
   const grouped = new Map<string, typeof input.observations>();
   for (const observation of input.observations) {
@@ -26,7 +25,8 @@ function attachBotSortTracks(input: PersonAnalysis, cuts: number[]) {
     grouped.set(trackId, group);
   }
   const shotAt = (time: number) => {
-    let low = 0, high = cuts.length;
+    let low = 0,
+      high = cuts.length;
     while (low < high) {
       const middle = (low + high) >>> 1;
       if (time >= cuts[middle]!) low = middle + 1;
@@ -34,23 +34,40 @@ function attachBotSortTracks(input: PersonAnalysis, cuts: number[]) {
     }
     return low;
   };
-  const tracks = [...grouped.entries()].map(([trackId, observations]) => {
-    const shotIndex = shotAt(observations[0]!.second);
-    return {
-      trackId,
-      shotIndex,
-      start: Math.min(...observations.map((o) => o.second)),
-      end: Math.max(...observations.map((o) => o.second)),
-      observations: observations.length,
-      meanConfidence: observations.reduce((sum, o) => sum + o.confidence, 0) / observations.length,
-    };
-  }).sort((a, b) => a.shotIndex - b.shotIndex || a.start - b.start || a.trackId.localeCompare(b.trackId));
-  return { ...input, trackingVersion: 2 as const, trackingBackend: 'botsort' as const, sceneCuts: cuts, tracks };
+  const tracks = [...grouped.entries()]
+    .map(([trackId, observations]) => {
+      const shotIndex = shotAt(observations[0]!.second);
+      return {
+        trackId,
+        shotIndex,
+        start: Math.min(...observations.map((o) => o.second)),
+        end: Math.max(...observations.map((o) => o.second)),
+        observations: observations.length,
+        meanConfidence: observations.reduce((sum, o) => sum + o.confidence, 0) / observations.length,
+      };
+    })
+    .sort((a, b) => a.shotIndex - b.shotIndex || a.start - b.start || a.trackId.localeCompare(b.trackId));
+  return {
+    ...input,
+    trackingVersion: 2 as const,
+    trackingBackend: 'botsort' as const,
+    sceneCuts: cuts,
+    tracks,
+  };
 }
 
 export function attachPersonTracks(input: PersonAnalysis, sceneCuts: number[]) {
-  if (input.trackingBackend === 'botsort' && input.observations.length > 0 && input.observations.every((o) => Boolean(o.trackId)))
-    return attachBotSortTracks(input, [...new Set(sceneCuts.filter((s) => Number.isFinite(s) && s > 0 && s < input.duration))].sort((a, b) => a - b));
+  if (
+    input.trackingBackend === 'botsort' &&
+    input.observations.length > 0 &&
+    input.observations.every((o) => Boolean(o.trackId))
+  )
+    return attachBotSortTracks(
+      input,
+      [...new Set(sceneCuts.filter((s) => Number.isFinite(s) && s > 0 && s < input.duration))].sort(
+        (a, b) => a - b,
+      ),
+    );
 
   const cuts = [...new Set(sceneCuts.filter((s) => Number.isFinite(s) && s > 0 && s < input.duration))].sort(
     (a, b) => a - b,
@@ -138,7 +155,14 @@ export function attachPersonTracks(input: PersonAnalysis, sceneCuts: number[]) {
     for (let i = active.length - 1; i >= 0; i--)
       if (active[i]!.shot !== shot || second - active[i]!.second > 1.25) active.splice(i, 1);
   }
-  return { ...input, trackingVersion: 1 as const, trackingBackend: 'deterministic' as const, sceneCuts: cuts, observations, tracks };
+  return {
+    ...input,
+    trackingVersion: 1 as const,
+    trackingBackend: 'deterministic' as const,
+    sceneCuts: cuts,
+    observations,
+    tracks,
+  };
 }
 
 /** Validate P3 approval without trusting UI-supplied track labels or guessing across cuts. */
@@ -146,7 +170,8 @@ export function validateSubjectSelection(
   person: PersonAnalysis,
   choice: { mode: 'MOTION_ONLY' | 'SELECTED_PERSONS'; selectedTrackIds: string[] },
 ): string[] {
-  if ((person.trackingVersion !== 1 && person.trackingVersion !== 2) || !person.tracks) throw Error('Tracking evidence unavailable');
+  if ((person.trackingVersion !== 1 && person.trackingVersion !== 2) || !person.tracks)
+    throw Error('Tracking evidence unavailable');
   const unique = [...new Set(choice.selectedTrackIds)];
   if (unique.length !== choice.selectedTrackIds.length) throw Error('Duplicate track selection');
   if (choice.mode === 'MOTION_ONLY') {

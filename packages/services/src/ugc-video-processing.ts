@@ -471,7 +471,13 @@ export async function runReferenceAnalysis(
       manifest: {
         version: 1,
         job,
-        body: { referenceOnly: true, ...(options.personDetection ? { personDetection: true } : {}), ...(options.sam2MaskTrackIds?.length ? { sam2Mask: { selectedTrackIds: options.sam2MaskTrackIds } } : {}) },
+        body: {
+          referenceOnly: true,
+          ...(options.personDetection ? { personDetection: true } : {}),
+          ...(options.sam2MaskTrackIds?.length
+            ? { sam2Mask: { selectedTrackIds: options.sam2MaskTrackIds } }
+            : {}),
+        },
         files: { 'source-0': { sha, size } },
       },
     },
@@ -485,7 +491,12 @@ export async function runReferenceAnalysis(
   if (current.state !== 'SUCCEEDED' || !current.result?.referenceOnly)
     throw badRequest('Reference worker did not complete. Inspect the processing job before retrying.');
   const manifest = analysisManifestSchema.parse(current.result.manifest);
-  if (manifest.sha256 !== sha || !manifest.artifacts || (options.personDetection && !manifest.personAnalysis) || (options.sam2MaskTrackIds?.length && !manifest.sam2Mask))
+  if (
+    manifest.sha256 !== sha ||
+    !manifest.artifacts ||
+    (options.personDetection && !manifest.personAnalysis) ||
+    (options.sam2MaskTrackIds?.length && !manifest.sam2Mask)
+  )
     throw badRequest('Reference receipt checksum mismatch.');
   return {
     ...manifest,

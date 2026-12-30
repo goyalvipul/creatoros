@@ -85,7 +85,12 @@ async function main() {
   const jobDir = resolve(process.argv[2] ?? '');
   const raw = await readFile(join(jobDir, 'manifest.json'), 'utf8');
   const candidate = JSON.parse(raw) as {
-    body?: { referenceOnly?: boolean; referenceAssembly?: boolean; personDetection?: boolean; sam2Mask?: { selectedTrackIds: string[] } };
+    body?: {
+      referenceOnly?: boolean;
+      referenceAssembly?: boolean;
+      personDetection?: boolean;
+      sam2Mask?: { selectedTrackIds: string[] };
+    };
     job?: string;
   };
   if (candidate.body?.referenceAssembly === true) {
@@ -150,7 +155,20 @@ async function main() {
       .object({
         version: z.literal(1),
         job: z.uuid(),
-        body: z.object({ referenceOnly: z.literal(true), personDetection: z.boolean().optional(), sam2Mask: z.object({ selectedTrackIds: z.array(z.string().regex(/^s[1-9]\d*-p[1-9]\d*$/)).min(1).max(360) }).optional() }).strict(),
+        body: z
+          .object({
+            referenceOnly: z.literal(true),
+            personDetection: z.boolean().optional(),
+            sam2Mask: z
+              .object({
+                selectedTrackIds: z
+                  .array(z.string().regex(/^s[1-9]\d*-p[1-9]\d*$/))
+                  .min(1)
+                  .max(360),
+              })
+              .optional(),
+          })
+          .strict(),
         files: z
           .object({
             'source-0': z
@@ -216,7 +234,12 @@ async function main() {
           const samPython = process.env.KEMOKEM_SAM2_PYTHON;
           const samModel = process.env.KEMOKEM_SAM2_MODEL;
           const samScript = process.env.KEMOKEM_SAM2_SCRIPT;
-          if (!samPython || !samModel || !samScript || ![samPython, samModel, samScript].every((file) => file.length < 1024 && isAbsolute(file)))
+          if (
+            !samPython ||
+            !samModel ||
+            !samScript ||
+            ![samPython, samModel, samScript].every((file) => file.length < 1024 && isAbsolute(file))
+          )
             throw Error('SAM2 selective mask is not configured on this worker.');
           const analysisPath = join(jobDir, 'person-analysis.json');
           const maskPath = join(jobDir, 'sam2-mask.mp4');
@@ -224,7 +247,14 @@ async function main() {
           status('SAM2: generating approved-subject mask');
           const samOutput = await promisify(execFile)(
             samPython,
-            [samScript, sourcePath, analysisPath, reference.body.sam2Mask.selectedTrackIds.join(','), samModel, maskPath],
+            [
+              samScript,
+              sourcePath,
+              analysisPath,
+              reference.body.sam2Mask.selectedTrackIds.join(','),
+              samModel,
+              maskPath,
+            ],
             { timeout: 30 * 60_000, maxBuffer: 8 * 1024 * 1024, windowsHide: true },
           );
           const lines = samOutput.stdout.trim().split(/\r?\n/).filter(Boolean);

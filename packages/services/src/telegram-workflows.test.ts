@@ -58,9 +58,9 @@ describe('Telegram workflow boundaries', () => {
     };
     expect(socialVideoCookiesFile('YouTube', env)).toBe('/run/secrets/youtube.txt');
     expect(socialVideoCookiesFile('Instagram/Facebook', env)).toBe('/run/secrets/meta.txt');
-    expect(
-      socialVideoCookiesFile('YouTube', { KEMOKEM_YTDLP_COOKIES_FILE: '/run/secrets/all.txt' }),
-    ).toBe('/run/secrets/all.txt');
+    expect(socialVideoCookiesFile('YouTube', { KEMOKEM_YTDLP_COOKIES_FILE: '/run/secrets/all.txt' })).toBe(
+      '/run/secrets/all.txt',
+    );
   });
   it('adds the optional authenticated yt-dlp cookie file without logging its contents', () => {
     const args = socialVideoDownloaderArgs(

@@ -52,7 +52,11 @@ export const analysisManifestSchema = z.object({
       z.string().regex(/^(?:page-\d{3}-(?:[12]|detail)\.jpg|sam2-mask\.mp4)$/),
       z.object({
         sha: z.string().regex(/^[a-f0-9]{64}$/),
-        size: z.number().int().positive().max(250 * 1024 * 1024),
+        size: z
+          .number()
+          .int()
+          .positive()
+          .max(250 * 1024 * 1024),
       }),
     )
     .optional(),

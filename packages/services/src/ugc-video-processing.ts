@@ -440,7 +440,7 @@ export async function runReferenceAnalysis(
   rootId: string,
   job: string,
   bytes: Buffer,
-  options: { personDetection?: boolean } = {},
+  options: { personDetection?: boolean; sam2MaskTrackIds?: string[] } = {},
 ) {
   const { analysisManifestSchema } = await import('./telegram-video-analysis');
   const { attachPersonTracks } = await import('./reference-person-tracking');
@@ -471,7 +471,7 @@ export async function runReferenceAnalysis(
       manifest: {
         version: 1,
         job,
-        body: { referenceOnly: true, ...(options.personDetection ? { personDetection: true } : {}) },
+        body: { referenceOnly: true, ...(options.personDetection ? { personDetection: true } : {}), ...(options.sam2MaskTrackIds?.length ? { sam2Mask: { selectedTrackIds: options.sam2MaskTrackIds } } : {}) },
         files: { 'source-0': { sha, size } },
       },
     },
@@ -485,7 +485,7 @@ export async function runReferenceAnalysis(
   if (current.state !== 'SUCCEEDED' || !current.result?.referenceOnly)
     throw badRequest('Reference worker did not complete. Inspect the processing job before retrying.');
   const manifest = analysisManifestSchema.parse(current.result.manifest);
-  if (manifest.sha256 !== sha || !manifest.artifacts || (options.personDetection && !manifest.personAnalysis))
+  if (manifest.sha256 !== sha || !manifest.artifacts || (options.personDetection && !manifest.personAnalysis) || (options.sam2MaskTrackIds?.length && !manifest.sam2Mask))
     throw badRequest('Reference receipt checksum mismatch.');
   return {
     ...manifest,

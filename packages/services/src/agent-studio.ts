@@ -851,8 +851,12 @@ export async function startAgentRun(
     const profileConfig = await resolveCreatorProduction(scoped, rawConfig);
     const c = await resolveAgentContext(scoped, profileConfig.config);
     // Snapshot the timing policy once. Later resource edits affect new runs, not in-flight prompts.
-    if (c.workflow === 'H3_SHORT')
+    if (c.workflow === 'H3_SHORT') {
       c.h3SegmentSeconds ??= (await workflowResourceSettings(scoped)).h3SegmentSeconds;
+      // Take the shot count as the image budget authority for new H3 runs.
+      // Legacy definitions with maxSceneAssets=1 must not silently collapse all poses.
+      if (c.assetQuality) c.maxSceneAssets = 8;
+    }
     // Source-driven H3 needs a reviewed scene before video dispatch.
     if (telegramSource && c.workflow === 'H3_SHORT' && !c.assetQuality) {
       if (c.graph || c.dag) throw conflict('Enable scene quality review in the reference-video workflow.');
@@ -1737,7 +1741,7 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
   if (key === 'PRODUCTION_PLANNING') {
     const timing =
       c.workflow === 'H3_SHORT' && c.h3SegmentSeconds !== undefined && r.snapshot.telegramSource
-        ? 'Reference-driven timing: choose exercise-aware, contiguous cuts. Total exactly ' +
+        ? 'Reference-driven timing: prefer 4-second shots where natural motion/audio boundaries permit. Never split in the middle of a repetition if a nearby safe boundary exists. Choose exercise-aware, contiguous cuts. Total exactly ' +
           c.durationSec +
           ' seconds, each integer segment 1–' +
           c.h3SegmentSeconds +
@@ -1814,7 +1818,7 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
         projectId: r.project_id!,
         taskType: 'ASSET_PLANNING',
         segmentCount: plan.segments.length,
-        maxAssets: c.maxSceneAssets,
+        maxAssets: c.workflow === 'H3_SHORT' ? Math.min(8, plan.segments.length) : c.maxSceneAssets,
         faceless: c.identityPolicy === 'FACELESS',
         sceneRequirements: plan.segments.map((segment, index) => sceneDetails(segment, index)),
         candidates,
@@ -1827,6 +1831,9 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
             : '') +
           (c.assetMode === 'LIBRARY_ONLY'
             ? 'Reuse a suitable approved scene candidate; do not request generation.\n\n'
+            : '') +
+          (c.workflow === 'H3_SHORT' && c.assetQuality
+            ? 'Produce exactly one SCENE asset for every planned segment. Each SCENE asset must cover exactly one segmentIndex, with no gaps or shared all-segment reference. Match that shot\'s opening pose, expression and camera framing while preserving canonical identity and approved wardrobe.\n\n'
             : '') +
           sceneReferenceDirection(r) +
           '\n\n' +
@@ -2363,6 +2370,7 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
               )
             : sceneDetails(s, index),
           taskMode: 'ref',
+          continuity: index === 0 || (s.camera && /cut|switch|new shot/i.test(s.camera)) ? 'shot' : 'context',
           refImageSize: 'max',
           audioFileId: audio?.audioFileId ?? null,
           audioTrim: !!audio,

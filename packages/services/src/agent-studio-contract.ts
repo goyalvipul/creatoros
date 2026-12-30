@@ -172,7 +172,7 @@ export const agentConfigSchema = z
     maxRegenerations: z.number().int().min(0).max(2).optional().default(0),
     // Old definitions retain their stage indexes. Explicitly opt a new revision into P0.
     assetQuality: z.boolean().optional().default(false),
-    maxSceneAssets: z.number().int().min(1).max(3).optional().default(1),
+    maxSceneAssets: z.number().int().min(1).max(8).optional().default(1),
     imageCorrections: z.number().int().min(0).max(1).optional().default(1),
     retrySlots: z.number().int().min(0).max(3).optional().default(0),
     dailyTasks: z.number().int().positive(),

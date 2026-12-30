@@ -107,7 +107,7 @@ const assetPlanning = base
     taskType: z.literal('ASSET_PLANNING'),
     projectId: uuid,
     segmentCount: z.number().int().min(1).max(8),
-    maxAssets: z.number().int().min(1).max(3),
+    maxAssets: z.number().int().min(1).max(8),
     faceless: z.boolean().optional(),
     sceneRequirements: z.array(z.string().trim().min(1).max(6000)).min(1).max(8),
     candidates: z.array(z.object({ fileId: uuid, description: z.string().max(1000) }).strict()).max(40),
@@ -336,7 +336,7 @@ const assetPlanResult = z
           .strict(),
       )
       .min(1)
-      .max(3),
+      .max(8),
   })
   .strict();
 const imageReviewResult = z

@@ -150,7 +150,7 @@ async function main() {
       .object({
         version: z.literal(1),
         job: z.uuid(),
-        body: z.object({ referenceOnly: z.literal(true), personDetection: z.boolean().optional(), sam2Mask: z.object({ selectedTrackIds: z.array(z.string().regex(/^s[1-9]\\d*-p[1-9]\\d*$/)).min(1).max(360) }).optional() }).strict(),
+        body: z.object({ referenceOnly: z.literal(true), personDetection: z.boolean().optional(), sam2Mask: z.object({ selectedTrackIds: z.array(z.string().regex(/^s[1-9]\d*-p[1-9]\d*$/)).min(1).max(360) }).optional() }).strict(),
         files: z
           .object({
             'source-0': z

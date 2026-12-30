@@ -535,16 +535,16 @@ export async function prepareFaceChunk(db: Db, env: ServiceEnv, job: Job, origin
   const contextStart = chunk.contextStart ?? chunk.start;
   const contextCount = chunk.contextCount ?? chunk.count;
   const options: FaceOptions = state.upscaleFallback ? { ...state.options, mode: 'upscale' } : state.options;
+  const padded = options.mode === 'upscale' ? contextCount : h3PaddedFrames(contextCount);
   let replacementMaskVideo: string | undefined;
   if (state.replacementMaskHash && options.mode !== 'upscale') {
     const maskSource = join(dir, 'replacement-mask-source.mp4');
     const maskChunk = join(dir, 'replacement-mask-chunk.mp4');
-    const maskFilter = \`trim=start_frame=\${contextStart}:end_frame=\${contextStart + contextCount},settb=expr=1/24,setpts=N,tpad=stop_mode=clone:stop=\${padded - contextCount}\`;
+    const maskFilter = `trim=start_frame=${contextStart}:end_frame=${contextStart + contextCount},settb=expr=1/24,setpts=N,tpad=stop_mode=clone:stop=${padded - contextCount}`;
     await command('ffmpeg', ['-v','error','-y','-i',maskSource,'-an','-vf',maskFilter,'-r','24','-frames:v',String(padded),'-c:v','libx264','-preset','fast','-crf','0','-pix_fmt','yuv420p',maskChunk]);
     const maskBytes = await readFile(maskChunk);
-    replacementMaskVideo = await verifiedUpload(origin, upload, maskBytes, \`face_\${job.id}_\${state.index}_sam2-mask.mp4\`, 'video/mp4');
+    replacementMaskVideo = await verifiedUpload(origin, upload, maskBytes, `face_${job.id}_${state.index}_sam2-mask.mp4`, 'video/mp4');
   }
-  const padded = options.mode === 'upscale' ? contextCount : h3PaddedFrames(contextCount);
   const start = contextStart / state.source.rate;
   const duration = padded / 24;
   const binding =

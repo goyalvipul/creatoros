@@ -30,7 +30,7 @@ describe('P2 conservative person association', () => {
         observations: [
           { ...person(0, 0.1), trackId: 's1-p7', face: { detected: true, confidence: 0.92 }, pose: { detected: true, orientation: 'FRONT', keypoints: [] } },
           { ...person(0.5, 0.12), trackId: 's1-p7', face: { detected: false }, pose: { detected: false, orientation: 'UNKNOWN', keypoints: [] } },
-          { ...person(0, 0.7), trackId: 's1-p8', face: { detected: true, confidence: 0.88 }, pose: { detected: true, orientation: 'LEFT', keypoints: [] } },
+          { ...person(0, 0.7), trackId: 's1-p8', face: { detected: true, confidence: 0.88 }, pose: { detected: true, orientation: 'SIDE', keypoints: [] } },
         ],
       },
       [],

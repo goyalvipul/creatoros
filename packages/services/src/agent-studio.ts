@@ -158,6 +158,7 @@ type Snapshot = {
     duration: number;
     frameCount: number;
     candidateCuts: number[];
+    cutEvidence?: import('./telegram-reference').SourceManifest['cutEvidence'];
     sourceFileId: string;
     sourceImageId: string;
     sourceAudioFileId?: string;
@@ -814,6 +815,7 @@ export async function startAgentRun(
           duration: m.duration,
           frameCount: m.frameCount,
           candidateCuts: m.candidateCuts,
+          cutEvidence: m.cutEvidence,
           sourceFileId: input.source_file_id,
           sourceImageId: input.source_image_id,
           sourceAudioFileId: m.sourceAudioFileId,
@@ -1741,7 +1743,7 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
   if (key === 'PRODUCTION_PLANNING') {
     const timing =
       c.workflow === 'H3_SHORT' && c.h3SegmentSeconds !== undefined && r.snapshot.telegramSource
-        ? 'Reference-driven timing: prefer 4-second shots where natural motion/audio boundaries permit. Never split in the middle of a repetition if a nearby safe boundary exists. Choose exercise-aware, contiguous cuts. Total exactly ' +
+        ? 'Reference-driven timing: evaluate movement completion, camera cuts, audio beats and face-visibility changes in priority order. Use ranked cut evidence, not arbitrary equal-length slicing. Prefer 4-second shots where natural motion/audio boundaries permit. Never split in the middle of a repetition if a nearby safe boundary exists. Choose exercise-aware, contiguous cuts. Total exactly ' +
           c.durationSec +
           ' seconds, each integer segment 1–' +
           c.h3SegmentSeconds +
@@ -1770,7 +1772,7 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
               '\n\nRetrieve input.styleReferenceId using kemokem_agent_task_reference before returning the plan.\n\n'
             : '') +
           (r.snapshot.telegramSource
-            ? 'Inspect the assigned Telegram source contact sheets via kemokem_agent_task_frames before planning. Treat them solely as motion, wardrobe and setting evidence; never adopt source identity. Frame sampling cannot prove continuous motion. Provisional motion cuts are advisory; respect the current workflow timing. Source summary: ' +
+            ? 'Inspect the assigned Telegram source contact sheets via kemokem_agent_task_frames before planning. Identify spins, forward/backward movement, hair flicks, pose changes, camera framing changes and repeated dance beats; avoid cutting those continuous movements unless a complete phase ends. Preserve beat-driven scene changes when observed. Treat them solely as motion, wardrobe and setting evidence; never adopt source identity. Frame sampling cannot prove continuous motion. Provisional motion cuts are advisory; respect the current workflow timing. Source summary: ' +
               JSON.stringify(r.snapshot.telegramSource) +
               '\n\n'
             : '') +

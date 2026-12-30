@@ -282,6 +282,7 @@ function SceneDecisionActions({
   runId,
   taskId,
   canRegenerate = true,
+  fingerprint,
   result,
   busy,
   perform,
@@ -289,6 +290,7 @@ function SceneDecisionActions({
   runId: string;
   taskId: string;
   canRegenerate?: boolean;
+  fingerprint: string;
   result: unknown;
   busy: boolean;
   perform: (path: string, body?: unknown) => Promise<boolean>;
@@ -303,12 +305,12 @@ function SceneDecisionActions({
   const decide = (action: 'accept' | 'regenerate', correction?: string) =>
     perform('/runs/' + runId + '/scene-decision', {
       reviewTaskId: taskId,
+      fingerprint,
       action,
       ...(correction ? { instructions: correction } : {}),
     });
   return (
     <section aria-label="Scene review actions" className="space-y-2 rounded-lg border border-border p-3">
-      <ImageThumb fileId={fileId} />
       <p className="text-xs text-muted">
         Accept this exact image to continue to rendering with its review warnings retained, or generate a new
         candidate. Rendering and regeneration use configured resources.
@@ -371,36 +373,70 @@ function SceneDecisionActions({
   );
 }
 
-function BlockedSceneControls({
-  runId,
-  state,
-  busy,
-  perform,
-}: {
-  runId: string;
-  state: string;
-  busy: boolean;
-  perform: (path: string, body?: unknown) => Promise<boolean>;
-}) {
-  const { data, error, isLoading, mutate } = useApi<{
-    index: number;
-    reviewId: string;
-    fileId: string;
-    canRegenerate: boolean;
-  } | null>(
+function useBlockedSceneReview(runId: string, state: string) {
+  return useApi<BlockedSceneReview | null>(
     ['BLOCKED', 'PAUSED'].includes(state)
       ? '/integrations/ai-gateway/agent-studio/runs/' + runId + '/scene-decision'
       : null,
     { keepPreviousData: false, revalidateOnFocus: true },
   );
+}
+
+type BlockedSceneReview = {
+  index: number;
+  reviewId: string;
+  fileId: string;
+  canRegenerate: boolean;
+  fingerprint: string;
+};
+
+function BlockedSceneControls({
+  runId,
+  state,
+  detail,
+  busy,
+  perform,
+}: {
+  runId: string;
+  state: string;
+  detail?: string | null;
+  busy: boolean;
+  perform: (path: string, body?: unknown) => Promise<boolean>;
+}) {
+  const { data, error, isLoading, mutate } = useBlockedSceneReview(runId, state);
   if (!['BLOCKED', 'PAUSED'].includes(state)) return null;
-  if (error)
+  const sceneBlocked = /^Scene asset \d+ did not pass review/.test(detail ?? '');
+  if (!data) {
+    if (!sceneBlocked) return null;
     return (
-      <p role="alert" className="text-sm text-danger">
-        Could not load scene review: {error.message}
-      </p>
+      <section aria-label="Blocked scene review" className="space-y-2 rounded-lg border border-border p-3">
+        <h4 className="text-sm font-semibold">Scene review actions</h4>
+        <div className="flex flex-wrap gap-2">
+          <Button size="sm" disabled>
+            Accept and continue
+          </Button>
+          <Button size="sm" disabled>
+            Regenerate
+          </Button>
+          <Button size="sm" disabled>
+            Edit instructions and regenerate
+          </Button>
+        </div>
+        <p role={error ? 'alert' : 'status'} className="text-xs text-muted">
+          {error
+            ? error.message
+            : isLoading
+              ? 'Loading the reviewed image…'
+              : 'The server could not resolve this scene review.'}
+        </p>
+        {!isLoading && (
+          <Button size="sm" onClick={() => void mutate()}>
+            Reload scene review
+          </Button>
+        )}
+      </section>
     );
-  if (isLoading || !data) return null;
+  }
   return (
     <section aria-label="Blocked scene review" className="space-y-2 rounded-lg border border-border p-3">
       <h4 className="text-sm font-semibold">Review scene {data.index + 1}</h4>
@@ -410,6 +446,7 @@ function BlockedSceneControls({
         result={{ fileId: data.fileId }}
         busy={busy}
         canRegenerate={data.canRegenerate}
+        fingerprint={data.fingerprint}
         perform={async (path, body) => {
           const saved = await perform(path, body);
           if (saved) await mutate();
@@ -439,6 +476,7 @@ function RunDetail({
   const [selectedStage, setSelectedStage] = useState('');
   const stages = stageRows(run, data.nodeRuns, data.tasks);
   const stage = stages.find((n) => n.key === selectedStage);
+  const { data: sceneReview } = useBlockedSceneReview(run.id, run.state);
   const runTasks = data.tasks.filter((t) => t.runId === run.id);
   const filteredTasks = stage ? runTasks.filter((t) => taskMatchesStage(t.stageKey, stage)) : runTasks;
   const runEvents = data.events.filter((e) => e.runId === run.id);
@@ -586,7 +624,24 @@ function RunDetail({
               {b.creditsLeft} credits
             </p>
           ))}
-        <BlockedSceneControls key={run.id} runId={run.id} state={run.state} busy={busy} perform={perform} />
+        {(!sceneReview ||
+          !filteredTasks.some(
+            (t) =>
+              t.stageKey.includes('SCENE_IMAGE') &&
+              t.result != null &&
+              typeof t.result === 'object' &&
+              (('fileId' in t.result && t.result.fileId === sceneReview.fileId) ||
+                ('previewFileId' in t.result && t.result.previewFileId === sceneReview.fileId)),
+          )) && (
+          <BlockedSceneControls
+            key={run.id}
+            runId={run.id}
+            state={run.state}
+            detail={run.detail}
+            busy={busy}
+            perform={perform}
+          />
+        )}
       </header>
       <section className="border-b border-border bg-panel p-3" aria-label="Workflow stage progress">
         <div className="mb-2 flex items-center justify-between gap-2">
@@ -835,6 +890,22 @@ function RunDetail({
                         brandId={data.agents.find((a) => a.id === run.agentId)?.config.brandId ?? null}
                       />
                     )}
+                    {sceneReview &&
+                      t.stageKey.includes('SCENE_IMAGE') &&
+                      t.result != null &&
+                      typeof t.result === 'object' &&
+                      (('fileId' in t.result && t.result.fileId === sceneReview.fileId) ||
+                        ('previewFileId' in t.result && t.result.previewFileId === sceneReview.fileId)) && (
+                        <SceneDecisionActions
+                          runId={run.id}
+                          taskId={sceneReview.reviewId}
+                          result={{ fileId: sceneReview.fileId }}
+                          fingerprint={sceneReview.fingerprint}
+                          canRegenerate={sceneReview.canRegenerate}
+                          busy={busy}
+                          perform={perform}
+                        />
+                      )}
                     {t.result != null && (
                       <details className="mt-2 text-xs">
                         <summary className="cursor-pointer text-muted">View result and evidence</summary>

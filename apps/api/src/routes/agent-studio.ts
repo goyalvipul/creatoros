@@ -975,13 +975,14 @@ export function registerAgentStudio(app: FastifyInstance, deps: AppDeps) {
       body: z
         .object({
           reviewTaskId: z.uuid(),
+          fingerprint: z.string().min(1).max(2000),
           action: z.enum(['accept', 'regenerate']),
           instructions: z.string().trim().min(1).max(3000).optional(),
         })
         .strict(),
     },
     async ({ ctx, params, body }) =>
-      decideAgentScene(ctx, params.id, body.reviewTaskId, body.action, body.instructions),
+      decideAgentScene(ctx, params.id, body.reviewTaskId, body.action, body.instructions, body.fingerprint),
   );
   route(
     {

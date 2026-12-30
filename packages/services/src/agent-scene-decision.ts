@@ -1,6 +1,7 @@
 export type SceneDecision = {
   revision: number;
   acceptedReviewId?: string;
+  acceptedFingerprint?: string;
   instructions?: string;
 };
 
@@ -19,4 +20,12 @@ export function nextSceneDecision(
   return action === 'accept'
     ? { revision: prior?.revision ?? 0, acceptedReviewId: reviewId, instructions: prior?.instructions }
     : { revision: (prior?.revision ?? 0) + 1, instructions: instructions?.trim() || undefined };
+}
+
+/** Match review tasks for the selected video and scene, including owner retries. */
+export function sceneReviewStagePattern(index: number, videoIndex = 1): string {
+  if (!Number.isSafeInteger(index) || index < 0 || !Number.isSafeInteger(videoIndex) || videoIndex < 1)
+    throw new Error('Invalid scene address.');
+  const prefix = videoIndex === 1 ? '' : 'video:' + videoIndex + ':';
+  return '^' + prefix + 'SCENE_REVIEW:' + index + ':[0-9]+(:revision:[0-9]+)?(:retry:.*)?$';
 }

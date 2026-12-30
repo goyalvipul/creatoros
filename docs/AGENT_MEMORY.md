@@ -1,3 +1,5 @@
+> Blocked Runs now places review actions beside matching scene evidence without a duplicate image. Historical reviews resolve from recorded tasks and owner acceptance is bound to the inspected image fingerprint. Unresolved reviews show an explicit status and reload action. Rebuild API, worker and web. No migration. Live acceptance remains unverified.
+
 > Runs now shows blocked scene decisions beside the selected run header. The selected run resolves its current review directly, independent of the recent-task list limit. Rebuild API and web. No migration is needed for this fix.
 
 > Long Videos supports Not a music video mode. Import the clip plan without a shared song, then upload audio on individual scenes. Image references still follow the JSON. Scene audio is used from time zero for H3 and padded or trimmed to each scene for export. Apply migration 0096 and rebuild API, worker and web. Live rendering remains unverified.

@@ -1,4 +1,9 @@
-import { nextSceneDecision, sceneReviewBlockIndex, type SceneDecision } from './agent-scene-decision';
+import {
+  nextSceneDecision,
+  sceneReviewBlockIndex,
+  sceneReviewStagePattern,
+  type SceneDecision,
+} from './agent-scene-decision';
 import {
   telegramScenePoseDirection,
   telegramH3ImageIds,
@@ -1425,10 +1430,15 @@ async function sceneAssets(ctx: Ctx, r: Run, prepare: boolean): Promise<Prepared
         return null;
       const review = await resultFor(ctx, r, reviewKey);
       const record = await getTask(ctx, r, reviewKey);
+      const fingerprint = await imageFingerprint(ctx.db, ctx.orgId, fileId);
+      const legacyOwnerApproval =
+        !record?.reviewed_image_fingerprint &&
+        decision?.acceptedReviewId === record?.id &&
+        decision?.acceptedFingerprint === fingerprint;
       if (
         review.taskType !== 'IMAGE_REVIEW' ||
         review.fileId !== fileId ||
-        record?.reviewed_image_fingerprint !== (await imageFingerprint(ctx.db, ctx.orgId, fileId))
+        (record?.reviewed_image_fingerprint !== fingerprint && !legacyOwnerApproval)
       )
         throw conflict('Reviewed image changed. Do not render.');
       const sourceScene = Boolean(r.snapshot.telegramSource && asset.role === 'SCENE');
@@ -3018,46 +3028,60 @@ export async function controlAgentRun(ctx: Ctx, id: string, action: 'pause' | 'r
 
 /** Resolve the selected run directly so older runs do not depend on the board's recent-task window. */
 async function resolveBlockedAgentScene(ctx: Ctx, r: Run) {
-  const c = agentConfigSchema.parse(r.snapshot.config);
-  if (
-    !['BLOCKED', 'PAUSED'].includes(r.state) ||
-    !c.assetQuality ||
-    workflowStages(c)[r.stage] !== 'IMAGE_GENERATION'
-  )
-    return null;
-  let detail = r.detail;
-  if (r.state === 'PAUSED') {
+  if (!['BLOCKED', 'PAUSED'].includes(r.state)) return null;
+  const c = r.snapshot.config;
+  let index = sceneReviewBlockIndex(r.detail);
+  if (index === null) {
     const [event] = rows<{ detail: string }>(
       await ctx.db.execute(sql`select detail from agent_run_events
       where run_id=${r.id} and state='BLOCKED' order by created_at desc limit 1`),
     );
-    detail = event?.detail ?? null;
+    index = sceneReviewBlockIndex(event?.detail);
   }
-  const index = sceneReviewBlockIndex(detail);
   if (index === null) return null;
-  const plan = await resultFor(ctx, r, 'ASSET_PLANNING');
-  if (plan.taskType !== 'ASSET_PLANNING' || plan.assets[index]?.role !== 'SCENE') return null;
-  const revision = r.snapshot.sceneDecisions?.[String(index)]?.revision;
-  const suffix = revision ? ':revision:' + revision : '';
-  let latest: TaskRow | undefined;
-  for (let attempt = 0; attempt <= c.imageCorrections; attempt++) {
-    const task = await getTask(ctx, r, 'SCENE_REVIEW:' + index + ':' + attempt + suffix);
-    if (task) latest = task;
+  // Historical runs can have a different stage ordering or snapshot shape.
+  // Resolve the actual recorded review for this run instead of inferring its stage.
+  const pattern = sceneReviewStagePattern(index, r.snapshot.videoIndex ?? 1);
+  let [latest] = rows<TaskRow>(
+    await ctx.db.execute(sql`
+    select t.id,t.state,t.result,t.error_code,t.reviewed_image_fingerprint
+    from agent_tasks t where t.agent_run_id=${r.id} and t.org_id=${ctx.orgId}
+      and t.owner_id=${ctx.userId} and t.stage_key ~ ${pattern}
+      and not exists(select 1 from agent_task_retries retry where retry.old_task_id=t.id)
+    order by t.created_at desc limit 1`),
+  );
+  if (!latest) {
+    // Older snapshots may not contain the video index used in their task keys.
+    const legacyPattern =
+      '^(video:[0-9]+:)?SCENE_REVIEW:' + index + ':[0-9]+(:revision:[0-9]+)?(:retry:.*)?$';
+    [latest] = rows<TaskRow>(
+      await ctx.db.execute(sql`
+      select t.id,t.state,t.result,t.error_code,t.reviewed_image_fingerprint from agent_tasks t
+      where t.agent_run_id=${r.id} and t.org_id=${ctx.orgId} and t.owner_id=${ctx.userId}
+        and t.stage_key ~ ${legacyPattern}
+        and not exists(select 1 from agent_task_retries retry where retry.old_task_id=t.id)
+      order by t.created_at desc limit 1`),
+    );
   }
-  if (!latest || latest.state !== 'COMPLETED') return null;
+  if (!latest || latest.state !== 'COMPLETED')
+    throw conflict('The blocked scene has no completed review. Inspect the scene task evidence.');
   const review = agentTaskResult.parse(latest.result);
-  if (
-    review.taskType !== 'IMAGE_REVIEW' ||
-    !latest.reviewed_image_fingerprint ||
-    latest.reviewed_image_fingerprint !== (await imageFingerprint(ctx.db, ctx.orgId, review.fileId))
-  )
+  if (review.taskType !== 'IMAGE_REVIEW') throw conflict('The recorded scene review is invalid.');
+  const fingerprint = await imageFingerprint(ctx.db, ctx.orgId, review.fileId);
+  if (latest.reviewed_image_fingerprint && latest.reviewed_image_fingerprint !== fingerprint)
     throw conflict('The reviewed image changed. Inspect a fresh candidate.');
   if (
     !(await isRunImage(ctx, r.id, r.project_id!, review.fileId)) &&
     !(await isApprovedAgentAsset(ctx, r.brand_id, review.fileId))
   )
     throw conflict('The reviewed image is no longer available to this run.');
-  return { index, reviewId: latest.id, fileId: review.fileId, canRegenerate: c.assetMode !== 'LIBRARY_ONLY' };
+  return {
+    index,
+    reviewId: latest.id,
+    fileId: review.fileId,
+    fingerprint,
+    canRegenerate: c.assetMode !== 'LIBRARY_ONLY',
+  };
 }
 
 export async function getBlockedAgentScene(ctx: Ctx, runId: string) {
@@ -3076,6 +3100,7 @@ export async function decideAgentScene(
   reviewTaskId: string,
   action: 'accept' | 'regenerate',
   instructions?: string,
+  fingerprint?: string,
 ) {
   return ctx.db.transaction(async (tx) => {
     const scoped = { ...ctx, db: tx };
@@ -3092,8 +3117,13 @@ export async function decideAgentScene(
       throw conflict('Library-only mode does not allow generating a new scene.');
     if (instructions && (action !== 'regenerate' || instructions.length > 3000))
       throw badRequest('Invalid scene correction instructions.');
+    if (fingerprint !== selected.fingerprint)
+      throw conflict('The scene changed or was not inspected. Reload the review.');
     const prior = r.snapshot.sceneDecisions?.[String(selected.index)];
-    const decision = nextSceneDecision(prior, action, selected.reviewId, instructions);
+    const decision = {
+      ...nextSceneDecision(prior, action, selected.reviewId, instructions),
+      ...(action === 'accept' ? { acceptedFingerprint: selected.fingerprint } : {}),
+    };
     const decisions = { ...r.snapshot.sceneDecisions, [String(selected.index)]: decision };
     await tx.execute(sql`update agent_runs set snapshot=jsonb_set(snapshot,'{sceneDecisions}',
       ${JSON.stringify(decisions)}::jsonb,true),updated_at=now() where id=${runId}`);

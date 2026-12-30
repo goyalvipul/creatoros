@@ -413,6 +413,9 @@ export async function queueFaceRefine(
   if (ref && ref.bytes.length > 20 * 1024 * 1024) throw badRequest('Identity image exceeds 20 MB.');
   if (ref && !/\.(png|jpe?g|webp)$/i.test(ref.name))
     throw badRequest('Choose a PNG, JPEG or WebP identity image.');
+  const replacementMask = input.replacementMask ? await media(ctx, input.replacementMask, 'video') : null;
+  if (replacementMask && !/\.(mp4|mov|webm|mkv)$/i.test(replacementMask.name))
+    throw badRequest('Choose a video mask file.');
   const id = randomUUID();
   const dir = folder(ctx.env, ctx.orgId, id);
   await mkdir(dir, { recursive: true });
@@ -420,7 +423,7 @@ export async function queueFaceRefine(
     const original = join(dir, 'source');
     await writeFile(original, source.bytes);
     if (ref) await writeFile(join(dir, 'identity'), ref.bytes);
-    if (input.replacementMask) await writeFile(join(dir, 'replacement-mask-source.mp4'), input.replacementMask.bytes);
+    if (replacementMask) await writeFile(join(dir, 'replacement-mask-source.mp4'), replacementMask.bytes);
     const info = await probe(original, true);
     if (info.rate > 48 && input.options.mode !== 'upscale')
       throw badRequest('Face refinement currently supports up to 48 FPS.');
@@ -457,7 +460,7 @@ export async function queueFaceRefine(
           : undefined,
       agent: faceAgentBinding(ctx.env, worker.id) ?? undefined,
       sourceHash: hash(source.bytes),
-      replacementMaskHash: input.replacementMask ? hash(input.replacementMask.bytes) : undefined,
+      replacementMaskHash: replacementMask ? hash(replacementMask.bytes) : undefined,
       referenceHash: ref ? hash(ref.bytes) : null,
       creatorId: input.creatorId,
       referenceFileId: ref ? (primary ?? input.reference?.fileId) : undefined,

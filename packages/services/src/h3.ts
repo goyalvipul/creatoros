@@ -1743,6 +1743,21 @@ export async function pollRunningH3(db: Db, env: ServiceEnv) {
         { index: state.index, promptId: job.promptId, output },
       ];
       if (completed.length < state.built.length) {
+        // A paused production run may finish its current GPU shot, but must not
+        // start another one until the owner resumes the production run.
+        if (job.settings.productionRunId) {
+          const [run] = rowsOf<{ state: string }>(
+            await db.execute(sql`select state from production_runs
+              where id=${job.settings.productionRunId} and org_id=${job.orgId}`),
+          );
+          if (run?.state !== 'ACTIVE') {
+            await db.execute(sql`update generation_jobs
+              set settings=settings||${JSON.stringify({ progress: { phase: 'waiting', detail: 'Short-shot dispatch paused with the production run.' } })}::jsonb,
+                  updated_at=now()
+              where id=${job.id} and status='RUNNING'`);
+            continue;
+          }
+        }
         const nextIndex = completed.length;
         const current = state.built[nextIndex]!;
         try {

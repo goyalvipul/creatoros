@@ -317,7 +317,7 @@ export function AnalysisReview({ id }: { id: string }) {
                     : 'Selected tracks: ' + data.subjectApproval.selectedTrackIds.join(', ')}{' '}
                   This approval stores selection evidence; it does not start generation.
                 </Notice>
-              ) : data.personAnalysis.trackingVersion !== 1 ? (
+              ) : ![1, 2].includes(data.personAnalysis.trackingVersion) ? (
                 <Notice tone="warn" title="Person association unavailable">
                   Reanalyze with the P2 tracker enabled before subject approval.
                 </Notice>

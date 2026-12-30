@@ -1112,7 +1112,7 @@ export async function approveTelegramReferenceSubject(
   id: string,
   submission: z.infer<typeof telegramSubjectApprovalInput>,
 ) {
-  return ctx.db.transaction(async (tx) => {
+  const approved = await ctx.db.transaction(async (tx) => {
     const [input] = rows<InputRow>(
       await tx.execute(sql`
       select * from telegram_workflow_inputs where id=${id} and org_id=${ctx.orgId}
@@ -1140,11 +1140,35 @@ export async function approveTelegramReferenceSubject(
     };
     const updated = { ...manifest, subjectApproval: approval };
     await tx.execute(sql`update telegram_workflow_inputs set manifest=${JSON.stringify(updated)}::jsonb,
-      detail='Reference subject selection approved. No generation started.',
+      detail='Subject approved; generating the selective SAM2 mask on the RTX 3060.',
       acknowledged=false,last_notice=null,updated_at=now()
       where id=${id} and org_id=${ctx.orgId} and owner_id=${ctx.userId}`);
-    return approval;
+    return {
+      approval,
+      sourceFileId: input.source_file_id,
+      rootId: manifest.storageRootId,
+      bytesHash: manifest.sha256,
+    };
   });
+
+  if (approved.approval.mode === 'SELECTED_PERSONS' && approved.sourceFileId && approved.rootId) {
+    const media = await readAgentFileBytes(ctx.db, ctx.env, ctx.orgId, approved.sourceFileId, TELEGRAM_MAX_BYTES);
+    const enriched = await runReferenceAnalysis(ctx, approved.rootId, id, media.bytes, {
+      personDetection: true,
+      sam2MaskTrackIds: approved.approval.selectedTrackIds,
+    });
+    if (enriched.sha256 !== approved.bytesHash || !enriched.sam2Mask || !enriched.artifacts?.['sam2-mask.mp4'])
+      throw conflict('SAM2 mask generation completed without a verified mask artifact.');
+    const finalManifest = {
+      ...enriched,
+      subjectApproval: approved.approval,
+    };
+    await ctx.db.execute(sql`update telegram_workflow_inputs set manifest=${JSON.stringify(finalManifest)}::jsonb,
+      detail='Subject approved. SAM2 selective mask is ready for P4 H3 replacement.',
+      acknowledged=false,last_notice=null,updated_at=now()
+      where id=${id} and org_id=${ctx.orgId} and owner_id=${ctx.userId}`);
+  }
+  return approved.approval;
 }
 
 /** Owner-scoped analysis pages, never exposed through the generation executor. */

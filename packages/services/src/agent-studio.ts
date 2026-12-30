@@ -815,7 +815,14 @@ export async function startAgentRun(
           duration: m.duration,
           frameCount: m.frameCount,
           candidateCuts: m.candidateCuts,
-          cutEvidence: m.cutEvidence,
+          cutEvidence: m.cutEvidence?.map((cut) => {
+            const visibleChange = m.anonymizedMotion?.sections?.some((section) =>
+              Math.abs(section.start - cut.second) <= 0.4 || Math.abs(section.end - cut.second) <= 0.4,
+            );
+            return visibleChange
+              ? { ...cut, visibility: 1, score: Math.min(100, cut.score + 12) }
+              : cut;
+          }).sort((left, right) => right.score - left.score || left.second - right.second),
           sourceFileId: input.source_file_id,
           sourceImageId: input.source_image_id,
           sourceAudioFileId: m.sourceAudioFileId,

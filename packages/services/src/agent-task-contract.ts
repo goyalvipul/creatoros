@@ -463,7 +463,7 @@ export function imageReviewAccepted(
 }
 /** Source-video crops can hide the face. Keep uncertainty in the review
  * evidence while allowing generation to proceed when no defect was observed.
- * Explicit failures and missing required evidence still block the scene. */
+ * Explicit failures and missing required evidence still block the scene. Other required checks must pass. */
 export function sourceSceneReviewAccepted(
   input: { requiredChecks: z.infer<typeof reviewCriterion>[] },
   review: z.infer<typeof imageReviewResult>,

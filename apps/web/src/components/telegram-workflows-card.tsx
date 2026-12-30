@@ -315,9 +315,9 @@ export function AnalysisReview({ id }: { id: string }) {
                   {data.subjectApproval.mode === 'MOTION_ONLY'
                     ? 'Motion-only reference selected.'
                     : 'Selected tracks: ' + data.subjectApproval.selectedTrackIds.join(', ')}{' '}
-                  This approval stores selection evidence; it does not start generation.
+                  This approval stores selection evidence and starts the selective SAM2 mask stage.
                 </Notice>
-              ) : ![1, 2].includes(data.personAnalysis.trackingVersion) ? (
+              ) : ![1, 2].includes(data.personAnalysis.trackingVersion ?? 0) ? (
                 <Notice tone="warn" title="Person association unavailable">
                   Reanalyze with the P2 tracker enabled before subject approval.
                 </Notice>

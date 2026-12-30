@@ -699,7 +699,6 @@ export async function comfyRoutes(app: FastifyInstance, deps: AppDeps): Promise<
               singlePassFrames: z.number().int().min(24).max(243).default(243),
               overlapFrames: z.number().int().min(0).max(48).default(12),
               retryOnOom: z.boolean().default(true),
-              replacementMaskVideo: z.string().max(300).optional(),
             })
             .strict(),
         })

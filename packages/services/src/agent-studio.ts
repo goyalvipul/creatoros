@@ -2378,6 +2378,9 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
                 r.snapshot.telegramSource.anonymizedMotion?.creator ?? null,
               )
             : sceneDetails(s, index),
+          // Keep the exact source span, including its fractional last second;
+          // the planning schema rounds only for GPU shot budgeting.
+          durationSec: r.snapshot.telegramSource ? s.sourceEndSec! - s.sourceStartSec! : s.durationSec,
           taskMode: 'ref',
           continuity: index === 0 || (s.camera && /cut|switch|new shot/i.test(s.camera)) ? 'shot' : 'context',
           refImageSize: 'max',
@@ -2385,9 +2388,13 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
           audioTrim: !!audio,
           audioStartSec: audio
             ? audio.audioStartSec +
-              plan.segments.slice(0, index).reduce((n, segment) => n + segment.durationSec, 0)
+              (r.snapshot.telegramSource
+                ? s.sourceStartSec!
+                : plan.segments.slice(0, index).reduce((n, segment) => n + segment.durationSec, 0))
             : null,
-          audioUseSec: audio ? s.durationSec : null,
+          audioUseSec: audio
+            ? r.snapshot.telegramSource ? s.sourceEndSec! - s.sourceStartSec! : s.durationSec
+            : null,
           audioUploadName: null,
           audioUploadWorkerId: null,
           // Protected new Ananya runs must use the indexed anonymized motion file.

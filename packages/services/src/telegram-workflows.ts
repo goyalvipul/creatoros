@@ -1121,7 +1121,7 @@ export async function approveTelegramReferenceSubject(
     if (!input) throw notFound('Ready reference analysis');
     const manifest = analysisManifestSchema.parse(input.manifest);
     const person = manifest.personAnalysis;
-    if (!person || person.sourceSha256 !== manifest.sha256 || !person.tracks || person.trackingVersion !== 1)
+    if (!person || person.sourceSha256 !== manifest.sha256 || !person.tracks || (person.trackingVersion !== 1 && person.trackingVersion !== 2))
       throw conflict('Person tracking evidence is unavailable. Reanalyze using the person detector.');
     if (manifest.subjectApproval)
       throw conflict('Subject selection is already approved; reanalyze to make a new choice.');

@@ -385,18 +385,19 @@ export function validReferenceSegmentDurations(
   return (
     segments.length >= 1 &&
     segments.length <= 8 &&
-    segments.every((s) => Number.isInteger(s.durationSec) && s.durationSec >= 1 && s.durationSec <= max) &&
-    segments.reduce((sum, s) => sum + s.durationSec, 0) === total
+    segments.every((s) => Number.isFinite(s.durationSec) && s.durationSec >= 1 && s.durationSec <= max) &&
+    Math.abs(segments.reduce((sum, s) => sum + s.durationSec, 0) - total) <= 2 / 24
   );
 }
 export function assertH3SegmentDurations(
   c: AgentConfig,
   segments: { durationSec: number }[],
   referenceAware = false,
+  sourceDurationSec?: number,
 ) {
   if (c.workflow !== 'H3_SHORT' || c.h3SegmentSeconds === undefined) return;
   if (referenceAware) {
-    if (!validReferenceSegmentDurations(c.durationSec, c.h3SegmentSeconds, segments))
+    if (!validReferenceSegmentDurations(sourceDurationSec ?? c.durationSec, c.h3SegmentSeconds, segments))
       throw new Error(
         'Reference plan must preserve total duration and respect the configured per-segment maximum.',
       );

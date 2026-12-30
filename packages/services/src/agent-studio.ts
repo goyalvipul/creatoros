@@ -1752,9 +1752,9 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
       c.workflow === 'H3_SHORT' && c.h3SegmentSeconds !== undefined && r.snapshot.telegramSource
         ? 'Reference-driven timing: evaluate movement completion, camera cuts, audio beats and face-visibility changes in priority order. Use ranked cut evidence, not arbitrary equal-length slicing. Prefer 4-second shots where natural motion/audio boundaries permit. Never split in the middle of a repetition if a nearby safe boundary exists. Choose exercise-aware, contiguous cuts. Total exactly ' +
           c.durationSec +
-          ' seconds, each integer segment 1–' +
+          ' seconds, each frame-aligned segment 1–' +
           c.h3SegmentSeconds +
-          ' seconds, at most eight segments. Preserve one-to-one real-time cadence and avoid cutting mid repetition when possible.\n\n'
+          ' seconds, at most eight segments. Fractional beat-aligned source boundaries are allowed; durations must sum to the exact source duration, not the rounded configuration. Preserve one-to-one real-time cadence and avoid cutting mid repetition when possible.\n\n'
         : c.workflow === 'H3_SHORT' && c.h3SegmentSeconds !== undefined
           ? 'Authoritative workflow timing: exactly ' +
             h3SegmentDurations(c.durationSec, c.h3SegmentSeconds).join(' + ') +
@@ -1805,7 +1805,7 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
     ) {
       const plan = await resultFor(ctx, r, 'PRODUCTION_PLANNING');
       if (plan.taskType !== 'PRODUCTION_PLANNING') throw conflict('Invalid production plan.');
-      assertH3SegmentDurations(c, plan.segments, !!r.snapshot.telegramSource);
+      assertH3SegmentDurations(c, plan.segments, !!r.snapshot.telegramSource, r.snapshot.telegramSource?.duration);
       if (r.snapshot.telegramSource)
         assertSourceReferenceTiming(r.snapshot.telegramSource.duration, plan.segments);
       await next();

@@ -15,7 +15,13 @@ export function rankedShotCuts(input: CutInput) {
   const near = (times: number[], at: number, span: number) => times.some((time) => Math.abs(time-at) <= span);
   const jointNames = ['leftKnee','rightKnee','leftElbow','rightElbow','leftHip','rightHip'] as const;
   const candidates = [];
-  for (let second = 2; second < input.duration - 1; second++) {
+  const frames = new Set<number>();
+  for (let second = 2; second < input.duration - 1; second += 0.25)
+    frames.add(Math.round(second * 24) / 24);
+  for (const second of [...input.sceneCuts, ...input.audioOnsets])
+    if (second >= 1 && second < input.duration - 1)
+      frames.add(Math.round(second * 24) / 24);
+  for (const second of [...frames].sort((x, y) => x - y)) {
     const samples = input.motion.filter((m) => Math.abs(m.second - second) <= 0.16);
     const average = samples.length ? samples.reduce((sum,m) => sum+m.change,0)/samples.length : median;
     const stillness = samples.length ? Math.max(0, Math.min(1, 1 - average/Math.max(1,median*2))) : 0;
@@ -30,5 +36,10 @@ export function rankedShotCuts(input: CutInput) {
     const score = Math.round(100*(0.4*movement+0.28*scene+0.2*audio+0.12*visibility));
     candidates.push({second,score,movement:Number(movement.toFixed(3)),scene,audio,visibility});
   }
-  return candidates.sort((a,b)=>b.score-a.score || a.second-b.second).slice(0,32);
+  const selected: typeof candidates = [];
+  for (const candidate of candidates.sort((a,b)=>b.score-a.score || a.second-b.second)) {
+    if (selected.every((other) => Math.abs(other.second - candidate.second) >= 0.55)) selected.push(candidate);
+    if (selected.length === 32) break;
+  }
+  return selected;
 }

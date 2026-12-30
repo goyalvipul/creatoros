@@ -37,3 +37,13 @@ test('keeps evidence inside source boundaries', () => {
   });
   assert.ok(ranked.every((c) => c.second >= 2 && c.second <= 5));
 });
+
+test('retains fractional beat boundaries instead of rounding music to whole seconds', () => {
+  const ranked = rankedShotCuts({
+    duration: 8.5,
+    motion: [],
+    sceneCuts: [],
+    audioOnsets: [3.375],
+  });
+  assert.ok(ranked.some((cut) => Math.abs(cut.second - 3.375) < 1 / 24 && cut.audio === 1));
+});

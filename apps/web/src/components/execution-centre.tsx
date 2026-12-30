@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { Activity, CheckCircle2, ChevronRight, Clock3, Cpu, ImageIcon, Search } from 'lucide-react';
 import { Badge, Button } from '@/components/ui';
 import { ImageThumb, VideoThumb } from '@/components/video-thumb';
+import { useApi } from '@/lib/api';
 import type { Board, Run } from './agent-studio-card';
 import { ReferenceClipEditor } from './reference-clip-editor';
 import { ComfyLivePreview } from './comfy-live-preview';
@@ -280,12 +281,14 @@ export function ExecutionCentre({
 function SceneDecisionActions({
   runId,
   taskId,
+  canRegenerate = true,
   result,
   busy,
   perform,
 }: {
   runId: string;
   taskId: string;
+  canRegenerate?: boolean;
   result: unknown;
   busy: boolean;
   perform: (path: string, body?: unknown) => Promise<boolean>;
@@ -323,7 +326,7 @@ function SceneDecisionActions({
         </Button>
         <Button
           size="sm"
-          disabled={busy}
+          disabled={busy || !canRegenerate}
           onClick={() => {
             if (window.confirm('Generate a new scene candidate using the configured resources?'))
               void decide('regenerate');
@@ -331,7 +334,12 @@ function SceneDecisionActions({
         >
           Regenerate
         </Button>
-        <Button size="sm" disabled={busy} onClick={() => setEditing(!editing)} aria-expanded={editing}>
+        <Button
+          size="sm"
+          disabled={busy || !canRegenerate}
+          onClick={() => setEditing(!editing)}
+          aria-expanded={editing}
+        >
           Edit instructions and regenerate
         </Button>
       </div>
@@ -363,6 +371,55 @@ function SceneDecisionActions({
   );
 }
 
+function BlockedSceneControls({
+  runId,
+  state,
+  busy,
+  perform,
+}: {
+  runId: string;
+  state: string;
+  busy: boolean;
+  perform: (path: string, body?: unknown) => Promise<boolean>;
+}) {
+  const { data, error, isLoading, mutate } = useApi<{
+    index: number;
+    reviewId: string;
+    fileId: string;
+    canRegenerate: boolean;
+  } | null>(
+    ['BLOCKED', 'PAUSED'].includes(state)
+      ? '/integrations/ai-gateway/agent-studio/runs/' + runId + '/scene-decision'
+      : null,
+    { keepPreviousData: false, revalidateOnFocus: true },
+  );
+  if (!['BLOCKED', 'PAUSED'].includes(state)) return null;
+  if (error)
+    return (
+      <p role="alert" className="text-sm text-danger">
+        Could not load scene review: {error.message}
+      </p>
+    );
+  if (isLoading || !data) return null;
+  return (
+    <section aria-label="Blocked scene review" className="space-y-2 rounded-lg border border-border p-3">
+      <h4 className="text-sm font-semibold">Review scene {data.index + 1}</h4>
+      <SceneDecisionActions
+        runId={runId}
+        taskId={data.reviewId}
+        result={{ fileId: data.fileId }}
+        busy={busy}
+        canRegenerate={data.canRegenerate}
+        perform={async (path, body) => {
+          const saved = await perform(path, body);
+          if (saved) await mutate();
+          return saved;
+        }}
+      />
+    </section>
+  );
+}
+
 function RunDetail({
   run,
   data,
@@ -388,25 +445,6 @@ function RunDetail({
   const retryableTasks = runTasks.filter((t) =>
     ['FAILED', 'TIMED_OUT', 'CANCELLED', 'BLOCKED'].includes(t.state),
   );
-  const lastBlocked = runEvents
-    .filter((event) => event.state === 'BLOCKED')
-    .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))[0];
-  const sceneBlock = /^Scene asset ([1-9]\d*) did not pass review\. Owner review is required\./.exec(
-    run.state === 'PAUSED' ? (lastBlocked?.detail ?? '') : (run.detail ?? ''),
-  );
-  const blockedSceneIndex = sceneBlock ? Number(sceneBlock[1]) - 1 : null;
-  const currentSceneReview = runTasks
-    .map((task) => ({
-      task,
-      address: /(?:^|:)SCENE_REVIEW:(\d+):(\d+)(?::revision:(\d+))?/.exec(task.stageKey),
-    }))
-    .filter(({ address }) => address && Number(address[1]) === blockedSceneIndex)
-    .sort(
-      (a, b) =>
-        Number(b.address?.[3] ?? 0) - Number(a.address?.[3] ?? 0) ||
-        Number(b.address?.[2] ?? 0) - Number(a.address?.[2] ?? 0),
-    )[0]?.task.id;
-
   const nativeCount = (data.nativeRuns ?? []).filter((n) => n.runId === run.id).length;
   const gpuCount = (data.runGpuJobs ?? []).filter((n) => n.runId === run.id).length;
   const elapsed =
@@ -548,6 +586,7 @@ function RunDetail({
               {b.creditsLeft} credits
             </p>
           ))}
+        <BlockedSceneControls key={run.id} runId={run.id} state={run.state} busy={busy} perform={perform} />
       </header>
       <section className="border-b border-border bg-panel p-3" aria-label="Workflow stage progress">
         <div className="mb-2 flex items-center justify-between gap-2">
@@ -789,18 +828,6 @@ function RunDetail({
                         >
                           Retry or recover this step
                         </Button>
-                      )}
-                    {['BLOCKED', 'PAUSED'].includes(run.state) &&
-                      t.state === 'COMPLETED' &&
-                      currentSceneReview === t.id &&
-                      t.result != null && (
-                        <SceneDecisionActions
-                          runId={run.id}
-                          taskId={t.id}
-                          result={t.result}
-                          busy={busy}
-                          perform={perform}
-                        />
                       )}
                     {['COMPLETED', 'FAILED', 'TIMED_OUT'].includes(t.state) && (
                       <ScenePreview

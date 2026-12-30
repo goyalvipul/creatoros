@@ -3016,6 +3016,59 @@ export async function controlAgentRun(ctx: Ctx, id: string, action: 'pause' | 'r
   });
 }
 
+/** Resolve the selected run directly so older runs do not depend on the board's recent-task window. */
+async function resolveBlockedAgentScene(ctx: Ctx, r: Run) {
+  const c = agentConfigSchema.parse(r.snapshot.config);
+  if (
+    !['BLOCKED', 'PAUSED'].includes(r.state) ||
+    !c.assetQuality ||
+    workflowStages(c)[r.stage] !== 'IMAGE_GENERATION'
+  )
+    return null;
+  let detail = r.detail;
+  if (r.state === 'PAUSED') {
+    const [event] = rows<{ detail: string }>(
+      await ctx.db.execute(sql`select detail from agent_run_events
+      where run_id=${r.id} and state='BLOCKED' order by created_at desc limit 1`),
+    );
+    detail = event?.detail ?? null;
+  }
+  const index = sceneReviewBlockIndex(detail);
+  if (index === null) return null;
+  const plan = await resultFor(ctx, r, 'ASSET_PLANNING');
+  if (plan.taskType !== 'ASSET_PLANNING' || plan.assets[index]?.role !== 'SCENE') return null;
+  const revision = r.snapshot.sceneDecisions?.[String(index)]?.revision;
+  const suffix = revision ? ':revision:' + revision : '';
+  let latest: TaskRow | undefined;
+  for (let attempt = 0; attempt <= c.imageCorrections; attempt++) {
+    const task = await getTask(ctx, r, 'SCENE_REVIEW:' + index + ':' + attempt + suffix);
+    if (task) latest = task;
+  }
+  if (!latest || latest.state !== 'COMPLETED') return null;
+  const review = agentTaskResult.parse(latest.result);
+  if (
+    review.taskType !== 'IMAGE_REVIEW' ||
+    !latest.reviewed_image_fingerprint ||
+    latest.reviewed_image_fingerprint !== (await imageFingerprint(ctx.db, ctx.orgId, review.fileId))
+  )
+    throw conflict('The reviewed image changed. Inspect a fresh candidate.');
+  if (
+    !(await isRunImage(ctx, r.id, r.project_id!, review.fileId)) &&
+    !(await isApprovedAgentAsset(ctx, r.brand_id, review.fileId))
+  )
+    throw conflict('The reviewed image is no longer available to this run.');
+  return { index, reviewId: latest.id, fileId: review.fileId, canRegenerate: c.assetMode !== 'LIBRARY_ONLY' };
+}
+
+export async function getBlockedAgentScene(ctx: Ctx, runId: string) {
+  const [run] = rows<Run>(
+    await ctx.db.execute(sql`select * from agent_runs where id=${runId}
+    and org_id=${ctx.orgId} and owner_id=${ctx.userId}`),
+  );
+  if (!run) throw notFound('Agent run');
+  return resolveBlockedAgentScene(ctx, run);
+}
+
 /** Decide on the current reviewed scene without changing its recorded QA result. */
 export async function decideAgentScene(
   ctx: Ctx,
@@ -3032,56 +3085,13 @@ export async function decideAgentScene(
         and org_id=${ctx.orgId} and owner_id=${ctx.userId} for update`),
     );
     if (!r) throw notFound('Agent run');
-    const c = agentConfigSchema.parse(r.snapshot.config);
-    if (
-      !['BLOCKED', 'PAUSED'].includes(r.state) ||
-      !c.assetQuality ||
-      workflowStages(c)[r.stage] !== 'IMAGE_GENERATION'
-    )
-      throw conflict('Scene decisions require a blocked or paused scene review.');
-    let blockedDetail = r.detail;
-    if (r.state === 'PAUSED') {
-      const [event] = rows<{ detail: string }>(
-        await tx.execute(sql`select detail from agent_run_events
-        where run_id=${runId} and state='BLOCKED' order by created_at desc limit 1`),
-      );
-      blockedDetail = event?.detail ?? null;
-    }
-    const blockedIndex = sceneReviewBlockIndex(blockedDetail);
-    if (blockedIndex === null) throw conflict('The run is not blocked on a scene review.');
-    if (action === 'regenerate' && c.assetMode === 'LIBRARY_ONLY')
+    const selected = await resolveBlockedAgentScene(scoped, r);
+    if (!selected || selected.reviewId !== reviewTaskId)
+      throw conflict('Choose the current completed scene review.');
+    if (action === 'regenerate' && !selected.canRegenerate)
       throw conflict('Library-only mode does not allow generating a new scene.');
     if (instructions && (action !== 'regenerate' || instructions.length > 3000))
       throw badRequest('Invalid scene correction instructions.');
-    const plan = await resultFor(scoped, r, 'ASSET_PLANNING');
-    if (plan.taskType !== 'ASSET_PLANNING') throw conflict('Missing scene plan.');
-    let selected: { index: number; reviewId: string } | undefined;
-    for (const [index, asset] of plan.assets.entries()) {
-      if (asset.role !== 'SCENE' || index !== blockedIndex) continue;
-      const revision = r.snapshot.sceneDecisions?.[String(index)]?.revision;
-      const suffix = revision ? ':revision:' + revision : '';
-      let latest: TaskRow | undefined;
-      for (let attempt = 0; attempt <= c.imageCorrections; attempt++) {
-        const task = await getTask(scoped, r, 'SCENE_REVIEW:' + index + ':' + attempt + suffix);
-        if (task) latest = task;
-      }
-      if (!latest || latest.id !== reviewTaskId || latest.state !== 'COMPLETED') continue;
-      const review = agentTaskResult.parse(latest.result);
-      if (
-        review.taskType !== 'IMAGE_REVIEW' ||
-        !latest.reviewed_image_fingerprint ||
-        latest.reviewed_image_fingerprint !== (await imageFingerprint(tx, ctx.orgId, review.fileId))
-      )
-        throw conflict('The reviewed image changed. Inspect a fresh candidate.');
-      if (
-        !(await isRunImage(scoped, r.id, r.project_id!, review.fileId)) &&
-        !(await isApprovedAgentAsset(scoped, r.brand_id, review.fileId))
-      )
-        throw conflict('The reviewed image is no longer available to this run.');
-      selected = { index, reviewId: latest.id };
-      break;
-    }
-    if (!selected) throw conflict('Choose the current completed scene review.');
     const prior = r.snapshot.sceneDecisions?.[String(selected.index)];
     const decision = nextSceneDecision(prior, action, selected.reviewId, instructions);
     const decisions = { ...r.snapshot.sceneDecisions, [String(selected.index)]: decision };

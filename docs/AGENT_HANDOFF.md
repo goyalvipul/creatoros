@@ -1,3 +1,5 @@
+> Runs now shows blocked scene decisions beside the selected run header. The selected run resolves its current review directly, independent of the recent-task list limit. Rebuild API and web. No migration is needed for this fix.
+
 > Long Videos supports Not a music video mode. Import the clip plan without a shared song, then upload audio on individual scenes. Image references still follow the JSON. Scene audio is used from time zero for H3 and padded or trimmed to each scene for export. Apply migration 0096 and rebuild API, worker and web. Live rendering remains unverified.
 
 > Scene review owner actions: Execution Centre offers Accept and continue, Regenerate, and Edit instructions and regenerate on the current blocked scene review. Acceptance retains the exact fingerprinted image and original QA evidence. Regeneration reserves additional resources and reviews the new candidate. Rebuild API, worker and web. No migration. Live acceptance remains unverified.

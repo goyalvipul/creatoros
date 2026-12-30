@@ -47,6 +47,7 @@ import {
   controlAgentRun,
   retryAgentStage,
   decideAgentScene,
+  getBlockedAgentScene,
   rerunAgentFromStart,
   retryNativeWorkflowStep,
   acceptImperfectAgentVideo,
@@ -951,6 +952,17 @@ export function registerAgentStudio(app: FastifyInstance, deps: AppDeps) {
       params,
     },
     async ({ ctx, params }) => rerunAgentFromStart(ctx, params.id),
+  );
+  route(
+    {
+      method: 'GET',
+      url: base + '/runs/:id/scene-decision',
+      tag: 'AI Gateway',
+      summary: 'Get the current blocked scene for owner review',
+      role: 'OWNER',
+      params,
+    },
+    async ({ ctx, params }) => getBlockedAgentScene(ctx, params.id),
   );
   route(
     {

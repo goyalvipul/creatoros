@@ -1,3 +1,4 @@
+import { nextSceneDecision, sceneReviewBlockIndex, type SceneDecision } from './agent-scene-decision';
 import {
   telegramScenePoseDirection,
   telegramH3ImageIds,
@@ -137,6 +138,7 @@ type Snapshot = {
   preparedReference?: { videoIndex: number; videoId: string; fileId: string };
   trigger?: { runId: string; state: string; detail: string | null };
   rerunOf?: string;
+  sceneDecisions?: Record<string, SceneDecision>;
   ownerDisposition?: {
     status: 'IMPERFECT' | 'ACCEPTED_FOR_PUBLISHING';
     jobId: string;
@@ -1201,7 +1203,7 @@ async function imageStageAvailable(ctx: Ctx, r: Run, input: AgentTaskInput) {
   }
   return true;
 }
-async function queueStage(ctx: Ctx, r: Run, key: string, input: AgentTaskInput) {
+async function queueStage(ctx: Ctx, r: Run, key: string, input: AgentTaskInput, ownerRetry = false) {
   const c = r.snapshot.config;
   if (r.dagNode && r.dagOutcomes && (key === r.dagNode.stage || key === 'VIDEO_REVIEW:' + r.job_id)) {
     const mapped = resolveDagMappings(r.dagNode, r.dagOutcomes);
@@ -1230,7 +1232,9 @@ async function queueStage(ctx: Ctx, r: Run, key: string, input: AgentTaskInput) 
   }
   if (!(await imageStageAvailable(ctx, r, input))) return false;
   try {
+    if (ownerRetry) await reserveOwnerRetry(ctx, r.id, input.taskType === 'IMAGE_GENERATION');
     await createAgentTask(ctx, c.subscriptionId, randomUUID(), agentTaskInput.parse(input), {
+      ownerRetry,
       runId: r.id,
       stageKey: stageKey(r, key),
       dailyTasks: c.dailyTasks,
@@ -1312,11 +1316,14 @@ async function sceneAssets(ctx: Ctx, r: Run, prepare: boolean): Promise<Prepared
     let correction = '';
     let approved: string | undefined;
     for (let attempt = 0; attempt <= c.imageCorrections; attempt++) {
-      const imageKey = 'SCENE_IMAGE:' + index + ':' + attempt;
-      const reviewKey = 'SCENE_REVIEW:' + index + ':' + attempt;
+      const decision = r.snapshot.sceneDecisions?.[String(index)];
+      const revision = decision?.revision ? ':revision:' + decision.revision : '';
+      const imageKey = 'SCENE_IMAGE:' + index + ':' + attempt + revision;
+      const reviewKey = 'SCENE_REVIEW:' + index + ':' + attempt + revision;
       const existingReview = await getTask(ctx, r, reviewKey);
       const imageTask = await getTask(ctx, r, imageKey);
       const canReuse =
+        !revision &&
         !(r.snapshot.telegramSource && asset.role === 'SCENE' && c.assetMode !== 'LIBRARY_ONLY') &&
         c.assetMode !== 'GENERATE_NEW' &&
         attempt === 0 &&
@@ -1344,6 +1351,7 @@ async function sceneAssets(ctx: Ctx, r: Run, prepare: boolean): Promise<Prepared
           r.snapshot.telegramSource &&
             asset.role === 'SCENE' &&
             telegramScenePoseDirection(plan.segments, asset.segmentIndexes),
+          decision?.instructions && 'Owner correction instructions: ' + decision.instructions,
           correction && 'Repair only the observed defect: ' + correction,
         ]
           .filter(Boolean)
@@ -1354,14 +1362,20 @@ async function sceneAssets(ctx: Ctx, r: Run, prepare: boolean): Promise<Prepared
           );
         if (
           prepare &&
-          !(await queueStage(ctx, r, imageKey, {
-            brandId: r.brand_id,
-            projectId: r.project_id!,
-            taskType: 'IMAGE_GENERATION',
-            referenceFileIds: refs,
-            aspect: c.aspect,
-            instructions: prompt,
-          }))
+          !(await queueStage(
+            ctx,
+            r,
+            imageKey,
+            {
+              brandId: r.brand_id,
+              projectId: r.project_id!,
+              taskType: 'IMAGE_GENERATION',
+              referenceFileIds: refs,
+              aspect: c.aspect,
+              instructions: prompt,
+            },
+            !!revision,
+          ))
         )
           return null;
         const image = await resultFor(ctx, r, imageKey);
@@ -1374,33 +1388,39 @@ async function sceneAssets(ctx: Ctx, r: Run, prepare: boolean): Promise<Prepared
       }
       if (
         prepare &&
-        !(await queueStage(ctx, r, reviewKey, {
-          brandId: r.brand_id,
-          projectId: r.project_id!,
-          taskType: 'IMAGE_REVIEW',
-          fileId,
-          referenceFileIds: refs,
-          role: asset.role,
-          faceless: c.identityPolicy === 'FACELESS',
-          requirements:
-            c.ltx?.scenePreset === 'PODCAST'
-              ? (podcastSceneDirection + '\n' + asset.requirement).slice(0, 6000)
-              : asset.requirement,
-          requiredChecks,
-          instructions: [
-            c.research === 'BACKLOG' && backlogDirection,
-            taskInstructions(c, { role: asset.role, requirement: asset.requirement }),
-            sceneReferenceDirection(r),
-            c.ltx?.scenePreset === 'PODCAST' && podcastSceneDirection,
-            r.snapshot.telegramSource &&
-              asset.role === 'SCENE' &&
-              'Verify canonical creator identity where visible and compare the planned opening pose, framing and background. Mark identity FAIL only for an observed mismatch. Use UNCERTAIN when the source crop or angle obscures the face. Hair type and natural texture should match the creator, while hairstyle may follow the source. Do not fail solely for an obscured face or a compatible hairstyle. Never approve an observed source-performer identity.',
-            c.imageReviewInstructions,
-          ]
-            .filter(Boolean)
-            .join('\n\n')
-            .slice(0, 20000),
-        }))
+        !(await queueStage(
+          ctx,
+          r,
+          reviewKey,
+          {
+            brandId: r.brand_id,
+            projectId: r.project_id!,
+            taskType: 'IMAGE_REVIEW',
+            fileId,
+            referenceFileIds: refs,
+            role: asset.role,
+            faceless: c.identityPolicy === 'FACELESS',
+            requirements:
+              c.ltx?.scenePreset === 'PODCAST'
+                ? (podcastSceneDirection + '\n' + asset.requirement).slice(0, 6000)
+                : asset.requirement,
+            requiredChecks,
+            instructions: [
+              c.research === 'BACKLOG' && backlogDirection,
+              taskInstructions(c, { role: asset.role, requirement: asset.requirement }),
+              sceneReferenceDirection(r),
+              c.ltx?.scenePreset === 'PODCAST' && podcastSceneDirection,
+              r.snapshot.telegramSource &&
+                asset.role === 'SCENE' &&
+                'Verify canonical creator identity where visible and compare the planned opening pose, framing and background. Mark identity FAIL only for an observed mismatch. Use UNCERTAIN when the source crop or angle obscures the face. Hair type and natural texture should match the creator, while hairstyle may follow the source. Do not fail solely for an obscured face or a compatible hairstyle. Never approve an observed source-performer identity.',
+              c.imageReviewInstructions,
+            ]
+              .filter(Boolean)
+              .join('\n\n')
+              .slice(0, 20000),
+          },
+          !!revision,
+        ))
       )
         return null;
       const review = await resultFor(ctx, r, reviewKey);
@@ -1421,7 +1441,7 @@ async function sceneAssets(ctx: Ctx, r: Run, prepare: boolean): Promise<Prepared
             { ...asset, requiredChecks, faceless: c.identityPolicy === 'FACELESS' },
             review,
           );
-      if (accepted) {
+      if (accepted || (decision?.acceptedReviewId && decision.acceptedReviewId === record?.id)) {
         // Preserve the original review, including any uncertainty, for owner inspection.
         approved = fileId;
         break;
@@ -2993,6 +3013,87 @@ export async function controlAgentRun(ctx: Ctx, id: string, action: 'pause' | 'r
     );
     await audit(scoped, 'agent.run.' + action, { type: 'agent_run', id });
     return { id, state };
+  });
+}
+
+/** Decide on the current reviewed scene without changing its recorded QA result. */
+export async function decideAgentScene(
+  ctx: Ctx,
+  runId: string,
+  reviewTaskId: string,
+  action: 'accept' | 'regenerate',
+  instructions?: string,
+) {
+  return ctx.db.transaction(async (tx) => {
+    const scoped = { ...ctx, db: tx };
+    await lockOrg(scoped);
+    const [r] = rows<Run>(
+      await tx.execute(sql`select * from agent_runs where id=${runId}
+        and org_id=${ctx.orgId} and owner_id=${ctx.userId} for update`),
+    );
+    if (!r) throw notFound('Agent run');
+    const c = agentConfigSchema.parse(r.snapshot.config);
+    if (
+      !['BLOCKED', 'PAUSED'].includes(r.state) ||
+      !c.assetQuality ||
+      workflowStages(c)[r.stage] !== 'IMAGE_GENERATION'
+    )
+      throw conflict('Scene decisions require a blocked or paused scene review.');
+    let blockedDetail = r.detail;
+    if (r.state === 'PAUSED') {
+      const [event] = rows<{ detail: string }>(
+        await tx.execute(sql`select detail from agent_run_events
+        where run_id=${runId} and state='BLOCKED' order by created_at desc limit 1`),
+      );
+      blockedDetail = event?.detail ?? null;
+    }
+    const blockedIndex = sceneReviewBlockIndex(blockedDetail);
+    if (blockedIndex === null) throw conflict('The run is not blocked on a scene review.');
+    if (action === 'regenerate' && c.assetMode === 'LIBRARY_ONLY')
+      throw conflict('Library-only mode does not allow generating a new scene.');
+    if (instructions && (action !== 'regenerate' || instructions.length > 3000))
+      throw badRequest('Invalid scene correction instructions.');
+    const plan = await resultFor(scoped, r, 'ASSET_PLANNING');
+    if (plan.taskType !== 'ASSET_PLANNING') throw conflict('Missing scene plan.');
+    let selected: { index: number; reviewId: string } | undefined;
+    for (const [index, asset] of plan.assets.entries()) {
+      if (asset.role !== 'SCENE' || index !== blockedIndex) continue;
+      const revision = r.snapshot.sceneDecisions?.[String(index)]?.revision;
+      const suffix = revision ? ':revision:' + revision : '';
+      let latest: TaskRow | undefined;
+      for (let attempt = 0; attempt <= c.imageCorrections; attempt++) {
+        const task = await getTask(scoped, r, 'SCENE_REVIEW:' + index + ':' + attempt + suffix);
+        if (task) latest = task;
+      }
+      if (!latest || latest.id !== reviewTaskId || latest.state !== 'COMPLETED') continue;
+      const review = agentTaskResult.parse(latest.result);
+      if (
+        review.taskType !== 'IMAGE_REVIEW' ||
+        !latest.reviewed_image_fingerprint ||
+        latest.reviewed_image_fingerprint !== (await imageFingerprint(tx, ctx.orgId, review.fileId))
+      )
+        throw conflict('The reviewed image changed. Inspect a fresh candidate.');
+      if (
+        !(await isRunImage(scoped, r.id, r.project_id!, review.fileId)) &&
+        !(await isApprovedAgentAsset(scoped, r.brand_id, review.fileId))
+      )
+        throw conflict('The reviewed image is no longer available to this run.');
+      selected = { index, reviewId: latest.id };
+      break;
+    }
+    if (!selected) throw conflict('Choose the current completed scene review.');
+    const prior = r.snapshot.sceneDecisions?.[String(selected.index)];
+    const decision = nextSceneDecision(prior, action, selected.reviewId, instructions);
+    const decisions = { ...r.snapshot.sceneDecisions, [String(selected.index)]: decision };
+    await tx.execute(sql`update agent_runs set snapshot=jsonb_set(snapshot,'{sceneDecisions}',
+      ${JSON.stringify(decisions)}::jsonb,true),updated_at=now() where id=${runId}`);
+    await controlAgentRun(scoped, runId, 'resume');
+    await audit(scoped, 'agent.scene.' + action, { type: 'agent_run', id: runId }, undefined, {
+      reviewTaskId,
+      sceneIndex: selected.index,
+      instructions: instructions?.trim() || null,
+    });
+    return { runId, action };
   });
 }
 

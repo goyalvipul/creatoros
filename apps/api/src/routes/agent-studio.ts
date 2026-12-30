@@ -46,6 +46,7 @@ import {
   preflightAgentRun,
   controlAgentRun,
   retryAgentStage,
+  decideAgentScene,
   rerunAgentFromStart,
   retryNativeWorkflowStep,
   acceptImperfectAgentVideo,
@@ -950,6 +951,25 @@ export function registerAgentStudio(app: FastifyInstance, deps: AppDeps) {
       params,
     },
     async ({ ctx, params }) => rerunAgentFromStart(ctx, params.id),
+  );
+  route(
+    {
+      method: 'POST',
+      url: base + '/runs/:id/scene-decision',
+      tag: 'AI Gateway',
+      summary: 'Accept or regenerate the current reviewed scene',
+      role: 'OWNER',
+      params,
+      body: z
+        .object({
+          reviewTaskId: z.uuid(),
+          action: z.enum(['accept', 'regenerate']),
+          instructions: z.string().trim().min(1).max(3000).optional(),
+        })
+        .strict(),
+    },
+    async ({ ctx, params, body }) =>
+      decideAgentScene(ctx, params.id, body.reviewTaskId, body.action, body.instructions),
   );
   route(
     {

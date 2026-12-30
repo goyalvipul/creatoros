@@ -277,6 +277,92 @@ export function ExecutionCentre({
   );
 }
 
+function SceneDecisionActions({
+  runId,
+  taskId,
+  result,
+  busy,
+  perform,
+}: {
+  runId: string;
+  taskId: string;
+  result: unknown;
+  busy: boolean;
+  perform: (path: string, body?: unknown) => Promise<boolean>;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [instructions, setInstructions] = useState('');
+  const fileId =
+    result && typeof result === 'object' && 'fileId' in result && typeof result.fileId === 'string'
+      ? result.fileId
+      : null;
+  if (!fileId) return null;
+  const decide = (action: 'accept' | 'regenerate', correction?: string) =>
+    perform('/runs/' + runId + '/scene-decision', {
+      reviewTaskId: taskId,
+      action,
+      ...(correction ? { instructions: correction } : {}),
+    });
+  return (
+    <section aria-label="Scene review actions" className="space-y-2 rounded-lg border border-border p-3">
+      <ImageThumb fileId={fileId} />
+      <p className="text-xs text-muted">
+        Accept this exact image to continue to rendering with its review warnings retained, or generate a new
+        candidate. Rendering and regeneration use configured resources.
+      </p>
+      <div className="flex flex-wrap gap-2">
+        <Button
+          size="sm"
+          disabled={busy}
+          onClick={() => {
+            if (window.confirm('Accept this exact scene despite QA warnings and continue to rendering?'))
+              void decide('accept');
+          }}
+        >
+          Accept and continue
+        </Button>
+        <Button
+          size="sm"
+          disabled={busy}
+          onClick={() => {
+            if (window.confirm('Generate a new scene candidate using the configured resources?'))
+              void decide('regenerate');
+          }}
+        >
+          Regenerate
+        </Button>
+        <Button size="sm" disabled={busy} onClick={() => setEditing(!editing)} aria-expanded={editing}>
+          Edit instructions and regenerate
+        </Button>
+      </div>
+      {editing && (
+        <form
+          className="space-y-2"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (instructions.trim()) void decide('regenerate', instructions.trim());
+          }}
+        >
+          <label className="block text-xs">
+            Corrections for the new scene
+            <textarea
+              className={field}
+              value={instructions}
+              maxLength={3000}
+              required
+              onChange={(event) => setInstructions(event.target.value)}
+              placeholder="Describe what should change in the image."
+            />
+          </label>
+          <Button size="sm" disabled={busy || !instructions.trim()} type="submit">
+            Generate corrected scene
+          </Button>
+        </form>
+      )}
+    </section>
+  );
+}
+
 function RunDetail({
   run,
   data,
@@ -302,6 +388,25 @@ function RunDetail({
   const retryableTasks = runTasks.filter((t) =>
     ['FAILED', 'TIMED_OUT', 'CANCELLED', 'BLOCKED'].includes(t.state),
   );
+  const lastBlocked = runEvents
+    .filter((event) => event.state === 'BLOCKED')
+    .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))[0];
+  const sceneBlock = /^Scene asset ([1-9]\d*) did not pass review\. Owner review is required\./.exec(
+    run.state === 'PAUSED' ? (lastBlocked?.detail ?? '') : (run.detail ?? ''),
+  );
+  const blockedSceneIndex = sceneBlock ? Number(sceneBlock[1]) - 1 : null;
+  const currentSceneReview = runTasks
+    .map((task) => ({
+      task,
+      address: /(?:^|:)SCENE_REVIEW:(\d+):(\d+)(?::revision:(\d+))?/.exec(task.stageKey),
+    }))
+    .filter(({ address }) => address && Number(address[1]) === blockedSceneIndex)
+    .sort(
+      (a, b) =>
+        Number(b.address?.[3] ?? 0) - Number(a.address?.[3] ?? 0) ||
+        Number(b.address?.[2] ?? 0) - Number(a.address?.[2] ?? 0),
+    )[0]?.task.id;
+
   const nativeCount = (data.nativeRuns ?? []).filter((n) => n.runId === run.id).length;
   const gpuCount = (data.runGpuJobs ?? []).filter((n) => n.runId === run.id).length;
   const elapsed =
@@ -684,6 +789,18 @@ function RunDetail({
                         >
                           Retry or recover this step
                         </Button>
+                      )}
+                    {['BLOCKED', 'PAUSED'].includes(run.state) &&
+                      t.state === 'COMPLETED' &&
+                      currentSceneReview === t.id &&
+                      t.result != null && (
+                        <SceneDecisionActions
+                          runId={run.id}
+                          taskId={t.id}
+                          result={t.result}
+                          busy={busy}
+                          perform={perform}
+                        />
                       )}
                     {['COMPLETED', 'FAILED', 'TIMED_OUT'].includes(t.state) && (
                       <ScenePreview

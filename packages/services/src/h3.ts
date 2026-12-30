@@ -1195,6 +1195,7 @@ export async function submitH3Job(db: Db, env: ServiceEnv, jobId: string) {
     );
     const workflow = h3Workflow();
     const settings = claimed.settings ?? {};
+    const recoveredShots = settings.segmentExecution;
     if (!settings.faceRefine && !workflow) throw badRequest(MISSING);
     const [worker] = await db
       .select()
@@ -1353,14 +1354,50 @@ export async function submitH3Job(db: Db, env: ServiceEnv, jobId: string) {
       });
     }
     const named = typeof settings.projectName === 'string' ? settings.projectName.trim() : '';
-    const projectName = named || `cos${claimed.id.replace(/-/g, '').slice(0, 12)}`;
-    const seed = Math.floor(Math.random() * 1_000_000_000_000_000);
+    const projectName = recoveredShots?.projectName || named || `cos${claimed.id.replace(/-/g, '').slice(0, 12)}`;
+    const seed = recoveredShots?.seed ?? Math.floor(Math.random() * 1_000_000_000_000_000);
+    const firstIndex = Math.min(recoveredShots?.index ?? 0, built.length - 1);
     const segmented = !facePrompt && settings.segmentDispatch === true && built.length > 1;
+    if (segmented && recoveredShots?.completed.length === built.length) {
+      try {
+        const final = await stitchH3Shots(
+          worker.baseUrl,
+          claimed.id,
+          recoveredShots.completed.map((part) => ({
+            output: part.output,
+            durationSec: built[part.index]!.durationSec,
+          })),
+        );
+        const outputs = [{ node: '25', ...final }];
+        await db.transaction(async (tx) => {
+          const [saved] = rowsOf<{ id: string }>(
+            await tx.execute(sql`update generation_jobs set status='SUCCEEDED',
+              settings=settings||${JSON.stringify({ outputs, progress: { phase: 'done', detail: 'All short shots assembled.' } })}::jsonb,
+              finished_at=now(),updated_at=now(),error=null
+              where id=${claimed.id} and status='RUNNING' returning id`),
+          );
+          if (!saved) return;
+          await tx.insert(generationOutputs).values({
+            orgId: claimed.orgId,
+            jobId: claimed.id,
+            node: '25',
+            outputRole: 'final',
+            expectedPath: final.subfolder ? final.subfolder + '/' + final.filename : final.filename,
+          });
+          await runEvent(tx, claimed.orgId, settings.productionRunId, 'RENDERED',
+            'Previously completed H3 shots assembled; no GPU rerender.', claimed.id);
+        });
+        return { done: true };
+      } catch (error) {
+        await failJob(db, claimed.id, 'Short-shot assembly needs review: ' + (error instanceof Error ? error.message : 'unknown'));
+        return { failed: 'Assembly failed; prior clips were kept.' };
+      }
+    }
     const prompt =
       facePrompt ??
       buildH3Prompt(workflow!.graph, {
         projectName,
-        segments: segmented ? [built[0]!] : built,
+        segments: segmented ? [built[firstIndex]!] : built,
         seed,
         aspectRatio: settings.aspectRatio || '9:16 (Portrait Widescreen)',
         megapixels: settings.megapixels ?? 1,
@@ -1400,7 +1437,7 @@ export async function submitH3Job(db: Db, env: ServiceEnv, jobId: string) {
       };
       let start = 0;
       h3AudioDispatch = {
-        segments: (segmented ? [built[0]!] : built).map((segment) => {
+        segments: (segmented ? [built[firstIndex]!] : built).map((segment) => {
           const end = start + Math.max(1, Math.round(segment.durationSec * FPS));
           const inputs = (timeline.tracks ?? [])
             .filter((t) => t.type === 'audio')
@@ -1453,7 +1490,7 @@ export async function submitH3Job(db: Db, env: ServiceEnv, jobId: string) {
         await tx.execute(sql`
         update generation_jobs
         set prompt_id = ${body.prompt_id}, external_job_id = ${body.prompt_id},
-            settings = settings || ${JSON.stringify(facePrompt ? { seed: settings.faceRefine!.seed } : { projectName, seed, ...(segmented ? { segmentExecution: { index: 0, built, completed: [], seed, projectName } } : {}), ...(h3AudioDispatch ? { h3AudioDispatch: { ...h3AudioDispatch, promptId: body.prompt_id } } : {}) })}::jsonb,
+            settings = settings || ${JSON.stringify(facePrompt ? { seed: settings.faceRefine!.seed } : { projectName, seed, ...(segmented ? { segmentExecution: { index: firstIndex, built, completed: recoveredShots?.completed ?? [], seed, projectName } } : {}), ...(h3AudioDispatch ? { h3AudioDispatch: { ...h3AudioDispatch, promptId: body.prompt_id } } : {}) })}::jsonb,
             workflow = case when ${Boolean(facePrompt)} then jsonb_set(coalesce(workflow,'{}'::jsonb),'{executions}',coalesce(workflow->'executions','[]'::jsonb)||${JSON.stringify(facePrompt ? [{ graph: facePrompt, promptId: body.prompt_id, chunk: settings.faceRefine!.chunks[settings.faceRefine!.index], index: settings.faceRefine!.index, seed: settings.faceRefine!.seed, submittedAt: new Date().toISOString() }] : [])}::jsonb) else workflow end,
             updated_at = now()
         where id = ${claimed.id} and status = 'RUNNING'
@@ -1786,6 +1823,10 @@ export async function pollRunningH3(db: Db, env: ServiceEnv) {
         continue;
       }
       try {
+        // Keep all completed GPU shots even if the CPU-only join fails.
+        await db.execute(sql`update generation_jobs
+          set settings=jsonb_set(settings,'{segmentExecution}',${JSON.stringify({ ...state, completed })}::jsonb,true),updated_at=now()
+          where id=${job.id} and status='RUNNING' and prompt_id=${job.promptId}`);
         const final = await stitchH3Shots(
           worker.baseUrl,
           job.id,

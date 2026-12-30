@@ -617,6 +617,15 @@ export const SONG_RANGE_TOLERANCE_MS = 500;
  * Exact song ranges win. clip_duration is ignored for those boundaries.
  * A plan with no song ranges still uses clip_duration, including the existing 15 second leeway.
  */
+/** Lay out a scene-audio project using only its plan, without a source-song duration. */
+export function sceneAudioPlanSpans(
+  clips: { durationSec: number; songStartMs: number | null; songEndMs: number | null }[],
+): ReturnType<typeof songSpansForClips> {
+  const duration =
+    clips.at(-1)?.songEndMs ?? clips.reduce((sum, clip) => sum + Math.round(clip.durationSec * 1000), 0);
+  return songSpansForClips(duration, clips);
+}
+
 export function songSpansForClips(
   durationMs: number,
   clips: { durationSec: number; songStartMs: number | null; songEndMs: number | null }[],

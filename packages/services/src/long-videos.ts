@@ -36,6 +36,7 @@ import {
   planScenes,
   resizeSceneSpan,
   songSpansForClips,
+  sceneAudioPlanSpans,
   type MotionTrackPlan,
   type SceneSpan,
 } from '@creatoros/domain';
@@ -198,7 +199,9 @@ async function defaultLongVideoWorker(ctx: Ctx) {
 
 export async function createLongVideo(
   ctx: Ctx,
-  input: { title: string; brandId?: string | null } & Parameters<typeof longVideoH3Settings>[0],
+  input: { title: string; brandId?: string | null; sceneAudioMode?: boolean } & Parameters<
+    typeof longVideoH3Settings
+  >[0],
 ) {
   const title = input.title.trim();
   if (!title) throw badRequest('Name the project.');
@@ -208,6 +211,7 @@ export async function createLongVideo(
       orgId: ctx.orgId,
       brandId: input.brandId ?? null,
       title: title.slice(0, 160),
+      sceneAudioMode: input.sceneAudioMode ?? false,
       workerId: await defaultLongVideoWorker(ctx),
       ...checkedRenderSettings(input),
     })
@@ -552,6 +556,7 @@ async function assertLongVideoMediaEditable(ctx: Ctx, project: { id: string; bat
 export async function saveLongVideoAudio(ctx: Ctx, id: string, file: { bytes: Buffer; name: string }) {
   const project = await owned(ctx, id);
   await assertLongVideoMediaEditable(ctx, project);
+  if (project.sceneAudioMode) throw badRequest('Upload audio on individual scenes for this project.');
   const ext = extOf(file.name);
   if (!AUDIO.has(ext)) throw badRequest('Use an mp3, wav, m4a, flac, aac, or ogg song.');
   if (file.bytes.length > 80 * 1024 * 1024) throw badRequest('The song is over 80 MB.');
@@ -578,6 +583,64 @@ export async function saveLongVideoAudio(ctx: Ctx, id: string, file: { bytes: Bu
     .where(eq(longVideoProjects.id, id));
   await replaceScenes(ctx, id, planScenes(meta.durationMs, project.targetSceneMs));
   return getLongVideo(ctx, id);
+}
+
+export async function openLongVideoSceneAudio(ctx: Ctx, projectId: string, sceneId: string) {
+  await owned(ctx, projectId);
+  const [scene] = await ctx.db
+    .select()
+    .from(longVideoScenes)
+    .where(and(eq(longVideoScenes.id, sceneId), eq(longVideoScenes.projectId, projectId)))
+    .limit(1);
+  if (!scene?.audioPath) throw notFound('Scene audio');
+  return { abs: safeFile(ctx.env.attachmentsDir, scene.audioPath), mime: scene.audioMime || 'audio/mpeg' };
+}
+
+export async function saveLongVideoSceneAudio(
+  ctx: Ctx,
+  projectId: string,
+  sceneId: string,
+  file: { bytes: Buffer; name: string },
+) {
+  const project = await owned(ctx, projectId);
+  if (!project.sceneAudioMode) throw badRequest('This project uses a shared song.');
+  await assertLongVideoMediaEditable(ctx, project);
+  const [scene] = await ctx.db
+    .select()
+    .from(longVideoScenes)
+    .where(and(eq(longVideoScenes.id, sceneId), eq(longVideoScenes.projectId, projectId)))
+    .limit(1);
+  if (!scene) throw notFound('Scene');
+  const ext = extOf(file.name);
+  if (!AUDIO.has(ext) || file.bytes.length > 80 * 1024 * 1024)
+    throw badRequest('Choose an audio file under 80 MB.');
+  const rel = `long-videos/${projectId}/scene-audio/${sceneId}-${createHash('sha256').update(file.bytes).digest('hex').slice(0, 16)}.${ext}`;
+  const abs = safeFile(ctx.env.attachmentsDir, rel);
+  await mkdir(path.dirname(abs), { recursive: true });
+  await writeFile(abs, file.bytes);
+  const meta = await probe(abs);
+  await ctx.db
+    .update(longVideoScenes)
+    .set({
+      audioPath: rel,
+      audioName: file.name.slice(0, 200),
+      audioMime:
+        (
+          {
+            mp3: 'audio/mpeg',
+            wav: 'audio/wav',
+            flac: 'audio/flac',
+            ogg: 'audio/ogg',
+            aac: 'audio/aac',
+            m4a: 'audio/mp4',
+          } as Record<string, string>
+        )[ext] ?? 'audio/mpeg',
+      audioDurationMs: meta.durationMs,
+      outdated: Boolean(scene.takePath),
+      updatedAt: new Date(),
+    })
+    .where(eq(longVideoScenes.id, sceneId));
+  return getLongVideo(ctx, projectId);
 }
 
 export async function rebalanceLongVideo(ctx: Ctx, id: string, seconds?: number) {
@@ -828,7 +891,7 @@ async function resizeLongVideoScene(ctx: Ctx, projectId: string, sceneId: string
     const row = scenes[sceneIndex];
     if (row) await ctx.db.delete(longVideoScenes).where(eq(longVideoScenes.id, row.id));
   }
-  await syncQueuedSong(ctx, projectId);
+  if (!(await owned(ctx, projectId)).sceneAudioMode) await syncQueuedSong(ctx, projectId);
 }
 
 export async function undoLongVideoResize(ctx: Ctx, projectId: string) {
@@ -1083,7 +1146,8 @@ export async function importLongVideoPlan(
   files: { name: string; bytes: Buffer }[],
 ) {
   const project = await owned(ctx, projectId);
-  if (!project.durationMs) throw badRequest('Upload the song before applying a clip plan.');
+  if (!project.sceneAudioMode && !project.durationMs)
+    throw badRequest('Upload the song before applying a clip plan.');
   await assertLongVideoMediaEditable(ctx, project);
   let value: unknown;
   try {
@@ -1094,7 +1158,10 @@ export async function importLongVideoPlan(
   }
   const parsed = parseClipPlan(value);
   if ('error' in parsed) throw badRequest(parsed.error);
-  const laid = songSpansForClips(project.durationMs, parsed.plan.clips);
+  const laid = project.sceneAudioMode
+    ? sceneAudioPlanSpans(parsed.plan.clips)
+    : songSpansForClips(project.durationMs!, parsed.plan.clips);
+  const duration = 'error' in laid ? 0 : (laid.spans.at(-1)?.endMs ?? 0);
   if ('error' in laid) throw badRequest(laid.error);
   const scenes = await ctx.db
     .select()
@@ -1135,6 +1202,7 @@ export async function importLongVideoPlan(
     .update(longVideoProjects)
     .set({
       workerId: gpu3090,
+      ...(project.sceneAudioMode ? { durationMs: duration } : {}),
       motionPlan: parsed.plan.motion.tracks.length ? parsed.plan.motion : project.motionPlan,
       updatedAt: new Date(),
     })
@@ -1631,10 +1699,11 @@ export async function addLongVideoMotion(ctx: Ctx, projectId: string, file: { by
 
 export type LongVideoMediaPlan = {
   projectId: string;
-  audio: { path: string; name: string; mime: string };
+  audio: { path: string; name: string; mime: string } | null;
   segments: {
     pictures: { id: string; path: string; shared: boolean }[];
     motion: ReturnType<typeof motionClipPlan> | null;
+    audio?: { path: string; name: string; mime: string } | null;
   }[];
 };
 
@@ -1661,13 +1730,20 @@ export async function prepareLongVideoMedia(
     return safeFile(env.attachmentsDir, stored);
   };
   await assertActive();
-  const song = await readFile(localFile(plan.audio.path));
-  await assertActive();
-  const audioName = await uploadToWorker(worker.baseUrl, {
-    bytes: song,
-    name: `lv_${plan.projectId.slice(0, 8)}_${createHash('sha256').update(song).digest('hex').slice(0, 12)}.${extOf(plan.audio.name)}`,
-    mime: plan.audio.mime,
-  });
+  const audioUploads = new Map<string, string>();
+  const uploadAudio = async (audio: NonNullable<LongVideoMediaPlan['audio']>) => {
+    const cached = audioUploads.get(audio.path);
+    if (cached) return cached;
+    const bytes = await readFile(localFile(audio.path));
+    await assertActive();
+    const name = await uploadToWorker(worker.baseUrl, {
+      bytes,
+      name: `lv_${plan.projectId.slice(0, 8)}_${createHash('sha256').update(bytes).digest('hex').slice(0, 12)}.${extOf(audio.name)}`,
+      mime: audio.mime,
+    });
+    audioUploads.set(audio.path, name);
+    return name;
+  };
   const imagesById = new Map<string, string>();
   const prepared: H3SegmentDraft[] = [];
   for (const [index, segment] of segments.entries()) {
@@ -1712,10 +1788,12 @@ export async function prepareLongVideoMedia(
         await rm(dir, { recursive: true, force: true });
       }
     }
+    const audio = media.audio === undefined ? plan.audio : media.audio;
+    const audioName = audio ? await uploadAudio(audio) : null;
     prepared.push({
       ...segment,
       audioUploadName: audioName,
-      audioUploadWorkerId: worker.id,
+      audioUploadWorkerId: audioName ? worker.id : null,
       videoUploadName: videoName,
       videoUploadWorkerId: videoName ? worker.id : null,
       images,
@@ -1761,7 +1839,8 @@ async function queueLongVideoGroup(
   defaultWorker: string | null,
 ) {
   const project = await owned(ctx, projectId);
-  if (!project.audioPath || !project.durationMs) throw badRequest('Upload the song first.');
+  if (!project.sceneAudioMode && (!project.audioPath || !project.durationMs))
+    throw badRequest('Upload the song first.');
   const scenes = await ctx.db
     .select()
     .from(longVideoScenes)
@@ -1822,11 +1901,13 @@ async function queueLongVideoGroup(
   }
   const mediaPlan: LongVideoMediaPlan = {
     projectId,
-    audio: {
-      path: project.audioPath,
-      name: project.audioName || 'song.mp3',
-      mime: project.audioMime || 'audio/mpeg',
-    },
+    audio: project.sceneAudioMode
+      ? null
+      : {
+          path: project.audioPath!,
+          name: project.audioName || 'song.mp3',
+          mime: project.audioMime || 'audio/mpeg',
+        },
     segments: [],
   };
   const taskMode =
@@ -1876,6 +1957,17 @@ async function queueLongVideoGroup(
         shared: picture.sceneId == null,
       })),
       motion,
+      ...(project.sceneAudioMode
+        ? {
+            audio: scene.audioPath
+              ? {
+                  path: scene.audioPath,
+                  name: scene.audioName || 'scene.wav',
+                  mime: scene.audioMime || 'audio/wav',
+                }
+              : null,
+          }
+        : {}),
     });
     segmentSeconds.push(asked.renderSec);
     segments.push({
@@ -1886,9 +1978,13 @@ async function queueLongVideoGroup(
       audioFileId: null,
       audioUploadName: null,
       audioUploadWorkerId: null,
-      audioTrim: true,
-      audioStartSec: scene.startMs / 1000,
-      audioUseSec: asked.audioSec,
+      audioTrim: project.sceneAudioMode ? Boolean(scene.audioPath) : true,
+      audioStartSec: project.sceneAudioMode ? 0 : scene.startMs / 1000,
+      audioUseSec: project.sceneAudioMode
+        ? scene.audioPath
+          ? Math.min(asked.audioSec, (scene.audioDurationMs ?? 0) / 1000)
+          : null
+        : asked.audioSec,
       videoFileId: null,
       videoUploadName: null,
       videoUploadWorkerId: null,
@@ -2039,7 +2135,7 @@ export async function setLongVideoBatch(
 
 export async function requestLongVideoExport(ctx: Ctx, projectId: string) {
   const data = await getLongVideo(ctx, projectId);
-  if (!data.project.audioPath) throw badRequest('Upload the song first.');
+  if (!data.project.sceneAudioMode && !data.project.audioPath) throw badRequest('Upload the song first.');
   const missing = data.scenes.filter((s) => !s.takePath);
   if (missing.length)
     throw badRequest(`${missing.length} scene${missing.length === 1 ? '' : 's'} still need a video.`);
@@ -2318,7 +2414,8 @@ async function assembleExport(db: Ctx['db'], env: ServiceEnv, projectId: string)
     .from(longVideoProjects)
     .where(eq(longVideoProjects.id, projectId))
     .limit(1);
-  if (!project?.audioPath) throw new Error('The project song is missing.');
+  if (!project || (!project.sceneAudioMode && !project.audioPath))
+    throw new Error('The project song is missing.');
   const scenes = await db
     .select()
     .from(longVideoScenes)
@@ -2404,26 +2501,73 @@ async function assembleExport(db: Ctx['db'], env: ServiceEnv, projectId: string)
   const rel = `long-videos/${projectId}/exports/final.mp4`;
   const abs = safeFile(env.attachmentsDir, rel);
   await mkdir(path.dirname(abs), { recursive: true });
-  const audio = safeFile(env.attachmentsDir, project.audioPath);
-  const mixed = await run('ffmpeg', [
-    '-y',
-    '-v',
-    'error',
-    '-i',
-    video,
-    '-i',
-    audio,
-    '-map',
-    '0:v:0',
-    '-map',
-    '1:a:0',
-    '-c:v',
-    'copy',
-    '-c:a',
-    'aac',
-    '-shortest',
-    abs,
-  ]);
+  let audio: string | null = project.audioPath ? safeFile(env.attachmentsDir, project.audioPath) : null;
+  if (project.sceneAudioMode) {
+    const audioParts: string[] = [];
+    for (const scene of scenes) {
+      const part = path.join(dir, `audio-${scene.position}.wav`);
+      const seconds = ((scene.endMs - scene.startMs) / 1000).toFixed(3);
+      const source = scene.audioPath
+        ? ['-i', safeFile(env.attachmentsDir, scene.audioPath)]
+        : ['-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo'];
+      const error = await run('ffmpeg', [
+        '-y',
+        '-v',
+        'error',
+        ...source,
+        '-af',
+        'aresample=48000,apad',
+        '-t',
+        seconds,
+        '-ac',
+        '2',
+        '-c:a',
+        'pcm_s16le',
+        part,
+      ]);
+      if (error) throw new Error(error);
+      audioParts.push(`file '${part.replace(/'/g, "'\\''")}'`);
+    }
+    const audioList = path.join(dir, 'audio-list.txt');
+    await writeFile(audioList, audioParts.join('\n'));
+    audio = path.join(dir, 'scene-audio.wav');
+    const error = await run('ffmpeg', [
+      '-y',
+      '-v',
+      'error',
+      '-f',
+      'concat',
+      '-safe',
+      '0',
+      '-i',
+      audioList,
+      '-c:a',
+      'pcm_s16le',
+      audio,
+    ]);
+    if (error) throw new Error(error);
+  }
+  const mixed = audio
+    ? await run('ffmpeg', [
+        '-y',
+        '-v',
+        'error',
+        '-i',
+        video,
+        '-i',
+        audio,
+        '-map',
+        '0:v:0',
+        '-map',
+        '1:a:0',
+        '-c:v',
+        'copy',
+        '-c:a',
+        'aac',
+        '-shortest',
+        abs,
+      ])
+    : await run('ffmpeg', ['-y', '-v', 'error', '-i', video, '-c', 'copy', abs]);
   if (mixed) throw new Error(mixed);
   await db
     .update(longVideoProjects)

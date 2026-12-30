@@ -27,6 +27,7 @@ type Project = {
   aspect: string;
   durationMs: number | null;
   audioName: string | null;
+  sceneAudioMode: boolean;
   peaks: number[];
   megapixels: number;
   resolution: string;
@@ -102,6 +103,8 @@ function ProjectRenderSettings({
 
 type Scene = {
   id: string;
+  audioName: string | null;
+  audioDurationMs: number | null;
   position: number;
   startMs: number;
   endMs: number;
@@ -282,6 +285,7 @@ export function LongVideos({ active = true }: { active?: boolean }) {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [song, setSong] = useState<File | null>(null);
+  const [sceneAudioMode, setSceneAudioMode] = useState(false);
   const [librarySong, setLibrarySong] = useState<{ id: string; fileName: string } | null>(null);
   const [motion, setMotion] = useState<File | null>(null);
   const [libraryMotion, setLibraryMotion] = useState<{ id: string; fileName: string } | null>(null);
@@ -297,7 +301,7 @@ export function LongVideos({ active = true }: { active?: boolean }) {
       setError('Name the project.');
       return;
     }
-    if ((planFile || images.length > 0) && !song && !librarySong) {
+    if (!sceneAudioMode && (planFile || images.length > 0) && !song && !librarySong) {
       setError('Choose the song as well. The sections are timed from it.');
       return;
     }
@@ -314,11 +318,12 @@ export function LongVideos({ active = true }: { active?: boolean }) {
     }
     setBusy(true);
     setError(null);
-    post<Project>('/long-videos', { title: name, ...settings })
+    post<Project>('/long-videos', { title: name, sceneAudioMode, ...settings })
       .then(async (row) => {
         try {
-          if (song) await uploadSong(row.id, song);
-          else if (librarySong) await post(`/long-videos/${row.id}/library`, { fileId: librarySong.id });
+          if (!sceneAudioMode && song) await uploadSong(row.id, song);
+          else if (!sceneAudioMode && librarySong)
+            await post(`/long-videos/${row.id}/library`, { fileId: librarySong.id });
           if (motion) await uploadMotionFile(row.id, motion);
           else if (libraryMotion) await post(`/long-videos/${row.id}/library`, { fileId: libraryMotion.id });
           if (planFile)
@@ -349,31 +354,49 @@ export function LongVideos({ active = true }: { active?: boolean }) {
           <Field label="Project name">
             <Input value={title} onChange={(e) => setTitle(e.target.value)} />
           </Field>
+          <label className="flex items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              checked={sceneAudioMode}
+              disabled={busy}
+              onChange={(event) => setSceneAudioMode(event.target.checked)}
+            />
+            Not a music video
+          </label>
+          {sceneAudioMode && (
+            <p className="text-xs text-muted">
+              Create sections from the clip plan. Upload audio separately on each section after creation.
+            </p>
+          )}
           <RenderFields value={render} onChange={setRender} disabled={busy} />
         </div>
         <div className="mt-3 flex flex-wrap items-center gap-2">
-          <Button size="sm" type="button" disabled={busy} onClick={() => songInput.current?.click()}>
-            Song
-          </Button>
-          <input
-            ref={songInput}
-            className="sr-only"
-            type="file"
-            accept="audio/*,.mp3,.wav,.m4a,.flac"
-            onChange={(e) => {
-              setSong(e.target.files?.[0] ?? null);
-              setLibrarySong(null);
-              e.target.value = '';
-            }}
-          />
-          <LibraryPick
-            kind="AUDIO"
-            label="Library song"
-            onPick={(file) => {
-              setLibrarySong(file);
-              setSong(null);
-            }}
-          />
+          {!sceneAudioMode && (
+            <>
+              <Button size="sm" type="button" disabled={busy} onClick={() => songInput.current?.click()}>
+                Song
+              </Button>
+              <input
+                ref={songInput}
+                className="sr-only"
+                type="file"
+                accept="audio/*,.mp3,.wav,.m4a,.flac"
+                onChange={(e) => {
+                  setSong(e.target.files?.[0] ?? null);
+                  setLibrarySong(null);
+                  e.target.value = '';
+                }}
+              />
+              <LibraryPick
+                kind="AUDIO"
+                label="Library song"
+                onPick={(file) => {
+                  setLibrarySong(file);
+                  setSong(null);
+                }}
+              />
+            </>
+          )}
           <Button size="sm" type="button" disabled={busy} onClick={() => motionInput.current?.click()}>
             Video
           </Button>
@@ -741,20 +764,24 @@ function Editor({ id, active, onBack }: { id: string; active: boolean; onBack: (
           </Field>
         </div>
         <div className="mt-3 flex flex-wrap items-start gap-2">
-          <FileButton
-            label={project.audioName ? 'Replace song' : 'Upload song'}
-            accept="audio/*,.mp3,.wav,.m4a,.flac"
-            onFile={(file) => uploadAudio(id, file, setError)}
-          />
-          <LibraryPick
-            kind="AUDIO"
-            onPick={(file) => act(post(`/long-videos/${id}/library`, { fileId: file.id }))}
-          />
-          {project.audioName ? (
-            <span className="text-sm text-muted">
-              {project.audioName} · {clock(project.durationMs ?? 0)}
-            </span>
-          ) : null}
+          {!project.sceneAudioMode && (
+            <>
+              <FileButton
+                label={project.audioName ? 'Replace song' : 'Upload song'}
+                accept="audio/*,.mp3,.wav,.m4a,.flac"
+                onFile={(file) => uploadAudio(id, file, setError)}
+              />
+              <LibraryPick
+                kind="AUDIO"
+                onPick={(file) => act(post(`/long-videos/${id}/library`, { fileId: file.id }))}
+              />
+              {project.audioName ? (
+                <span className="text-sm text-muted">
+                  {project.audioName} · {clock(project.durationMs ?? 0)}
+                </span>
+              ) : null}
+            </>
+          )}
           <FileButton
             label="Upload dance video"
             accept="video/mp4,video/quicktime,video/webm,.mp4,.mov,.webm"
@@ -792,7 +819,7 @@ function Editor({ id, active, onBack }: { id: string; active: boolean; onBack: (
           </Button>
           <PlanImport
             projectId={id}
-            hasSong={!!project.durationMs}
+            hasSong={project.sceneAudioMode || !!project.durationMs}
             onBegin={async () => {
               planEpochLive += 1;
               setPlanApplying(true);
@@ -861,7 +888,7 @@ function Editor({ id, active, onBack }: { id: string; active: boolean; onBack: (
         {project.durationMs ? (
           <audio
             ref={audio}
-            src={active ? `/api/v1/long-videos/${id}/audio` : undefined}
+            src={active && !project.sceneAudioMode ? `/api/v1/long-videos/${id}/audio` : undefined}
             preload={active ? 'auto' : 'none'}
           />
         ) : null}
@@ -886,9 +913,10 @@ function Editor({ id, active, onBack }: { id: string; active: boolean; onBack: (
               projectTitle={project.title}
               workers={workers}
               projectWorkerId={project.workerId}
+              sceneAudioMode={project.sceneAudioMode}
               active={active}
               portrait={shownAspect(project.aspect).startsWith('9:16')}
-              canPlay={!!project.durationMs}
+              canPlay={!project.sceneAudioMode && !!project.durationMs}
               own={refs.filter((r) => r.sceneId === scene.id)}
               shared={refs.filter((r) => r.sceneId == null && r.kind !== 'motion')}
               motion={motionLine(project.motionPlan, refs, scene)}
@@ -1111,6 +1139,7 @@ function SceneCard({
   projectTitle,
   workers,
   projectWorkerId,
+  sceneAudioMode,
   active,
   first,
   last,
@@ -1131,6 +1160,7 @@ function SceneCard({
   projectTitle: string;
   workers: Worker[];
   projectWorkerId: string | null;
+  sceneAudioMode: boolean;
   active: boolean;
   first: boolean;
   last: boolean;
@@ -1355,10 +1385,30 @@ function SceneCard({
         {clock(scene.startMs)}–{clock(scene.endMs)} · {((scene.endMs - scene.startMs) / 1000).toFixed(1)}s
         song
       </div>
-      <p className="text-xs text-muted">
-        {audioLine(scene)}
-        {last ? ' Changing the last section takes time from the sections before it.' : ''}
-      </p>
+      {sceneAudioMode && (
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          <FileButton
+            label={scene.audioName ? 'Replace scene audio' : 'Upload scene audio'}
+            accept="audio/*,.mp3,.wav,.m4a,.flac"
+            onFile={(file) => run(uploadSceneAudio(projectId, scene.id, file))}
+          />
+          {scene.audioName && <span className="text-xs text-muted">{scene.audioName}</span>}
+          {scene.audioName && (
+            <audio
+              controls
+              preload="none"
+              className="w-full"
+              src={`/api/v1/long-videos/${projectId}/scenes/${scene.id}/audio`}
+            />
+          )}
+        </div>
+      )}
+      {!sceneAudioMode && (
+        <p className="text-xs text-muted">
+          {audioLine(scene)}
+          {last ? ' Changing the last section takes time from the sections before it.' : ''}
+        </p>
+      )}
       {motion ? <p className="text-xs text-muted">{motion}</p> : null}
       <Input
         className="mt-2"
@@ -2019,6 +2069,20 @@ function motionLine(plan: Project['motionPlan'], refs: RefImage[], scene: Scene)
   const range = motionVideoRange(track, scene.startMs, scene.endMs, ref?.durationMs ?? null);
   const status = scene.motionReview ?? range.status;
   return `Motion ${track.id} ${(range.videoStartMs / 1000).toFixed(1)}s–${(range.videoEndMs / 1000).toFixed(1)}s · ${status}`;
+}
+
+function uploadSceneAudio(projectId: string, sceneId: string, file: File) {
+  const body = new FormData();
+  body.append('file', file);
+  return fetch(`/api/v1/long-videos/${projectId}/scenes/${sceneId}/audio`, {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'x-requested-with': 'creatoros' },
+    body,
+  }).then(async (res) => {
+    if (!res.ok)
+      throw new ApiError(res.status, 'ERROR', await readUploadError(res, 'Scene audio did not upload.'));
+  });
 }
 
 function uploadAudio(projectId: string, file: File, setError: (m: string | null) => void) {

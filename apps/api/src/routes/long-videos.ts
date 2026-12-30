@@ -27,6 +27,8 @@ import {
   removeLongVideoRef,
   requestLongVideoExport,
   saveLongVideoAudio,
+  saveLongVideoSceneAudio,
+  openLongVideoSceneAudio,
   setLongVideoBatch,
   splitLongVideoScene,
   unauthorized,
@@ -84,6 +86,7 @@ export function longVideoRoutes(app: FastifyInstance, deps: AppDeps) {
     const body = z
       .object({
         title: z.string().min(1).max(160),
+        sceneAudioMode: z.boolean().optional(),
         brandId: z.string().uuid().nullable().optional(),
         aspect: z.string().max(80).optional(),
         resolution: z.string().max(80).optional(),
@@ -150,6 +153,39 @@ export function longVideoRoutes(app: FastifyInstance, deps: AppDeps) {
       name: incoming.filename,
     });
     return { data: saved, meta: { requestId: req.correlationId }, error: null };
+  });
+
+  app.post('/long-videos/:id/scenes/:sceneId/audio', { bodyLimit: 90 * 1024 * 1024 }, async (req) => {
+    editor(req, deps);
+    const { id, sceneId } = sceneParam.parse(req.params);
+    const incoming = await req.file();
+    if (!incoming) throw badRequest('Choose an audio file for this scene.');
+    const saved = await saveLongVideoSceneAudio(ctxFor(deps, req), id, sceneId, {
+      bytes: await incoming.toBuffer(),
+      name: incoming.filename,
+    });
+    return { data: saved, meta: { requestId: req.correlationId }, error: null };
+  });
+
+  app.get('/long-videos/:id/scenes/:sceneId/audio', async (req, reply) => {
+    if (!req.session) throw unauthorized();
+    const { id, sceneId } = sceneParam.parse(req.params);
+    const file = await openLongVideoSceneAudio(ctxFor(deps, req), id, sceneId);
+    const info = await stat(file.abs);
+    reply.header('content-type', file.mime).header('accept-ranges', 'bytes');
+    const match = req.headers.range?.match(/^bytes=(\d+)-(\d*)$/);
+    if (match) {
+      const start = Number(match[1]);
+      const end = Math.min(match[2] ? Number(match[2]) : info.size - 1, info.size - 1);
+      if (start > end || start >= info.size)
+        return reply.status(416).header('content-range', `bytes */${info.size}`).send();
+      return reply
+        .status(206)
+        .header('content-range', `bytes ${start}-${end}/${info.size}`)
+        .header('content-length', String(end - start + 1))
+        .send(createReadStream(file.abs, { start, end }));
+    }
+    return reply.header('content-length', String(info.size)).send(createReadStream(file.abs));
   });
 
   app.get('/long-videos/:id/audio', async (req, reply) => {

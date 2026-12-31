@@ -66,7 +66,7 @@ const planning = base
     styleReferenceId: uuid.optional(),
     referenceInputId: uuid.optional(),
     projectId: uuid,
-    durationSec: z.number().int().min(3).max(30),
+    durationSec: z.number().finite().min(3).max(30),
     aspect: z.enum(['9:16', '16:9', '1:1']),
     sourceDurationSec: z.number().positive().max(3600).optional(),
   })
@@ -566,7 +566,7 @@ export function validateAgentResult(input: AgentTaskInput, result: unknown): Age
   if (
     input.taskType === 'PRODUCTION_PLANNING' &&
     parsed.taskType === 'PRODUCTION_PLANNING' &&
-    parsed.segments.reduce((n, s) => n + s.durationSec, 0) !== input.durationSec
+    Math.abs(parsed.segments.reduce((n, s) => n + s.durationSec, 0) - input.durationSec) > 1e-6
   )
     throw new Error('agent_plan_duration_mismatch');
   if (

@@ -881,8 +881,13 @@ export async function startAgentRun(
       !c.referenceAudio &&
       !c.ttsAudio &&
       !c.referenceFromResearch
-    )
-      c.durationSec = Math.max(3, Math.min(30, Math.round(telegramSource.duration)));
+    ) {
+      if (telegramSource.duration < 3 || telegramSource.duration > 30)
+        throw conflict(
+          'Reference video duration must be between 3 and 30 seconds; the source cannot be shortened or padded automatically.',
+        );
+      c.durationSec = telegramSource.duration;
+    }
 
     if (!(await isolated(scoped, c.subscriptionId)))
       throw conflict('Production subscription or exclusive execution mode is unavailable.');
@@ -1756,7 +1761,7 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
           c.durationSec +
           ' seconds, each frame-aligned segment 1–' +
           c.h3SegmentSeconds +
-          ' seconds, at most eight segments. Fractional beat-aligned source boundaries are allowed; durations must sum to the exact source duration, not the rounded configuration. Preserve one-to-one real-time cadence and avoid cutting mid repetition when possible.\n\n'
+          ' seconds, at most eight segments. Fractional beat-aligned source boundaries are allowed; durations must sum to the exact source duration. Preserve one-to-one real-time cadence and avoid cutting mid repetition when possible.\n\n'
         : c.workflow === 'H3_SHORT' && c.h3SegmentSeconds !== undefined
           ? 'Authoritative workflow timing: exactly ' +
             h3SegmentDurations(c.durationSec, c.h3SegmentSeconds).join(' + ') +

@@ -108,7 +108,7 @@ export const agentConfigSchema = z
     projectId: uuid.nullable(),
     workerId: uuid.nullable(),
     aspect: z.enum(['9:16', '16:9', '1:1']),
-    durationSec: z.number().int().min(3).max(30),
+    durationSec: z.number().finite().min(3).max(30),
     durationMode: z.enum(['FIXED', 'NARRATION']).optional(),
     h3SegmentSeconds: z.number().int().min(1).optional(),
     videosPerRun: z.number().int().positive().optional().default(1),
@@ -357,7 +357,7 @@ export function referenceH3RunBudget(c: AgentConfig): AgentConfig {
 /** Full configured segments followed by a shorter remainder, without changing total duration. */
 export function h3SegmentDurations(total: number, segment: number): number[] {
   if (
-    !Number.isInteger(total) ||
+    !Number.isFinite(total) ||
     total < 3 ||
     total > 30 ||
     !Number.isInteger(segment) ||
@@ -365,7 +365,20 @@ export function h3SegmentDurations(total: number, segment: number): number[] {
     segment > 30
   )
     throw new Error('Invalid H3 duration or segment length.');
-  return Array.from({ length: Math.ceil(total / segment) }, (_, i) => Math.min(segment, total - i * segment));
+  const durations = Array.from({ length: Math.ceil(total / segment) }, (_, i) =>
+    Math.min(segment, total - i * segment),
+  );
+  // H3 requires each segment to be at least one second. Borrow from the
+  // preceding segment instead of losing a fractional tail.
+  if (durations.length > 1 && durations.at(-1)! < 1) {
+    const last = durations.length - 1;
+    const shift = 1 - durations[last]!;
+    if (durations[last - 1]! - shift < 1)
+      throw new Error('Fractional duration cannot fit segments with a one-second maximum.');
+    durations[last - 1]! -= shift;
+    durations[last] = 1;
+  }
+  return durations;
 }
 export function assertSourceReferenceTiming(
   sourceDurationSec: number,
@@ -420,7 +433,10 @@ export function assertH3SegmentDurations(
     return;
   }
   const expected = h3SegmentDurations(c.durationSec, c.h3SegmentSeconds);
-  if (JSON.stringify(segments.map((s) => s.durationSec)) !== JSON.stringify(expected))
+  if (
+    segments.length !== expected.length ||
+    segments.some((s, i) => Math.abs(s.durationSec - expected[i]!) > 1e-6)
+  )
     throw new Error(
       'Production plan must use the configured Minimax segment durations: ' +
         expected.join(' + ') +

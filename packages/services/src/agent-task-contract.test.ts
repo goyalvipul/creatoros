@@ -124,6 +124,32 @@ describe('Agent task version 2', () => {
       );
     }
   });
+  it('accepts fractional source durations without accepting a truncated plan', () => {
+    const input = agentTaskInput.parse({
+      ...common,
+      taskType: 'PRODUCTION_PLANNING',
+      durationSec: 17.2,
+      aspect: '9:16',
+    });
+    const result = {
+      taskType: 'PRODUCTION_PLANNING',
+      title: 'Title',
+      brief: 'Brief',
+      imagePrompt: 'Image',
+      masterPrompt: 'Prompt',
+      segments: [
+        { prompt: 'First', durationSec: 8.1, continuity: 'shot' },
+        { prompt: 'Second', durationSec: 9.1, continuity: 'context' },
+      ],
+    };
+    expect(validateAgentResult(input, result).taskType).toBe('PRODUCTION_PLANNING');
+    expect(() =>
+      validateAgentResult(input, {
+        ...result,
+        segments: [result.segments[0], { ...result.segments[1], durationSec: 8.9 }],
+      }),
+    ).toThrow('agent_plan_duration_mismatch');
+  });
   it('requires exact planned duration', () => {
     const input = agentTaskInput.parse({
       ...common,

@@ -314,6 +314,34 @@ function buildReviewOrPlanningPrompt(task, staged) {
 async function handleImageGeneration(cfg, taskId, claimToken, task, staged, tempDir) {
   const refPaths = staged.files.map((f) => f.path);
   const framePaths = (staged.framesMeta?.frameFiles || []).map((f) => f.path);
+  const ctxText = JSON.stringify(task.creatorContext || {}).toLowerCase();
+  const canonicalHints = [];
+  if (ctxText.includes('ananya')) {
+    canonicalHints.push({
+      name: 'Ananya Rose',
+      file: join(cfg.charactersDir, 'ananya', 'Ananya-Face-indentity.png'),
+      markers:
+        'warm tan/olive skin with natural texture, dark brown eyes, thick natural eyebrows, full lips, voluminous long dark brown curly hair, small thick gold hoop earrings, and the fine-line black snake-with-leaves tattoo on the left side of her neck (viewer right).',
+    });
+  }
+  if (ctxText.includes('mehak')) {
+    canonicalHints.push({
+      name: 'Mehak Thakur',
+      file: join(cfg.charactersDir, 'mehak', 'Mehak DP.png'),
+      markers:
+        'warm tan/olive skin, hazel-brown eyes, defined eyebrows, natural matte rose lips, long wavy/curly caramel-highlighted dark brown hair, ornamental black-ink right-temple tattoo (viewer left), and intricate geometric/mandala black-ink neck-and-chest tattoo.',
+    });
+  }
+  const verifiedLocalRefs = [];
+  for (const hint of canonicalHints) {
+    try {
+      await stat(hint.file);
+      verifiedLocalRefs.push(hint);
+    } catch {
+      // Optional local backup missing; rely on task referenceFileIds.
+    }
+  }
+
   const schemaPath = join(tempDir, 'image-gen-schema.json');
   await writeFile(
     schemaPath,
@@ -328,29 +356,52 @@ async function handleImageGeneration(cfg, taskId, claimToken, task, staged, temp
     }),
     { mode: 0o600 },
   );
+  const primaryIdentityRefs = [
+    ...(refPaths.length ? [refPaths[0]] : []),
+    ...verifiedLocalRefs.map((h) => h.file),
+  ];
+  const styleOnlyRefs = refPaths.slice(1);
   const prompt = [
-    'Generate ONE image using the image-generator subagent (Nano Banana) matching the assigned KemoKem task.',
+    'Generate ONE photorealistic image using the image-generator subagent (Nano Banana) matching the assigned KemoKem task.',
     'Do NOT edit any repository files. Keep AI credit overages off.',
     `Requested aspect ratio: ${task.input.aspect}`,
     `Task instructions: ${task.input.instructions}`,
     '',
+    'CRITICAL IDENTITY & CHARACTER CONSISTENCY RULES:',
+    '- First inspect the canonical identity reference image(s) with read_file before calling image-generator.',
+    '- Pass the canonical identity image path(s) explicitly to image-generator as the EXCLUSIVE source for face, skin tone, hair texture/color, and exact tattoos.',
+    '- NEVER copy facial features, hair, or tattoos from style/wardrobe/source-frame references — use those ONLY for pose, clothing, equipment, lighting, and setting.',
+    ...verifiedLocalRefs.map((h) => `- Locked ${h.name} markers: ${h.markers}`),
+    '',
     'Creator context:',
     JSON.stringify(task.creatorContext, null, 2),
-    refPaths.length
-      ? `\nCanonical / assigned reference image files (pass these exact paths to image-generator):\n${refPaths.map((p) => `- ${p}`).join('\n')}`
-      : '\nNo reference images assigned.',
+    primaryIdentityRefs.length
+      ? `\nCANONICAL IDENTITY REFERENCE(S) (face/hair/skin/tattoos):\n${primaryIdentityRefs.map((p) => `- ${p}`).join('\n')}`
+      : '\nNo canonical identity reference images assigned.',
+    styleOnlyRefs.length
+      ? `\nSTYLE / WARDROBE / SETTING ONLY REFERENCES (DO NOT copy face/identity from these):\n${styleOnlyRefs.map((p) => `- ${p}`).join('\n')}`
+      : '',
     framePaths.length
-      ? `\nStyle / video evidence frames (non-identity context only):\n${framePaths.map((p) => `- ${p}`).join('\n')}`
+      ? `\nVIDEO EVIDENCE FRAMES (non-identity context only):\n${framePaths.map((p) => `- ${p}`).join('\n')}`
       : '',
     `\nPrefer saving the generated image to: ${join(tempDir, 'generated.png')} (or return the exact absolute saved file path produced by image-generator).`,
-    'Return JSON with savedPath (exact absolute path to the generated PNG/JPEG/WebP file) and evidence (concise factual description of how references and prompt were matched).',
+    'Before returning, inspect the generated image with read_file against the canonical identity reference(s). If the face or signature tattoo clearly drifted, regenerate once with tighter identity instructions before returning.',
+    'Return JSON with savedPath (exact absolute path to the generated PNG/JPEG/WebP file) and evidence (concise factual description of identity match, tattoo visibility, and prompt adherence).',
   ]
     .filter(Boolean)
     .join('\n');
 
+  const addDirs = [tempDir];
+  try {
+    await stat(cfg.charactersDir);
+    addDirs.push(cfg.charactersDir);
+  } catch {
+    // Optional local characters directory not present.
+  }
+
   const generated = await runAgy(cfg, {
     prompt,
-    addDirs: [tempDir],
+    addDirs,
     schemaPath,
     model: cfg.model,
     effort: cfg.effort,

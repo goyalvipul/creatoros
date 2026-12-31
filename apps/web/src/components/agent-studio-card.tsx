@@ -474,6 +474,38 @@ export function AgentStudioCard() {
       setBusy(false);
     }
   }
+
+  const reconnectWorkflows = async () => {
+    if (!data) return;
+    const stale = data.agents.filter((agent) =>
+      !agent.archivedAt &&
+      !!agent.config.subscriptionId &&
+      !data.subscriptions.some((subscription) => subscription.id === agent.config.subscriptionId),
+    );
+    if (
+      !window.confirm(
+        'Reconnect up to ' + stale.length +
+          ' workflows to the current verified subscription? Their schedules, triggers, enabled states and existing runs will not be changed.',
+      )
+    )
+      return;
+    setBusy(true);
+    setFailure('');
+    setNotice('');
+    try {
+      const result = await post<{ updated: number }>(path + '/reconnect-workflows', {});
+      await mutate();
+      setNotice(
+        result.updated === 0
+          ? 'No eligible stale workflow subscriptions needed updating.'
+          : 'Reconnected ' + result.updated + ' workflows. Existing schedules and enabled states were preserved.',
+      );
+    } catch (error) {
+      setFailure(error instanceof Error ? error.message : 'Workflow reconnect failed.');
+    } finally {
+      setBusy(false);
+    }
+  };
   const reconnectInstructions =
     'Register a native MCP Events subscription to kemokem.task.requested using my existing private Kemokem Connector Site, with a verified callback and automatic renewal before the one-hour expiry. Do not create production tasks, spend credits, render media or publish during registration. Return the subscription ID, exact expiry/renewal status and any error. Keep existing workflows unchanged.';
   const copyReconnectInstructions = async () => {
@@ -1962,6 +1994,25 @@ export function AgentStudioCard() {
                     </details>
                   </div>
                 )}
+
+                {data.subscriptions.length > 0 &&
+                  data.agents.some(
+                    (agent) =>
+                      !agent.archivedAt &&
+                      !!agent.config.subscriptionId &&
+                      !data.subscriptions.some((sub) => sub.id === agent.config.subscriptionId),
+                  ) && (
+                    <div className="space-y-2 rounded-lg border border-border p-3 text-sm">
+                      <p className="font-semibold">Some workflows still use an expired subscription</p>
+                      <p className="text-muted">
+                        Reconnect the affected workflows with one action. This does not enable
+                        automatic schedules, run tasks, consume credits, or change previous runs.
+                      </p>
+                      <Button disabled={busy || !data.exclusive} onClick={() => void reconnectWorkflows()}>
+                        Reconnect affected workflows
+                      </Button>
+                    </div>
+                  )}
                 <div className="flex flex-wrap items-center gap-2">
                   <Button disabled={busy} onClick={() => void mutate()}>
                     Refresh connection status

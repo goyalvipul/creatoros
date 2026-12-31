@@ -231,6 +231,72 @@ export function registerAgentStudio(app: FastifyInstance, deps: AppDeps) {
       };
     },
   );
+
+  route(
+    {
+      method: 'POST',
+      url: base + '/reconnect-workflows',
+      tag: 'AI Gateway',
+      summary: 'Rebind owner workflows from revoked or expired execution subscriptions',
+      role: 'OWNER',
+      body: z.object({}).strict(),
+    },
+    async ({ ctx }) =>
+      ctx.db.transaction(async (tx) => {
+        // Serialize this rebind with credential/mode changes.
+        await tx.execute(sql`select id from organizations where id=${ctx.orgId} for update`);
+        const [connection] = rows<{ hosted_hash: string; hosted_owner: string }>(
+          await tx.execute(sql`
+            select hosted_hash,hosted_owner from ai_gateway_connections
+            where org_id=${ctx.orgId} and enabled and mode='hosted'
+              and agent_exclusive
+              and hosted_owner=${ctx.userId}
+              and 'agents.subscribe'=any(hosted_scopes)
+              and 'agents.execute'=any(hosted_scopes)
+            for update`),
+        );
+        if (!connection) throw conflict('Enable verified hosted production execution first.');
+        const [active] = rows<{ id: string }>(
+          await tx.execute(sql`
+            select id from mcp_agent_subscriptions
+            where org_id=${ctx.orgId} and owner_id=${ctx.userId}
+              and credential_hash=${connection.hosted_hash}
+              and revoked_at is null and expires_at>now()
+              and callback_enc is not null and verified_at is not null
+            order by expires_at desc limit 1 for update`),
+        );
+        if (!active) throw conflict('A verified, unexpired production subscription is required.');
+
+        // Only replace a stale ID previously assigned to the same owner.
+        // Empty subscriptions and other owners' subscriptions remain untouched.
+        const changed = rows<{ id: string; name: string; oldId: string; enabled: boolean }>(
+          await tx.execute(sql`
+            update agent_definitions a
+            set config=jsonb_set(a.config,'{subscriptionId}',to_jsonb(${active.id}::text),true),
+                updated_at=now()
+            from mcp_agent_subscriptions previous
+            where a.org_id=${ctx.orgId} and a.owner_id=${ctx.userId}
+              and a.archived_at is null
+              and previous.id=a.config->>'subscriptionId'
+              and previous.org_id=a.org_id and previous.owner_id=a.owner_id
+              and (previous.revoked_at is not null or previous.expires_at<=now() or previous.callback_enc is null)
+              and previous.id<>${active.id}
+            returning a.id,a.name,previous.id as "oldId",a.enabled`),
+        );
+        await audit(
+          { ...ctx, db: tx },
+          'agent.subscription_rebound',
+          { type: 'organization', id: ctx.orgId },
+          undefined,
+          {
+            newSubscriptionId: active.id,
+            workflows: changed.map(({ id, oldId }) => ({ id, previousSubscriptionId: oldId })),
+            preservedSchedulesAndEnabledStates: true,
+          },
+        );
+        return { subscriptionId: active.id, updated: changed.length, workflows: changed.map(({ id, name, enabled }) => ({ id, name, enabled })) };
+      }),
+  );
   route(
     {
       method: 'POST',

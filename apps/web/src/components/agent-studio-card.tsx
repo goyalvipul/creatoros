@@ -193,6 +193,13 @@ export type Board = {
     ownerDisposition?: string | null;
   }[];
   exclusive: boolean;
+  connectionReadiness?: {
+    gatewayEnabled: boolean;
+    gatewayMode: string;
+    scopesReady: boolean;
+    expiredSubscriptions: number;
+    callbacksMissing: number;
+  };
   parallelReads: boolean;
   parallelControl?: boolean;
   skills: SkillVersion[];
@@ -467,6 +474,17 @@ export function AgentStudioCard() {
       setBusy(false);
     }
   }
+  const reconnectInstructions =
+    'Register a native MCP Events subscription to kemokem.task.requested using my existing private Kemokem Connector Site, with a verified callback and automatic renewal before the one-hour expiry. Do not create production tasks, spend credits, render media or publish during registration. Return the subscription ID, exact expiry/renewal status and any error. Keep existing workflows unchanged.';
+  const copyReconnectInstructions = async () => {
+    try {
+      await navigator.clipboard.writeText(reconnectInstructions);
+      setFailure('');
+      setNotice('Reconnect instructions copied. Paste them into an eligible native MCP Events-capable execution conversation; then return here and refresh.');
+    } catch {
+      setFailure('Could not copy instructions. Open the connection guide below and copy the request manually.');
+    }
+  };
   const flip = async () => {
     const enabled = !data?.exclusive;
     if (
@@ -1882,40 +1900,109 @@ export function AgentStudioCard() {
               <div className="rounded-xl border border-border bg-panel p-4 sm:p-5 space-y-3">
                 <div className="flex items-center gap-2">
                   <Plug className="size-5" />
-                  <h2 className="text-lg font-semibold">Execution provider</h2>
+                  <h2 className="text-lg font-semibold">Production connection</h2>
                 </div>
-                <Badge tone={data.subscriptions.length ? 'ok' : 'warn'}>
-                  {data.subscriptions.length} active production subscriptions
+                <Badge tone={data.exclusive && data.subscriptions.length ? 'ok' : 'warn'}>
+                  {data.exclusive && data.subscriptions.length
+                    ? 'Production ready'
+                    : data.subscriptions.length
+                      ? 'Connected - production authorization needed'
+                      : 'Reconnect production provider'}
                 </Badge>
                 <p className="text-sm text-muted">
-                  Enable hosted agent scopes in Integrations, refresh the existing connector, and subscribe an
-                  eligible Work conversation to the production event. Run a controlled capability test before
-                  enabling a schedule.
+                  One connection runs your approved Agent Studio workflows. It does not automatically
+                  start videos or spend GPU or provider credits.
                 </p>
-                <Link
-                  href="/integrations"
-                  className="inline-flex rounded-lg border border-border px-3 py-2 text-sm"
-                >
-                  Open integrations
-                </Link>
-                <div className="border-t border-border pt-3">
-                  <h3 className="font-semibold">Execution authorization</h3>
-                  <p className="text-sm text-muted">
-                    Current mode: {data.exclusive ? 'Exclusive autonomous execution' : 'Interactive'}.
-                    Switching to exclusive mode disables broad hosted interactive operations; stop legacy
-                    production first.
+                <div className="space-y-2 rounded-lg border border-border p-3 text-sm">
+                  <p>
+                    <strong>1. Hosted gateway:</strong>{' '}
+                    {data.connectionReadiness?.gatewayEnabled &&
+                    data.connectionReadiness.gatewayMode === 'hosted' &&
+                    data.connectionReadiness.scopesReady
+                      ? 'Configured'
+                      : 'Needs attention in Integrations'}
                   </p>
-                  <Button
-                    disabled={busy || (!data.exclusive && !data.subscriptions.length)}
-                    onClick={() => void flip()}
-                  >
-                    {data.exclusive ? 'Restore interactive mode' : 'Enable exclusive mode'}
-                  </Button>
+                  <p>
+                    <strong>2. Execution subscription:</strong>{' '}
+                    {data.subscriptions.length
+                      ? 'Connected (renews through the execution host)'
+                      : 'Not connected'}
+                  </p>
+                  <p>
+                    <strong>3. Production execution:</strong>{' '}
+                    {data.exclusive ? 'Enabled' : 'Not enabled'}
+                  </p>
+                  <p>
+                    <strong>4. Workflows:</strong>{' '}
+                    {data.agents.filter((agent) => agent.enabled).length} enabled,{' '}
+                    {data.agents.filter((agent) => !agent.enabled && !agent.archivedAt).length} disabled
+                  </p>
                 </div>
+                {!data.subscriptions.length && (
+                  <div className="space-y-2">
+                    <p className="text-sm">
+                      {data.connectionReadiness?.expiredSubscriptions
+                        ? 'Your previous subscription expired. It cannot be restored by a local toggle: a native execution host must verify its callback and renew the one-hour subscription.'
+                        : 'A verified native execution host is required to connect.'}
+                    </p>
+                    <Button onClick={() => void copyReconnectInstructions()}>
+                      <Copy className="mr-2 size-4" />
+                      Copy reconnect request
+                    </Button>
+                    <details className="rounded border border-border p-3 text-sm">
+                      <summary className="cursor-pointer font-medium">View reconnect instructions</summary>
+                      <p className="mt-2 whitespace-pre-wrap break-words">{reconnectInstructions}</p>
+                      <p className="mt-2 text-muted">
+                        Paste this into your existing event-capable execution conversation. The Kemokem
+                        website cannot register a ChatGPT-owned callback on its own.
+                      </p>
+                    </details>
+                  </div>
+                )}
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button disabled={busy} onClick={() => void mutate()}>
+                    Refresh connection status
+                  </Button>
+                  {!data.exclusive && data.subscriptions.length > 0 && (
+                    <Button disabled={busy} onClick={() => void flip()}>
+                      Enable production execution
+                    </Button>
+                  )}
+                  {data.exclusive && data.subscriptions.length > 0 && (
+                    <Button onClick={() => navigate('Agents')}>Review enabled workflows</Button>
+                  )}
+                  <Link
+                    href="/integrations"
+                    className="inline-flex rounded-lg border border-border px-3 py-2 text-sm"
+                  >
+                    Integrations
+                  </Link>
+                </div>
+                <p className="text-xs text-muted">
+                  Production needs exclusive hosted execution. Interactive hosted control is a
+                  different mode, not an additional switch to turn on. Local parallel access is optional.
+                </p>
+                <details className="border-t border-border pt-3">
+                  <summary className="cursor-pointer text-sm font-medium">
+                    Advanced: change execution mode
+                  </summary>
+                  <p className="mt-2 text-sm text-muted">
+                    Returning to interactive hosted mode disables all Agent Studio definitions.
+                    Only use this when intentionally stopping autonomous production.
+                  </p>
+                  {data.exclusive && (
+                    <Button disabled={busy} onClick={() => void flip()}>
+                      Stop autonomous production and use interactive mode
+                    </Button>
+                  )}
+                </details>
               </div>
               <WorkflowExecutionQueue brands={data.brands} />
-              {
-                <div className="rounded border border-border p-2 text-sm">
+              <details className="rounded border border-border p-3 text-sm">
+                <summary className="cursor-pointer font-medium">
+                  Advanced: optional local access (not required for production)
+                </summary>
+                <div className="mt-3">
                   <p>
                     Concurrent local access:{' '}
                     {data.parallelControl
@@ -1947,7 +2034,7 @@ export function AgentStudioCard() {
                     {data.parallelControl ? 'Disable interactive control' : 'Enable interactive control'}
                   </Button>
                 </div>
-              }
+              </details>
               <div className="rounded-xl border border-border bg-panel p-4 sm:p-5 space-y-2">
                 <h3 className="font-semibold">GPU workers</h3>
                 {data.workers.length ? (

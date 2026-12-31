@@ -90,7 +90,32 @@ export function registerAgentStudio(app: FastifyInstance, deps: AppDeps) {
           sql`select agent_exclusive as exclusive,agent_parallel_reads as "parallelReads",agent_parallel_control as "parallelControl" from ai_gateway_connections where org_id=${ctx.orgId}`,
         ),
       );
+      const [provider] = rows<{
+        gatewayEnabled: boolean;
+        gatewayMode: string;
+        scopesReady: boolean;
+        expiredSubscriptions: number;
+        callbacksMissing: number;
+      }>(
+        await ctx.db.execute(sql`
+          select g.enabled as "gatewayEnabled",
+            g.mode as "gatewayMode",
+            ('agents.subscribe'=any(g.hosted_scopes) and 'agents.execute'=any(g.hosted_scopes)) as "scopesReady",
+            (select count(*)::int from mcp_agent_subscriptions s where s.org_id=g.org_id
+              and s.owner_id=${ctx.userId} and s.revoked_at is null and s.expires_at<=now()) as "expiredSubscriptions",
+            (select count(*)::int from mcp_agent_subscriptions s where s.org_id=g.org_id
+              and s.owner_id=${ctx.userId} and s.revoked_at is null and s.callback_enc is null) as "callbacksMissing"
+          from ai_gateway_connections g where g.org_id=${ctx.orgId}
+        `),
+      );
       return {
+        connectionReadiness: provider ?? {
+          gatewayEnabled: false,
+          gatewayMode: 'none',
+          scopesReady: false,
+          expiredSubscriptions: 0,
+          callbacksMissing: 0,
+        },
         exclusive: connection?.exclusive === true,
         parallelReads: connection?.parallelReads === true,
         parallelControl: connection?.parallelControl === true,

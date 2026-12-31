@@ -157,10 +157,18 @@ export function registerAgyFallback(
 
   app.get(prefix + '/status', { config: { rateLimit } }, async (req) => {
     const config = requireConfig(req);
+    const [modeRow] = rows<{ agyPrimary: boolean; agyFallback: boolean }>(
+      await deps.db.execute(sql`
+        select agy_primary as "agyPrimary", agy_fallback as "agyFallback"
+        from ai_gateway_connections where org_id = ${config.orgId}
+      `),
+    );
     return envelope(req, {
       enabled: true,
       orgId: config.orgId,
       fallbackAfterSec: config.afterSec,
+      agyPrimary: modeRow?.agyPrimary === true,
+      agyFallback: modeRow?.agyFallback === true,
       allowedTaskTypes: AGY_FALLBACK_ALLOWED_TASKS,
     });
   });
@@ -175,6 +183,24 @@ export function registerAgyFallback(
       .strict()
       .parse(req.query ?? {});
     const afterSec = query.afterSec ?? config.afterSec;
+    const [modeRow] = rows<{ agyPrimary: boolean; agyFallback: boolean }>(
+      await deps.db.execute(sql`
+        select agy_primary as "agyPrimary", agy_fallback as "agyFallback"
+        from ai_gateway_connections where org_id = ${config.orgId}
+      `),
+    );
+    const agyPrimary = modeRow?.agyPrimary === true;
+    const agyFallback = modeRow?.agyFallback === true;
+    if (!query.taskId && !agyPrimary && !agyFallback) {
+      return envelope(req, {
+        task: null,
+        mode: 'chatgpt_only',
+        agyPrimary,
+        agyFallback,
+        fallbackAfterSec: afterSec,
+      });
+    }
+    const mode = agyPrimary ? 'gemini_primary' : agyFallback ? 'gemini_fallback' : 'manual';
     const allowedSql = sql.join(
       AGY_FALLBACK_ALLOWED_TASKS.map((t) => sql`${t}`),
       sql`, `,
@@ -204,7 +230,11 @@ export function registerAgyFallback(
         join users u on u.id = m.user_id
         where t.org_id = ${config.orgId}
           and t.task_type in (${allowedSql})
-          and t.state in ('DISPATCHED', 'DELIVERED')
+          and ${
+            agyPrimary
+              ? sql`t.state in ('QUEUED', 'DISPATCHED', 'DELIVERED')`
+              : sql`t.state in ('DISPATCHED', 'DELIVERED')`
+          }
           and t.claim_hash is null
           and t.deadline_at > now() + interval '30 seconds'
           and s.revoked_at is null
@@ -220,13 +250,15 @@ export function registerAgyFallback(
           ${
             query.taskId
               ? sql`and t.id = ${query.taskId}`
-              : sql`and coalesce(t.delivered_at, t.dispatched_at, t.created_at) <= now() - make_interval(secs => ${afterSec})`
+              : agyPrimary
+                ? sql``
+                : sql`and coalesce(t.delivered_at, t.dispatched_at, t.created_at) <= now() - make_interval(secs => ${afterSec})`
           }
         order by coalesce(t.delivered_at, t.dispatched_at, t.created_at) asc, t.id asc
         limit 1
       `),
     );
-    return envelope(req, { task: task ?? null, fallbackAfterSec: afterSec });
+    return envelope(req, { task: task ?? null, mode, agyPrimary, agyFallback, fallbackAfterSec: afterSec });
   });
 
   app.post(prefix + '/tasks/:id/claim', { bodyLimit: 4096, config: { rateLimit } }, async (req) => {
@@ -234,6 +266,20 @@ export function registerAgyFallback(
     const { id } = z.object({ id: z.uuid() }).parse(req.params);
     const body = agentTaskClaim.omit({ requestId: true }).strict().parse(req.body);
     const { auth, principal } = await taskAuth(config, id, req);
+    // In Gemini-primary mode, tasks stay QUEUED (skipping ChatGPT webhook dispatch).
+    // Promote QUEUED -> DISPATCHED atomically here before calling claimAgentTask.
+    await deps.db.execute(sql`
+      update agent_tasks t
+      set state = 'DISPATCHED', dispatched_at = coalesce(dispatched_at, now())
+      from ai_gateway_connections g
+      where t.id = ${id}
+        and t.org_id = ${config.orgId}
+        and g.org_id = t.org_id
+        and g.agy_primary = true
+        and t.state = 'QUEUED'
+        and t.claim_hash is null
+        and t.deadline_at > now()
+    `);
     const claimed = await claimAgentTask(auth, principal, id, body.claimToken);
     if (claimed.claimed) {
       await progressAgentTask(
@@ -241,7 +287,7 @@ export function registerAgyFallback(
         principal,
         id,
         body.claimToken,
-        'Gemini (agy) fallback claimed task after ChatGPT inactivity',
+        'Gemini (agy) claimed task',
       ).catch(() => undefined);
     }
     return envelope(req, claimed);

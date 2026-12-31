@@ -75,6 +75,7 @@ import {
 } from '@creatoros/services';
 import { z } from 'zod';
 import { makeRouter, type AppDeps } from '../http';
+import { readAgyFallbackConfig } from './ai-gateway-agy-fallback';
 
 const rows = <T>(r: unknown) => (r as { rows: T[] }).rows;
 export function registerAgentStudio(app: FastifyInstance, deps: AppDeps) {
@@ -85,9 +86,15 @@ export function registerAgentStudio(app: FastifyInstance, deps: AppDeps) {
     { method: 'GET', url: base, tag: 'AI Gateway', summary: 'Agent Studio dashboard', role: 'OWNER' },
     async ({ ctx, reply }) => {
       reply.header('cache-control', 'no-store');
-      const [connection] = rows<{ exclusive: boolean; parallelReads: boolean; parallelControl: boolean }>(
+      const [connection] = rows<{
+        exclusive: boolean;
+        parallelReads: boolean;
+        parallelControl: boolean;
+        agyPrimary: boolean;
+        agyFallback: boolean;
+      }>(
         await ctx.db.execute(
-          sql`select agent_exclusive as exclusive,agent_parallel_reads as "parallelReads",agent_parallel_control as "parallelControl" from ai_gateway_connections where org_id=${ctx.orgId}`,
+          sql`select agent_exclusive as exclusive,agent_parallel_reads as "parallelReads",agent_parallel_control as "parallelControl",agy_primary as "agyPrimary",agy_fallback as "agyFallback" from ai_gateway_connections where org_id=${ctx.orgId}`,
         ),
       );
       const [provider] = rows<{
@@ -119,6 +126,9 @@ export function registerAgentStudio(app: FastifyInstance, deps: AppDeps) {
         exclusive: connection?.exclusive === true,
         parallelReads: connection?.parallelReads === true,
         parallelControl: connection?.parallelControl === true,
+        agyPrimary: connection?.agyPrimary === true,
+        agyFallback: connection?.agyFallback === true,
+        agyConfigured: Boolean(readAgyFallbackConfig(ctx.env.processEnv ?? {})),
         skills: await listAgentSkills(ctx),
         reusableAgents: await listReusableAgents(ctx),
         composedWorkflows: await listComposedWorkflows(ctx),
@@ -456,6 +466,37 @@ export function registerAgentStudio(app: FastifyInstance, deps: AppDeps) {
         await audit(
           { ...ctx, db: tx },
           'agent.parallel_control',
+          { type: 'organization', id: ctx.orgId },
+          undefined,
+          body,
+        );
+        return body;
+      }),
+  );
+  route(
+    {
+      method: 'POST',
+      url: base + '/gemini-mode',
+      tag: 'AI Gateway',
+      summary: 'Configure Gemini (agy) primary and fallback workflow execution modes',
+      role: 'OWNER',
+      body: z.object({ agyPrimary: z.boolean(), agyFallback: z.boolean() }).strict(),
+    },
+    async ({ ctx, body }) =>
+      ctx.db.transaction(async (tx) => {
+        await tx.execute(sql`select id from organizations where id=${ctx.orgId} for update`);
+        const found = rows(
+          await tx.execute(sql`
+            update ai_gateway_connections
+            set agy_primary=${body.agyPrimary}, agy_fallback=${body.agyFallback}
+            where org_id=${ctx.orgId}
+            returning org_id
+          `),
+        );
+        if (!found.length) throw conflict('Configure the production gateway connection first.');
+        await audit(
+          { ...ctx, db: tx },
+          'agent.gemini_mode',
           { type: 'organization', id: ctx.orgId },
           undefined,
           body,

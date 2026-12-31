@@ -211,6 +211,9 @@ export type Board = {
   };
   parallelReads: boolean;
   parallelControl?: boolean;
+  agyPrimary?: boolean;
+  agyFallback?: boolean;
+  agyConfigured?: boolean;
   skills: SkillVersion[];
   reusableAgents: ReusableRole[];
   composedWorkflows: ComposedWorkflow[];
@@ -2053,7 +2056,57 @@ export function AgentStudioCard() {
                   <summary className="cursor-pointer text-sm font-medium">
                     Advanced: change execution mode
                   </summary>
-                  <p className="mt-2 text-sm text-muted">
+                  <div className="mt-3 space-y-3 rounded-lg border border-border p-3 text-sm">
+                    <label className="flex items-start gap-2.5">
+                      <input
+                        type="checkbox"
+                        className="mt-1 h-4 w-4 accent-accent"
+                        disabled={busy}
+                        checked={data.agyPrimary === true}
+                        onChange={(e) =>
+                          void perform('/gemini-mode', {
+                            agyPrimary: e.target.checked,
+                            agyFallback: data.agyFallback === true,
+                          })
+                        }
+                      />
+                      <span>
+                        <span className="font-medium">Use Gemini for the workflows</span>
+                        <span className="block text-xs text-muted">
+                          When checked, Gemini (`agy -p`) runs eligible tasks first instead of ChatGPT
+                          (priority mode, not fallback).
+                        </span>
+                      </span>
+                    </label>
+                    <label className="flex items-start gap-2.5">
+                      <input
+                        type="checkbox"
+                        className="mt-1 h-4 w-4 accent-accent"
+                        disabled={busy || data.agyPrimary === true}
+                        checked={data.agyFallback === true}
+                        onChange={(e) =>
+                          void perform('/gemini-mode', {
+                            agyPrimary: data.agyPrimary === true,
+                            agyFallback: e.target.checked,
+                          })
+                        }
+                      />
+                      <span>
+                        <span className="font-medium">Gemini fallback</span>
+                        <span className="block text-xs text-muted">
+                          When ON, Gemini (`agy -p`) picks up unclaimed tasks if ChatGPT does not respond in
+                          time. When OFF, no fallback happens.
+                        </span>
+                      </span>
+                    </label>
+                    {data.agyConfigured === false && (
+                      <p className="text-xs text-amber-600 dark:text-amber-400">
+                        Server env vars (`KEMOKEM_AGY_FALLBACK_TOKEN` and `KEMOKEM_AGY_FALLBACK_ORG_ID`) are
+                        not set yet. Settings are saved, and take effect once configured on the API server.
+                      </p>
+                    )}
+                  </div>
+                  <p className="mt-3 text-sm text-muted">
                     Returning to interactive hosted mode disables all Agent Studio definitions. Only use this
                     when intentionally stopping autonomous production.
                   </p>

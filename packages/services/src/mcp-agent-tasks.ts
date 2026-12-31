@@ -1010,6 +1010,7 @@ export async function dispatchMcpAgentTasks(db: Db, key: Buffer, fallbackCapacit
       join organization_memberships m on m.org_id=g.org_id and m.user_id=g.hosted_owner
       join users u on u.id=m.user_id
       where t.state in ('QUEUED','DISPATCHED') and t.claim_hash is null
+      and (t.task_type = 'RESEARCH' or not g.agy_primary)
       and (t.agent_run_id is null or exists(select 1 from agent_runs r where r.id=t.agent_run_id and r.state='ACTIVE' and g.agent_exclusive))
       and not exists(select 1 from workflow_resource_settings q where q.org_id=t.org_id and q.paused)
       and (not exists(select 1 from workflow_playground_runs p where p.task_id=t.id) or g.agent_exclusive)

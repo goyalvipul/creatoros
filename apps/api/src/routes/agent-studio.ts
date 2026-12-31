@@ -130,7 +130,16 @@ export function registerAgentStudio(app: FastifyInstance, deps: AppDeps) {
         runs: rows(
           await ctx.db
             .execute(sql`select id,agent_id as "agentId",slot,revision,state,stage,detail,trigger_run_id as "triggerRunId",project_id as "projectId",
-    production_run_id as "productionRunId",plan_id as "planId",job_id as "jobId",file_id as "fileId",created_at as "createdAt",updated_at as "updatedAt",jsonb_path_query_array(snapshot, '$.config.dag[*].id') as "stageOrder"
+    production_run_id as "productionRunId",plan_id as "planId",job_id as "jobId",file_id as "fileId",created_at as "createdAt",updated_at as "updatedAt",jsonb_path_query_array(snapshot, '$.config.dag[*].id') as "stageOrder",
+    case when snapshot->'telegramSource' is not null then jsonb_build_object(
+      'sourceFileId',snapshot->'telegramSource'->>'sourceFileId',
+      'duration',snapshot->'telegramSource'->'duration',
+      'frameCount',snapshot->'telegramSource'->'frameCount',
+      'motionFileId',snapshot->'telegramSource'->'anonymizedMotion'->>'motionFileId',
+      'maskMode',snapshot->'telegramSource'->'anonymizedMotion'->>'mode',
+      'coveragePercent',snapshot->'telegramSource'->'anonymizedMotion'->'coveragePercent',
+      'trackingGapCount',case when jsonb_typeof(snapshot->'telegramSource'->'anonymizedMotion'->'trackingGaps')='array' then jsonb_array_length(snapshot->'telegramSource'->'anonymizedMotion'->'trackingGaps') else null end
+    ) else null end as "sourceEvidence"
     from agent_runs where org_id=${ctx.orgId} and owner_id=${ctx.userId} order by created_at desc limit 100`),
         ),
         referenceClipPlans: await listReferenceClipPlans(ctx),

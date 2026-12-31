@@ -133,6 +133,15 @@ export type Run = {
   projectId: string | null;
   triggerRunId?: string | null;
   stageOrder?: string[];
+  sourceEvidence?: {
+    sourceFileId: string | null;
+    duration: number | null;
+    frameCount: number | null;
+    motionFileId: string | null;
+    maskMode: string | null;
+    coveragePercent: number | null;
+    trackingGapCount: number | null;
+  } | null;
   createdAt?: string;
   updatedAt?: string;
   jobId: string | null;

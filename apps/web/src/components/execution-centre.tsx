@@ -17,6 +17,23 @@ const pretty = (v: string) =>
     .replace(/^./, (c) => c.toUpperCase());
 const field = 'w-full min-w-0 rounded-lg border border-border bg-panel px-2.5 py-2 text-xs';
 
+function OnDemandVideo({ label, fileId }: { label: string; fileId: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <details onToggle={(event) => setOpen(event.currentTarget.open)}>
+      <summary className="cursor-pointer underline">{label}</summary>
+      {open && (
+        <video
+          controls
+          preload="none"
+          className="mt-2 max-h-72 w-full max-w-sm rounded-lg bg-black"
+          src={'/api/v1/files/' + fileId + '/stream'}
+        />
+      )}
+    </details>
+  );
+}
+
 export function ExecutionCentre({
   data,
   selectedWorkflow,
@@ -679,7 +696,14 @@ function RunDetail({
               </div>
               <div className="mt-1 flex flex-wrap items-center justify-between gap-1">
                 <Badge tone={runTone(n.state)}>{pretty(n.state)}</Badge>
-                <span className="text-[10px] text-muted">Video {n.videoIndex}</span>
+                <span className="text-[10px] text-muted">
+                  {(() => {
+                    const image = /SCENE_(?:IMAGE|REVIEW):(\d+)/i.exec(n.label);
+                    return image
+                      ? `Image ${Number(image[1]) + 1} · Output video ${n.videoIndex}`
+                      : `Output video ${n.videoIndex}`;
+                  })()}
+                </span>
               </div>
             </button>
           ))}
@@ -732,6 +756,47 @@ function RunDetail({
         <div className="min-w-0 space-y-3">
           {tab === 'Outputs & Review' && (
             <>
+              {run.sourceEvidence && (
+                <details className="rounded-xl border border-border bg-panel p-3">
+                  <summary className="cursor-pointer text-sm font-semibold">
+                    Source video &amp; masking
+                  </summary>
+                  <div className="mt-2 space-y-2 text-xs text-muted">
+                    <p>
+                      Source duration:{' '}
+                      {run.sourceEvidence.duration != null
+                        ? `${run.sourceEvidence.duration} seconds`
+                        : 'Not recorded'}
+                      {' · '}Sampled frames: {run.sourceEvidence.frameCount ?? 'Not recorded'}
+                    </p>
+                    <p>
+                      Masking: {run.sourceEvidence.motionFileId ? 'Prepared' : 'Not recorded'}
+                      {run.sourceEvidence.maskMode ? ` · ${pretty(run.sourceEvidence.maskMode)}` : ''}
+                      {run.sourceEvidence.coveragePercent != null
+                        ? ` · Reported face detection coverage ${run.sourceEvidence.coveragePercent}%`
+                        : ''}
+                      {run.sourceEvidence.trackingGapCount != null
+                        ? ` · Tracking gaps ${run.sourceEvidence.trackingGapCount}`
+                        : ''}
+                    </p>
+                    {run.sourceEvidence.coveragePercent != null && (
+                      <p>
+                        Detection coverage describes sampled face detections; it does not verify the mask or
+                        prove identity protection.
+                      </p>
+                    )}
+                    {run.sourceEvidence.sourceFileId && (
+                      <OnDemandVideo label="View source video" fileId={run.sourceEvidence.sourceFileId} />
+                    )}
+                    {run.sourceEvidence.motionFileId && (
+                      <OnDemandVideo
+                        label="View prepared motion video"
+                        fileId={run.sourceEvidence.motionFileId}
+                      />
+                    )}
+                  </div>
+                </details>
+              )}
               {(data.runGpuJobs ?? [])
                 .filter(
                   (job) =>

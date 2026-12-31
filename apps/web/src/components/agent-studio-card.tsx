@@ -480,9 +480,13 @@ export function AgentStudioCard() {
     try {
       await navigator.clipboard.writeText(reconnectInstructions);
       setFailure('');
-      setNotice('Reconnect instructions copied. Paste them into an eligible native MCP Events-capable execution conversation; then return here and refresh.');
+      setNotice(
+        'Reconnect instructions copied. Paste them into an eligible native MCP Events-capable execution conversation; then return here and refresh.',
+      );
     } catch {
-      setFailure('Could not copy instructions. Open the connection guide below and copy the request manually.');
+      setFailure(
+        'Could not copy instructions. Open the connection guide below and copy the request manually.',
+      );
     }
   };
   const flip = async () => {
@@ -1910,8 +1914,8 @@ export function AgentStudioCard() {
                       : 'Reconnect production provider'}
                 </Badge>
                 <p className="text-sm text-muted">
-                  One connection runs your approved Agent Studio workflows. It does not automatically
-                  start videos or spend GPU or provider credits.
+                  One connection runs your approved Agent Studio workflows. It does not automatically start
+                  videos or spend GPU or provider credits.
                 </p>
                 <div className="space-y-2 rounded-lg border border-border p-3 text-sm">
                   <p>
@@ -1929,13 +1933,12 @@ export function AgentStudioCard() {
                       : 'Not connected'}
                   </p>
                   <p>
-                    <strong>3. Production execution:</strong>{' '}
-                    {data.exclusive ? 'Enabled' : 'Not enabled'}
+                    <strong>3. Production execution:</strong> {data.exclusive ? 'Enabled' : 'Not enabled'}
                   </p>
                   <p>
-                    <strong>4. Workflows:</strong>{' '}
-                    {data.agents.filter((agent) => agent.enabled).length} enabled,{' '}
-                    {data.agents.filter((agent) => !agent.enabled && !agent.archivedAt).length} disabled
+                    <strong>4. Workflows:</strong> {data.agents.filter((agent) => agent.enabled).length}{' '}
+                    enabled, {data.agents.filter((agent) => !agent.enabled && !agent.archivedAt).length}{' '}
+                    disabled
                   </p>
                 </div>
                 {!data.subscriptions.length && (
@@ -1979,16 +1982,16 @@ export function AgentStudioCard() {
                   </Link>
                 </div>
                 <p className="text-xs text-muted">
-                  Production needs exclusive hosted execution. Interactive hosted control is a
-                  different mode, not an additional switch to turn on. Local parallel access is optional.
+                  Production needs exclusive hosted execution. Interactive hosted control is a different mode,
+                  not an additional switch to turn on. Local parallel access is optional.
                 </p>
                 <details className="border-t border-border pt-3">
                   <summary className="cursor-pointer text-sm font-medium">
                     Advanced: change execution mode
                   </summary>
                   <p className="mt-2 text-sm text-muted">
-                    Returning to interactive hosted mode disables all Agent Studio definitions.
-                    Only use this when intentionally stopping autonomous production.
+                    Returning to interactive hosted mode disables all Agent Studio definitions. Only use this
+                    when intentionally stopping autonomous production.
                   </p>
                   {data.exclusive && (
                     <Button disabled={busy} onClick={() => void flip()}>

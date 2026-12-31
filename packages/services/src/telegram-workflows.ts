@@ -760,6 +760,7 @@ async function prepare(db: Db, env: ServiceEnv, token: string, fetcher: Fetcher)
       .catch(() => {});
   }, 60000);
   heartbeat.unref();
+  let stage = 'owner_context';
   try {
     stage = 'owner_authorization';
     if (!(await activeOwner(db, input))) throw conflict('Owner access revoked.');
@@ -917,6 +918,17 @@ async function prepare(db: Db, env: ServiceEnv, token: string, fetcher: Fetcher)
         sql`update telegram_workflow_inputs set state='READY',detail='Text trigger ready.,updated_at=now() where id=${input.id}`,
       );
   } catch (e) {
+    console.error(
+      JSON.stringify({
+        level: 'error',
+        event: 'telegram.reference_preparation.failed',
+        requestId: input.id,
+        workflowId: input.workflow_id,
+        stage,
+        ...telegramAdmissionDiagnostics(e),
+        at: new Date().toISOString(),
+      }),
+    );
     // Scanner transfer may have succeeded without a receipt. Never issue another automatic upload.
     await db.execute(
       sql`update telegram_workflow_inputs set state='BLOCKED',telegram_file_id=null,source_url=null,detail=${e instanceof AppError ? 'Reference preparation: ' + e.message.slice(0, 300) + ' No automatic retry.' : 'Reference preparation failed; check input, scanner, rights and storage configuration. No automatic retry.'},updated_at=now() where id=${input.id}`,

@@ -761,11 +761,28 @@ async function prepare(db: Db, env: ServiceEnv, token: string, fetcher: Fetcher)
   }, 60000);
   heartbeat.unref();
   let stage = 'owner_context';
+  let stageStartedAt = Date.now();
+  const markStage = (next: string) => {
+    console.info(
+      JSON.stringify({
+        event: 'telegram.reference_preparation.stage',
+        requestId: input.id,
+        workflowId: input.workflow_id,
+        previousStage: stage,
+        elapsedMs: Date.now() - stageStartedAt,
+        stage: next,
+        at: new Date().toISOString(),
+      }),
+    );
+    stage = next;
+    stageStartedAt = Date.now();
+  };
   try {
-    stage = 'owner_authorization';
+    markStage('owner_authorization');
     if (!(await activeOwner(db, input))) throw conflict('Owner access revoked.');
-    stage = 'composed_workflow_lookup';
+    markStage('composed_workflow_lookup');
     const w = await composedExecutor(ctx, input.workflow_id!);
+    markStage('trigger_authorization');
     const allowed = rows(
       await db.execute(
         sql`select 1 from telegram_workflow_triggers where org_id=${ctx.orgId} and owner_id=${ctx.userId} and workflow_id=${w.id} and workflow_revision=${w.revision} and command=${input.command} and media_kind=${input.media_kind} and analysis_only=${input.analysis_only} and enabled and (media_kind='TEXT' or rights_confirmed)`,
@@ -775,6 +792,7 @@ async function prepare(db: Db, env: ServiceEnv, token: string, fetcher: Fetcher)
     if (w.revision !== input.workflow_revision)
       throw conflict('Workflow changed; re-enable the exact trigger revision.');
     if (input.media_kind === 'VIDEO') {
+      markStage('storage_configuration');
       const rootSetting = input.analysis_only
         ? 'KEMOKEM_REFERENCE_STORAGE_ROOT_ID'
         : 'AI_GATEWAY_CHATGPT_UPLOAD_ROOT_ID';
@@ -783,9 +801,11 @@ async function prepare(db: Db, env: ServiceEnv, token: string, fetcher: Fetcher)
         throw conflict('Configure ' + rootSetting + ' with an indexed storage root UUID.');
       const rootId = parsedRoot.data;
       if (input.analysis_only) {
+        markStage('scanner_storage_readiness');
         const storage = await referenceStorage(ctx);
         if (!storage.ready) throw conflict(storage.detail);
       }
+      markStage('video_download');
       const bytes = input.source_url
         ? await downloadSocialVideo(
             input.source_url,
@@ -796,9 +816,11 @@ async function prepare(db: Db, env: ServiceEnv, token: string, fetcher: Fetcher)
       const python = env.processEnv.KEMOKEM_TELEGRAM_POSE_PYTHON,
         model = env.processEnv.KEMOKEM_TELEGRAM_POSE_MODEL;
       if (input.analysis_only) {
+        markStage('reference_analysis');
         const manifest = await runReferenceAnalysis(ctx, rootId, input.id, bytes, {
           personDetection: env.processEnv.KEMOKEM_REFERENCE_PERSON_DETECTION === '1',
         });
+        markStage('analysis_source_import');
         const imported = await importReferenceVideo(
           ctx,
           { rootId, brandId: input.brand_id!, fileName: 'telegram-reference.mp4', mime: 'video/mp4' },
@@ -806,17 +828,21 @@ async function prepare(db: Db, env: ServiceEnv, token: string, fetcher: Fetcher)
           bytes,
           true,
         );
+        markStage('analysis_receipt');
         await db.execute(
           sql`update telegram_workflow_inputs set state='READY',telegram_file_id=null,source_url=null,manifest=${JSON.stringify(manifest)}::jsonb,source_file_id=${imported.fileId},detail='Analysis complete. Review timestamped pages in Kemokem. No generation started.',updated_at=now() where id=${input.id}`,
         );
+        markStage('completed');
         return;
       }
+      markStage('frame_and_pose_analysis');
       const manifest = await prepareTelegramVideo(
         bytes,
         sheetFolder(env, input.id),
         python ? { python, model: model ?? '' } : undefined,
       );
       // Source material is never silently shortened to fit the current short-video workflow.
+      markStage('duration_validation');
       if (manifest.duration > 30.1)
         throw conflict(
           'Reference is longer than the current 30-second production workflow. Long-video composition is not enabled.',
@@ -826,16 +852,20 @@ async function prepare(db: Db, env: ServiceEnv, token: string, fetcher: Fetcher)
       // Analyze the original first; incomplete head masking fails closed.
       const protectedCreator = protectedCreatorFromCommand(input.command);
       const protectHead = !!protectedCreator && env.processEnv.KEMOKEM_H3_FACE_ANONYMIZATION !== '0';
+      markStage('head_anonymization');
       const protectedMotion = protectHead ? await anonymizeTelegramH3Video(bytes) : null;
       // Extract ORIGINAL soundtrack (not generated H3 sound) only for protected
       // creator replacement. Input trigger already requires rights confirmation.
+      markStage('source_audio_extraction');
       const sourceAudio = protectHead ? await extractTelegramSourceAudio(bytes, manifest.duration) : null;
+      markStage('source_video_import');
       const imported = await importReferenceVideo(
         ctx,
         { rootId, brandId: input.brand_id!, fileName: 'telegram-reference.mp4', mime: 'video/mp4' },
         input.id,
         bytes,
       );
+      markStage('protected_motion_import');
       const protectedMedia = protectedMotion
         ? await importReferenceVideo(
             ctx,
@@ -849,6 +879,7 @@ async function prepare(db: Db, env: ServiceEnv, token: string, fetcher: Fetcher)
             protectedMotion.video,
           )
         : null;
+      markStage('source_audio_import');
       const importedAudio = sourceAudio
         ? await importBinaryMedia(
             ctx,
@@ -858,6 +889,7 @@ async function prepare(db: Db, env: ServiceEnv, token: string, fetcher: Fetcher)
             sourceAudio,
           )
         : null;
+      markStage('style_image_import');
       const style = await importBinaryMedia(
         ctx,
         { rootId, brandId: input.brand_id!, fileName: 'telegram-style.jpg', mime: 'image/jpeg' },
@@ -865,6 +897,7 @@ async function prepare(db: Db, env: ServiceEnv, token: string, fetcher: Fetcher)
         'IMAGE',
         await readFile(join(sheetFolder(env, input.id), 'style.jpg')),
       );
+      markStage('manifest_assembly');
       const protectedManifest = {
         ...manifest,
         ...(importedAudio ? { sourceAudioFileId: importedAudio.fileId } : {}),
@@ -883,12 +916,16 @@ async function prepare(db: Db, env: ServiceEnv, token: string, fetcher: Fetcher)
             }
           : {}),
       };
+      markStage('production_receipt');
       await db.execute(
         sql`update telegram_workflow_inputs set state='READY',telegram_file_id=null,source_url=null,manifest=${JSON.stringify(protectedManifest)}::jsonb,source_file_id=${imported.fileId},source_image_id=${style.fileId},detail=${protectedMedia ? 'Creator head/hair expression proxy indexed; original video kept only for analysis.' : 'Reference indexed and frame analysis ready.'},updated_at=now() where id=${input.id}`,
       );
     } else if (input.media_kind === 'IMAGE' || input.media_kind === 'AUDIO') {
+      markStage('attachment_storage_configuration');
       const rootId = z.uuid().parse(env.processEnv.AI_GATEWAY_CHATGPT_UPLOAD_ROOT_ID);
+      markStage('attachment_download');
       const bytes = await downloadTelegramVideo(token, input.telegram_file_id!, fetcher);
+      markStage('attachment_validation');
       const suffix: Record<string, string> = {
         'image/jpeg': 'jpg',
         'image/png': 'png',
@@ -898,6 +935,7 @@ async function prepare(db: Db, env: ServiceEnv, token: string, fetcher: Fetcher)
         'audio/flac': 'flac',
       };
       if (!input.media_mime || !suffix[input.media_mime]) throw badRequest('Unsupported attachment type.');
+      markStage('attachment_import');
       const imported = await importBinaryMedia(
         ctx,
         {
@@ -910,13 +948,17 @@ async function prepare(db: Db, env: ServiceEnv, token: string, fetcher: Fetcher)
         input.media_kind,
         bytes,
       );
+      markStage('attachment_receipt');
       await db.execute(
         sql`update telegram_workflow_inputs set state='READY',telegram_file_id=null,source_file_id=${imported.fileId},detail='Attachment indexed; no creative run started. Select it from the creator Library.',updated_at=now() where id=${input.id}`,
       );
-    } else
+    } else {
+      markStage('text_receipt');
       await db.execute(
         sql`update telegram_workflow_inputs set state='READY',detail='Text trigger ready.,updated_at=now() where id=${input.id}`,
       );
+    }
+    markStage('completed');
   } catch (e) {
     console.error(
       JSON.stringify({
@@ -925,13 +967,14 @@ async function prepare(db: Db, env: ServiceEnv, token: string, fetcher: Fetcher)
         requestId: input.id,
         workflowId: input.workflow_id,
         stage,
+        elapsedMs: Date.now() - stageStartedAt,
         ...telegramAdmissionDiagnostics(e),
         at: new Date().toISOString(),
       }),
     );
     // Scanner transfer may have succeeded without a receipt. Never issue another automatic upload.
     await db.execute(
-      sql`update telegram_workflow_inputs set state='BLOCKED',telegram_file_id=null,source_url=null,detail=${e instanceof AppError ? 'Reference preparation: ' + e.message.slice(0, 300) + ' No automatic retry.' : 'Reference preparation failed; check input, scanner, rights and storage configuration. No automatic retry.'},updated_at=now() where id=${input.id}`,
+      sql`update telegram_workflow_inputs set state='BLOCKED',telegram_file_id=null,source_url=null,detail=${e instanceof AppError ? 'Reference preparation: ' + e.message.slice(0, 300) + ' No automatic retry.' : 'Reference preparation failed at ' + stage + '. Check worker logs. No automatic retry.'},updated_at=now() where id=${input.id}`,
     );
     await rm(sheetFolder(env, input.id), { recursive: true, force: true }).catch(() => {});
   } finally {

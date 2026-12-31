@@ -288,7 +288,7 @@ function sceneReferenceDirection(r: Run) {
     (r.snapshot.telegramSource
       ? ' The Telegram frame ' +
         r.snapshot.telegramSource.sourceImageId +
-        ' is a pose and composition reference only: use it for head angle, body pose, wardrobe, equipment, setting and observed facial expression (eyes, brows, mouth, gaze, effort), never for the person’s identity or hair. The canonical creator reference is the only identity authority. Do not render a blank neutral face when the source shows exertion or changing expression.'
+        ' is source scene evidence. Recreate the reference scene with the canonical creator replacing the source performer: match the observed clothing, setting, equipment, lighting, pose, camera angle, distance and framing. The canonical creator reference controls facial identity and underlying hair type; hairstyle arrangement may follow the source when compatible. Additional tattoos visible in the source are allowed and are not a reason to reject or edit an image. Preserve canonical identifying marks when visible. Do not copy the source performer’s face or incompatible hair. Do not render a blank neutral face when the source shows exertion or changing expression. For later shots use their planned source timing and scene descriptions; do not assume the provided source still depicts every shot.'
       : '')
   );
 }
@@ -1437,7 +1437,7 @@ async function sceneAssets(ctx: Ctx, r: Run, prepare: boolean): Promise<Prepared
               c.ltx?.scenePreset === 'PODCAST' && podcastSceneDirection,
               r.snapshot.telegramSource &&
                 asset.role === 'SCENE' &&
-                'Verify canonical creator identity where visible and compare the planned opening pose, framing and background. Mark identity FAIL only for an observed mismatch. Use UNCERTAIN when the source crop or angle obscures the face. Hair type and natural texture should match the creator, while hairstyle may follow the source. Do not fail solely for an obscured face or a compatible hairstyle. Never approve an observed source-performer identity.',
+                'Verify canonical creator identity where visible and compare the planned opening pose, framing and background. Mark identity FAIL only for an observed mismatch. Use UNCERTAIN when the source crop or angle obscures the face. Hair type and natural texture should match the creator, while hairstyle may follow the source. Match source clothing, setting and camera angle. Additional tattoos from the source are allowed; do not fail or request removal for them alone. Do not fail solely for an obscured face or a compatible hairstyle. Never approve an observed source-performer identity.',
               c.imageReviewInstructions,
             ]
               .filter(Boolean)
@@ -1854,7 +1854,7 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
             ? 'Reuse a suitable approved scene candidate; do not request generation.\n\n'
             : '') +
           (c.workflow === 'H3_SHORT' && c.assetQuality
-            ? "Produce exactly one SCENE asset for every planned segment. Each SCENE asset must cover exactly one segmentIndex, with no gaps or shared all-segment reference. Match that shot's opening pose, expression and camera framing while preserving canonical identity and approved wardrobe.\n\n"
+            ? "Produce exactly one SCENE asset for every planned segment. Each SCENE asset must cover exactly one segmentIndex, with no gaps or shared all-segment reference. Match that shot's opening pose, expression and camera framing while preserving canonical identity and the appropriate wardrobe.\n\n"
             : '') +
           sceneReferenceDirection(r) +
           '\n\n' +

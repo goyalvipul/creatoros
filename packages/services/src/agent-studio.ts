@@ -27,6 +27,7 @@ import {
   agentConfigSchema,
   h3SegmentDurations,
   assertH3SegmentDurations,
+  referenceH3RunBudget,
   assertSourceReferenceTiming,
   scheduleDue,
   agentRunSlot,
@@ -863,14 +864,14 @@ export async function startAgentRun(
     // Snapshot the timing policy once. Later resource edits affect new runs, not in-flight prompts.
     if (c.workflow === 'H3_SHORT') {
       c.h3SegmentSeconds ??= (await workflowResourceSettings(scoped)).h3SegmentSeconds;
-      // Take the shot count as the image budget authority for new H3 runs.
-      // Legacy definitions with maxSceneAssets=1 must not silently collapse all poses.
-      if (c.assetQuality) c.maxSceneAssets = 8;
     }
-    // Source-driven H3 needs a reviewed scene before video dispatch.
-    if (telegramSource && c.workflow === 'H3_SHORT' && !c.assetQuality) {
-      if (c.graph || c.dag) throw conflict('Enable scene quality review in the reference-video workflow.');
-      c.assetQuality = true;
+    // Telegram-specific capacity is a run snapshot, never a mutation of the
+    // saved definition. Recalculate reservations alongside the scene allowance;
+    // otherwise schema validation rejects historical 1-scene workflows.
+    if (telegramSource && c.workflow === 'H3_SHORT') {
+      if (!c.assetQuality && (c.graph || c.dag))
+        throw conflict('Enable scene quality review in the reference-video workflow.');
+      Object.assign(c, referenceH3RunBudget(c));
     }
     // For a source-driven H3 clip without a separately timed audio track, follow the observed duration.
     if (

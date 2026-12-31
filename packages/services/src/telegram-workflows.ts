@@ -1006,18 +1006,44 @@ export function telegramAdmissionDiagnostics(error: unknown) {
   // PostgreSQL diagnostic messages can embed SQL text or user-provided values.
   // Record only SQLSTATE and classification; avoid SQL statements and bindings.
   const dbCode = sqlState(issue.code) ?? sqlState(cause.code);
-  const kind = error instanceof AppError ? 'application' : dbCode ? 'database' : 'unexpected';
+  const kind =
+    error instanceof z.ZodError
+      ? 'validation'
+      : error instanceof AppError
+        ? 'application'
+        : dbCode
+          ? 'database'
+          : 'unexpected';
+  const validationIssues =
+    error instanceof z.ZodError
+      ? error.issues.slice(0, 20).map((issue) => ({
+          path: issue.path
+            .map((part) =>
+              typeof part === 'number'
+                ? '[index]'
+                : /^[A-Za-z_][A-Za-z0-9_]*$/.test(String(part))
+                  ? String(part)
+                  : '[field]',
+            )
+            .join('.'),
+          code: issue.code,
+          expected: 'expected' in issue && typeof issue.expected === 'string' ? issue.expected : undefined,
+        }))
+      : undefined;
   return {
     kind,
     errorName: safeIdentifier(issue.name) ?? 'UnknownError',
     appCode: error instanceof AppError ? safeIdentifier(error.code) : undefined,
     sqlState: dbCode,
+    validationIssues,
     message:
       kind === 'database'
         ? '[database error: inspect SQLSTATE]'
-        : error instanceof Error
-          ? redact(error.message)
-          : '[non-error thrown]',
+        : kind === 'validation'
+          ? '[schema validation failed: inspect issue codes and paths]'
+          : error instanceof Error
+            ? redact(error.message)
+            : '[non-error thrown]',
   };
 }
 function logTelegramAdmissionFailure(input: InputRow, stage: string, error: unknown) {

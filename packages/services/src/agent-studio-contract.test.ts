@@ -8,6 +8,7 @@ import {
   workflowStages,
   taskInstructions,
   plannedResources,
+  referenceH3RunBudget,
   assertSourceReferenceTiming,
 } from './agent-studio-contract';
 const id = 'c17b22af-4153-4a42-abf6-f8a5934cf933';
@@ -71,6 +72,29 @@ describe('Agent Studio definitions', () => {
       ]),
     ).toThrow(/one-to-one/);
   });
+});
+
+it('reserves the complete image and task budget for Telegram H3 without changing saved definitions', () => {
+  const original = agentConfigSchema.parse({
+    ...base,
+    workflow: 'H3_SHORT',
+    workerId: id,
+    assetQuality: true,
+    maxSceneAssets: 1,
+    imageCorrections: 1,
+    dailyTasks: 9,
+    dailyImages: 3,
+  });
+  const snapshot = referenceH3RunBudget(original);
+  expect(snapshot.maxSceneAssets).toBe(8);
+  expect(plannedResources(snapshot)).toEqual({ tasks: 37, images: 17, renders: 1, credits: 0 });
+  expect(snapshot.dailyTasks).toBe(37);
+  expect(snapshot.dailyImages).toBe(17);
+  expect(agentConfigSchema.safeParse(snapshot).success).toBe(true);
+  expect(original.maxSceneAssets).toBe(1);
+  expect(original.dailyTasks).toBe(9);
+  expect(original.dailyImages).toBe(3);
+  expect(referenceH3RunBudget(agentConfigSchema.parse(base))).toEqual(agentConfigSchema.parse(base));
 });
 
 it('requires explicit provider risk acceptance and enough credits for the selected research', () => {

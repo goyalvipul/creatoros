@@ -338,6 +338,22 @@ export const agentConfigSchema = z
   });
 export type AgentConfig = z.infer<typeof agentConfigSchema>;
 
+/** Expand only a source-triggered H3 run's immutable reservation snapshot.
+ * A saved definition can legitimately budget one scene; source-driven motion
+ * analysis may need a different reviewed opening image for every short shot.
+ * Global capacity checks still run separately; this never grants extra quota.
+ */
+export function referenceH3RunBudget(c: AgentConfig): AgentConfig {
+  if (c.workflow !== 'H3_SHORT') return c;
+  const withScenes = { ...c, assetQuality: true, maxSceneAssets: 8 };
+  const required = plannedResources(withScenes);
+  return agentConfigSchema.parse({
+    ...withScenes,
+    dailyTasks: Math.max(c.dailyTasks, required.tasks),
+    dailyImages: Math.max(c.dailyImages, required.images),
+  });
+}
+
 /** Full configured segments followed by a shorter remainder, without changing total duration. */
 export function h3SegmentDurations(total: number, segment: number): number[] {
   if (

@@ -20,6 +20,7 @@ import {
   telegramVideo,
 } from './telegram-workflows';
 import { conflict } from './types';
+import { z } from 'zod';
 import { candidateCuts, parseMotion, prepareTelegramVideo } from './telegram-reference';
 
 const msg = { message_id: 1, date: 123, chat: { id: 17, type: 'private' }, from: { id: 17, is_bot: false } };
@@ -149,6 +150,21 @@ describe('Telegram workflow boundaries', () => {
     const remote = telegramAdmissionDiagnostics(new Error('Failed https://example.com?token=private-token'));
     expect(JSON.stringify(remote)).not.toContain('private-token');
     expect(JSON.stringify(remote)).not.toContain('example.com');
+  });
+  it('extracts safe Zod paths and codes without exposing invalid payload values', () => {
+    const invalid = z
+      .object({ durationSec: z.number(), source: z.object({ token: z.number() }) })
+      .safeParse({ durationSec: 'PRIVATE_VALUE', source: { token: 'SECRET_TOKEN' } });
+    expect(invalid.success).toBe(false);
+    if (invalid.success) return;
+    const diagnostics = telegramAdmissionDiagnostics(invalid.error);
+    expect(diagnostics.kind).toBe('validation');
+    expect(diagnostics.validationIssues).toEqual([
+      { path: 'durationSec', code: 'invalid_type', expected: 'number' },
+      { path: 'source.token', code: 'invalid_type', expected: 'number' },
+    ]);
+    expect(JSON.stringify(diagnostics)).not.toContain('SECRET_TOKEN');
+    expect(JSON.stringify(diagnostics)).not.toContain('PRIVATE_VALUE');
   });
   it('requires reference rights for a video trigger', () => {
     const base = {

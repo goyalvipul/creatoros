@@ -29,13 +29,7 @@ async function download(origin: string, output: H3ShotOutput) {
   return bytes;
 }
 
-async function upload(
-  origin: string,
-  bytes: Buffer,
-  name: string,
-  type: 'input' | 'output',
-  mime: string,
-) {
+async function upload(origin: string, bytes: Buffer, name: string, type: 'input' | 'output', mime: string) {
   const form = new FormData();
   form.append('image', new Blob([new Uint8Array(bytes)], { type: mime }), name);
   form.append('overwrite', 'false');
@@ -50,8 +44,7 @@ async function upload(
     name?: string;
     subfolder?: string;
   };
-  if (!response.ok || result.name !== name)
-    throw new Error('Worker refused the assembled media file.');
+  if (!response.ok || result.name !== name) throw new Error('Worker refused the assembled media file.');
   return { filename: result.name, subfolder: result.subfolder ?? '', type };
 }
 
@@ -74,11 +67,7 @@ async function probe(file: string) {
   };
 }
 
-export async function uploadH3ContextFrame(
-  origin: string,
-  id: string,
-  output: H3ShotOutput,
-) {
+export async function uploadH3ContextFrame(origin: string, id: string, output: H3ShotOutput) {
   const dir = await mkdtemp(join(tmpdir(), 'kk-h3-context-'));
   try {
     const source = join(dir, 'previous.mp4');
@@ -86,11 +75,7 @@ export async function uploadH3ContextFrame(
     await writeFile(source, await download(origin, output));
     await ffmpeg(['-sseof', '-0.10', '-i', source, '-frames:v', '1', frame]);
     const name =
-      'cos_' +
-      id.slice(0, 8) +
-      '_context_' +
-      output.filename.replace(/[^A-Za-z0-9_-]/g, '_') +
-      '.png';
+      'cos_' + id.slice(0, 8) + '_context_' + output.filename.replace(/[^A-Za-z0-9_-]/g, '_') + '.png';
     return (await upload(origin, await readFile(frame), name, 'input', 'image/png')).filename;
   } finally {
     await rm(dir, { recursive: true, force: true }).catch(() => undefined);
@@ -162,10 +147,7 @@ export async function stitchH3Shots(
       parts.push(part);
     }
     const list = join(dir, 'parts.txt');
-    await writeFile(
-      list,
-      parts.map((part) => "file '" + part.replace(/'/g, "'\\''") + "'").join('\n'),
-    );
+    await writeFile(list, parts.map((part) => "file '" + part.replace(/'/g, "'\\''") + "'").join('\n'));
     const final = join(dir, 'combined.mp4');
     await ffmpeg(['-f', 'concat', '-safe', '0', '-i', list, '-c', 'copy', '-movflags', '+faststart', final]);
     const duration = Number((await probe(final)).format.duration ?? 0);
@@ -182,23 +164,38 @@ export async function stitchH3Shots(
       const audioInfo = await probe(audio);
       const available = Number(audioInfo.format.duration ?? 0) - masterAudio.startSec;
       if (!Number.isFinite(available) || available + 2 / 24 < total)
-        throw new Error('Locked master soundtrack is shorter than the video; audio continuity cannot be guaranteed.');
+        throw new Error(
+          'Locked master soundtrack is shorter than the video; audio continuity cannot be guaranteed.',
+        );
       const mastered = join(dir, 'mastered.mp4');
       await ffmpeg([
-        '-i', final, '-i', audio,
-        '-filter_complex', '[1:a:0]atrim=start=' + masterAudio.startSec + ':duration=' + total + ',asetpts=PTS-STARTPTS[a]',
-        '-map', '0:v:0', '-map', '[a]', '-c:v', 'copy', '-c:a', 'aac', '-ar', '48000', '-ac', '2',
-        '-t', String(total), '-movflags', '+faststart', mastered,
+        '-i',
+        final,
+        '-i',
+        audio,
+        '-filter_complex',
+        '[1:a:0]atrim=start=' + masterAudio.startSec + ':duration=' + total + ',asetpts=PTS-STARTPTS[a]',
+        '-map',
+        '0:v:0',
+        '-map',
+        '[a]',
+        '-c:v',
+        'copy',
+        '-c:a',
+        'aac',
+        '-ar',
+        '48000',
+        '-ac',
+        '2',
+        '-t',
+        String(total),
+        '-movflags',
+        '+faststart',
+        mastered,
       ]);
       delivery = mastered;
     }
-    return upload(
-      origin,
-      await readFile(delivery),
-      'cos_' + id + '_assembled.mp4',
-      'output',
-      'video/mp4',
-    );
+    return upload(origin, await readFile(delivery), 'cos_' + id + '_assembled.mp4', 'output', 'video/mp4');
   } finally {
     await rm(dir, { recursive: true, force: true }).catch(() => undefined);
   }

@@ -31,7 +31,21 @@ export const sourceManifestSchema = z
     // Low-resolution luminance difference is motion evidence, not semantic exercise recognition.
     motion: z.array(z.object({ second: z.number(), change: z.number() })).max(7200),
     candidateCuts: z.array(z.number()).max(16),
-    cutEvidence: z.array(z.object({ second: z.number(), score: z.number(), movement: z.number(), scene: z.number(), audio: z.number(), visibility: z.number() }).strict()).max(32).optional(),
+    cutEvidence: z
+      .array(
+        z
+          .object({
+            second: z.number(),
+            score: z.number(),
+            movement: z.number(),
+            scene: z.number(),
+            audio: z.number(),
+            visibility: z.number(),
+          })
+          .strict(),
+      )
+      .max(32)
+      .optional(),
     frameSeconds: z.array(z.number()).min(1).max(4),
     faceAnchorSecond: z.number().min(0).nullable().optional(),
     faceAnchorStatus: z.enum(['SELECTED', 'FALLBACK', 'UNAVAILABLE']).optional(),
@@ -300,7 +314,10 @@ export async function prepareTelegramVideo(
       sha256: createHash('sha256').update(bytes).digest('hex'),
       frameCount: motion.length,
       motion,
-      candidateCuts: cutEvidence.slice(0, 16).map((cut) => cut.second).sort((a, b) => a - b),
+      candidateCuts: cutEvidence
+        .slice(0, 16)
+        .map((cut) => cut.second)
+        .sort((a, b) => a - b),
       cutEvidence,
       frameSeconds,
       faceAnchorSecond: anchor.second,
@@ -328,25 +345,56 @@ export function parseMotion(raw: string) {
   return result;
 }
 
-
 /** Optional CPU-only camera and beat evidence. Missing audio is not a failure. */
 async function sourceSceneCuts(input: string) {
-  const { stderr } = await exec('ffmpeg', [
-    '-nostdin', '-hide_banner', '-v', 'info', '-i', input, '-map', '0:v:0',
-    '-vf', "select=gt(scene\\,0.35),showinfo", '-an', '-f', 'null', '-',
-  ], { timeout: 45_000, maxBuffer: 1024 * 1024 });
+  const { stderr } = await exec(
+    'ffmpeg',
+    [
+      '-nostdin',
+      '-hide_banner',
+      '-v',
+      'info',
+      '-i',
+      input,
+      '-map',
+      '0:v:0',
+      '-vf',
+      'select=gt(scene\\,0.35),showinfo',
+      '-an',
+      '-f',
+      'null',
+      '-',
+    ],
+    { timeout: 45_000, maxBuffer: 1024 * 1024 },
+  );
   return [...stderr.matchAll(/pts_time:([\d.]+)/g)].map((item) => Number(item[1])).filter(Number.isFinite);
 }
 async function sourceAudioOnsets(input: string) {
   const metadata = input + '.rms.txt';
-  await exec('ffmpeg', [
-    '-nostdin', '-v', 'error', '-i', input, '-map', '0:a:0',
-    '-af', 'aresample=8000,asetnsamples=n=800:p=1,astats=metadata=1:reset=1,ametadata=print:key=lavfi.astats.Overall.RMS_level:file=' + metadata,
-    '-f', 'null', '-',
-  ], { timeout: 45_000, maxBuffer: 1024 * 1024 });
+  await exec(
+    'ffmpeg',
+    [
+      '-nostdin',
+      '-v',
+      'error',
+      '-i',
+      input,
+      '-map',
+      '0:a:0',
+      '-af',
+      'aresample=8000,asetnsamples=n=800:p=1,astats=metadata=1:reset=1,ametadata=print:key=lavfi.astats.Overall.RMS_level:file=' +
+        metadata,
+      '-f',
+      'null',
+      '-',
+    ],
+    { timeout: 45_000, maxBuffer: 1024 * 1024 },
+  );
   const raw = await readFile(metadata, 'utf8');
   const onsets: number[] = [];
-  let second = 0, previous = -90, last = -1;
+  let second = 0,
+    previous = -90,
+    last = -1;
   for (const line of raw.split('\n')) {
     const time = /pts_time:([\d.]+)/.exec(line);
     if (time) second = Number(time[1]);

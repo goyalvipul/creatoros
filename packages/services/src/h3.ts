@@ -1354,7 +1354,8 @@ export async function submitH3Job(db: Db, env: ServiceEnv, jobId: string) {
       });
     }
     const named = typeof settings.projectName === 'string' ? settings.projectName.trim() : '';
-    const projectName = recoveredShots?.projectName || named || `cos${claimed.id.replace(/-/g, '').slice(0, 12)}`;
+    const projectName =
+      recoveredShots?.projectName || named || `cos${claimed.id.replace(/-/g, '').slice(0, 12)}`;
     const seed = recoveredShots?.seed ?? Math.floor(Math.random() * 1_000_000_000_000_000);
     const firstIndex = Math.min(recoveredShots?.index ?? 0, built.length - 1);
     const segmented = !facePrompt && settings.segmentDispatch === true && built.length > 1;
@@ -1385,12 +1386,22 @@ export async function submitH3Job(db: Db, env: ServiceEnv, jobId: string) {
             outputRole: 'final',
             expectedPath: final.subfolder ? final.subfolder + '/' + final.filename : final.filename,
           });
-          await runEvent(tx, claimed.orgId, settings.productionRunId, 'RENDERED',
-            'Previously completed H3 shots assembled; no GPU rerender.', claimed.id);
+          await runEvent(
+            tx,
+            claimed.orgId,
+            settings.productionRunId,
+            'RENDERED',
+            'Previously completed H3 shots assembled; no GPU rerender.',
+            claimed.id,
+          );
         });
         return { done: true };
       } catch (error) {
-        await failJob(db, claimed.id, 'Short-shot assembly needs review: ' + (error instanceof Error ? error.message : 'unknown'));
+        await failJob(
+          db,
+          claimed.id,
+          'Short-shot assembly needs review: ' + (error instanceof Error ? error.message : 'unknown'),
+        );
         return { failed: 'Assembly failed; prior clips were kept.' };
       }
     }
@@ -1622,8 +1633,13 @@ async function masterAudioForShortShots(db: Db, env: ServiceEnv, job: H3Job) {
   const startSec = first.audioStartSec ?? 0;
   let cursor = startSec;
   for (const [index, segment] of parts.entries()) {
-    if (segment.audioFileId !== first.audioFileId || segment.audioLocked === false || !segment.audioTrim ||
-        segment.audioStartSec == null || Math.abs(segment.audioStartSec - cursor) > 2 / 24)
+    if (
+      segment.audioFileId !== first.audioFileId ||
+      segment.audioLocked === false ||
+      !segment.audioTrim ||
+      segment.audioStartSec == null ||
+      Math.abs(segment.audioStartSec - cursor) > 2 / 24
+    )
       throw new Error('Locked master audio is not contiguous at shot ' + (index + 1) + '.');
     cursor += segment.durationSec ?? 0;
   }
@@ -1755,10 +1771,7 @@ export async function pollRunningH3(db: Db, env: ServiceEnv) {
         updated += 1;
         continue;
       }
-      const completed = [
-        ...state.completed,
-        { index: state.index, promptId: job.promptId, output },
-      ];
+      const completed = [...state.completed, { index: state.index, promptId: job.promptId, output }];
       if (completed.length < state.built.length) {
         // A paused production run may finish its current GPU shot, but must not
         // start another one until the owner resumes the production run.
@@ -1884,9 +1897,7 @@ export async function pollRunningH3(db: Db, env: ServiceEnv) {
             jobId: job.id,
             node: '25',
             outputRole: 'final',
-            expectedPath: final.subfolder
-              ? final.subfolder + '/' + final.filename
-              : final.filename,
+            expectedPath: final.subfolder ? final.subfolder + '/' + final.filename : final.filename,
           });
           await runEvent(
             tx,

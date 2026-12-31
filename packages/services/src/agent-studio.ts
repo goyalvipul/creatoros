@@ -815,14 +815,15 @@ export async function startAgentRun(
           duration: m.duration,
           frameCount: m.frameCount,
           candidateCuts: m.candidateCuts,
-          cutEvidence: m.cutEvidence?.map((cut) => {
-            const visibleChange = m.anonymizedMotion?.sections?.some((section) =>
-              Math.abs(section.start - cut.second) <= 0.4 || Math.abs(section.end - cut.second) <= 0.4,
-            );
-            return visibleChange
-              ? { ...cut, visibility: 1, score: Math.min(100, cut.score + 12) }
-              : cut;
-          }).sort((left, right) => right.score - left.score || left.second - right.second),
+          cutEvidence: m.cutEvidence
+            ?.map((cut) => {
+              const visibleChange = m.anonymizedMotion?.sections?.some(
+                (section) =>
+                  Math.abs(section.start - cut.second) <= 0.4 || Math.abs(section.end - cut.second) <= 0.4,
+              );
+              return visibleChange ? { ...cut, visibility: 1, score: Math.min(100, cut.score + 12) } : cut;
+            })
+            .sort((left, right) => right.score - left.score || left.second - right.second),
           sourceFileId: input.source_file_id,
           sourceImageId: input.source_image_id,
           sourceAudioFileId: m.sourceAudioFileId,
@@ -1805,7 +1806,12 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
     ) {
       const plan = await resultFor(ctx, r, 'PRODUCTION_PLANNING');
       if (plan.taskType !== 'PRODUCTION_PLANNING') throw conflict('Invalid production plan.');
-      assertH3SegmentDurations(c, plan.segments, !!r.snapshot.telegramSource, r.snapshot.telegramSource?.duration);
+      assertH3SegmentDurations(
+        c,
+        plan.segments,
+        !!r.snapshot.telegramSource,
+        r.snapshot.telegramSource?.duration,
+      );
       if (r.snapshot.telegramSource)
         assertSourceReferenceTiming(r.snapshot.telegramSource.duration, plan.segments);
       await next();
@@ -1842,7 +1848,7 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
             ? 'Reuse a suitable approved scene candidate; do not request generation.\n\n'
             : '') +
           (c.workflow === 'H3_SHORT' && c.assetQuality
-            ? 'Produce exactly one SCENE asset for every planned segment. Each SCENE asset must cover exactly one segmentIndex, with no gaps or shared all-segment reference. Match that shot\'s opening pose, expression and camera framing while preserving canonical identity and approved wardrobe.\n\n'
+            ? "Produce exactly one SCENE asset for every planned segment. Each SCENE asset must cover exactly one segmentIndex, with no gaps or shared all-segment reference. Match that shot's opening pose, expression and camera framing while preserving canonical identity and approved wardrobe.\n\n"
             : '') +
           sceneReferenceDirection(r) +
           '\n\n' +
@@ -2393,7 +2399,9 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
                 : plan.segments.slice(0, index).reduce((n, segment) => n + segment.durationSec, 0))
             : null,
           audioUseSec: audio
-            ? r.snapshot.telegramSource ? s.sourceEndSec! - s.sourceStartSec! : s.durationSec
+            ? r.snapshot.telegramSource
+              ? s.sourceEndSec! - s.sourceStartSec!
+              : s.durationSec
             : null,
           audioUploadName: null,
           audioUploadWorkerId: null,

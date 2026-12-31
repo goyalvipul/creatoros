@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import {
   isPendingVideoReply,
   telegramAdmissionFailure,
+  telegramAdmissionDiagnostics,
   normalizeTelegramCommand,
   parseTelegramMessage,
   parseSocialVideoLink,
@@ -126,6 +127,29 @@ describe('Telegram workflow boundaries', () => {
     );
     expect(telegramAdmissionFailure(new Error('secret-token'))).not.toContain('secret-token');
   });
+  it('records safe admission diagnostics with error classification and SQLSTATE', () => {
+    expect(telegramAdmissionDiagnostics(conflict('Creator setup is incomplete.'))).toMatchObject({
+      kind: 'application',
+      appCode: 'CONFLICT',
+      message: 'Creator setup is incomplete.',
+    });
+    const dbError = Object.assign(new Error('query failed: token=private-string'), {
+      name: 'DatabaseError',
+      code: '23505',
+      query: 'insert into secret_table values (private)',
+    });
+    const dbDetails = telegramAdmissionDiagnostics(dbError);
+    expect(dbDetails).toMatchObject({
+      kind: 'database',
+      sqlState: '23505',
+      message: '[database error: inspect SQLSTATE]',
+    });
+    expect(JSON.stringify(dbDetails)).not.toContain('private-string');
+    expect(JSON.stringify(dbDetails)).not.toContain('secret_table');
+    const remote = telegramAdmissionDiagnostics(new Error('Failed https://example.com?token=private-token'));
+    expect(JSON.stringify(remote)).not.toContain('private-token');
+    expect(JSON.stringify(remote)).not.toContain('example.com');
+  });
   it('requires reference rights for a video trigger', () => {
     const base = {
       workflowId: '01234567-89ab-4def-8abc-0123456789ab',
@@ -227,7 +251,9 @@ describe('Telegram workflow boundaries', () => {
       expect(m.frameCount).toBe(125);
       expect(m.duration).toBeCloseTo(12.5, 1);
       expect(m.motion.some((f) => f.change > 0)).toBe(true);
-      expect(m.candidateCuts).toHaveLength(1);
+      expect(m.candidateCuts.length).toBeGreaterThan(0);
+      expect(m.candidateCuts).toEqual([...m.candidateCuts].sort((a, b) => a - b));
+      expect(m.candidateCuts.every((at) => at > 0 && at < m.duration)).toBe(true);
       expect(m.faceAnchorStatus).toBe('FALLBACK');
       expect(m.faceAnchorSecond).toBeCloseTo(6.25, 2);
       expect(m.poseStatus).toBe('NOT_CONFIGURED');

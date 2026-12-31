@@ -761,7 +761,9 @@ async function prepare(db: Db, env: ServiceEnv, token: string, fetcher: Fetcher)
   }, 60000);
   heartbeat.unref();
   try {
+    stage = 'owner_authorization';
     if (!(await activeOwner(db, input))) throw conflict('Owner access revoked.');
+    stage = 'composed_workflow_lookup';
     const w = await composedExecutor(ctx, input.workflow_id!);
     const allowed = rows(
       await db.execute(
@@ -930,6 +932,52 @@ export function telegramAdmissionFailure(error: unknown) {
     ? 'Workflow admission: ' + error.message.slice(0, 300)
     : 'Workflow admission failed unexpectedly. Inspect the API and worker logs before retrying.';
 }
+/** Operational diagnostics only: never serialize SQL parameters, credentials, URLs or raw errors. */
+export function telegramAdmissionDiagnostics(error: unknown) {
+  const issue = error && typeof error === 'object' ? (error as Record<string, unknown>) : {};
+  const cause =
+    issue.cause && typeof issue.cause === 'object' ? (issue.cause as Record<string, unknown>) : {};
+  const safeIdentifier = (value: unknown) =>
+    typeof value === 'string' && /^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(value) ? value : undefined;
+  const sqlState = (value: unknown) =>
+    typeof value === 'string' && /^[0-9A-Z]{5}$/.test(value) ? value : undefined;
+  const redact = (value: string) =>
+    value
+      .replace(/https?:\/\/\S+/gi, '[url]')
+      .replace(/(?:bearer\s+|token[=:\s]+|password[=:\s]+|secret[=:\s]+)[^\s,;]+/gi, '[credential]')
+      .replace(/(?:\d{5,20}:[A-Za-z0-9_-]{20,})/g, '[bot-token]')
+      .replace(/'(?:[^']|'')*'|"(?:[^"]|"")*"/g, '[value]')
+      .slice(0, 320);
+  // PostgreSQL diagnostic messages can embed SQL text or user-provided values.
+  // Record only SQLSTATE and classification; avoid SQL statements and bindings.
+  const dbCode = sqlState(issue.code) ?? sqlState(cause.code);
+  const kind = error instanceof AppError ? 'application' : dbCode ? 'database' : 'unexpected';
+  return {
+    kind,
+    errorName: safeIdentifier(issue.name) ?? 'UnknownError',
+    appCode: error instanceof AppError ? safeIdentifier(error.code) : undefined,
+    sqlState: dbCode,
+    message:
+      kind === 'database'
+        ? '[database error: inspect SQLSTATE]'
+        : error instanceof Error
+          ? redact(error.message)
+          : '[non-error thrown]',
+  };
+}
+function logTelegramAdmissionFailure(input: InputRow, stage: string, error: unknown) {
+  console.error(
+    JSON.stringify({
+      level: 'error',
+      event: 'telegram.workflow_admission.failed',
+      requestId: input.id,
+      workflowId: input.workflow_id,
+      stage,
+      ...telegramAdmissionDiagnostics(error),
+      at: new Date().toISOString(),
+    }),
+  );
+}
 async function start(db: Db, env: ServiceEnv, token: string) {
   const [input] = rows<InputRow>(
     await db.execute(
@@ -937,29 +985,41 @@ async function start(db: Db, env: ServiceEnv, token: string) {
     ),
   );
   if (!input) return;
+  let stage = 'owner_context';
   try {
     const ctx = ownerCtx(db, env, input);
+    stage = 'owner_authorization';
     if (!(await activeOwner(db, input))) throw conflict('Owner access revoked.');
+    stage = 'composed_workflow_lookup';
     const w = await composedExecutor(ctx, input.workflow_id!);
     if (w.revision !== input.workflow_revision || w.definition.config.research !== 'NONE')
       throw conflict('Trigger workflow revised or requires paid research.');
+    stage = 'agent_run_admission';
     const run = await startAgentRun(ctx, w.executor_id, false, input.id);
     if (!run) throw conflict('Workflow not admitted.');
+    stage = 'admission_receipt';
     await db.execute(
       sql`update telegram_workflow_inputs set state='STARTED',run_id=${run.id},detail='Workflow accepted. Check Agent Studio for execution.',updated_at=now() where id=${input.id}`,
     );
   } catch (error) {
-    // Admission may have committed before the receipt update failed. Reconcile before reporting failure.
-    const [existing] = rows<{ id: string }>(
-      await db.execute(sql`select id from agent_runs where org_id=${input.org_id} and owner_id=${input.owner_id}
-        and snapshot->>'telegramInputId'=${input.id} limit 1`),
-    );
-    if (existing) {
-      await db.execute(sql`update telegram_workflow_inputs set state='STARTED',run_id=${existing.id},
-        detail='Workflow accepted. Check Agent Studio for execution.',updated_at=now() where id=${input.id}`);
-    } else {
-      await db.execute(sql`update telegram_workflow_inputs set state='BLOCKED',detail=${telegramAdmissionFailure(error)},
-        updated_at=now() where id=${input.id}`);
+    logTelegramAdmissionFailure(input, stage, error);
+    // An admission commit can succeed even when its receipt fails. Reconcile
+    // before blocking; never automatically replay a possibly accepted run.
+    try {
+      const [existing] = rows<{ id: string }>(
+        await db.execute(sql`select id from agent_runs where org_id=${input.org_id} and owner_id=${input.owner_id}
+          and snapshot->>'telegramInputId'=${input.id} limit 1`),
+      );
+      if (existing) {
+        await db.execute(sql`update telegram_workflow_inputs set state='STARTED',run_id=${existing.id},
+          detail='Workflow accepted. Check Agent Studio for execution.',updated_at=now() where id=${input.id}`);
+      } else {
+        await db.execute(sql`update telegram_workflow_inputs set state='BLOCKED',detail=${telegramAdmissionFailure(error)},
+          updated_at=now() where id=${input.id}`);
+      }
+    } catch (recoveryError) {
+      logTelegramAdmissionFailure(input, 'admission_reconciliation', recoveryError);
+      throw recoveryError;
     }
   }
 }

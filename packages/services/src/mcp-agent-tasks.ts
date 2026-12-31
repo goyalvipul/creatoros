@@ -776,7 +776,7 @@ export async function finishAgentTask(
         throw conflict('Inspect the assigned style reference before completing planning.');
       const [timing] = rows<{ workflow: string; duration: number; segment: number | null }>(
         await db.execute(sql`select a.snapshot->'config'->>'workflow' as workflow,
-          (a.snapshot->'config'->>'durationSec')::int as duration,
+          (a.snapshot->'config'->>'durationSec')::double precision as duration,
           (a.snapshot->'config'->>'h3SegmentSeconds')::int as segment
           from agent_runs a join agent_tasks t on t.agent_run_id=a.id and t.org_id=a.org_id
           where t.id=${requestId} and a.org_id=${auth.ctx.orgId}`),
@@ -789,7 +789,10 @@ export async function finishAgentTask(
             );
         } else {
           const expected = h3SegmentDurations(timing.duration, timing.segment);
-          if (JSON.stringify(result.segments.map((s) => s.durationSec)) !== JSON.stringify(expected))
+          if (
+            result.segments.length !== expected.length ||
+            result.segments.some((s, i) => Math.abs(s.durationSec - expected[i]!) > 1e-6)
+          )
             throw badRequest('Use the exact workflow segment timing: ' + expected.join(' + ') + ' seconds.');
         }
       }

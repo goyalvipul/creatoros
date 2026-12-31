@@ -192,7 +192,7 @@ it('captures isolated owner ideas and atomically reserves the correct one for a 
     memory: [],
     projectId: null,
     aspect: '9:16',
-    durationSec: 16,
+    durationSec: 17.2,
     research: 'BACKLOG',
     dailyTasks: 7,
     dailyImages: 2,
@@ -300,6 +300,7 @@ it('captures isolated owner ideas and atomically reserves the correct one for a 
     segments: [
       { prompt: 'Natural speech', durationSec: 8, continuity: 'shot' },
       { prompt: 'Continue', durationSec: 8, continuity: 'context' },
+      { prompt: 'Finish', durationSec: 1.2, continuity: 'context' },
     ],
   };
   expect((await site('complete', { ...planBound, result })).status).toBe(409);
@@ -307,7 +308,8 @@ it('captures isolated owner ideas and atomically reserves the correct one for a 
     mime: image.mime,
     base64: image.base64,
   });
-  expect((await site('complete', { ...planBound, result })).status).toBe(200);
+  const planCompletion = await site('complete', { ...planBound, result });
+  expect(planCompletion.status, JSON.stringify(planCompletion.body.error)).toBe(200);
   expect(
     (await api.call('GET', '/api/v1/projects/' + selected.projectId, { cookie })).body.data.backlogSource,
   ).toMatchObject({ id, styleReferenceId: ref });

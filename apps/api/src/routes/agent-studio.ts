@@ -294,7 +294,11 @@ export function registerAgentStudio(app: FastifyInstance, deps: AppDeps) {
             preservedSchedulesAndEnabledStates: true,
           },
         );
-        return { subscriptionId: active.id, updated: changed.length, workflows: changed.map(({ id, name, enabled }) => ({ id, name, enabled })) };
+        return {
+          subscriptionId: active.id,
+          updated: changed.length,
+          workflows: changed.map(({ id, name, enabled }) => ({ id, name, enabled })),
+        };
       }),
   );
   route(

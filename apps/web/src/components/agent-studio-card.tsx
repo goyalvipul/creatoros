@@ -477,14 +477,16 @@ export function AgentStudioCard() {
 
   const reconnectWorkflows = async () => {
     if (!data) return;
-    const stale = data.agents.filter((agent) =>
-      !agent.archivedAt &&
-      !!agent.config.subscriptionId &&
-      !data.subscriptions.some((subscription) => subscription.id === agent.config.subscriptionId),
+    const stale = data.agents.filter(
+      (agent) =>
+        !agent.archivedAt &&
+        !!agent.config.subscriptionId &&
+        !data.subscriptions.some((subscription) => subscription.id === agent.config.subscriptionId),
     );
     if (
       !window.confirm(
-        'Reconnect up to ' + stale.length +
+        'Reconnect up to ' +
+          stale.length +
           ' workflows to the current verified subscription? Their schedules, triggers, enabled states and existing runs will not be changed.',
       )
     )
@@ -498,7 +500,9 @@ export function AgentStudioCard() {
       setNotice(
         result.updated === 0
           ? 'No eligible stale workflow subscriptions needed updating.'
-          : 'Reconnected ' + result.updated + ' workflows. Existing schedules and enabled states were preserved.',
+          : 'Reconnected ' +
+              result.updated +
+              ' workflows. Existing schedules and enabled states were preserved.',
       );
     } catch (error) {
       setFailure(error instanceof Error ? error.message : 'Workflow reconnect failed.');
@@ -2005,8 +2009,8 @@ export function AgentStudioCard() {
                     <div className="space-y-2 rounded-lg border border-border p-3 text-sm">
                       <p className="font-semibold">Some workflows still use an expired subscription</p>
                       <p className="text-muted">
-                        Reconnect the affected workflows with one action. This does not enable
-                        automatic schedules, run tasks, consume credits, or change previous runs.
+                        Reconnect the affected workflows with one action. This does not enable automatic
+                        schedules, run tasks, consume credits, or change previous runs.
                       </p>
                       <Button disabled={busy || !data.exclusive} onClick={() => void reconnectWorkflows()}>
                         Reconnect affected workflows

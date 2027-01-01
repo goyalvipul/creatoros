@@ -1033,6 +1033,16 @@ function RunDetail({
                       <strong>{n.provider}</strong>
                       <Badge tone={runTone(n.status)}>{pretty(n.status)}</Badge>
                     </div>
+                    {n.provider === 'comfyui-h3' &&
+                      ['RUNNING', 'QUEUED'].includes(n.status) &&
+                      Number.isInteger(n.segmentIndex) &&
+                      Number.isInteger(n.segmentCount) &&
+                      n.segmentIndex! >= 0 &&
+                      n.segmentIndex! < n.segmentCount! && (
+                        <p className="text-xs font-medium">
+                          Current segment {n.segmentIndex! + 1} of {n.segmentCount}
+                        </p>
+                      )}
                     <p className="break-all text-xs text-muted">{n.id}</p>
                     {n.voiceProfileId && (
                       <p className="text-xs text-muted">VoiceStudio profile: {n.voiceProfileId}</p>
@@ -1092,6 +1102,16 @@ function RunDetail({
                 <div key={n.id} className="space-y-1 rounded-lg border border-border p-2">
                   <p className="break-all text-xs font-medium">{n.provider}</p>
                   <Badge tone={runTone(n.status)}>{pretty(n.status)}</Badge>
+                  {n.provider === 'comfyui-h3' &&
+                    ['RUNNING', 'QUEUED'].includes(n.status) &&
+                    Number.isInteger(n.segmentIndex) &&
+                    Number.isInteger(n.segmentCount) &&
+                    n.segmentIndex! >= 0 &&
+                    n.segmentIndex! < n.segmentCount! && (
+                      <p className="text-xs font-medium">
+                        Current segment {n.segmentIndex! + 1} of {n.segmentCount}
+                      </p>
+                    )}
                   <p className="break-all font-mono text-[10px] text-muted">{n.id}</p>
                   {n.error && <p className="break-words text-[11px] text-bad">{n.error}</p>}
                 </div>

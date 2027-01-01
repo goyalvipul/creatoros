@@ -194,7 +194,11 @@ export function registerAgentStudio(app: FastifyInstance, deps: AppDeps) {
                 where o.job_id=j.id and o.org_id=j.org_id and o.output_role in ('final','original')
                 and f.file_type='VIDEO' and f.availability='AVAILABLE' and f.archived_at is null
                 order by case when o.output_role='final' then 0 else 1 end,o.created_at desc limit 1) as "outputVideoFileId",
-              j.settings->'ownerDisposition'->>'status' as "ownerDisposition"
+              j.settings->'ownerDisposition'->>'status' as "ownerDisposition",
+              case when j.provider='comfyui-h3' and (j.settings->>'productionRunId'=r.production_run_id::text or j.id=r.job_id or exists(select 1 from production_plans pp where pp.id=r.plan_id and pp.org_id=r.org_id and pp.job_id=j.id)) and jsonb_typeof(j.settings->'segmentExecution'->'index')='number'
+                then j.settings->'segmentExecution'->'index' end as "segmentIndex",
+              case when j.provider='comfyui-h3' and (j.settings->>'productionRunId'=r.production_run_id::text or j.id=r.job_id or exists(select 1 from production_plans pp where pp.id=r.plan_id and pp.org_id=r.org_id and pp.job_id=j.id)) and jsonb_typeof(j.settings->'segmentExecution'->'built')='array'
+                then jsonb_array_length(j.settings->'segmentExecution'->'built') end as "segmentCount"
               from generation_jobs j join agent_runs r on r.project_id=j.project_id and r.org_id=j.org_id where r.org_id=${ctx.orgId} and r.owner_id=${ctx.userId} and j.provider in ('comfyui-qwen-tts','comfyui-voicestudio-tts','comfyui-h3','comfyui-ltx') order by j.created_at desc limit 150`,
           ),
         ),

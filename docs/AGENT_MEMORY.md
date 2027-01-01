@@ -1,3 +1,5 @@
+> Agent Studio Runs shows the current segmented H3 job position in Motion & GPU and Compute & GPU using the existing board refresh. Rebuild API and web; no migration.
+
 > Saved H3 shot recovery: blocked Runs can verify previously submitted scene images and the first completed MP4, then continue the existing segmented job without regenerating images. Rebuild API, worker and web; no migration. Live rendering remains unverified.
 
 > Blocked Runs now places review actions beside matching scene evidence without a duplicate image. Historical reviews resolve from recorded tasks and owner acceptance is bound to the inspected image fingerprint. Unresolved reviews show an explicit status and reload action. Rebuild API, worker and web. No migration. Live acceptance remains unverified.

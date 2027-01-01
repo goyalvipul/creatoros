@@ -200,6 +200,8 @@ export type Board = {
     voiceProfileId?: string | null;
     outputVideoFileId?: string | null;
     ownerDisposition?: string | null;
+    segmentIndex?: number | null;
+    segmentCount?: number | null;
   }[];
   exclusive: boolean;
   connectionReadiness?: {

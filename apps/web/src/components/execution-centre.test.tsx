@@ -145,6 +145,26 @@ describe('Execution centre interactions', () => {
     );
     expect(host.querySelector('video[src="/api/v1/files/masked/stream"]')).toBeNull();
   });
+  it('shows the current H3 segment in the selected run', () => {
+    const board = {
+      ...data,
+      runGpuJobs: [
+        {
+          id: 'h3-job',
+          runId: blocked.id,
+          provider: 'comfyui-h3',
+          status: 'RUNNING',
+          error: null,
+          segmentIndex: 1,
+          segmentCount: 4,
+        },
+      ],
+    } as Board;
+    act(() => root.render(<Harness board={board} />));
+    expect(host.textContent).toContain('Current segment 2 of 4');
+    click('Details');
+    expect(host.textContent?.match(/Current segment 2 of 4/g)?.length).toBe(2);
+  });
   it('recovers the selected saved H3 shot only after owner confirmation', () => {
     const board = {
       ...data,

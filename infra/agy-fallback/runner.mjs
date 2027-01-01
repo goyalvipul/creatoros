@@ -399,6 +399,7 @@ async function handleImageGeneration(cfg, taskId, claimToken, task, staged, temp
       '- First inspect the canonical identity reference image(s) with read_file before calling image-generator.',
       '- Pass the canonical identity image path(s) explicitly to image-generator as the EXCLUSIVE source for face, skin tone, hair texture/color, and exact tattoos.',
       '- NEVER copy facial features, hair, or tattoos from style/wardrobe/source-frame references — use those ONLY for pose, clothing, equipment, lighting, and setting.',
+      '- When a mirror reflection is present and shows the opposite side of her body/neck, render a physically accurate reflection (not a duplicate same-side profile) and include her left-neck snake-with-leaves tattoo clearly in the reflected left neck.',
       '- Signature tattoos MUST match exact placement, side, and design when that skin area is visible (only omit if physically covered by hair, clothing, or camera angle).',
       ...verifiedLocalRefs.map((h) => `- Locked ${h.name} markers: ${h.markers}`),
       '',
@@ -460,8 +461,8 @@ async function handleImageGeneration(cfg, taskId, claimToken, task, staged, temp
   const bytes = await readFile(savedPath);
   const mime = detectImageMime(bytes);
   if (!mime) throw new Error('Generated file is not a valid PNG, JPEG, or WebP image.');
-  const ext = extname(savedPath).toLowerCase() || extForMime(mime);
-  const safeName = `agy-fallback-${taskId.slice(0, 8)}${ext === '.jpeg' ? '.jpg' : ext}`;
+  const ext = extForMime(mime);
+  const safeName = `agy-fallback-${taskId.slice(0, 8)}${ext}`;
 
   await apiFetch(cfg, `/tasks/${taskId}/progress`, {
     method: 'POST',

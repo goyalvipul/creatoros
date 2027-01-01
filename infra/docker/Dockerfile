@@ -20,9 +20,12 @@ COPY tests/integration/package.json tests/integration/
 COPY tests/e2e/package.json tests/e2e/
 RUN pnpm install --frozen-lockfile
 COPY . .
-# Next.js bakes rewrites and NEXT_PUBLIC_* at build time. 1 is the interface that was on the preview.
+# Next.js bakes rewrites and NEXT_PUBLIC_* at build time.
+# V5=1 is the current production interface; RIBBON=1 builds the parallel Ribbon UX preview app.
 ARG NEXT_PUBLIC_CREATOROS_UX_V5=1
 ENV NEXT_PUBLIC_CREATOROS_UX_V5=$NEXT_PUBLIC_CREATOROS_UX_V5
+ARG NEXT_PUBLIC_CREATOROS_UX_RIBBON=0
+ENV NEXT_PUBLIC_CREATOROS_UX_RIBBON=$NEXT_PUBLIC_CREATOROS_UX_RIBBON
 ENV API_INTERNAL_URL=http://api:4000
 RUN pnpm --filter @creatoros/api build && pnpm --filter @creatoros/worker build && pnpm --filter @creatoros/web build
 

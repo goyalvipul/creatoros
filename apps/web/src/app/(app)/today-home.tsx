@@ -12,6 +12,7 @@ import { localDate, addDays } from '@creatoros/domain';
 import { BannerEditor, blobToDataUrl } from './today-command';
 import { MachineOverview } from '@/components/machine-overview';
 import { ProductionRuns } from '@/components/production-runs';
+import { uxRibbon } from '@/components/ux-v5-flag';
 
 type Board = {
   today: string;
@@ -114,6 +115,7 @@ export function TodayHome({ onPlan }: { onPlan: () => void }) {
   const [day, setDay] = useState<string | null>(null);
   const [ask, setAsk] = useState('');
   const [asked, setAsked] = useState(false);
+  const [nextIdx, setNextIdx] = useState(0);
   const [coverTick, setCoverTick] = useState(0);
   const coverSrc = workspaceId ? `/api/v1/today/cover?brandId=${workspaceId}&v=${coverTick}` : '';
   const [coverBusy, setCoverBusy] = useState(false);
@@ -173,6 +175,535 @@ export function TodayHome({ onPlan }: { onPlan: () => void }) {
         item.state === 'OPEN',
     ),
   ];
+
+  const ribbon = uxRibbon();
+  if (ribbon) {
+    const queueItems: {
+      stage: string;
+      badge: string;
+      title: string;
+      why: string;
+      href: string;
+      cta: string;
+    }[] = [
+      ...(data?.decisions ?? []).slice(0, 4).map((d) => ({
+        stage: 'produce',
+        badge: 'Produce · Needs your eye',
+        title: d.title,
+        why: d.detail || 'This item is waiting for your review before moving forward.',
+        href: d.href,
+        cta: 'Review now',
+      })),
+      ...(data?.invoices ?? []).slice(0, 2).map((inv) => ({
+        stage: 'grow',
+        badge: 'Grow · Overdue invoice',
+        title: `Invoice ${inv.invoiceNo}`,
+        why: `${money(inv.amountMinor, inv.currency)} is overdue and still marked unpaid.`,
+        href: `/collaborations/invoices/${inv.id}`,
+        cta: 'Open invoice',
+      })),
+      ...(data?.leads ?? []).slice(0, 2).map((lead) => ({
+        stage: 'grow',
+        badge: 'Grow · Inquiry',
+        title: lead.subject || 'Possible collaboration',
+        why: 'Review this inquiry and decide whether to turn it into a brand deal.',
+        href: `/collaborations/threads/${lead.id}`,
+        cta: 'Review inquiry',
+      })),
+    ];
+    const safeIdx = queueItems.length ? nextIdx % queueItems.length : 0;
+    const current = queueItems[safeIdx];
+    const activeCount = (data?.projects ?? []).filter(
+      (p) => !['PUBLISHED', 'ARCHIVED'].includes(p.stage),
+    ).length;
+    const moneySummary =
+      (data?.invoices ?? []).length > 0
+        ? `${data!.invoices.length} overdue`
+        : `${data?.counts.possibleCollabs ?? 0} inquiries`;
+
+    return (
+      <div className="space-y-5 pb-10">
+        <header className="flex flex-wrap items-end justify-between gap-4">
+          <div>
+            <p className="text-[11px] font-semibold tracking-[0.08em] text-muted">{dateLine(tz)}</p>
+            <h1 className="mt-1 text-[28px] leading-tight font-bold tracking-[-0.025em] text-text">
+              {greet(tz, name)}
+            </h1>
+            <p className="mt-1 text-sm text-muted">
+              Follow your ribbon left to right — real live data, real video previews, zero clutter.
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={onPlan}
+              className="inline-flex min-h-10 items-center rounded-[10px] border border-border bg-panel px-3.5 text-sm font-medium text-text hover:bg-panel2"
+            >
+              Focus timer
+            </button>
+            <Link
+              href="/production"
+              className="kk-ribbon-btn inline-flex min-h-10 items-center rounded-[10px] px-4 text-sm font-semibold"
+            >
+              Open Projects
+            </Link>
+          </div>
+        </header>
+
+        {/* 4-Stage Kemokem Ribbon Journey Bar */}
+        <section aria-label="Creator workflow stages" className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+          <Link href="/content" data-stage="create" className="kk-journey-card flex flex-col gap-1.5 p-4">
+            <div className="flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-[0.06em] text-[color:var(--sc-text)]">
+                <span className="kk-stage-dot" aria-hidden />
+                Create
+              </span>
+              <span className="rounded-full bg-panel2 px-2 py-0.5 text-[10px] font-semibold text-muted">
+                Step 1
+              </span>
+            </div>
+            <div className="text-2xl font-bold tabular-nums text-text">
+              {data ? data.counts.openActions : '…'}
+            </div>
+            <p className="text-xs text-muted">open actions &amp; sparks to shape</p>
+            <span className="mt-auto pt-1 text-xs font-semibold text-[color:var(--sc-text)]">
+              Open Ideas →
+            </span>
+          </Link>
+
+          <Link href="/production" data-stage="produce" className="kk-journey-card flex flex-col gap-1.5 p-4">
+            <div className="flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-[0.06em] text-[color:var(--sc-text)]">
+                <span className="kk-stage-dot" aria-hidden />
+                Produce
+              </span>
+              <span className="rounded-full bg-panel2 px-2 py-0.5 text-[10px] font-semibold text-muted">
+                Step 2
+              </span>
+            </div>
+            <div className="text-2xl font-bold tabular-nums text-text">{data ? activeCount : '…'}</div>
+            <p className="text-xs text-muted">
+              active projects · {data ? data.decisions.length : 0} waiting review
+            </p>
+            <span className="mt-auto pt-1 text-xs font-semibold text-[color:var(--sc-text)]">
+              Open Projects →
+            </span>
+          </Link>
+
+          <Link href="/publishing" data-stage="publish" className="kk-journey-card flex flex-col gap-1.5 p-4">
+            <div className="flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-[0.06em] text-[color:var(--sc-text)]">
+                <span className="kk-stage-dot" aria-hidden />
+                Publish
+              </span>
+              <span className="rounded-full bg-panel2 px-2 py-0.5 text-[10px] font-semibold text-muted">
+                Step 3
+              </span>
+            </div>
+            <div className="text-2xl font-bold tabular-nums text-text">
+              {data ? data.counts.scheduledToday : '…'}
+            </div>
+            <p className="text-xs text-muted">scheduled today · {data?.posts.length ?? 0} queued next</p>
+            <span className="mt-auto pt-1 text-xs font-semibold text-[color:var(--sc-text)]">
+              Open Publishing →
+            </span>
+          </Link>
+
+          <Link
+            href="/collaborations"
+            data-stage="grow"
+            className="kk-journey-card flex flex-col gap-1.5 p-4"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-[0.06em] text-[color:var(--sc-text)]">
+                <span className="kk-stage-dot" aria-hidden />
+                Grow
+              </span>
+              <span className="rounded-full bg-panel2 px-2 py-0.5 text-[10px] font-semibold text-muted">
+                Step 4
+              </span>
+            </div>
+            <div className="text-2xl font-bold tabular-nums text-text">{data ? moneySummary : '…'}</div>
+            <p className="text-xs text-muted">deals, invoices &amp; platform analytics</p>
+            <span className="mt-auto pt-1 text-xs font-semibold text-[color:var(--sc-text)]">
+              Open Deals &amp; Invoices →
+            </span>
+          </Link>
+        </section>
+
+        {/* Guided "Do This Next" Stepper Card */}
+        {current ? (
+          <section
+            data-stage={current.stage}
+            className="kk-next-hero grid items-center gap-4 p-5 md:grid-cols-[1fr_auto] md:p-6"
+          >
+            <div>
+              <div className="mb-2 flex flex-wrap items-center gap-2.5">
+                <span className="kk-stage-crumb">
+                  <span className="kk-stage-dot" aria-hidden />
+                  Do this next · {safeIdx + 1} of {queueItems.length}
+                </span>
+                <div className="flex items-center gap-1.5">
+                  {queueItems.map((_, idx) => (
+                    <button
+                      key={idx}
+                      type="button"
+                      aria-label={`Priority item ${idx + 1}`}
+                      onClick={() => setNextIdx(idx)}
+                      className={`h-1.5 rounded-full transition-all ${
+                        idx === safeIdx ? 'w-5 bg-[color:var(--sc)]' : 'w-1.5 bg-[color:var(--border-strong)]'
+                      }`}
+                    />
+                  ))}
+                </div>
+              </div>
+              <h2 className="text-xl font-bold tracking-[-0.02em] text-text">{current.title}</h2>
+              <p className="mt-1 max-w-2xl text-sm text-muted">{current.why}</p>
+            </div>
+            <div className="flex flex-col items-start gap-2 md:items-end">
+              <Link
+                href={current.href}
+                className="inline-flex min-h-10 items-center rounded-[10px] bg-[color:var(--sc)] px-4 text-sm font-semibold text-white shadow-sm hover:opacity-92"
+              >
+                {current.cta} →
+              </Link>
+              {queueItems.length > 1 ? (
+                <div className="flex items-center gap-2 text-xs font-medium text-muted">
+                  <button
+                    type="button"
+                    className="rounded px-2 py-1 hover:bg-panel2 hover:text-text"
+                    onClick={() => setNextIdx((safeIdx - 1 + queueItems.length) % queueItems.length)}
+                  >
+                    ← Prev
+                  </button>
+                  <button
+                    type="button"
+                    className="rounded px-2 py-1 hover:bg-panel2 hover:text-text"
+                    onClick={() => setNextIdx((safeIdx + 1) % queueItems.length)}
+                  >
+                    Skip →
+                  </button>
+                </div>
+              ) : null}
+            </div>
+          </section>
+        ) : board.error ? (
+          <div className="rounded-xl border border-bad/40 bg-bad/10 p-4 text-sm text-bad">
+            {board.error.message}
+          </div>
+        ) : null}
+
+        {/* Optional workspace cover photo strip (preserves real uploaded cover & editing) */}
+        {data?.hasCover ? (
+          <section className="relative h-40 overflow-hidden rounded-2xl border border-border bg-panel md:h-48">
+            <img alt="" src={coverSrc} className="size-full object-cover object-center" />
+            <div className="absolute inset-0 bg-gradient-to-t from-black/55 via-black/15 to-transparent" />
+            <div className="absolute right-3 bottom-3 z-20 flex items-center gap-2">
+              <button
+                type="button"
+                className="inline-flex min-h-9 items-center gap-1.5 rounded-full bg-white/95 px-3 text-xs font-semibold text-[#12203b] shadow"
+                onClick={() => photoFile.current?.click()}
+              >
+                <Pencil className="size-3.5" /> Change cover
+              </button>
+            </div>
+            <input
+              ref={photoFile}
+              type="file"
+              accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp"
+              className="sr-only"
+              disabled={coverBusy}
+              onChange={async (e) => {
+                const file = e.target.files?.[0];
+                e.target.value = '';
+                if (!file) return;
+                try {
+                  setEditor({ source: await blobToDataUrl(file) });
+                } catch (err) {
+                  toast.error(err);
+                }
+              }}
+            />
+          </section>
+        ) : null}
+
+        <MachineOverview enabled={me.data?.user?.role === 'OWNER'} />
+        <ProductionRuns enabled={me.data?.user?.role === 'OWNER'} compact />
+
+        <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1.45fr)_minmax(18rem,1fr)]">
+          <div className="space-y-5">
+            <RibbonPanel
+              title="Continue where you left off"
+              stage="produce"
+              href="/production"
+              link="All projects →"
+            >
+              <div className="mb-3 flex gap-2">
+                {(['progress', 'recent', 'all'] as const).map((tab) => (
+                  <button
+                    key={tab}
+                    type="button"
+                    className={`min-h-8 rounded-full px-3 text-xs font-semibold ${
+                      projectTab === tab
+                        ? 'bg-[color:var(--stage-produce)] text-white'
+                        : 'border border-border bg-panel text-muted hover:text-text'
+                    }`}
+                    onClick={() => setProjectTab(tab)}
+                  >
+                    {tab === 'progress' ? 'In progress' : tab === 'recent' ? 'Recent' : 'All'}
+                  </button>
+                ))}
+              </div>
+              <div className="grid gap-3 sm:grid-cols-2">
+                {projects.slice(0, 4).map((project) => {
+                  const file = coverId(project.tags);
+                  const ratio = project.scenes ? Math.round((project.done / project.scenes) * 100) : null;
+                  return (
+                    <article
+                      key={project.id}
+                      className="group overflow-hidden rounded-xl border border-border bg-panel transition hover:border-[color:var(--stage-produce-border)]"
+                    >
+                      <Link href={`/production/${project.id}`} className="block">
+                        {file ? (
+                          <img
+                            alt=""
+                            src={`/api/v1/files/${file}/preview`}
+                            className="h-32 w-full object-cover transition group-hover:scale-[1.02]"
+                          />
+                        ) : (
+                          <div className="flex h-32 items-end bg-gradient-to-br from-[#123267] via-[#7025bb] to-[#df2c91] p-3 text-xs font-semibold uppercase tracking-wider text-white/95">
+                            {project.stage.replace(/_/g, ' ')}
+                          </div>
+                        )}
+                      </Link>
+                      <div className="p-3">
+                        <h3 className="truncate font-semibold text-text">{project.title}</h3>
+                        <p className="mt-0.5 text-xs text-muted">
+                          {project.type.replace(/_/g, ' ').toLowerCase()} ·{' '}
+                          {project.stage.replace(/_/g, ' ').toLowerCase()}
+                        </p>
+                        {ratio != null ? (
+                          <div className="mt-2 space-y-1">
+                            <div className="h-1.5 overflow-hidden rounded-full bg-panel2">
+                              <div
+                                className="h-full rounded-full bg-[color:var(--stage-produce)]"
+                                style={{ width: `${ratio}%` }}
+                              />
+                            </div>
+                            <p className="text-[11px] tabular-nums text-muted">
+                              {project.done} of {project.scenes} clips selected
+                            </p>
+                          </div>
+                        ) : null}
+                        <div className="mt-2.5 flex items-center gap-3 text-xs font-semibold">
+                          <Link
+                            href={`/production/${project.id}`}
+                            className="text-[color:var(--stage-produce-text)] hover:underline"
+                          >
+                            Continue →
+                          </Link>
+                          <Link
+                            href={`/library?q=${encodeURIComponent(project.title)}`}
+                            className="text-muted hover:text-text"
+                          >
+                            Assets
+                          </Link>
+                        </div>
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+              {projects.length === 0 ? <p className="text-sm text-muted">No project in this list.</p> : null}
+            </RibbonPanel>
+
+            <RibbonPanel
+              title="This week on calendar"
+              stage="publish"
+              href="/calendar"
+              link="Open calendar →"
+            >
+              <div className="grid grid-cols-7 gap-1.5">
+                {week.map((date) => {
+                  const on = date === (selected || data?.today);
+                  const count = marks.get(date) ?? 0;
+                  return (
+                    <button
+                      key={date}
+                      type="button"
+                      className={`min-h-14 rounded-xl px-1 py-2 text-center text-xs font-semibold tabular-nums transition ${
+                        on
+                          ? 'bg-[color:var(--stage-publish)] text-white shadow-sm'
+                          : 'bg-panel2 text-text hover:bg-[color:var(--stage-publish-soft)]'
+                      }`}
+                      onClick={() => setDay(date)}
+                    >
+                      <span className="block">{date.slice(8)}</span>
+                      {count ? (
+                        <span
+                          className={`mx-auto mt-1 block size-1.5 rounded-full ${
+                            on ? 'bg-white' : 'bg-[color:var(--stage-publish)]'
+                          }`}
+                        />
+                      ) : null}
+                    </button>
+                  );
+                })}
+              </div>
+              <ul className="mt-3 space-y-1 text-sm">
+                {selectedItems.length === 0 ? (
+                  <li className="text-muted">Nothing scheduled on {selected}.</li>
+                ) : null}
+                {selectedItems.slice(0, 4).map((item) => (
+                  <li key={item.id} className="truncate font-medium">
+                    {item.title || 'Untitled'}
+                  </li>
+                ))}
+              </ul>
+            </RibbonPanel>
+          </div>
+
+          <div className="space-y-5">
+            <RibbonPanel title="My tasks" stage="home" href="/today" link={`${done} of ${open + done} done`}>
+              <div className="mb-3 h-1.5 overflow-hidden rounded-full bg-panel2">
+                <div className="h-full rounded-full bg-ok" style={{ width: `${progress}%` }} />
+              </div>
+              <ul className="space-y-2.5">
+                {tasks.map((task) => (
+                  <li key={task.id} className="flex items-start gap-2.5">
+                    <button
+                      type="button"
+                      className="mt-0.5 size-5 shrink-0 rounded-md border border-[color:var(--border-strong)] hover:border-[color:var(--stage-produce)]"
+                      aria-label={`Complete ${task.title}`}
+                      onClick={() => void complete(task.id)}
+                    />
+                    <span className="min-w-0">
+                      <Link
+                        href={task.deepLink || `/today?action=${task.id}`}
+                        className="text-sm font-medium hover:underline"
+                      >
+                        {task.title}
+                      </Link>
+                      <span className="block text-xs text-muted">
+                        {task.reason || task.priority}
+                        {task.dueAt ? ` · ${when(task.dueAt, tz)}` : ''}
+                      </span>
+                    </span>
+                  </li>
+                ))}
+                {tasks.length === 0 ? (
+                  <li className="text-sm text-muted">No open task in the queue.</li>
+                ) : null}
+              </ul>
+            </RibbonPanel>
+
+            <RibbonPanel title="Publishing next" stage="publish" href="/publishing" link="Publishing →">
+              <ul className="divide-y divide-border">
+                {(data?.posts ?? []).map((item) => (
+                  <li key={item.id} className="flex items-center gap-2.5 py-2.5">
+                    <PlatformLogo platform={item.provider === 'manual' ? 'youtube' : item.provider} />
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-sm font-medium">
+                        {item.title || 'Untitled post'}
+                      </span>
+                      <span className="block text-xs text-muted">
+                        {platformLabel(item.provider)}
+                        {item.handle ? ` · ${item.handle}` : ''} · {when(item.plannedAt, tz)}
+                      </span>
+                    </span>
+                    <span className="rounded-full bg-[color:var(--stage-publish-soft)] px-2 py-0.5 text-[11px] font-semibold text-[color:var(--stage-publish-text)]">
+                      {item.state === 'FAILED'
+                        ? 'Failed'
+                        : item.state === 'READY'
+                          ? 'Ready'
+                          : item.state === 'SCHEDULED'
+                            ? 'Scheduled'
+                            : 'Planned'}
+                    </span>
+                  </li>
+                ))}
+                {(data?.posts.length ?? 0) === 0 ? (
+                  <li className="py-2 text-sm text-muted">No upcoming post is scheduled.</li>
+                ) : null}
+              </ul>
+            </RibbonPanel>
+
+            <RibbonPanel title="Growth & revenue" stage="grow" href="/collaborations" link="Deals →">
+              {(data?.metrics.length ?? 0) > 0 ? (
+                <ul className="mb-3 space-y-1.5 text-sm">
+                  {data?.metrics.slice(0, 3).map((metric) => (
+                    <li
+                      key={`${metric.platform}-${metric.metric}`}
+                      className="flex items-center justify-between gap-2"
+                    >
+                      <span className="text-muted">
+                        {platformLabel(metric.platform)} · {metric.metric.replace(/_/g, ' ')}
+                      </span>
+                      <span className="font-semibold tabular-nums">
+                        {metric.value != null ? Number(metric.value).toLocaleString() : '—'}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+              <ul className="divide-y divide-border text-sm">
+                {data?.invoices.map((invoice) => (
+                  <li key={invoice.id} className="py-2">
+                    <Link
+                      href={`/collaborations/invoices/${invoice.id}`}
+                      className="font-semibold hover:underline"
+                    >
+                      Invoice {invoice.invoiceNo}
+                    </Link>
+                    <p className="text-xs text-bad">
+                      Overdue · {money(invoice.amountMinor, invoice.currency)}
+                    </p>
+                  </li>
+                ))}
+                {data?.leads.map((lead) => (
+                  <li key={lead.id} className="py-2">
+                    <Link
+                      href={`/collaborations/threads/${lead.id}`}
+                      className="font-semibold hover:underline"
+                    >
+                      {lead.subject || 'Possible collaboration'}
+                    </Link>
+                    <p className="text-xs text-muted">Inquiry waiting for review</p>
+                  </li>
+                ))}
+              </ul>
+            </RibbonPanel>
+          </div>
+        </div>
+
+        <BannerEditor
+          source={editor?.source ?? null}
+          busy={coverBusy}
+          onClose={() => setEditor(null)}
+          onSave={async (banner) => {
+            if (!editor) return;
+            setCoverBusy(true);
+            try {
+              await post('/today/cover', {
+                mime: 'image/jpeg',
+                data: banner,
+                source: editor.source,
+                brandId: workspaceId,
+              });
+              setCoverTick(Date.now());
+              setEditor(null);
+              await refresh('/today/board');
+              toast.ok('Banner saved.');
+            } catch (err) {
+              toast.error(err);
+            } finally {
+              setCoverBusy(false);
+            }
+          }}
+        />
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-4 pb-10">
@@ -748,6 +1279,38 @@ function Panel({
       <div className="mb-2 flex items-center justify-between gap-2">
         <h2 className="font-semibold">{title}</h2>
         <Link href={href} className="text-xs font-semibold text-[#267965]">
+          {link}
+        </Link>
+      </div>
+      {children}
+    </section>
+  );
+}
+
+function RibbonPanel({
+  title,
+  stage,
+  href,
+  link,
+  children,
+}: {
+  title: string;
+  stage: string;
+  href: string;
+  link: string;
+  children: ReactNode;
+}) {
+  return (
+    <section
+      data-stage={stage}
+      className="rounded-2xl border border-border bg-panel p-4 shadow-[0_1px_2px_rgba(18,32,59,0.03)]"
+    >
+      <div className="mb-3 flex items-center justify-between gap-2 border-b border-border pb-2.5">
+        <h2 className="flex items-center gap-2 text-sm font-semibold text-text">
+          <span className="kk-stage-dot" aria-hidden />
+          {title}
+        </h2>
+        <Link href={href} className="text-xs font-semibold text-[color:var(--sc-text)] hover:underline">
           {link}
         </Link>
       </div>

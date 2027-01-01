@@ -48,6 +48,15 @@ describe('Shell session states', () => {
     me.data = undefined;
     me.error = undefined;
     me.isLoading = true;
+    Object.defineProperty(window, 'localStorage', {
+      configurable: true,
+      value: {
+        getItem: () => null,
+        setItem() {},
+        removeItem() {},
+        clear() {},
+      },
+    });
     Object.defineProperty(window, 'matchMedia', {
       configurable: true,
       value: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
@@ -58,6 +67,7 @@ describe('Shell session states', () => {
   });
 
   afterEach(() => {
+    delete process.env.NEXT_PUBLIC_CREATOROS_UX_RIBBON;
     act(() => root.unmount());
     host.remove();
   });
@@ -105,5 +115,28 @@ describe('Shell session states', () => {
     show();
     expect(host.textContent).toContain('Checking your session');
     expect(host.textContent).not.toContain('Workspace body');
+  });
+
+  it('renders the parallel Ribbon UX 4-stage navigation when enabled', () => {
+    process.env.NEXT_PUBLIC_CREATOROS_UX_V5 = '0';
+    process.env.NEXT_PUBLIC_CREATOROS_UX_RIBBON = '1';
+    me.isLoading = false;
+    me.data = session;
+    show();
+    expect(host.textContent).toContain('Create');
+    expect(host.textContent).toContain('Produce');
+    expect(host.textContent).toContain('Publish');
+    expect(host.textContent).toContain('Grow');
+    expect(host.textContent).toContain('System & Setup');
+    expect(host.textContent).toContain('Ribbon Preview');
+    // Collapsible System & Setup stays collapsed on Home until clicked
+    expect(host.textContent).not.toContain('Storage & Devices');
+    const toggle = Array.from(host.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('System & Setup'),
+    ) as HTMLButtonElement;
+    act(() => toggle.click());
+    expect(host.textContent).toContain('Storage & Devices');
+    expect(host.textContent).toContain('Integrations');
+    expect(host.textContent).toContain('Settings');
   });
 });

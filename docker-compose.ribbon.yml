@@ -1,0 +1,64 @@
+# Standalone parallel deployment for Kemokem Ribbon UX — NO merge to `main` required.
+# Runs as its own Compose project (`creatoros-ribbon`), attaches read-through to the live
+# `creatoros_default` network (`api:4000`), and never touches or restarts the live `creatoros` stack.
+#
+# Start from a separate worktree on guardobox:
+#   docker compose -f docker-compose.ribbon.yml up -d --build
+#
+# Stop & remove cleanly:
+#   docker compose -f docker-compose.ribbon.yml down
+
+name: creatoros-ribbon
+
+services:
+  web-ribbon:
+    build:
+      context: .
+      dockerfile: infra/docker/Dockerfile
+      target: web
+      args:
+        NEXT_PUBLIC_CREATOROS_UX_V5: '0'
+        NEXT_PUBLIC_CREATOROS_UX_RIBBON: '1'
+    image: creatoros/web-ribbon:local
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      HOSTNAME: 0.0.0.0
+      PORT: '3000'
+      API_INTERNAL_URL: http://api:4000
+    networks:
+      - creatoros_default
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://127.0.0.1:3000/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    deploy:
+      resources:
+        limits: { memory: 512m }
+
+  caddy-ribbon:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - '127.0.0.1:${RIBBON_HTTP_PORT:-8088}:80'
+    volumes:
+      - ./infra/docker/Caddyfile.ribbon:/etc/caddy/Caddyfile:ro
+    networks:
+      - creatoros_default
+    depends_on:
+      web-ribbon: { condition: service_healthy }
+    deploy:
+      resources:
+        limits: { memory: 128m }
+
+networks:
+  creatoros_default:
+    external: true

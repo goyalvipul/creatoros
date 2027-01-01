@@ -25,7 +25,10 @@ test('quotaAllowsClaim blocks when percentages are missing or below floor', () =
   assert.equal(quotaAllowsClaim({ fiveHourRemainingPct: 94, weeklyRemainingPct: 82 }, 10, 5).allowed, true);
   assert.equal(quotaAllowsClaim({ fiveHourRemainingPct: 8, weeklyRemainingPct: 82 }, 10, 5).allowed, false);
   assert.equal(quotaAllowsClaim({ fiveHourRemainingPct: 94, weeklyRemainingPct: 3 }, 10, 5).allowed, false);
-  assert.equal(quotaAllowsClaim({ fiveHourRemainingPct: null, weeklyRemainingPct: 82 }, 10, 5).allowed, false);
+  assert.equal(
+    quotaAllowsClaim({ fiveHourRemainingPct: null, weeklyRemainingPct: 82 }, 10, 5).allowed,
+    false,
+  );
 });
 
 test('assertOveragesDisabledInSettings rejects useG1Credits: true and invalid JSON', () => {

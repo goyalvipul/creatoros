@@ -4,7 +4,7 @@ KemoKem renders H3 videos using `Minimax-h3_Singularity_ref2va_v1.3` with the `q
 
 ## 1. Core H3 Prompting Principles
 
-1. **Concrete physical motion over abstract adjectives:** Describe exact body mechanics, weight transfer, limb paths, and contact surfaces (e.g., *"presses upward through planted palms, raises hips, steps right foot forward flat on black rubber tiles"* rather than *"moves energetically"*).
+1. **Concrete physical motion over abstract adjectives:** Describe exact body mechanics, weight transfer, limb paths, and contact surfaces (e.g., _"presses upward through planted palms, raises hips, steps right foot forward flat on black rubber tiles"_ rather than _"moves energetically"_).
 2. **Boundary-to-boundary pose chaining:** For consecutive `context` segments, `segment[i].endingPose` must flow naturally into `segment[i+1].startingPose`. At segment joins, keep the camera axis, lighting, and room geometry identical so motion continues without teleporting.
 3. **Repeat wardrobe & environment anchors per segment:** H3 evaluates each segment prompt independently with context conditioning — restate key wardrobe items, accessories, footwear, equipment, and background fixtures concisely in each segment so details do not drift.
 4. **1× real-time cadence & grounded physics:** Specify real-time pacing (`1×`), plausible support, and solid object contact (feet flat, hands gripping bar/floor, no floating props or extra limbs).
@@ -19,7 +19,7 @@ KemoKem renders H3 videos using `Minimax-h3_Singularity_ref2va_v1.3` with the `q
 ## 2. Field-by-Field Standards (`PRODUCTION_PLANNING`)
 
 - **`styleBrief`:** State that the source/style reference controls ONLY framing, room layout, wardrobe, movement, and observed expressions, while the saved canonical creator portrait controls identity, hair, proportions, and tattoos.
-- **`imagePrompt`:** Describe **one coherent photoreal still** at the opening frame (`0s` / `sourceStartSec`): exact aspect ratio, camera viewpoint/crop, starting pose, empty/occupied hand contact, wardrobe, props, and lighting. End with: *"Use the saved <Creator> reference exclusively for facial structure, hair type, proportions and identifying marks that are naturally visible. One performer in one coherent still."*
+- **`imagePrompt`:** Describe **one coherent photoreal still** at the opening frame (`0s` / `sourceStartSec`): exact aspect ratio, camera viewpoint/crop, starting pose, empty/occupied hand contact, wardrobe, props, and lighting. End with: _"Use the saved <Creator> reference exclusively for facial structure, hair type, proportions and identifying marks that are naturally visible. One performer in one coherent still."_
 - **`masterPrompt`:** Treat segments as one continuous shot (or specify clean `shot` cuts). Lock canonical creator, natural hair texture, wardrobe, fixtures, lighting, `1×` real-time cadence, grounded contacts, and negative constraints (no extra people, props, overlays, or unrequested dialogue/music).
 - **Each `segment`:**
   - `continuity`: `"context"` for continuous motion, `"shot"` only for intentional cuts.

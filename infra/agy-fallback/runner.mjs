@@ -61,7 +61,8 @@ export function assertOveragesDisabledInSettings(settingsRaw) {
   if (parsed?.useG1Credits === true) {
     return {
       ok: false,
-      reason: 'AI credit overages are enabled (useG1Credits: true) in ~/.gemini/antigravity-cli/settings.json. Set it to false first.',
+      reason:
+        'AI credit overages are enabled (useG1Credits: true) in ~/.gemini/antigravity-cli/settings.json. Set it to false first.',
     };
   }
   return { ok: true, explicitFalse: parsed?.useG1Credits === false };
@@ -69,7 +70,8 @@ export function assertOveragesDisabledInSettings(settingsRaw) {
 
 export function detectImageMime(buffer) {
   if (!Buffer.isBuffer(buffer) || buffer.length < 12) return null;
-  if (buffer[0] === 0x89 && buffer[1] === 0x50 && buffer[2] === 0x4e && buffer[3] === 0x47) return 'image/png';
+  if (buffer[0] === 0x89 && buffer[1] === 0x50 && buffer[2] === 0x4e && buffer[3] === 0x47)
+    return 'image/png';
   if (buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) return 'image/jpeg';
   if (
     buffer.subarray(0, 4).toString('ascii') === 'RIFF' &&
@@ -232,7 +234,9 @@ async function stageTaskMedia(cfg, taskId, claimToken, task, tempDir) {
   let framesMeta = null;
   const needsFrames =
     input.taskType === 'VIDEO_REVIEW' ||
-    (input.taskType === 'SEO_GENERATION' && Array.isArray(input.frameSeconds) && input.frameSeconds.length > 0) ||
+    (input.taskType === 'SEO_GENERATION' &&
+      Array.isArray(input.frameSeconds) &&
+      input.frameSeconds.length > 0) ||
     (input.taskType === 'PRODUCTION_PLANNING' && Boolean(input.referenceInputId)) ||
     (input.taskType === 'IMAGE_GENERATION' && Boolean(input.videoEvidence));
 
@@ -243,11 +247,7 @@ async function stageTaskMedia(cfg, taskId, claimToken, task, tempDir) {
       timeoutMs: 90_000,
     });
     const frameFiles = [];
-    const list = Array.isArray(data?.frames)
-      ? data.frames
-      : Array.isArray(data?.sheets)
-        ? data.sheets
-        : [];
+    const list = Array.isArray(data?.frames) ? data.frames : Array.isArray(data?.sheets) ? data.sheets : [];
     for (const [i, item] of list.entries()) {
       if (!item?.base64) continue;
       const slot = item.actualSecond ?? item.second ?? item.startSecond ?? i;
@@ -370,12 +370,7 @@ async function handleImageGeneration(cfg, taskId, claimToken, task, staged, temp
         tattoosPreservedOrPhysicallyCovered: { type: 'boolean' },
         evidence: { type: 'string' },
       },
-      required: [
-        'savedPath',
-        'faceMatchesCanonical',
-        'tattoosPreservedOrPhysicallyCovered',
-        'evidence',
-      ],
+      required: ['savedPath', 'faceMatchesCanonical', 'tattoosPreservedOrPhysicallyCovered', 'evidence'],
       additionalProperties: false,
     }),
     { mode: 0o600 },

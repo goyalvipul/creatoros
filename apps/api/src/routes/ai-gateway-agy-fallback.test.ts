@@ -11,8 +11,15 @@ const VALID_ORG = '11111111-1111-4111-8111-111111111111';
 describe('agy fallback config and auth guards', () => {
   it('stays disabled when token or org ID is missing or invalid', () => {
     expect(readAgyFallbackConfig({})).toBeNull();
-    expect(readAgyFallbackConfig({ KEMOKEM_AGY_FALLBACK_TOKEN: 'short', KEMOKEM_AGY_FALLBACK_ORG_ID: VALID_ORG })).toBeNull();
-    expect(readAgyFallbackConfig({ KEMOKEM_AGY_FALLBACK_TOKEN: VALID_TOKEN, KEMOKEM_AGY_FALLBACK_ORG_ID: 'not-a-uuid' })).toBeNull();
+    expect(
+      readAgyFallbackConfig({ KEMOKEM_AGY_FALLBACK_TOKEN: 'short', KEMOKEM_AGY_FALLBACK_ORG_ID: VALID_ORG }),
+    ).toBeNull();
+    expect(
+      readAgyFallbackConfig({
+        KEMOKEM_AGY_FALLBACK_TOKEN: VALID_TOKEN,
+        KEMOKEM_AGY_FALLBACK_ORG_ID: 'not-a-uuid',
+      }),
+    ).toBeNull();
   });
 
   it('parses valid config and clamps fallback delay safely', () => {

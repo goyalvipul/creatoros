@@ -82,7 +82,10 @@ const uploadImageBody = z
     claimToken: z.string().regex(/^[a-f0-9]{64}$/),
     fileName: z.string().min(1).max(120),
     mime: z.enum(['image/png', 'image/jpeg', 'image/webp']),
-    base64: z.string().min(16).max(Math.ceil((15 * 1024 * 1024 * 4) / 3) + 16),
+    base64: z
+      .string()
+      .min(16)
+      .max(Math.ceil((15 * 1024 * 1024 * 4) / 3) + 16),
   })
   .strict();
 
@@ -282,13 +285,9 @@ export function registerAgyFallback(
     `);
     const claimed = await claimAgentTask(auth, principal, id, body.claimToken);
     if (claimed.claimed) {
-      await progressAgentTask(
-        auth,
-        principal,
-        id,
-        body.claimToken,
-        'Gemini (agy) claimed task',
-      ).catch(() => undefined);
+      await progressAgentTask(auth, principal, id, body.claimToken, 'Gemini (agy) claimed task').catch(
+        () => undefined,
+      );
     }
     return envelope(req, claimed);
   });
@@ -470,11 +469,13 @@ export function registerAgyFallback(
         return envelope(req, { uploadRequestId: uploadId, fileId: output.fileId, output });
       } catch (error) {
         await auth.ctx.db
-          .execute(sql`
+          .execute(
+            sql`
             update ai_gateway_requests
             set result = result || ${JSON.stringify({ uploadState: 'UNCERTAIN', message: 'Fallback image upload failed; inspect library before retrying.' })}::jsonb
             where id = ${uploadId} and org_id = ${auth.ctx.orgId}
-          `)
+          `,
+          )
           .catch(() => undefined);
         throw error;
       }
@@ -495,7 +496,10 @@ export function registerAgyFallback(
         'VALIDATION_ERROR',
       );
     const { auth, principal } = await taskAuth(config, id, req);
-    return envelope(req, await finishAgentTask(auth, principal, id, parsed.data.claimToken, parsed.data.result));
+    return envelope(
+      req,
+      await finishAgentTask(auth, principal, id, parsed.data.claimToken, parsed.data.result),
+    );
   });
 
   app.post(prefix + '/tasks/:id/fail', { bodyLimit: 16 * 1024, config: { rateLimit } }, async (req) => {

@@ -49,7 +49,7 @@ import { notifyGenerationReady } from './notifications';
 import { requestH3OutputScan } from './h3-output-scan';
 import { findH3ShotOutput, stitchH3Shots, uploadH3ContextFrame, type H3ShotOutput } from './h3-shot-assembly';
 import { assertRunSubmission, runEvent, setAutomatedProjectStage } from './production-run';
-import { AppError, badRequest, type Ctx, type ServiceEnv } from './types';
+import { AppError, badRequest, conflict, type Ctx, type ServiceEnv } from './types';
 
 const PROVIDER = 'comfyui-h3';
 const WORKFLOW = 'MINIMAX H3 Motion Context FINAL API.json';
@@ -1624,6 +1624,96 @@ async function stillQueued(baseUrl: string, promptId: string) {
   } catch {
     return true;
   }
+}
+
+/** Inspect a previously submitted short-shot job without submitting work. */
+export async function inspectSavedH3ShotForRecovery(ctx: Ctx, jobId: string) {
+  const [job] = rowsOf<
+    H3Job & { status: string; error: string | null; baseUrl: string; workerEnabled: boolean }
+  >(
+    await ctx.db
+      .execute(sql`select j.id,j.org_id as "orgId",j.prompt_id as "promptId",j.settings,j.started_at as "startedAt",j.status,j.error,
+      w.base_url as "baseUrl",w.enabled as "workerEnabled"
+      from generation_jobs j join gpu_workers w on w.id::text=j.settings->>'workerId' and w.org_id=j.org_id
+      where j.id=${jobId} and j.org_id=${ctx.orgId} and j.provider=${PROVIDER}`),
+  );
+  const state = job?.settings.segmentExecution;
+  const segments = job?.settings.segments;
+  if (
+    !job ||
+    job.status !== 'FAILED' ||
+    !job.workerEnabled ||
+    !job.promptId ||
+    !state ||
+    !Array.isArray(segments) ||
+    !Array.isArray(state.completed) ||
+    !Array.isArray(state.built) ||
+    job.settings.cancelRequested ||
+    job.settings.segmentDispatch !== true ||
+    !(job.error ?? '').startsWith('Shot 1 has no MP4.') ||
+    state.index !== 0 ||
+    state.completed.length !== 0 ||
+    state.index >= state.built.length ||
+    state.built.length !== segments.length ||
+    state.built.length < 2 ||
+    state.built.length > 8
+  )
+    throw conflict('This render does not have a safely recoverable short-shot checkpoint.');
+  if (await stillQueued(job.baseUrl, job.promptId))
+    throw conflict('The original ComfyUI prompt is still running, queued, or cannot be checked.');
+  const history = await loadHistory(job.baseUrl, job.promptId);
+  const output =
+    history?.status !== 'error' && history?.completed ? findH3ShotOutput(history.outputs) : undefined;
+  if (!output) throw conflict('The original finished MP4 is unavailable in ComfyUI history.');
+  const outputUrl = new URL('/view', job.baseUrl);
+  outputUrl.searchParams.set('filename', output.filename);
+  outputUrl.searchParams.set('subfolder', output.subfolder);
+  outputUrl.searchParams.set('type', output.type);
+  const outputResponse = await fetch(outputUrl, {
+    headers: { Range: 'bytes=0-0' },
+    redirect: 'error',
+    signal: AbortSignal.timeout(15000),
+  });
+  if (!outputResponse.ok || !outputResponse.headers.get('content-type')?.toLowerCase().startsWith('video/')) {
+    await outputResponse.body?.cancel().catch(() => {});
+    throw conflict('The saved short-shot MP4 is unavailable on the GPU worker.');
+  }
+  await outputResponse.body?.cancel().catch(() => {});
+  const verified: { fileId: string; sha256: string }[] = [];
+  for (let i = 0; i < segments.length; i++) {
+    const images = segments[i]?.images ?? [];
+    const copies = state.built[i]?.images ?? [];
+    if (!images.length || images.length !== copies.length)
+      throw conflict('The saved image references cannot be reconciled.');
+    for (let n = 0; n < images.length; n++) {
+      const fileId = images[n]?.fileId;
+      const name = copies[n]?.name;
+      if (!fileId || !name) throw conflict('A saved image reference is missing its original indexed file.');
+      const original = await readAgentFileBytes(ctx.db, ctx.env, ctx.orgId, fileId, 20 * 1024 * 1024);
+      const view = new URL('/view', job.baseUrl);
+      view.searchParams.set('filename', name);
+      view.searchParams.set('type', 'input');
+      const response = await fetch(view, { redirect: 'error', signal: AbortSignal.timeout(30000) });
+      if (!response.ok) throw conflict('A previously submitted image is unavailable on the GPU worker.');
+      const declared = Number(response.headers.get('content-length') ?? 0);
+      if (declared > 20 * 1024 * 1024) {
+        await response.body?.cancel().catch(() => {});
+        throw conflict('A saved image exceeds the recovery size limit.');
+      }
+      const copy = Buffer.from(await response.arrayBuffer());
+      if (!copy.length || copy.length > 20 * 1024 * 1024 || !copy.equals(original.bytes))
+        throw conflict('A previously submitted image differs from its current indexed original.');
+      verified.push({ fileId, sha256: createHash('sha256').update(original.bytes).digest('hex') });
+    }
+  }
+  return {
+    jobId: job.id,
+    promptId: job.promptId,
+    settings: job.settings,
+    index: state.index,
+    output,
+    images: verified,
+  };
 }
 
 async function masterAudioForShortShots(db: Db, env: ServiceEnv, job: H3Job) {

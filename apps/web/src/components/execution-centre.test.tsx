@@ -145,6 +145,24 @@ describe('Execution centre interactions', () => {
     );
     expect(host.querySelector('video[src="/api/v1/files/masked/stream"]')).toBeNull();
   });
+  it('recovers the selected saved H3 shot only after owner confirmation', () => {
+    const board = {
+      ...data,
+      runGpuJobs: [
+        {
+          id: 'saved-job',
+          runId: blocked.id,
+          provider: 'comfyui-h3',
+          status: 'FAILED',
+          error: 'Shot 1 has no MP4. Previously completed shots remain saved.',
+        },
+      ],
+    } as Board;
+    act(() => root.render(<Harness board={board} />));
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    click('Use saved images · Continue render');
+    expect(perform).toHaveBeenCalledWith('/runs/blocked-run/recover-saved-h3-shot', { jobId: 'saved-job' });
+  });
   it('shows a blocked Telegram request before any run exists', () => {
     const board: Board = {
       ...data,

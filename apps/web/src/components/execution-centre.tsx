@@ -532,6 +532,31 @@ function RunDetail({
                 Rerun from start
               </Button>
             )}
+            {run.state === 'BLOCKED' &&
+              (data.runGpuJobs ?? [])
+                .filter(
+                  (job) =>
+                    job.runId === run.id &&
+                    job.provider === 'comfyui-h3' &&
+                    job.status === 'FAILED' &&
+                    (job.error ?? '').startsWith('Shot 1 has no MP4.'),
+                )
+                .map((job) => (
+                  <Button
+                    key={job.id}
+                    disabled={busy}
+                    onClick={() => {
+                      if (
+                        window.confirm(
+                          'Continue this render using the already reviewed images and the saved finished shot? Kemokem will verify the files before sending the remaining shots to the GPU.',
+                        )
+                      )
+                        void perform('/runs/' + run.id + '/recover-saved-h3-shot', { jobId: job.id });
+                    }}
+                  >
+                    Use saved images · Continue render
+                  </Button>
+                ))}
             {run.state === 'BLOCKED' && retryableTasks.length === 1 && (
               <Button
                 disabled={busy}

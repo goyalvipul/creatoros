@@ -45,6 +45,7 @@ import {
   startAgentRun,
   preflightAgentRun,
   controlAgentRun,
+  recoverAgentSavedH3Shot,
   retryAgentStage,
   decideAgentScene,
   getBlockedAgentScene,
@@ -1128,6 +1129,18 @@ export function registerAgentStudio(app: FastifyInstance, deps: AppDeps) {
     },
     async ({ ctx, params, body }) =>
       decideAgentScene(ctx, params.id, body.reviewTaskId, body.action, body.instructions, body.fingerprint),
+  );
+  route(
+    {
+      method: 'POST',
+      url: base + '/runs/:id/recover-saved-h3-shot',
+      tag: 'AI Gateway',
+      summary: 'Resume an H3 render from an existing verified shot and reviewed images',
+      role: 'OWNER',
+      params,
+      body: z.object({ jobId: z.uuid() }).strict(),
+    },
+    async ({ ctx, params, body }) => recoverAgentSavedH3Shot(ctx, params.id, body.jobId),
   );
   route(
     {

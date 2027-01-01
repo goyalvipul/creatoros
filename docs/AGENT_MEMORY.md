@@ -1,3 +1,5 @@
+> Saved H3 shot recovery: blocked Runs can verify previously submitted scene images and the first completed MP4, then continue the existing segmented job without regenerating images. Rebuild API, worker and web; no migration. Live rendering remains unverified.
+
 > Blocked Runs now places review actions beside matching scene evidence without a duplicate image. Historical reviews resolve from recorded tasks and owner acceptance is bound to the inspected image fingerprint. Unresolved reviews show an explicit status and reload action. Rebuild API, worker and web. No migration. Live acceptance remains unverified.
 
 > Runs now shows blocked scene decisions beside the selected run header. The selected run resolves its current review directly, independent of the recent-task list limit. Rebuild API and web. No migration is needed for this fix.

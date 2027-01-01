@@ -101,7 +101,8 @@ import {
   backlogDirection,
   type BacklogBrief,
 } from './content-backlog';
-import { productionPlanInputSchema, submitProductionPlan } from './production-plan';
+import { productionPlanInputSchema, submitProductionPlan, recoverProductionPlan } from './production-plan';
+import { inspectSavedH3ShotForRecovery } from './h3';
 import { generateLtx, ltxApiWorkflow, readWorkerQueue, listWorkerLoras } from './comfy';
 import { runEvent, runPrefs, controlProductionRun, setAutomatedProjectStage } from './production-run';
 import {
@@ -145,6 +146,7 @@ type Snapshot = {
   trigger?: { runId: string; state: string; detail: string | null };
   rerunOf?: string;
   sceneDecisions?: Record<string, SceneDecision>;
+  h3RecoveredJobId?: string;
   ownerDisposition?: {
     status: 'IMPERFECT' | 'ACCEPTED_FOR_PUBLISHING';
     jobId: string;
@@ -1614,7 +1616,24 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
   const sourceInstructions = backlog ? backlogDirection + '\n\n' : '';
   const node = c.graph?.find((n) => n.stage === key);
   const dependencies: Partial<Record<WorkflowStage, unknown>> = {};
-  for (const dep of node?.dependsOn ?? []) dependencies[dep] = await dependencyOutput(ctx, r, dep);
+  const recoveredPlan =
+    key === 'RENDER' &&
+    r.snapshot.h3RecoveredJobId &&
+    r.plan_id &&
+    !node?.condition &&
+    !node?.mappings?.length
+      ? rows(
+          await ctx.db
+            .execute(sql`select id from production_plans where id=${r.plan_id} and org_id=${ctx.orgId}
+        and job_id=${r.snapshot.h3RecoveredJobId} and project_id=${r.project_id}`),
+        ).length > 0
+      : false;
+  for (const dep of node?.dependsOn ?? []) {
+    // The existing render already captured and verified these images. Recovery
+    // never reparses the old image reviews after scanner metadata changes.
+    if (key === 'RENDER' && dep === 'IMAGE_GENERATION' && recoveredPlan) continue;
+    dependencies[dep] = await dependencyOutput(ctx, r, dep);
+  }
   if (node?.condition && !evaluateWorkflowCondition(node.condition, dependencies[node.condition.stage])) {
     if (prequeue) return;
     if (node.condition.onFalse === 'BLOCK') throw conflict('Workflow condition blocked ' + key + '.');
@@ -3061,6 +3080,104 @@ export async function controlAgentRun(ctx: Ctx, id: string, action: 'pause' | 'r
     );
     await audit(scoped, 'agent.run.' + action, { type: 'agent_run', id });
     return { id, state };
+  });
+}
+
+/** Owner recovery for a confirmed finished H3 shot that was not recognized as an MP4. */
+export async function recoverAgentSavedH3Shot(ctx: Ctx, runId: string, jobId: string) {
+  const [initial] = rows<Run>(
+    await ctx.db.execute(sql`select * from agent_runs
+    where id=${runId} and org_id=${ctx.orgId} and owner_id=${ctx.userId}`),
+  );
+  if (!initial || initial.state !== 'BLOCKED' || !initial.plan_id || !initial.production_run_id)
+    throw conflict('This run is not waiting for a recoverable H3 render.');
+  const cfg = agentConfigSchema.parse(initial.snapshot.config);
+  const node = cfg.graph?.find((entry) => entry.stage === 'RENDER');
+  if (
+    cfg.workflow !== 'H3_SHORT' ||
+    cfg.dag ||
+    workflowStages(cfg)[initial.stage] !== 'RENDER' ||
+    node?.condition ||
+    node?.mappings?.length
+  )
+    throw conflict('This workflow requires a separate recovery path.');
+  const [plan] = rows<{
+    job_id: string | null;
+    state: string;
+    review_stage: string | null;
+    lease: string | null;
+  }>(
+    await ctx.db.execute(sql`select job_id,state,payload->>'reviewStage' as review_stage,lease
+      from production_plans where id=${initial.plan_id} and org_id=${ctx.orgId} and run_id=${initial.production_run_id}`),
+  );
+  if (
+    !plan ||
+    plan.state !== 'REVIEW' ||
+    plan.review_stage !== 'WAIT_VIDEO' ||
+    plan.lease ||
+    plan.job_id !== jobId
+  )
+    throw conflict('This render is not awaiting recovery in the selected run.');
+  // Network reads are read-only and happen before any state changes. The saved
+  // worker image copies must still match their indexed originals byte-for-byte.
+  const proof = await inspectSavedH3ShotForRecovery(ctx, jobId);
+  return ctx.db.transaction(async (tx) => {
+    const scoped = { ...ctx, db: tx };
+    await lockOrg(scoped);
+    const [run] = rows<Run>(
+      await tx.execute(sql`select * from agent_runs where id=${runId}
+      and org_id=${ctx.orgId} and owner_id=${ctx.userId} and state='BLOCKED' for update`),
+    );
+    if (
+      !run ||
+      run.plan_id !== initial.plan_id ||
+      run.production_run_id !== initial.production_run_id ||
+      run.stage !== initial.stage
+    )
+      throw conflict('Run state changed during inspection; reload before retrying.');
+    const [lockedPlan] = rows<{ id: string }>(
+      await tx.execute(sql`select id from production_plans
+      where id=${run.plan_id} and org_id=${ctx.orgId} and run_id=${run.production_run_id}
+      and job_id=${jobId} and state='REVIEW' and payload->>'reviewStage'='WAIT_VIDEO' and lease is null for update`),
+    );
+    if (!lockedPlan) throw conflict('The production plan changed during inspection; no render was started.');
+    const [lockedJob] = rows<{ id: string }>(
+      await tx.execute(sql`select id from generation_jobs
+      where id=${jobId} and org_id=${ctx.orgId} and status='FAILED' and prompt_id=${proof.promptId}
+      and settings=${JSON.stringify(proof.settings)}::jsonb for update`),
+    );
+    if (!lockedJob) throw conflict('The render changed during inspection; reload before retrying.');
+    for (const image of proof.images) {
+      const [file] = rows<{ id: string }>(
+        await tx.execute(sql`select id from file_instances
+        where id=${image.fileId} and org_id=${ctx.orgId} and availability='AVAILABLE' and archived_at is null
+        and lower(hash_alg)='sha256' and lower(full_hash)=${image.sha256} for update`),
+      );
+      if (!file) throw conflict('An indexed image changed during inspection; no render was started.');
+    }
+    const snapshot = { ...run.snapshot, h3RecoveredJobId: jobId };
+    await tx.execute(
+      sql`update agent_runs set snapshot=${JSON.stringify(snapshot)}::jsonb where id=${runId}`,
+    );
+    // Reuse the owner-control and production-plan recovery gates, budget checks,
+    // and audit events. The old completed prompt is polled; it is not reposted.
+    await controlAgentRun(scoped, runId, 'resume');
+    const [resumed] = rows<{ id: string }>(
+      await tx.execute(sql`update generation_jobs
+      set status='RUNNING',started_at=now(),finished_at=null,error=null,updated_at=now(),
+          settings=settings||${JSON.stringify({ progress: { phase: 'waiting', detail: 'Reconciling the verified finished short shot.' } })}::jsonb
+      where id=${jobId} and org_id=${ctx.orgId} and status='FAILED' and prompt_id=${proof.promptId} returning id`),
+    );
+    if (!resumed) throw conflict('The render changed before recovery.');
+    await recoverProductionPlan(scoped, run.plan_id!, 'resume');
+    await audit(scoped, 'agent.h3.saved_shot_recovery', { type: 'agent_run', id: runId }, undefined, {
+      jobId,
+      promptId: proof.promptId,
+      shotIndex: proof.index,
+      output: proof.output,
+      imageHashes: proof.images,
+    });
+    return { runId, jobId, state: 'ACTIVE', recoveredShot: proof.index + 1 };
   });
 }
 

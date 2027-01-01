@@ -47,7 +47,7 @@ import {
 } from './comfy';
 import { notifyGenerationReady } from './notifications';
 import { requestH3OutputScan } from './h3-output-scan';
-import { stitchH3Shots, uploadH3ContextFrame, type H3ShotOutput } from './h3-shot-assembly';
+import { findH3ShotOutput, stitchH3Shots, uploadH3ContextFrame, type H3ShotOutput } from './h3-shot-assembly';
 import { assertRunSubmission, runEvent, setAutomatedProjectStage } from './production-run';
 import { AppError, badRequest, type Ctx, type ServiceEnv } from './types';
 
@@ -1759,14 +1759,17 @@ export async function pollRunningH3(db: Db, env: ServiceEnv) {
     }
     if (job.settings.segmentExecution) {
       const state = job.settings.segmentExecution;
-      const output =
-        entry.outputs.find((item) => item.node === '25' && /\\.mp4$/i.test(item.filename)) ??
-        entry.outputs.find((item) => /\\.mp4$/i.test(item.filename));
+      const output = findH3ShotOutput(entry.outputs);
       if (!output) {
         await failJob(
           db,
           job.id,
-          'Shot ' + (state.index + 1) + ' has no MP4. Previously completed shots remain saved.',
+          'Shot ' +
+            (state.index + 1) +
+            ' has no MP4. ' +
+            (state.completed.length
+              ? 'Previously completed shots remain saved.'
+              : 'No earlier shots were completed.'),
         );
         updated += 1;
         continue;

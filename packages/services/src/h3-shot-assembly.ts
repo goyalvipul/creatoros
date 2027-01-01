@@ -11,6 +11,14 @@ export type H3ShotOutput = {
   subfolder: string;
   type: string;
 };
+/** Prefer the final ComfyUI output node, with a fallback to another MP4 output. */
+export function findH3ShotOutput(outputs: H3ShotOutput[]): H3ShotOutput | undefined {
+  return (
+    outputs.find((item) => item.node === '25' && /\.mp4$/i.test(item.filename)) ??
+    outputs.find((item) => /\.mp4$/i.test(item.filename))
+  );
+}
+
 const maximumClipBytes = 180 * 1024 * 1024;
 
 async function download(origin: string, output: H3ShotOutput) {

@@ -485,16 +485,8 @@ export async function previewSmartWorkflowImport(ctx: Ctx, raw: z.infer<typeof s
       config.workerMode = 'PINNED';
     }
   }
-  const subscriptions = rows<{ id: string }>(
-    await ctx.db.execute(sql`select s.id from mcp_agent_subscriptions s
-      join ai_gateway_connections g on g.org_id=s.org_id and g.hosted_hash=s.credential_hash
-      where s.org_id=${ctx.orgId} and s.owner_id=${ctx.userId} and s.revoked_at is null
-        and s.expires_at>now() and s.callback_enc is not null and g.enabled
-        and g.mode='hosted' and g.hosted_owner=s.owner_id`),
-  );
-  if (!config.subscriptionId && subscriptions.length === 1) config.subscriptionId = subscriptions[0]!.id;
-  if (config.subscriptionId && !subscriptions.some((s) => s.id === config.subscriptionId))
-    throw badRequest('The selected execution subscription is not active in this workspace.');
+  // Subscription routing is resolved at run admission, not imported per workflow.
+  config.subscriptionId = '';
 
   const library = await listReusableAgents(ctx);
   const pinnedForStage = (stage: z.infer<typeof reusableStage>) => {

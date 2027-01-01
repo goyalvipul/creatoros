@@ -219,9 +219,14 @@ export function registerAgentStudio(app: FastifyInstance, deps: AppDeps) {
           ),
         ),
         subscriptions: rows(
-          await ctx.db
-            .execute(sql`select id,expires_at as "expiresAt" from mcp_agent_subscriptions where org_id=${ctx.orgId} and owner_id=${ctx.userId}
-    and revoked_at is null and expires_at>now() and callback_enc is not null order by expires_at desc`),
+          await ctx.db.execute(sql`select s.id,s.expires_at as "expiresAt" from mcp_agent_subscriptions s
+    join ai_gateway_connections g on g.org_id=s.org_id and g.hosted_owner=s.owner_id and g.hosted_hash=s.credential_hash
+    join organization_memberships m on m.org_id=g.org_id and m.user_id=g.hosted_owner
+    join users u on u.id=m.user_id
+    where s.org_id=${ctx.orgId} and s.owner_id=${ctx.userId}
+    and s.revoked_at is null and s.expires_at>now() and s.callback_enc is not null and s.secret_enc is not null
+    and g.enabled and g.mode='hosted' and 'agents.execute'=any(g.hosted_scopes) and 'agents.subscribe'=any(g.hosted_scopes)
+    and m.role='OWNER' and m.status='ACTIVE' and u.status='ACTIVE' order by s.expires_at desc`),
         ),
         budgetHeadroom: await resourceHeadroom(ctx),
         capacity: await effectiveAgentResourceLimits(ctx),

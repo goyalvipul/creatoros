@@ -228,6 +228,31 @@ async function isolated(ctx: Ctx, subscriptionId: string) {
   );
   return !!s?.ok;
 }
+/** Resolve once per new run; never alter an existing run or task binding. */
+async function currentProductionSubscription(ctx: Ctx): Promise<string> {
+  const subscriptions = rows<{ id: string }>(
+    await ctx.db.execute(sql`
+    select s.id from mcp_agent_subscriptions s
+    join ai_gateway_connections g on g.org_id=s.org_id
+    join organization_memberships m on m.org_id=g.org_id and m.user_id=g.hosted_owner
+    join users u on u.id=m.user_id
+    where s.org_id=${ctx.orgId} and s.owner_id=${ctx.userId} and s.revoked_at is null
+      and s.expires_at>now() and s.callback_enc is not null and s.secret_enc is not null
+      and g.enabled and g.mode='hosted' and g.agent_exclusive
+      and g.hosted_hash=s.credential_hash and g.hosted_owner=s.owner_id
+      and ${AGENT_EXECUTE}=any(g.hosted_scopes) and ${AGENT_SUBSCRIBE}=any(g.hosted_scopes)
+      and m.role='OWNER' and m.status='ACTIVE' and u.status='ACTIVE'
+    order by s.id limit 2
+  `),
+  );
+  if (subscriptions.length === 0)
+    throw conflict('No active production subscription. Check the shared connection and native renewal.');
+  if (subscriptions.length !== 1)
+    throw conflict(
+      'Multiple active production subscriptions. Resolve the shared connection before starting.',
+    );
+  return subscriptions[0]!.id;
+}
 const podcastSceneDirection =
   'Mandatory podcast framing: one vertical seated medium close-up (mid torso to head), three-quarter angle facing an unseen conversation partner across a visible boom-mounted microphone. Keep mouth and face unobstructed. Use approved wardrobe, warm podcast studio location and microphone references only for their assigned style roles. Preserve canonical face, hair and tattoos. No tight face crop, straight-on passport portrait, collage, captions, logos or social UI. Generate a new coherent still suitable as the sole LTX starting frame.';
 function ltxSceneBrief(c: AgentConfig) {
@@ -295,7 +320,7 @@ function sceneReferenceDirection(r: Run) {
   );
 }
 
-async function verifyConfig(ctx: Ctx, c: AgentConfig, allowUnconnected = false, deferRuntime = false) {
+async function verifyConfig(ctx: Ctx, c: AgentConfig, deferRuntime = false) {
   if (
     !rows(
       await ctx.db.execute(
@@ -304,15 +329,6 @@ async function verifyConfig(ctx: Ctx, c: AgentConfig, allowUnconnected = false, 
     ).length
   )
     throw notFound('Creator');
-  if (
-    !(allowUnconnected && !c.subscriptionId) &&
-    !rows(
-      await ctx.db.execute(
-        sql`select id from mcp_agent_subscriptions where id=${c.subscriptionId} and org_id=${ctx.orgId} and owner_id=${ctx.userId}`,
-      ),
-    ).length
-  )
-    throw notFound('Production subscription');
   if (
     c.projectId &&
     !rows(
@@ -377,7 +393,7 @@ async function verifyCreatorAudio(
 /** Validate an imported draft without creating a definition, revision, reservation or run. */
 export async function previewAgentDefinition(ctx: Ctx, raw: unknown) {
   const c = agentConfigSchema.parse(raw);
-  await verifyConfig(ctx, c, true);
+  await verifyConfig(ctx, c);
   await resolveAgentContext(ctx, c);
   if (
     c.schedule.sourceAgentId &&
@@ -406,7 +422,7 @@ export async function saveAgentDefinition(ctx: Ctx, raw: AgentConfig, id?: strin
       ).length
     )
       throw conflict('Edit this execution profile through its independent workflow.');
-    await verifyConfig(scoped, c, true);
+    await verifyConfig(scoped, c);
     await resolveAgentContext(scoped, c);
     if (c.schedule.sourceAgentId) {
       if (c.schedule.sourceAgentId === id) throw badRequest('An agent cannot trigger itself.');
@@ -477,6 +493,7 @@ export async function enableAgentDefinition(ctx: Ctx, id: string, enabled: boole
     if (!a) throw notFound('Agent');
     if (enabled) {
       const c = agentConfigSchema.parse(a.config);
+      c.subscriptionId = await currentProductionSubscription(scoped);
       await verifyConfig(scoped, c);
       await resolveAgentContext(scoped, c);
       if (!(await isolated(scoped, c.subscriptionId)))
@@ -537,6 +554,13 @@ export async function preflightAgentRun(ctx: Ctx, id: string) {
     add('Creator profile', 'BLOCKED', e instanceof Error ? e.message : 'Creator defaults unavailable.');
     return { checks, canStart: false, revision: definition.revision };
   }
+  let connectionError: string | null = null;
+  try {
+    config.subscriptionId = await currentProductionSubscription(ctx);
+  } catch (e) {
+    config.subscriptionId = '';
+    connectionError = e instanceof Error ? e.message : 'Production connection unavailable.';
+  }
   const stages = workflowStages(config);
   async function inspect(
     stage: string,
@@ -562,8 +586,8 @@ export async function preflightAgentRun(ctx: Ctx, id: string) {
   await inspect(
     'Configuration',
     'BLOCKED',
-    async () => verifyConfig(ctx, config, false, true),
-    'Creator, subscription selection and configured resource IDs are valid.',
+    async () => verifyConfig(ctx, config, true),
+    'Creator and configured resource IDs are valid.',
   );
   await inspect(
     'Agent context',
@@ -571,7 +595,8 @@ export async function preflightAgentRun(ctx: Ctx, id: string) {
     async () => resolveAgentContext(ctx, config),
     'Pinned skills and creator memory resolved.',
   );
-  if (await isolated(ctx, config.subscriptionId))
+  if (connectionError) add('Execution provider', 'BLOCKED', connectionError);
+  else if (await isolated(ctx, config.subscriptionId))
     add('Execution provider', 'PASS', 'Authorized exclusive production subscription is active.');
   else add('Execution provider', 'BLOCKED', 'Reconnect authorized exclusive ChatGPT execution.');
   const prefs = await runPrefs(ctx);
@@ -863,6 +888,7 @@ export async function startAgentRun(
     }
     const profileConfig = await resolveCreatorProduction(scoped, rawConfig);
     const c = await resolveAgentContext(scoped, profileConfig.config);
+    c.subscriptionId = await currentProductionSubscription(scoped);
     // Snapshot the timing policy once. Later resource edits affect new runs, not in-flight prompts.
     if (c.workflow === 'H3_SHORT') {
       c.h3SegmentSeconds ??= (await workflowResourceSettings(scoped)).h3SegmentSeconds;
@@ -893,7 +919,7 @@ export async function startAgentRun(
 
     if (!(await isolated(scoped, c.subscriptionId)))
       throw conflict('Production subscription or exclusive execution mode is unavailable.');
-    await verifyConfig(scoped, c, false, true);
+    await verifyConfig(scoped, c, true);
     if (scheduled) {
       const missing = await missingAgentCapabilities(scoped, c);
       if (missing.length) throw conflict('Unverified or stale provider capabilities: ' + missing.join(', '));

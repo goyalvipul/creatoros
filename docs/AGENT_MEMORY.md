@@ -1,3 +1,5 @@
+> The hosted execution gateway rejects a second callback while the workspace has an active production subscription for its current owner and credential. The same callback renews automatically through the execution host. If the active subscription expires, another verified callback can register. The API change requires a rebuild and no migration.
+
 > Agent Studio shared production connection: new runs resolve the single active owner-authorized organization subscription at admission, independently of legacy workflow subscription values. Zero or multiple eligible connections block admission; existing run and task bindings stay pinned. The native host manages callback renewal. Rebuild API, worker and web; no migration. Live callback and renewal acceptance remain pending.
 
 > Agent Studio Runs shows the current segmented H3 job position in Motion & GPU and Compute & GPU using the existing board refresh. Rebuild API and web; no migration.

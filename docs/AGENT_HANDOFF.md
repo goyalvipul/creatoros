@@ -1,3 +1,5 @@
+> The hosted execution gateway rejects a second callback while the workspace has an active production subscription for its current owner and credential. The same callback renews automatically through the execution host. If the active subscription expires, another verified callback can register. The API change requires a rebuild and no migration.
+
 > Shared production subscription candidate: new Agent Studio runs resolve one active hosted subscription at admission; workflow-level legacy IDs are ignored for new admissions and existing snapshots/tasks remain unchanged. Missing or ambiguous connections block safely. Renewal remains the MCP host’s responsibility; the server does not create a callback or guarantee renewal. Rebuild API, worker and web. No migration; live subscription/renewal acceptance is pending.
 
 > Agent Studio Runs shows the current segmented H3 job position in Motion & GPU and Compute & GPU using the existing board refresh. Rebuild API and web; no migration.

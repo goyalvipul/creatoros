@@ -748,6 +748,9 @@ it('uses the shared production subscription for all creators and keeps existing 
   const renewed = await subscribe();
   expect(renewed.status).toBe(200);
   expect(renewed.body.data.id).toBe(current);
+  const replacementCallback = { principal, url: 'https://receiver.example.com/replacement', secret };
+  expect((await sendSite('subscribe', replacementCallback)).status).toBe(409);
+  expect((await subscribe()).body.data.id).toBe(current);
   const saved = (
     await fresh.handle.db.execute(
       sql`select snapshot->'config'->>'subscriptionId' as id from agent_runs where id=${runs[0]}::uuid`,
@@ -768,11 +771,7 @@ it('uses the shared production subscription for all creators and keeps existing 
   await fresh.handle.db.execute(
     sql`update mcp_agent_subscriptions set expires_at=now()-interval '1 second' where id=${current}`,
   );
-  const replacement = await sendSite('subscribe', {
-    principal,
-    url: 'https://receiver.example.com/replacement',
-    secret,
-  });
+  const replacement = await sendSite('subscribe', replacementCallback);
   expect(replacement.status).toBe(200);
   expect(replacement.body.data.id).not.toBe(current);
   const afterReplacement = await post('/agents/' + agents[2] + '/run');

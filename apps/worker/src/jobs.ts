@@ -20,6 +20,7 @@ import {
   processTikTokWebhookEvents,
   processOutbox,
   pruneBackups,
+  pruneRetentionRows,
   recordHeartbeat,
   refreshInvoiceStatuses,
   renewInstagramTokens,
@@ -222,8 +223,18 @@ export async function jobBackup(d: WorkerDeps, kind: 'manual' | 'scheduled' = 's
   const b = await createBackup(d.db, d.env, { kind, runner: d.runner });
   const v = await verifyBackup(d.db, d.env, b.file, { runner: d.runner, backupRunId: b.id });
   const pruned = await pruneBackups(d.env);
-  log(d, 'info', 'backup complete', { file: b.file, verified: v.ok, removed: pruned.removed.length });
-  return { file: b.file, verified: v.ok, pruned: pruned.removed.length };
+  log(d, 'info', 'backup complete', {
+    file: b.file,
+    verified: v.ok,
+    removed: pruned.removed.length,
+    attachmentsRemoved: pruned.attachmentsRemoved.length,
+  });
+  return {
+    file: b.file,
+    verified: v.ok,
+    pruned: pruned.removed.length,
+    attachmentsPruned: pruned.attachmentsRemoved.length,
+  };
 }
 
 /**
@@ -277,6 +288,7 @@ export async function jobMaintenance(d: WorkerDeps) {
       sql`delete from background_jobs where type not like 'heartbeat:%' and created_at < now() - interval '60 days'`,
     )
     .catch(() => null);
+  const retention = await pruneRetentionRows(d.db);
   const ids = await orgIds(d.db);
   const now = nowOf(d);
   await each(d, ids, 'analytics snapshot', (orgId) => snapshotAnalytics(d.db, orgId, now));
@@ -292,7 +304,7 @@ export async function jobMaintenance(d: WorkerDeps) {
   await each(d, ids, 'near duplicates', (orgId) =>
     detectNearDuplicates({ ...systemCtx({ db: d.db, env: d.env }, orgId), now: () => now }),
   );
-  return { evicted };
+  return { evicted, ...retention };
 }
 
 /** Incremental, read-only Instagram sync for every healthy account. Historical imports never trigger workflows. */

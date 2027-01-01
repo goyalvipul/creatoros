@@ -13,6 +13,7 @@ export const longVideoProjects = pgTable(
     aspect: text('aspect').notNull().default('16:9'),
     targetSceneMs: integer('target_scene_ms').notNull().default(10000),
     durationMs: integer('duration_ms'),
+    sceneAudioMode: boolean('scene_audio_mode').notNull().default(false),
     audioPath: text('audio_path'),
     audioName: text('audio_name'),
     audioMime: text('audio_mime'),
@@ -66,6 +67,10 @@ export const longVideoScenes = pgTable(
     projectId: uuid('project_id')
       .notNull()
       .references(() => longVideoProjects.id, { onDelete: 'cascade' }),
+    audioPath: text('audio_path'),
+    audioName: text('audio_name'),
+    audioMime: text('audio_mime'),
+    audioDurationMs: integer('audio_duration_ms'),
     position: integer('position').notNull(),
     startMs: integer('start_ms').notNull(),
     endMs: integer('end_ms').notNull(),

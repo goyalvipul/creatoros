@@ -1185,7 +1185,14 @@ function Demo() {
 function System() {
   const health = useApi<any>('/system/health', { refreshInterval: 15_000 });
   const worker = useApi<any>('/system/worker', { refreshInterval: 15_000 });
-  const [objectType, setObjectType] = useState('');
+  const search = useSearchParams();
+  const [objectType, setObjectType] = useState(
+    search.get('activity') === 'telegram'
+      ? 'integration:telegram'
+      : search.get('activity') === 'chatgpt'
+        ? 'integration:chatgpt'
+        : '',
+  );
   const source =
     objectType === 'integration:telegram'
       ? 'telegram'

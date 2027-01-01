@@ -47,8 +47,9 @@ import {
 } from './comfy';
 import { notifyGenerationReady } from './notifications';
 import { requestH3OutputScan } from './h3-output-scan';
+import { findH3ShotOutput, stitchH3Shots, uploadH3ContextFrame, type H3ShotOutput } from './h3-shot-assembly';
 import { assertRunSubmission, runEvent, setAutomatedProjectStage } from './production-run';
-import { AppError, badRequest, type Ctx, type ServiceEnv } from './types';
+import { AppError, badRequest, conflict, type Ctx, type ServiceEnv } from './types';
 
 const PROVIDER = 'comfyui-h3';
 const WORKFLOW = 'MINIMAX H3 Motion Context FINAL API.json';
@@ -763,6 +764,8 @@ async function generateH3Internal(ctx: Ctx, form: H3Form, options: H3Options) {
         workerId: worker.id,
         workerLabel: worker.label,
         serialDispatch: options.serialDispatch === true,
+        // A managed H3 timeline is rendered as independent short GPU requests.
+        segmentDispatch: options.serialDispatch === true && form.segments.length > 1,
         ...(options.runId
           ? {
               productionRunId: options.runId,
@@ -1086,6 +1089,14 @@ interface H3Job {
     audioLocked?: boolean;
     videoLocked?: boolean;
     segments?: H3SegmentDraft[];
+    segmentDispatch?: boolean;
+    segmentExecution?: {
+      index: number;
+      built: BuiltSegment[];
+      completed: { index: number; promptId: string; output: H3ShotOutput }[];
+      seed: number;
+      projectName: string;
+    };
     filenamePrefix?: string;
     projectName?: string;
     progress?: { phase: string; detail: string };
@@ -1184,6 +1195,7 @@ export async function submitH3Job(db: Db, env: ServiceEnv, jobId: string) {
     );
     const workflow = h3Workflow();
     const settings = claimed.settings ?? {};
+    const recoveredShots = settings.segmentExecution;
     if (!settings.faceRefine && !workflow) throw badRequest(MISSING);
     const [worker] = await db
       .select()
@@ -1342,13 +1354,62 @@ export async function submitH3Job(db: Db, env: ServiceEnv, jobId: string) {
       });
     }
     const named = typeof settings.projectName === 'string' ? settings.projectName.trim() : '';
-    const projectName = named || `cos${claimed.id.replace(/-/g, '').slice(0, 12)}`;
-    const seed = Math.floor(Math.random() * 1_000_000_000_000_000);
+    const projectName =
+      recoveredShots?.projectName || named || `cos${claimed.id.replace(/-/g, '').slice(0, 12)}`;
+    const seed = recoveredShots?.seed ?? Math.floor(Math.random() * 1_000_000_000_000_000);
+    const firstIndex = Math.min(recoveredShots?.index ?? 0, built.length - 1);
+    const segmented = !facePrompt && settings.segmentDispatch === true && built.length > 1;
+    if (segmented && recoveredShots?.completed.length === built.length) {
+      try {
+        const final = await stitchH3Shots(
+          worker.baseUrl,
+          claimed.id,
+          recoveredShots.completed.map((part) => ({
+            output: part.output,
+            durationSec: built[part.index]!.durationSec,
+          })),
+          await masterAudioForShortShots(db, env, claimed),
+        );
+        const outputs = [{ node: '25', ...final }];
+        await db.transaction(async (tx) => {
+          const [saved] = rowsOf<{ id: string }>(
+            await tx.execute(sql`update generation_jobs set status='SUCCEEDED',
+              settings=settings||${JSON.stringify({ outputs, progress: { phase: 'done', detail: 'All short shots assembled.' } })}::jsonb,
+              finished_at=now(),updated_at=now(),error=null
+              where id=${claimed.id} and status='RUNNING' returning id`),
+          );
+          if (!saved) return;
+          await tx.insert(generationOutputs).values({
+            orgId: claimed.orgId,
+            jobId: claimed.id,
+            node: '25',
+            outputRole: 'final',
+            expectedPath: final.subfolder ? final.subfolder + '/' + final.filename : final.filename,
+          });
+          await runEvent(
+            tx,
+            claimed.orgId,
+            settings.productionRunId,
+            'RENDERED',
+            'Previously completed H3 shots assembled; no GPU rerender.',
+            claimed.id,
+          );
+        });
+        return { done: true };
+      } catch (error) {
+        await failJob(
+          db,
+          claimed.id,
+          'Short-shot assembly needs review: ' + (error instanceof Error ? error.message : 'unknown'),
+        );
+        return { failed: 'Assembly failed; prior clips were kept.' };
+      }
+    }
     const prompt =
       facePrompt ??
       buildH3Prompt(workflow!.graph, {
         projectName,
-        segments: built,
+        segments: segmented ? [built[firstIndex]!] : built,
         seed,
         aspectRatio: settings.aspectRatio || '9:16 (Portrait Widescreen)',
         megapixels: settings.megapixels ?? 1,
@@ -1388,7 +1449,7 @@ export async function submitH3Job(db: Db, env: ServiceEnv, jobId: string) {
       };
       let start = 0;
       h3AudioDispatch = {
-        segments: built.map((segment) => {
+        segments: (segmented ? [built[firstIndex]!] : built).map((segment) => {
           const end = start + Math.max(1, Math.round(segment.durationSec * FPS));
           const inputs = (timeline.tracks ?? [])
             .filter((t) => t.type === 'audio')
@@ -1441,7 +1502,7 @@ export async function submitH3Job(db: Db, env: ServiceEnv, jobId: string) {
         await tx.execute(sql`
         update generation_jobs
         set prompt_id = ${body.prompt_id}, external_job_id = ${body.prompt_id},
-            settings = settings || ${JSON.stringify(facePrompt ? { seed: settings.faceRefine!.seed } : { projectName, seed, ...(h3AudioDispatch ? { h3AudioDispatch: { ...h3AudioDispatch, promptId: body.prompt_id } } : {}) })}::jsonb,
+            settings = settings || ${JSON.stringify(facePrompt ? { seed: settings.faceRefine!.seed } : { projectName, seed, ...(segmented ? { segmentExecution: { index: firstIndex, built, completed: recoveredShots?.completed ?? [], seed, projectName } } : {}), ...(h3AudioDispatch ? { h3AudioDispatch: { ...h3AudioDispatch, promptId: body.prompt_id } } : {}) })}::jsonb,
             workflow = case when ${Boolean(facePrompt)} then jsonb_set(coalesce(workflow,'{}'::jsonb),'{executions}',coalesce(workflow->'executions','[]'::jsonb)||${JSON.stringify(facePrompt ? [{ graph: facePrompt, promptId: body.prompt_id, chunk: settings.faceRefine!.chunks[settings.faceRefine!.index], index: settings.faceRefine!.index, seed: settings.faceRefine!.seed, submittedAt: new Date().toISOString() }] : [])}::jsonb) else workflow end,
             updated_at = now()
         where id = ${claimed.id} and status = 'RUNNING'
@@ -1565,8 +1626,119 @@ async function stillQueued(baseUrl: string, promptId: string) {
   }
 }
 
+/** Inspect a previously submitted short-shot job without submitting work. */
+export async function inspectSavedH3ShotForRecovery(ctx: Ctx, jobId: string) {
+  const [job] = rowsOf<
+    H3Job & { status: string; error: string | null; baseUrl: string; workerEnabled: boolean }
+  >(
+    await ctx.db
+      .execute(sql`select j.id,j.org_id as "orgId",j.prompt_id as "promptId",j.settings,j.started_at as "startedAt",j.status,j.error,
+      w.base_url as "baseUrl",w.enabled as "workerEnabled"
+      from generation_jobs j join gpu_workers w on w.id::text=j.settings->>'workerId' and w.org_id=j.org_id
+      where j.id=${jobId} and j.org_id=${ctx.orgId} and j.provider=${PROVIDER}`),
+  );
+  const state = job?.settings.segmentExecution;
+  const segments = job?.settings.segments;
+  if (
+    !job ||
+    job.status !== 'FAILED' ||
+    !job.workerEnabled ||
+    !job.promptId ||
+    !state ||
+    !Array.isArray(segments) ||
+    !Array.isArray(state.completed) ||
+    !Array.isArray(state.built) ||
+    job.settings.cancelRequested ||
+    job.settings.segmentDispatch !== true ||
+    !(job.error ?? '').startsWith('Shot 1 has no MP4.') ||
+    state.index !== 0 ||
+    state.completed.length !== 0 ||
+    state.index >= state.built.length ||
+    state.built.length !== segments.length ||
+    state.built.length < 2 ||
+    state.built.length > 8
+  )
+    throw conflict('This render does not have a safely recoverable short-shot checkpoint.');
+  if (await stillQueued(job.baseUrl, job.promptId))
+    throw conflict('The original ComfyUI prompt is still running, queued, or cannot be checked.');
+  const history = await loadHistory(job.baseUrl, job.promptId);
+  const output =
+    history?.status !== 'error' && history?.completed ? findH3ShotOutput(history.outputs) : undefined;
+  if (!output) throw conflict('The original finished MP4 is unavailable in ComfyUI history.');
+  const outputUrl = new URL('/view', job.baseUrl);
+  outputUrl.searchParams.set('filename', output.filename);
+  outputUrl.searchParams.set('subfolder', output.subfolder);
+  outputUrl.searchParams.set('type', output.type);
+  const outputResponse = await fetch(outputUrl, {
+    headers: { Range: 'bytes=0-0' },
+    redirect: 'error',
+    signal: AbortSignal.timeout(15000),
+  });
+  if (!outputResponse.ok || !outputResponse.headers.get('content-type')?.toLowerCase().startsWith('video/')) {
+    await outputResponse.body?.cancel().catch(() => {});
+    throw conflict('The saved short-shot MP4 is unavailable on the GPU worker.');
+  }
+  await outputResponse.body?.cancel().catch(() => {});
+  const verified: { fileId: string; sha256: string }[] = [];
+  for (let i = 0; i < segments.length; i++) {
+    const images = segments[i]?.images ?? [];
+    const copies = state.built[i]?.images ?? [];
+    if (!images.length || images.length !== copies.length)
+      throw conflict('The saved image references cannot be reconciled.');
+    for (let n = 0; n < images.length; n++) {
+      const fileId = images[n]?.fileId;
+      const name = copies[n]?.name;
+      if (!fileId || !name) throw conflict('A saved image reference is missing its original indexed file.');
+      const original = await readAgentFileBytes(ctx.db, ctx.env, ctx.orgId, fileId, 20 * 1024 * 1024);
+      const view = new URL('/view', job.baseUrl);
+      view.searchParams.set('filename', name);
+      view.searchParams.set('type', 'input');
+      const response = await fetch(view, { redirect: 'error', signal: AbortSignal.timeout(30000) });
+      if (!response.ok) throw conflict('A previously submitted image is unavailable on the GPU worker.');
+      const declared = Number(response.headers.get('content-length') ?? 0);
+      if (declared > 20 * 1024 * 1024) {
+        await response.body?.cancel().catch(() => {});
+        throw conflict('A saved image exceeds the recovery size limit.');
+      }
+      const copy = Buffer.from(await response.arrayBuffer());
+      if (!copy.length || copy.length > 20 * 1024 * 1024 || !copy.equals(original.bytes))
+        throw conflict('A previously submitted image differs from its current indexed original.');
+      verified.push({ fileId, sha256: createHash('sha256').update(original.bytes).digest('hex') });
+    }
+  }
+  return {
+    jobId: job.id,
+    promptId: job.promptId,
+    settings: job.settings,
+    index: state.index,
+    output,
+    images: verified,
+  };
+}
+
+async function masterAudioForShortShots(db: Db, env: ServiceEnv, job: H3Job) {
+  const parts = job.settings.segments ?? [];
+  const first = parts[0];
+  if (!first?.audioFileId || job.settings.audioLocked === false) return undefined;
+  const startSec = first.audioStartSec ?? 0;
+  let cursor = startSec;
+  for (const [index, segment] of parts.entries()) {
+    if (
+      segment.audioFileId !== first.audioFileId ||
+      segment.audioLocked === false ||
+      !segment.audioTrim ||
+      segment.audioStartSec == null ||
+      Math.abs(segment.audioStartSec - cursor) > 2 / 24
+    )
+      throw new Error('Locked master audio is not contiguous at shot ' + (index + 1) + '.');
+    cursor += segment.durationSec ?? 0;
+  }
+  const audio = await readAgentFileBytes(db, env, job.orgId, first.audioFileId, 100 * 1024 * 1024);
+  if (!audio.mime.startsWith('audio/')) throw new Error('Locked master must be an audio file.');
+  return { bytes: audio.bytes, startSec };
+}
+
 export async function pollRunningH3(db: Db, env: ServiceEnv) {
-  void env;
   const running = rowsOf<H3Job>(
     await db.execute(sql`
       select id, org_id as "orgId", prompt_id as "promptId", settings, started_at as "startedAt"
@@ -1671,6 +1843,171 @@ export async function pollRunningH3(db: Db, env: ServiceEnv) {
         await finishFaceChunk(db, env, job, worker.baseUrl, entry.outputs);
       } catch (error) {
         await failJob(db, job.id, error instanceof Error ? error.message : 'Refinement assembly failed.');
+      }
+      updated += 1;
+      continue;
+    }
+    if (job.settings.segmentExecution) {
+      const state = job.settings.segmentExecution;
+      const output = findH3ShotOutput(entry.outputs);
+      if (!output) {
+        await failJob(
+          db,
+          job.id,
+          'Shot ' +
+            (state.index + 1) +
+            ' has no MP4. ' +
+            (state.completed.length
+              ? 'Previously completed shots remain saved.'
+              : 'No earlier shots were completed.'),
+        );
+        updated += 1;
+        continue;
+      }
+      const completed = [...state.completed, { index: state.index, promptId: job.promptId, output }];
+      if (completed.length < state.built.length) {
+        // A paused production run may finish its current GPU shot, but must not
+        // start another one until the owner resumes the production run.
+        if (job.settings.productionRunId) {
+          const [run] = rowsOf<{ state: string }>(
+            await db.execute(sql`select state from production_runs
+              where id=${job.settings.productionRunId} and org_id=${job.orgId}`),
+          );
+          if (run?.state !== 'ACTIVE') {
+            await db.execute(sql`update generation_jobs
+              set settings=settings||${JSON.stringify({ progress: { phase: 'waiting', detail: 'Short-shot dispatch paused with the production run.' } })}::jsonb,
+                  updated_at=now()
+              where id=${job.id} and status='RUNNING'`);
+            continue;
+          }
+        }
+        const nextIndex = completed.length;
+        const current = state.built[nextIndex]!;
+        try {
+          let next = current;
+          if (current.continuity !== 'shot') {
+            // A new ComfyUI project cannot share the previous project's
+            // internal context track. Use the previous output's actual ending
+            // frame as reference context instead of rerendering a long timeline.
+            const frame = await uploadH3ContextFrame(worker.baseUrl, job.id, output);
+            next = {
+              ...current,
+              continuity: 'shot',
+              prompt:
+                current.prompt +
+                '\\n\\nStart from the prior finished shot ending frame: preserve exact camera position, pose, wardrobe, expression and movement direction. Keep the canonical creator identity unchanged.',
+              images: [...current.images, { name: frame, shared: false }].slice(0, 8),
+            };
+          }
+          const graph = h3Workflow();
+          if (!graph) throw badRequest(MISSING);
+          const prompt = buildH3Prompt(graph.graph, {
+            projectName: state.projectName + '-shot-' + (nextIndex + 1),
+            segments: [next],
+            seed: state.seed + nextIndex,
+            aspectRatio: job.settings.aspectRatio || '9:16',
+            megapixels: job.settings.megapixels ?? 1,
+            resolution: job.settings.resolution,
+            upscaleBy: job.settings.upscaleBy,
+            samplingMode: job.settings.samplingMode,
+            transitionRatio: job.settings.transitionRatio,
+            lowresScale: job.settings.lowresScale,
+            highresTiling: job.settings.highresTiling,
+            tileCount: job.settings.tileCount,
+            audioLocked: job.settings.audioLocked !== false,
+            videoLocked: job.settings.videoLocked === true,
+          });
+          // Persist the completed-shot checkpoint BEFORE external submission.
+          // A crash during /prompt must never automatically replay a GPU job.
+          const checkpoint = rowsOf<{ id: string }>(
+            await db.execute(sql`
+              update generation_jobs set prompt_id=null,
+                settings=jsonb_set(settings,'{segmentExecution}',${JSON.stringify({ ...state, index: nextIndex, completed })}::jsonb,true),
+                updated_at=now()
+              where id=${job.id} and status='RUNNING' and prompt_id=${job.promptId}
+                and coalesce(settings->>'cancelRequested','false')<>'true'
+              returning id`),
+          );
+          if (!checkpoint.length) {
+            updated += 1;
+            continue;
+          }
+          const response = await fetch(new URL('/prompt', worker.baseUrl), {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ prompt, client_id: job.id }),
+            signal: AbortSignal.timeout(60_000),
+          });
+          const reply = (await response.json().catch(() => ({}))) as {
+            prompt_id?: string;
+            error?: { message?: string };
+          };
+          if (!response.ok || !reply.prompt_id)
+            throw badRequest(reply.error?.message || 'Next short H3 prompt not acknowledged.');
+          await db.execute(sql`
+            update generation_jobs set prompt_id=${reply.prompt_id}, external_job_id=${reply.prompt_id},
+              settings=settings||${JSON.stringify({ progress: { phase: 'rendering', detail: 'Rendering short shot ' + (nextIndex + 1) + '/' + state.built.length } })}::jsonb,
+              updated_at=now()
+            where id=${job.id} and status='RUNNING' and prompt_id is null`);
+        } catch (error) {
+          await failJob(
+            db,
+            job.id,
+            'Short-shot handoff needs inspection, no automatic replay: ' +
+              (error instanceof Error ? error.message : 'unknown failure'),
+          );
+        }
+        updated += 1;
+        continue;
+      }
+      try {
+        // Keep all completed GPU shots even if the CPU-only join fails.
+        await db.execute(sql`update generation_jobs
+          set settings=jsonb_set(settings,'{segmentExecution}',${JSON.stringify({ ...state, completed })}::jsonb,true),updated_at=now()
+          where id=${job.id} and status='RUNNING' and prompt_id=${job.promptId}`);
+        const final = await stitchH3Shots(
+          worker.baseUrl,
+          job.id,
+          completed.map((part) => ({
+            output: part.output,
+            durationSec: state.built[part.index]!.durationSec,
+          })),
+          await masterAudioForShortShots(db, env, job),
+        );
+        const outputs = [{ node: '25', ...final }];
+        await db.transaction(async (tx) => {
+          const saved = rowsOf<{ id: string }>(
+            await tx.execute(sql`
+              update generation_jobs
+              set status='SUCCEEDED', finished_at=now(), updated_at=now(), error=null,
+                settings=settings||${JSON.stringify({ outputs, segmentExecution: { ...state, completed }, progress: { phase: 'done', detail: 'All short shots assembled.' } })}::jsonb
+              where id=${job.id} and status='RUNNING' and prompt_id=${job.promptId}
+              returning id`),
+          );
+          if (!saved.length) return;
+          await tx.insert(generationOutputs).values({
+            orgId: job.orgId,
+            jobId: job.id,
+            node: '25',
+            outputRole: 'final',
+            expectedPath: final.subfolder ? final.subfolder + '/' + final.filename : final.filename,
+          });
+          await runEvent(
+            tx,
+            job.orgId,
+            job.settings.productionRunId,
+            'RENDERED',
+            'Independent short H3 shots joined; awaiting output indexing.',
+            job.id,
+          );
+        });
+      } catch (error) {
+        await failJob(
+          db,
+          job.id,
+          'Shot assembly failed; original short shots are retained: ' +
+            (error instanceof Error ? error.message : 'unknown failure'),
+        );
       }
       updated += 1;
       continue;

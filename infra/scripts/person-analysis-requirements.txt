@@ -1,0 +1,14 @@
+# RTX 3060 person-analysis runtime (Python 3.11, CUDA 12.8)
+# Install torch/torchvision from the CUDA index before this file when provisioning a fresh host.
+torch==2.11.0+cu128
+torchvision==0.26.0+cu128
+sam2==1.1.0
+rtmlib==0.0.16
+insightface==2.2.0
+onnxruntime-gpu==1.26.0
+boxmot==26.0.0
+filterpy==1.4.5
+scipy
+psutil
+pyyaml
+supervision==0.34.3

@@ -53,6 +53,17 @@ describe('standalone face refinement', () => {
     expect(graph['192']?.inputs.crf).toBe(0);
     expect(Object.values(graph).some((node) => /SelfLift|SageAttention/.test(node.class_type))).toBe(false);
   });
+  it('uses the approved external SAM2 mask for both latent guidance and stitching', () => {
+    const graph = buildFaceRefineGraph({
+      ...input,
+      options: { ...FACE_DEFAULTS, replacementMaskVideo: 'sam2-mask.mp4' },
+    });
+    expect(graph['266']?.class_type).toBe('VHS_LoadVideoPath');
+    expect(graph['266']?.inputs.video).toBe('sam2-mask.mp4');
+    expect(graph['267']?.class_type).toBe('ImageToMask');
+    expect(graph['240']?.inputs.masks).toEqual(['267', 0]);
+    expect(graph['191']?.inputs.masks).toEqual(['267', 0]);
+  });
   it('bypasses face model and identity for upscale only', () => {
     const graph = buildFaceRefineGraph({
       ...input,

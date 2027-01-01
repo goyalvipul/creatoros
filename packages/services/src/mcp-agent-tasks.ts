@@ -776,7 +776,7 @@ export async function finishAgentTask(
         throw conflict('Inspect the assigned style reference before completing planning.');
       const [timing] = rows<{ workflow: string; duration: number; segment: number | null }>(
         await db.execute(sql`select a.snapshot->'config'->>'workflow' as workflow,
-          (a.snapshot->'config'->>'durationSec')::int as duration,
+          (a.snapshot->'config'->>'durationSec')::double precision as duration,
           (a.snapshot->'config'->>'h3SegmentSeconds')::int as segment
           from agent_runs a join agent_tasks t on t.agent_run_id=a.id and t.org_id=a.org_id
           where t.id=${requestId} and a.org_id=${auth.ctx.orgId}`),
@@ -789,7 +789,10 @@ export async function finishAgentTask(
             );
         } else {
           const expected = h3SegmentDurations(timing.duration, timing.segment);
-          if (JSON.stringify(result.segments.map((s) => s.durationSec)) !== JSON.stringify(expected))
+          if (
+            result.segments.length !== expected.length ||
+            result.segments.some((s, i) => Math.abs(s.durationSec - expected[i]!) > 1e-6)
+          )
             throw badRequest('Use the exact workflow segment timing: ' + expected.join(' + ') + ' seconds.');
         }
       }
@@ -1007,6 +1010,7 @@ export async function dispatchMcpAgentTasks(db: Db, key: Buffer, fallbackCapacit
       join organization_memberships m on m.org_id=g.org_id and m.user_id=g.hosted_owner
       join users u on u.id=m.user_id
       where t.state in ('QUEUED','DISPATCHED') and t.claim_hash is null
+      and (t.task_type = 'RESEARCH' or not g.agy_primary)
       and (t.agent_run_id is null or exists(select 1 from agent_runs r where r.id=t.agent_run_id and r.state='ACTIVE' and g.agent_exclusive))
       and not exists(select 1 from workflow_resource_settings q where q.org_id=t.org_id and q.paused)
       and (not exists(select 1 from workflow_playground_runs p where p.task_id=t.id) or g.agent_exclusive)

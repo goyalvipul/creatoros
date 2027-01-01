@@ -20,6 +20,9 @@ describe('Telegram creator replacement reference policy', () => {
     expect(prompt).toContain('facial expression changes');
     expect(prompt).toContain('Never adopt the source performer');
     expect(prompt).toContain('opening frame');
+    expect(prompt).toContain('Match the source wardrobe');
+    expect(prompt).toContain('additional source tattoos are allowed');
+    expect(prompt).not.toContain('tattoos or wardrobe');
     expect(prompt).toContain('perform a press naturally');
   });
   it('reserves one QA slot for the exact source, separately from creator authority', () => {
@@ -66,6 +69,8 @@ describe('Telegram scene pose direction', () => {
     );
     expect(direction).toContain('opening pose: hands low');
     expect(direction).toContain('vertical medium');
+    expect(direction).toContain('source clothing');
+    expect(direction).toContain('Additional source tattoos are allowed');
     expect(direction).toContain('brick street');
     expect(direction).toContain('0 seconds');
     expect(direction).not.toContain('hand near face');
@@ -78,7 +83,13 @@ describe('Telegram scene pose direction', () => {
 
 describe('creator appearance contracts', () => {
   it('locks Ananya hair and neck tattoo, and Mehak hair and temple/chest tattoos', () => {
-    expect(telegramH3Prompt('perform a dance', 1, 'ANANYA')).toContain('tight curls');
+    expect(telegramH3Prompt('perform a dance', 1, 'ANANYA')).toContain('underlying hair type');
+    expect(telegramH3Prompt('perform a dance', 1, 'ANANYA')).toContain(
+      'allow the hairstyle and arrangement to adapt',
+    );
+    expect(telegramH3Prompt('perform a dance', 1, 'ANANYA')).not.toContain(
+      'Never adopt the source hairstyle',
+    );
     expect(creatorAppearanceContract('ANANYA')).toContain('coiled-snake-and-leaves');
     expect(telegramH3Prompt('perform a dance', 1, 'MEHAK')).toContain('temple tattoo');
     expect(creatorAppearanceContract('MEHAK')).toContain('upper chest');

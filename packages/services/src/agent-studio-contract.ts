@@ -76,8 +76,8 @@ export const agentConfigSchema = z
   .object({
     name: z.string().trim().min(1).max(100),
     brandId: uuid,
-    // Empty is an unconnected disabled draft; execution admission still requires an active subscription.
-    subscriptionId: z.union([z.literal(''), z.string().regex(/^[a-f0-9]{64}$/)]),
+    // Legacy workflow value; new runs resolve and snapshot the shared production subscription.
+    subscriptionId: z.union([z.literal(''), z.string().regex(/^[a-f0-9]{64}$/)]).default(''),
     workflow: agentWorkflow,
     schedule: scheduleSchema,
     graph: z.array(graphNode).min(1).max(13).optional(),
@@ -108,7 +108,7 @@ export const agentConfigSchema = z
     projectId: uuid.nullable(),
     workerId: uuid.nullable(),
     aspect: z.enum(['9:16', '16:9', '1:1']),
-    durationSec: z.number().int().min(3).max(30),
+    durationSec: z.number().finite().min(3).max(30),
     durationMode: z.enum(['FIXED', 'NARRATION']).optional(),
     h3SegmentSeconds: z.number().int().min(1).optional(),
     videosPerRun: z.number().int().positive().optional().default(1),
@@ -172,7 +172,7 @@ export const agentConfigSchema = z
     maxRegenerations: z.number().int().min(0).max(2).optional().default(0),
     // Old definitions retain their stage indexes. Explicitly opt a new revision into P0.
     assetQuality: z.boolean().optional().default(false),
-    maxSceneAssets: z.number().int().min(1).max(3).optional().default(1),
+    maxSceneAssets: z.number().int().min(1).max(8).optional().default(1),
     imageCorrections: z.number().int().min(0).max(1).optional().default(1),
     retrySlots: z.number().int().min(0).max(3).optional().default(0),
     dailyTasks: z.number().int().positive(),
@@ -338,10 +338,26 @@ export const agentConfigSchema = z
   });
 export type AgentConfig = z.infer<typeof agentConfigSchema>;
 
+/** Expand only a source-triggered H3 run's immutable reservation snapshot.
+ * A saved definition can legitimately budget one scene; source-driven motion
+ * analysis may need a different reviewed opening image for every short shot.
+ * Global capacity checks still run separately; this never grants extra quota.
+ */
+export function referenceH3RunBudget(c: AgentConfig): AgentConfig {
+  if (c.workflow !== 'H3_SHORT') return c;
+  const withScenes = { ...c, assetQuality: true, maxSceneAssets: 8 };
+  const required = plannedResources(withScenes);
+  return agentConfigSchema.parse({
+    ...withScenes,
+    dailyTasks: Math.max(c.dailyTasks, required.tasks),
+    dailyImages: Math.max(c.dailyImages, required.images),
+  });
+}
+
 /** Full configured segments followed by a shorter remainder, without changing total duration. */
 export function h3SegmentDurations(total: number, segment: number): number[] {
   if (
-    !Number.isInteger(total) ||
+    !Number.isFinite(total) ||
     total < 3 ||
     total > 30 ||
     !Number.isInteger(segment) ||
@@ -349,7 +365,20 @@ export function h3SegmentDurations(total: number, segment: number): number[] {
     segment > 30
   )
     throw new Error('Invalid H3 duration or segment length.');
-  return Array.from({ length: Math.ceil(total / segment) }, (_, i) => Math.min(segment, total - i * segment));
+  const durations = Array.from({ length: Math.ceil(total / segment) }, (_, i) =>
+    Math.min(segment, total - i * segment),
+  );
+  // H3 requires each segment to be at least one second. Borrow from the
+  // preceding segment instead of losing a fractional tail.
+  if (durations.length > 1 && durations.at(-1)! < 1) {
+    const last = durations.length - 1;
+    const shift = 1 - durations[last]!;
+    if (durations[last - 1]! - shift < 1)
+      throw new Error('Fractional duration cannot fit segments with a one-second maximum.');
+    durations[last - 1]! -= shift;
+    durations[last] = 1;
+  }
+  return durations;
 }
 export function assertSourceReferenceTiming(
   sourceDurationSec: number,
@@ -385,25 +414,29 @@ export function validReferenceSegmentDurations(
   return (
     segments.length >= 1 &&
     segments.length <= 8 &&
-    segments.every((s) => Number.isInteger(s.durationSec) && s.durationSec >= 1 && s.durationSec <= max) &&
-    segments.reduce((sum, s) => sum + s.durationSec, 0) === total
+    segments.every((s) => Number.isFinite(s.durationSec) && s.durationSec >= 1 && s.durationSec <= max) &&
+    Math.abs(segments.reduce((sum, s) => sum + s.durationSec, 0) - total) <= 2 / 24
   );
 }
 export function assertH3SegmentDurations(
   c: AgentConfig,
   segments: { durationSec: number }[],
   referenceAware = false,
+  sourceDurationSec?: number,
 ) {
   if (c.workflow !== 'H3_SHORT' || c.h3SegmentSeconds === undefined) return;
   if (referenceAware) {
-    if (!validReferenceSegmentDurations(c.durationSec, c.h3SegmentSeconds, segments))
+    if (!validReferenceSegmentDurations(sourceDurationSec ?? c.durationSec, c.h3SegmentSeconds, segments))
       throw new Error(
         'Reference plan must preserve total duration and respect the configured per-segment maximum.',
       );
     return;
   }
   const expected = h3SegmentDurations(c.durationSec, c.h3SegmentSeconds);
-  if (JSON.stringify(segments.map((s) => s.durationSec)) !== JSON.stringify(expected))
+  if (
+    segments.length !== expected.length ||
+    segments.some((s, i) => Math.abs(s.durationSec - expected[i]!) > 1e-6)
+  )
     throw new Error(
       'Production plan must use the configured Minimax segment durations: ' +
         expected.join(' + ') +

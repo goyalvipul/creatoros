@@ -66,7 +66,7 @@ const planning = base
     styleReferenceId: uuid.optional(),
     referenceInputId: uuid.optional(),
     projectId: uuid,
-    durationSec: z.number().int().min(3).max(30),
+    durationSec: z.number().finite().min(3).max(30),
     aspect: z.enum(['9:16', '16:9', '1:1']),
     sourceDurationSec: z.number().positive().max(3600).optional(),
   })
@@ -107,7 +107,7 @@ const assetPlanning = base
     taskType: z.literal('ASSET_PLANNING'),
     projectId: uuid,
     segmentCount: z.number().int().min(1).max(8),
-    maxAssets: z.number().int().min(1).max(3),
+    maxAssets: z.number().int().min(1).max(8),
     faceless: z.boolean().optional(),
     sceneRequirements: z.array(z.string().trim().min(1).max(6000)).min(1).max(8),
     candidates: z.array(z.object({ fileId: uuid, description: z.string().max(1000) }).strict()).max(40),
@@ -246,7 +246,7 @@ const researchResult = z
 const planSegmentResult = z
   .object({
     prompt: z.string().trim().min(1).max(6000),
-    durationSec: z.number().int().min(1),
+    durationSec: z.number().min(1),
     continuity: z.enum(['shot', 'context']),
     sourceStartSec: z.number().min(0).optional(),
     sourceEndSec: z.number().positive().optional(),
@@ -336,7 +336,7 @@ const assetPlanResult = z
           .strict(),
       )
       .min(1)
-      .max(3),
+      .max(8),
   })
   .strict();
 const imageReviewResult = z
@@ -461,6 +461,25 @@ export function imageReviewAccepted(
     required.every((criterion) => review.checks.some((c) => c.criterion === criterion && c.status === 'PASS'))
   );
 }
+/** Source-video crops can hide the face. Keep uncertainty in the review
+ * evidence while allowing generation to proceed when no defect was observed.
+ * Explicit failures and missing required evidence still block the scene. Other required checks must pass. */
+export function sourceSceneReviewAccepted(
+  input: { requiredChecks: z.infer<typeof reviewCriterion>[] },
+  review: z.infer<typeof imageReviewResult>,
+) {
+  const required = new Set([...mandatoryAssetChecks('SCENE'), ...input.requiredChecks]);
+  return (
+    !review.checks.some((check) => check.status === 'FAIL') &&
+    [...required].every((criterion) =>
+      review.checks.some(
+        (check) =>
+          check.criterion === criterion &&
+          (check.status === 'PASS' || (criterion === 'identity' && check.status === 'UNCERTAIN')),
+      ),
+    )
+  );
+}
 export const agentTaskClaim = z
   .object({ requestId: uuid, claimToken: z.string().regex(/^[a-f0-9]{64}$/) })
   .strict();
@@ -547,7 +566,7 @@ export function validateAgentResult(input: AgentTaskInput, result: unknown): Age
   if (
     input.taskType === 'PRODUCTION_PLANNING' &&
     parsed.taskType === 'PRODUCTION_PLANNING' &&
-    parsed.segments.reduce((n, s) => n + s.durationSec, 0) !== input.durationSec
+    Math.abs(parsed.segments.reduce((n, s) => n + s.durationSec, 0) - input.durationSec) > 1e-6
   )
     throw new Error('agent_plan_duration_mismatch');
   if (

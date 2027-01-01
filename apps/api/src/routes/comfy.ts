@@ -677,6 +677,7 @@ export async function comfyRoutes(app: FastifyInstance, deps: AppDeps): Promise<
           workerId: uuid,
           source: faceMedia,
           reference: faceMedia.optional(),
+          replacementMask: faceMedia.optional(),
           creatorId: uuid.optional(),
           identityFileId: uuid.optional(),
           seed: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),

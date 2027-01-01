@@ -108,6 +108,81 @@ describe('Execution centre interactions', () => {
     if (!b) throw Error('Missing button ' + label);
     act(() => b.click());
   }
+  it('shows recorded source and masking details without automatically loading video', () => {
+    const board: Board = {
+      ...data,
+      runs: [
+        {
+          ...blocked,
+          sourceEvidence: {
+            sourceFileId: 'source',
+            duration: 17.2,
+            frameCount: 516,
+            motionFileId: 'masked',
+            maskMode: 'EXPRESSION_PROXY',
+            coveragePercent: 43.8,
+            trackingGapCount: 114,
+          },
+        },
+        active,
+      ],
+    };
+    act(() => root.render(<Harness board={board} />));
+    expect(host.textContent).toContain('Output video 1');
+    expect(host.textContent).toContain('17.2 seconds');
+    expect(host.textContent).toContain('Reported face detection coverage 43.8%');
+    expect(host.textContent).toContain('Tracking gaps 114');
+    expect(host.querySelector('video')).toBeNull();
+    const sourceDetails = Array.from(host.querySelectorAll('summary')).find(
+      (item) => item.textContent === 'View source video',
+    )?.parentElement as HTMLDetailsElement;
+    act(() => {
+      sourceDetails.open = true;
+      sourceDetails.dispatchEvent(new Event('toggle'));
+    });
+    expect(host.querySelector('video[src="/api/v1/files/source/stream"]')?.getAttribute('preload')).toBe(
+      'none',
+    );
+    expect(host.querySelector('video[src="/api/v1/files/masked/stream"]')).toBeNull();
+  });
+  it('shows the current H3 segment in the selected run', () => {
+    const board = {
+      ...data,
+      runGpuJobs: [
+        {
+          id: 'h3-job',
+          runId: blocked.id,
+          provider: 'comfyui-h3',
+          status: 'RUNNING',
+          error: null,
+          segmentIndex: 1,
+          segmentCount: 4,
+        },
+      ],
+    } as Board;
+    act(() => root.render(<Harness board={board} />));
+    expect(host.textContent).toContain('Current segment 2 of 4');
+    click('Details');
+    expect(host.textContent?.match(/Current segment 2 of 4/g)?.length).toBe(2);
+  });
+  it('recovers the selected saved H3 shot only after owner confirmation', () => {
+    const board = {
+      ...data,
+      runGpuJobs: [
+        {
+          id: 'saved-job',
+          runId: blocked.id,
+          provider: 'comfyui-h3',
+          status: 'FAILED',
+          error: 'Shot 1 has no MP4. Previously completed shots remain saved.',
+        },
+      ],
+    } as Board;
+    act(() => root.render(<Harness board={board} />));
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    click('Use saved images · Continue render');
+    expect(perform).toHaveBeenCalledWith('/runs/blocked-run/recover-saved-h3-shot', { jobId: 'saved-job' });
+  });
   it('shows a blocked Telegram request before any run exists', () => {
     const board: Board = {
       ...data,
@@ -143,7 +218,7 @@ describe('Execution centre interactions', () => {
   });
   it('keeps blocked-run recovery and confirmation scoped to the selected task', () => {
     vi.spyOn(window, 'confirm').mockReturnValue(true);
-    click('Recover this task');
+    click('Retry or recover this step');
     expect(perform).toHaveBeenCalledWith('/runs/blocked-run/recover', { taskId: 'failed-task' });
     expect(host.textContent).not.toContain('audio-job');
   });

@@ -19,6 +19,7 @@ import {
 import { z } from 'zod';
 import { makeRouter, type AppDeps } from '../http';
 import { registerAgentEvents, type AgentInvoke } from './ai-gateway-agent-events';
+import { registerAgyFallback } from './ai-gateway-agy-fallback';
 
 type Auth = { ctx: Ctx; hash: string; mode: 'hosted' | 'local'; scopes: string[] };
 type Authenticator = (request: FastifyRequest) => Promise<Auth>;
@@ -103,6 +104,7 @@ export function registerGatewayEvents(
   }
 
   registerAgentEvents(app, deps, authorize, envelope, invoke);
+  registerAgyFallback(app, deps, envelope);
 
   app.post(
     '/ai-gateway/events/subscribe',

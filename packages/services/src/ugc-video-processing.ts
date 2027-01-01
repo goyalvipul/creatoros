@@ -435,8 +435,15 @@ export async function cancelVideoProcessing(ctx: Ctx, p: ProcessingRun) {
 }
 
 /** Reference analysis shares the signed Windows video worker and its checksum cache. */
-export async function runReferenceAnalysis(ctx: Ctx, rootId: string, job: string, bytes: Buffer) {
+export async function runReferenceAnalysis(
+  ctx: Ctx,
+  rootId: string,
+  job: string,
+  bytes: Buffer,
+  options: { personDetection?: boolean; sam2MaskTrackIds?: string[] } = {},
+) {
   const { analysisManifestSchema } = await import('./telegram-video-analysis');
+  const { attachPersonTracks } = await import('./reference-person-tracking');
   if (!z.uuid().safeParse(job).success || !bytes.length || bytes.length > 20 * 1024 * 1024)
     throw badRequest('Invalid reference analysis input.');
   const agent = await resolveAgent(ctx, rootId);
@@ -464,7 +471,13 @@ export async function runReferenceAnalysis(ctx: Ctx, rootId: string, job: string
       manifest: {
         version: 1,
         job,
-        body: { referenceOnly: true },
+        body: {
+          referenceOnly: true,
+          ...(options.personDetection ? { personDetection: true } : {}),
+          ...(options.sam2MaskTrackIds?.length
+            ? { sam2Mask: { selectedTrackIds: options.sam2MaskTrackIds } }
+            : {}),
+        },
         files: { 'source-0': { sha, size } },
       },
     },
@@ -478,9 +491,20 @@ export async function runReferenceAnalysis(ctx: Ctx, rootId: string, job: string
   if (current.state !== 'SUCCEEDED' || !current.result?.referenceOnly)
     throw badRequest('Reference worker did not complete. Inspect the processing job before retrying.');
   const manifest = analysisManifestSchema.parse(current.result.manifest);
-  if (manifest.sha256 !== sha || !manifest.artifacts)
+  if (
+    manifest.sha256 !== sha ||
+    !manifest.artifacts ||
+    (options.personDetection && !manifest.personAnalysis) ||
+    (options.sam2MaskTrackIds?.length && !manifest.sam2Mask)
+  )
     throw badRequest('Reference receipt checksum mismatch.');
-  return { ...manifest, storageRootId: rootId };
+  return {
+    ...manifest,
+    personAnalysis: manifest.personAnalysis
+      ? attachPersonTracks(manifest.personAnalysis, manifest.candidateCuts)
+      : undefined,
+    storageRootId: rootId,
+  };
 }
 
 export async function readRemoteReferencePage(

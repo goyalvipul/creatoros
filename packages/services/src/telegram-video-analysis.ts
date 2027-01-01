@@ -8,6 +8,7 @@ import { promisify } from 'node:util';
 import { z } from 'zod';
 import { badRequest, conflict } from './types';
 import { TELEGRAM_MAX_BYTES } from './telegram-reference';
+import { personAnalysisSchema } from '@creatoros/domain';
 
 const exec = promisify(execFile);
 // Operational resource budget for analysis. Telegram's download limit still applies.
@@ -48,15 +49,43 @@ export const analysisManifestSchema = z.object({
   storageRootId: z.uuid().optional(),
   artifacts: z
     .record(
-      z.string().regex(/^page-\d{3}-(?:[12]|detail)\.jpg$/),
+      z.string().regex(/^(?:page-\d{3}-(?:[12]|detail)\.jpg|sam2-mask\.mp4)$/),
       z.object({
         sha: z.string().regex(/^[a-f0-9]{64}$/),
-        size: z.number().int().positive().max(500000),
+        size: z
+          .number()
+          .int()
+          .positive()
+          .max(250 * 1024 * 1024),
       }),
     )
     .optional(),
+  sam2Mask: z
+    .object({
+      version: z.literal(1),
+      backend: z.string().max(80),
+      selectedTrackIds: z.array(z.string().regex(/^s[1-9]\d*-p[1-9]\d*$/)).max(360),
+      frames: z.number().int().positive(),
+      sourceFrames: z.number().int().positive(),
+      coveredFrames: z.number().int().nonnegative(),
+      coveragePercent: z.number().min(0).max(100),
+      checkpoint: z.string().max(200),
+    })
+    .strict()
+    .optional(),
   poseStatus: z.enum(['NOT_CONFIGURED', 'AVAILABLE', 'UNAVAILABLE']),
   pose: z.array(posePoint).max(7200).optional(),
+  personAnalysis: personAnalysisSchema.optional(),
+  subjectApproval: z
+    .object({
+      status: z.literal('APPROVED'),
+      mode: z.enum(['MOTION_ONLY', 'SELECTED_PERSONS']),
+      selectedTrackIds: z.array(z.string().regex(/^s[1-9]\d*-p[1-9]\d*$/)).max(360),
+      sourceSha256: z.string().regex(/^[a-f0-9]{64}$/),
+      approvedAt: z.string().datetime(),
+    })
+    .strict()
+    .optional(),
 });
 export type AnalysisManifest = z.infer<typeof analysisManifestSchema>;
 

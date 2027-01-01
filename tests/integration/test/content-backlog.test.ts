@@ -192,7 +192,7 @@ it('captures isolated owner ideas and atomically reserves the correct one for a 
     memory: [],
     projectId: null,
     aspect: '9:16',
-    durationSec: 16,
+    durationSec: 17.2,
     research: 'BACKLOG',
     dailyTasks: 7,
     dailyImages: 2,
@@ -300,6 +300,7 @@ it('captures isolated owner ideas and atomically reserves the correct one for a 
     segments: [
       { prompt: 'Natural speech', durationSec: 8, continuity: 'shot' },
       { prompt: 'Continue', durationSec: 8, continuity: 'context' },
+      { prompt: 'Finish', durationSec: 1.2, continuity: 'context' },
     ],
   };
   expect((await site('complete', { ...planBound, result })).status).toBe(409);
@@ -307,7 +308,35 @@ it('captures isolated owner ideas and atomically reserves the correct one for a 
     mime: image.mime,
     base64: image.base64,
   });
-  expect((await site('complete', { ...planBound, result })).status).toBe(200);
+  const planCompletion = await site('complete', { ...planBound, result });
+  expect(planCompletion.status, JSON.stringify(planCompletion.body.error)).toBe(200);
+  // The Runs dashboard exposes only recorded source metadata; preview files remain on demand.
+  const evidence = {
+    sourceFileId: randomUUID(),
+    duration: 17.2,
+    frameCount: 516,
+    anonymizedMotion: {
+      motionFileId: randomUUID(),
+      mode: 'EXPRESSION_PROXY',
+      coveragePercent: 43.8,
+      trackingGaps: [{ start: 0, end: 0.1 }],
+    },
+  };
+  await fresh.handle.db.execute(
+    sql`update agent_runs set snapshot=jsonb_set(snapshot,'{telegramSource}',${JSON.stringify(evidence)}::jsonb) where id=${run}`,
+  );
+  const board = await api.call('GET', base, { cookie });
+  expect(board.status).toBe(200);
+  expect(board.body.data.runs.find((entry: { id: string }) => entry.id === run).sourceEvidence).toEqual({
+    sourceFileId: evidence.sourceFileId,
+    duration: 17.2,
+    frameCount: 516,
+    motionFileId: evidence.anonymizedMotion.motionFileId,
+    maskMode: 'EXPRESSION_PROXY',
+    coveragePercent: 43.8,
+    trackingGapCount: 1,
+  });
+
   expect(
     (await api.call('GET', '/api/v1/projects/' + selected.projectId, { cookie })).body.data.backlogSource,
   ).toMatchObject({ id, styleReferenceId: ref });

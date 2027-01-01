@@ -18,6 +18,8 @@ export interface FaceOptions {
   singlePassFrames?: number;
   overlapFrames?: number;
   retryOnOom?: boolean;
+  /** Optional per-frame SAM2 mask video. When present it replaces detector masks in H3FaceStitch. */
+  replacementMaskVideo?: string;
 }
 export const FACE_DEFAULTS: FaceOptions = {
   mode: 'face',
@@ -299,13 +301,28 @@ export function buildFaceRefineGraph(input: {
       conditioning: link('234'),
     });
     add('236', 'SAM3_TrackToMask', { object_indices: '0', track_data: link('235') });
+    let replacementMask = link('236');
+    if (o.replacementMaskVideo) {
+      add('266', 'VHS_LoadVideoPath', {
+        video: o.replacementMaskVideo,
+        force_rate: 24,
+        custom_width: 0,
+        custom_height: 0,
+        frame_load_cap: 0,
+        skip_first_frames: 0,
+        select_every_nth: 1,
+        format: 'None',
+      });
+      add('267', 'ImageToMask', { channel: 'red', image: link('266') });
+      replacementMask = link('267');
+    }
     add('240', 'MVEx_MaskCleanup', {
       threshold: 0.3,
       method: 'shrink_grow',
       'method.shrink': 12,
       'method.min_frames': 4,
       edge_grow: 16,
-      masks: link('236'),
+      masks: replacementMask,
     });
     add('241', 'MVEx_MaskToLatentSpace', {
       compression: 'auto',
@@ -348,7 +365,7 @@ export function buildFaceRefineGraph(input: {
       base_images: frames,
       refined_crops: crops,
       transform: link('163', 1),
-      masks: link('236'),
+      masks: replacementMask,
     });
     frames = link('191');
   }

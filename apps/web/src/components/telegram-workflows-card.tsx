@@ -248,6 +248,33 @@ type AnalysisPage = {
   candidateCuts: number[];
   motion: { second: number; change: number }[];
   poseStatus: string;
+  personAnalysis: null | {
+    sourceSha256: string;
+    status: 'NO_PERSON' | 'SINGLE_PERSON' | 'MULTIPLE_PEOPLE';
+    trackingVersion: number | null;
+    sceneCuts: number[];
+    tracks: {
+      trackId: string;
+      shotIndex: number;
+      start: number;
+      end: number;
+      observations: number;
+      meanConfidence: number;
+    }[];
+    sections: { start: number; end: number; maxPeople: number }[];
+    observations: {
+      second: number;
+      box: [number, number, number, number];
+      confidence: number;
+      trackId?: string;
+    }[];
+  };
+  subjectApproval: null | {
+    status: 'APPROVED';
+    mode: string;
+    selectedTrackIds: string[];
+    approvedAt: string;
+  };
   page: {
     start: number;
     end: number;
@@ -259,6 +286,7 @@ type AnalysisPage = {
 };
 export function AnalysisReview({ id }: { id: string }) {
   const [page, setPage] = useState(0);
+  const [selection, setSelection] = useState<Record<number, string>>({});
   const response = useApi<AnalysisPage>(path + '/analysis/' + id + '/' + page, { keepPreviousData: false });
   return (
     <Async res={response}>
@@ -275,6 +303,88 @@ export function AnalysisReview({ id }: { id: string }) {
             Pose evidence {data.poseStatus}. Candidate cuts are provisional. Tiles run left to right, then top
             to bottom.
           </p>
+          {data.personAnalysis && (
+            <section className="space-y-2 rounded-xl border border-border bg-panel p-3">
+              <h4 className="text-sm font-semibold">P3 · Approve reference performer</h4>
+              <p className="text-xs text-muted">
+                Detector result: {data.personAnalysis.status.replaceAll('_', ' ').toLowerCase()}. Track IDs
+                are valid only within each shot; they do not prove the same identity across cuts.
+              </p>
+              {data.subjectApproval ? (
+                <Notice tone="info" title="Reference selection approved">
+                  {data.subjectApproval.mode === 'MOTION_ONLY'
+                    ? 'Motion-only reference selected.'
+                    : 'Selected tracks: ' + data.subjectApproval.selectedTrackIds.join(', ')}{' '}
+                  This approval stores selection evidence and starts the selective SAM2 mask stage.
+                </Notice>
+              ) : ![1, 2].includes(data.personAnalysis.trackingVersion ?? 0) ? (
+                <Notice tone="warn" title="Person association unavailable">
+                  Reanalyze with the P2 tracker enabled before subject approval.
+                </Notice>
+              ) : data.personAnalysis.status === 'NO_PERSON' ? (
+                <ActionButton
+                  confirm="Approve a motion-only reference with no detected people? This does not start generation."
+                  onAction={async () => {
+                    await post(path + '/analysis/' + id + '/subject-approval', {
+                      mode: 'MOTION_ONLY',
+                      selectedTrackIds: [],
+                    });
+                    refresh(path + '/analysis/' + id + '/' + page);
+                  }}
+                >
+                  Approve motion-only reference
+                </ActionButton>
+              ) : (
+                <>
+                  <p className="text-xs text-muted">
+                    Select one tracked performer in every occupied shot. Uncertain matches must be reviewed
+                    manually.
+                  </p>
+                  {[...new Set(data.personAnalysis.tracks.map((t) => t.shotIndex))]
+                    .sort((a, b) => a - b)
+                    .map((shot) => {
+                      const tracks = data.personAnalysis!.tracks.filter((t) => t.shotIndex === shot);
+                      return (
+                        <Field key={shot} label={'Shot ' + (shot + 1) + ' · select person'}>
+                          <Select
+                            value={selection[shot] ?? ''}
+                            onChange={(event) =>
+                              setSelection((prev) => ({ ...prev, [shot]: event.target.value }))
+                            }
+                          >
+                            <option value="">Choose the person to replace</option>
+                            {tracks.map((track) => (
+                              <option key={track.trackId} value={track.trackId}>
+                                {track.trackId} · {track.start.toFixed(1)}–{track.end.toFixed(1)}s ·
+                                {track.observations} samples
+                              </option>
+                            ))}
+                          </Select>
+                        </Field>
+                      );
+                    })}
+                  <ActionButton
+                    disabled={[...new Set(data.personAnalysis.tracks.map((t) => t.shotIndex))].some(
+                      (shot) => !selection[shot],
+                    )}
+                    confirm="Save the selected performer for each shot? This approval does not start generation."
+                    onAction={async () => {
+                      const shots = [...new Set(data.personAnalysis!.tracks.map((t) => t.shotIndex))].sort(
+                        (a, b) => a - b,
+                      );
+                      await post(path + '/analysis/' + id + '/subject-approval', {
+                        mode: 'SELECTED_PERSONS',
+                        selectedTrackIds: shots.map((shot) => selection[shot]),
+                      });
+                      refresh(path + '/analysis/' + id + '/' + page);
+                    }}
+                  >
+                    Approve selected performers
+                  </ActionButton>
+                </>
+              )}
+            </section>
+          )}
           {data.candidateCuts.length > 0 && (
             <p className="text-xs">Candidate cuts: {data.candidateCuts.join(', ')}s</p>
           )}
@@ -291,14 +401,56 @@ export function AnalysisReview({ id }: { id: string }) {
           ))}
           <details>
             <summary className="cursor-pointer text-sm">Detailed frame and motion evidence</summary>
-            <Image
-              unoptimized
-              src={'data:image/jpeg;base64,' + data.page.detail}
-              width={960}
-              height={720}
-              alt="Reference frame at page midpoint"
-              className="h-auto w-full"
-            />
+            <div className="relative">
+              <Image
+                unoptimized
+                src={'data:image/jpeg;base64,' + data.page.detail}
+                width={960}
+                height={720}
+                alt="Reference frame at page midpoint with detected performer tracks"
+                className="h-auto w-full"
+              />
+              {data.personAnalysis?.observations
+                .filter(
+                  (item) =>
+                    item.trackId && Math.abs(item.second - (data.page.start + data.page.end) / 2) <= 0.6,
+                )
+                .filter(
+                  (item, _, items) =>
+                    item.second ===
+                    items.reduce(
+                      (best, other) =>
+                        Math.abs(other.second - (data.page.start + data.page.end) / 2) <
+                        Math.abs(best - (data.page.start + data.page.end) / 2)
+                          ? other.second
+                          : best,
+                      items[0]?.second ?? 0,
+                    ),
+                )
+                .map((item) => (
+                  <button
+                    key={item.trackId}
+                    type="button"
+                    disabled={!!data.subjectApproval}
+                    aria-label={'Choose ' + item.trackId + ' for replacement'}
+                    title={item.trackId + ' · confidence ' + Math.round(item.confidence * 100) + '%'}
+                    className="absolute border-2 border-yellow-300 bg-yellow-300/10 text-left text-[10px] text-yellow-50"
+                    style={{
+                      left: item.box[0] * 100 + '%',
+                      top: item.box[1] * 100 + '%',
+                      width: (item.box[2] - item.box[0]) * 100 + '%',
+                      height: (item.box[3] - item.box[1]) * 100 + '%',
+                    }}
+                    onClick={() => {
+                      const track = data.personAnalysis?.tracks.find((t) => t.trackId === item.trackId);
+                      if (track)
+                        setSelection((previous) => ({ ...previous, [track.shotIndex]: track.trackId }));
+                    }}
+                  >
+                    <span className="bg-black/70 px-1">{item.trackId}</span>
+                  </button>
+                ))}
+            </div>
             <p className="text-xs">Mean luminance change per second</p>
             {data.motion.map((t) => (
               <p className="text-xs" key={t.second}>

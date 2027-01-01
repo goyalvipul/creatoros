@@ -5,6 +5,12 @@ describe('Minimax segment timing', () => {
     expect(h3SegmentDurations(24, 8)).toEqual([8, 8, 8]);
     expect(h3SegmentDurations(10, 8)).toEqual([8, 2]);
     expect(h3SegmentDurations(5, 8)).toEqual([5]);
+    const fractional = h3SegmentDurations(17.2, 8);
+    expect(fractional).toHaveLength(3);
+    const shortTail = h3SegmentDurations(16.2, 8);
+    expect(shortTail.every((duration) => duration >= 1 && duration <= 8)).toBe(true);
+    expect(shortTail.reduce((sum, duration) => sum + duration, 0)).toBeCloseTo(16.2, 8);
+    expect(fractional.reduce((sum, duration) => sum + duration, 0)).toBeCloseTo(17.2, 8);
     expect(h3SegmentDurations(30, 4)).toEqual([4, 4, 4, 4, 4, 4, 4, 2]);
     expect(h3SegmentDurations(30, 3)).toEqual([3, 3, 3, 3, 3, 3, 3, 3, 3, 3]);
   });

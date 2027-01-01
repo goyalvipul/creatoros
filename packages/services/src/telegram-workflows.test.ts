@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import {
   isPendingVideoReply,
   telegramAdmissionFailure,
+  telegramAdmissionDiagnostics,
   normalizeTelegramCommand,
   parseTelegramMessage,
   parseSocialVideoLink,
@@ -19,6 +20,7 @@ import {
   telegramVideo,
 } from './telegram-workflows';
 import { conflict } from './types';
+import { z } from 'zod';
 import { candidateCuts, parseMotion, prepareTelegramVideo } from './telegram-reference';
 
 const msg = { message_id: 1, date: 123, chat: { id: 17, type: 'private' }, from: { id: 17, is_bot: false } };
@@ -58,9 +60,9 @@ describe('Telegram workflow boundaries', () => {
     };
     expect(socialVideoCookiesFile('YouTube', env)).toBe('/run/secrets/youtube.txt');
     expect(socialVideoCookiesFile('Instagram/Facebook', env)).toBe('/run/secrets/meta.txt');
-    expect(
-      socialVideoCookiesFile('YouTube', { KEMOKEM_YTDLP_COOKIES_FILE: '/run/secrets/all.txt' }),
-    ).toBe('/run/secrets/all.txt');
+    expect(socialVideoCookiesFile('YouTube', { KEMOKEM_YTDLP_COOKIES_FILE: '/run/secrets/all.txt' })).toBe(
+      '/run/secrets/all.txt',
+    );
   });
   it('adds the optional authenticated yt-dlp cookie file without logging its contents', () => {
     const args = socialVideoDownloaderArgs(
@@ -125,6 +127,44 @@ describe('Telegram workflow boundaries', () => {
       'Workflow admission: Exclusive execution is required.',
     );
     expect(telegramAdmissionFailure(new Error('secret-token'))).not.toContain('secret-token');
+  });
+  it('records safe admission diagnostics with error classification and SQLSTATE', () => {
+    expect(telegramAdmissionDiagnostics(conflict('Creator setup is incomplete.'))).toMatchObject({
+      kind: 'application',
+      appCode: 'CONFLICT',
+      message: 'Creator setup is incomplete.',
+    });
+    const dbError = Object.assign(new Error('query failed: token=private-string'), {
+      name: 'DatabaseError',
+      code: '23505',
+      query: 'insert into secret_table values (private)',
+    });
+    const dbDetails = telegramAdmissionDiagnostics(dbError);
+    expect(dbDetails).toMatchObject({
+      kind: 'database',
+      sqlState: '23505',
+      message: '[database error: inspect SQLSTATE]',
+    });
+    expect(JSON.stringify(dbDetails)).not.toContain('private-string');
+    expect(JSON.stringify(dbDetails)).not.toContain('secret_table');
+    const remote = telegramAdmissionDiagnostics(new Error('Failed https://example.com?token=private-token'));
+    expect(JSON.stringify(remote)).not.toContain('private-token');
+    expect(JSON.stringify(remote)).not.toContain('example.com');
+  });
+  it('extracts safe Zod paths and codes without exposing invalid payload values', () => {
+    const invalid = z
+      .object({ durationSec: z.number(), source: z.object({ token: z.number() }) })
+      .safeParse({ durationSec: 'PRIVATE_VALUE', source: { token: 'SECRET_TOKEN' } });
+    expect(invalid.success).toBe(false);
+    if (invalid.success) return;
+    const diagnostics = telegramAdmissionDiagnostics(invalid.error);
+    expect(diagnostics.kind).toBe('validation');
+    expect(diagnostics.validationIssues).toEqual([
+      { path: 'durationSec', code: 'invalid_type', expected: 'number' },
+      { path: 'source.token', code: 'invalid_type', expected: 'number' },
+    ]);
+    expect(JSON.stringify(diagnostics)).not.toContain('SECRET_TOKEN');
+    expect(JSON.stringify(diagnostics)).not.toContain('PRIVATE_VALUE');
   });
   it('requires reference rights for a video trigger', () => {
     const base = {
@@ -227,7 +267,9 @@ describe('Telegram workflow boundaries', () => {
       expect(m.frameCount).toBe(125);
       expect(m.duration).toBeCloseTo(12.5, 1);
       expect(m.motion.some((f) => f.change > 0)).toBe(true);
-      expect(m.candidateCuts).toHaveLength(1);
+      expect(m.candidateCuts.length).toBeGreaterThan(0);
+      expect(m.candidateCuts).toEqual([...m.candidateCuts].sort((a, b) => a - b));
+      expect(m.candidateCuts.every((at) => at > 0 && at < m.duration)).toBe(true);
       expect(m.faceAnchorStatus).toBe('FALLBACK');
       expect(m.faceAnchorSecond).toBeCloseTo(6.25, 2);
       expect(m.poseStatus).toBe('NOT_CONFIGURED');

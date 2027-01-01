@@ -157,6 +157,10 @@ it('runs the persisted two-stage workflow, deduplicates ticks and prevents broad
   const first = board.tasks.find(
     (t: { runId: string; stageKey: string }) => t.runId === run && t.stageKey === 'CONTENT_STRATEGY',
   ).id;
+  const taskBinding = (
+    await fresh.handle.db.execute(sql`select subscription_id from agent_tasks where id=${first}::uuid`)
+  ).rows as { subscription_id: string }[];
+  expect(taskBinding[0]?.subscription_id).toBe(subscriptionId);
   await dispatch();
   expect((await sendSite('claim', bound(first))).body.data.claimed).toBe(true);
   expect(
@@ -690,4 +694,97 @@ it('saves an unconnected draft without granting admission or enabling execution'
   expect(board.brands.find((b: { id: string }) => b.id === brandId).referenceFileIds).toEqual([]);
   expect((await api.call('GET', base + '/audio/' + brandId, { cookie })).status).toBe(200);
   expect((await api.call('GET', base + '/analytics/' + brandId + '?days=30', { cookie })).status).toBe(200);
+});
+
+it('uses the shared production subscription for all creators and keeps existing run bindings', async () => {
+  await settings([AGENT_SUBSCRIBE, AGENT_EXECUTE]);
+  callbacks.verify.mockResolvedValue(undefined);
+  const sub = await subscribe();
+  expect(sub.status).toBe(200);
+  const current = sub.body.data.id as string;
+  const base = admin + '/agent-studio';
+  const post = (path: string, body: object = {}) => api.call('POST', base + path, { cookie, body });
+  expect((await post('/exclusive', { enabled: true })).status).toBe(200);
+  const [org] = (
+    await fresh.handle.db.execute(
+      sql`select org_id from ai_gateway_connections where hosted_hash is not null`,
+    )
+  ).rows as { org_id: string }[];
+  const creators = await fresh.handle.db
+    .insert(brands)
+    .values(['Ananya', 'Mehak', 'Future creator'].map((name) => ({ orgId: org!.org_id, name })))
+    .returning({ id: brands.id });
+  const agents: string[] = [];
+  for (const creator of creators) {
+    const result = await post('/agents', {
+      name: 'Shared subscription ' + creator.id,
+      brandId: creator.id,
+      subscriptionId: 'f'.repeat(64),
+      workflow: 'SCRIPT',
+      schedule: { kind: 'MANUAL', time: '00:00' },
+      instructions: 'Write an original script.',
+      skills: [],
+      memory: [],
+      projectId: null,
+      workerId: null,
+      aspect: '9:16',
+      durationSec: 12,
+      research: 'NONE',
+      dailyTasks: 6,
+      dailyImages: 0,
+      vidiqCredits: 0,
+    });
+    expect(result.status).toBe(200);
+    agents.push(result.body.data.id);
+  }
+  const runs: string[] = [];
+  for (const agent of agents) {
+    const started = await post('/agents/' + agent + '/run');
+    expect(started.status).toBe(200);
+    expect(started.body.data.snapshot.config.subscriptionId).toBe(current);
+    runs.push(started.body.data.id);
+    expect((await post('/runs/' + started.body.data.id + '/control', { action: 'stop' })).status).toBe(200);
+  }
+  const renewed = await subscribe();
+  expect(renewed.status).toBe(200);
+  expect(renewed.body.data.id).toBe(current);
+  const replacementCallback = { principal, url: 'https://receiver.example.com/replacement', secret };
+  expect((await sendSite('subscribe', replacementCallback)).status).toBe(409);
+  expect((await subscribe()).body.data.id).toBe(current);
+  const saved = (
+    await fresh.handle.db.execute(
+      sql`select snapshot->'config'->>'subscriptionId' as id from agent_runs where id=${runs[0]}::uuid`,
+    )
+  ).rows as { id: string }[];
+  expect(saved[0]?.id).toBe(current);
+  await fresh.handle.db.execute(
+    sql`update mcp_agent_subscriptions set expires_at=now()-interval '1 second' where id=${current}`,
+  );
+  expect((await post('/agents/' + agents[0] + '/run')).status).toBe(409);
+  expect((await subscribe()).status).toBe(200);
+  const other = 'e'.repeat(64);
+  await fresh.handle.db
+    .execute(sql`insert into mcp_agent_subscriptions(id,org_id,owner_id,credential_hash,principal,callback_hash,callback_enc,secret_enc,verified_at,expires_at)
+    select ${other},org_id,owner_id,credential_hash,principal,callback_hash,callback_enc,secret_enc,verified_at,expires_at from mcp_agent_subscriptions where id=${current}`);
+  expect((await post('/agents/' + agents[1] + '/run')).status).toBe(409);
+  await fresh.handle.db.execute(sql`delete from mcp_agent_subscriptions where id=${other}`);
+  await fresh.handle.db.execute(
+    sql`update mcp_agent_subscriptions set expires_at=now()-interval '1 second' where id=${current}`,
+  );
+  const replacement = await sendSite('subscribe', replacementCallback);
+  expect(replacement.status).toBe(200);
+  expect(replacement.body.data.id).not.toBe(current);
+  const afterReplacement = await post('/agents/' + agents[2] + '/run');
+  expect(afterReplacement.status).toBe(200);
+  expect(afterReplacement.body.data.snapshot.config.subscriptionId).toBe(replacement.body.data.id);
+  const oldSnapshot = (
+    await fresh.handle.db.execute(
+      sql`select snapshot->'config'->>'subscriptionId' as id from agent_runs where id=${runs[0]}::uuid`,
+    )
+  ).rows as { id: string }[];
+  expect(oldSnapshot[0]?.id).toBe(current);
+  expect((await post('/runs/' + afterReplacement.body.data.id + '/control', { action: 'stop' })).status).toBe(
+    200,
+  );
+  expect((await post('/exclusive', { enabled: false })).status).toBe(200);
 });

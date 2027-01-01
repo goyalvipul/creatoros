@@ -107,6 +107,16 @@ export function registerAgentEvents(
       }
       const [saved] = await ctx.db.transaction(async (tx) => {
         await checkAgentConnection(tx, a);
+        const [other] = rows<{ id: string }>(
+          await tx.execute(sql`
+            select id from mcp_agent_subscriptions
+            where org_id=${ctx.orgId} and owner_id=${ctx.userId} and credential_hash=${hash}
+              and id<>${id} and revoked_at is null and expires_at>now()
+              and callback_enc is not null and secret_enc is not null
+            limit 1
+          `),
+        );
+        if (other) throw conflict('An active production subscription already exists for this workspace.');
         if (cached)
           return rows<{ expires_at: Date }>(
             await tx.execute(sql`

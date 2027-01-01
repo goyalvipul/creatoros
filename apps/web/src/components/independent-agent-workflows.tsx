@@ -1544,12 +1544,7 @@ export function IndependentWorkflows({
               <Button
                 size="sm"
                 variant="primary"
-                disabled={
-                  busy ||
-                  canvasDirty ||
-                  !exclusive ||
-                  !subscriptions.some((s) => s.id === selected.definition.config.subscriptionId)
-                }
+                disabled={busy || canvasDirty || !exclusive || subscriptions.length !== 1}
                 onClick={() => void runWorkflow(selected)}
               >
                 Run workflow
@@ -1745,9 +1740,7 @@ export function IndependentWorkflows({
             <div className="space-y-1 text-sm">
               <p>Creator: {bundle.creatorName}</p>
               <p>Existing reusable roles: {bundle.reusedRoles ?? 0}</p>
-              <p>
-                Execution subscription: {bundle.subscriptionAssigned ? 'Resolved' : 'Select after import'}
-              </p>
+              <p>Execution subscription: Shared connection resolved when a run starts</p>
               <p className="text-xs text-muted">
                 Nothing will run or publish until you explicitly start a run.
               </p>
@@ -2055,21 +2048,10 @@ export function IndependentWorkflows({
                   ))}
                 </select>
               </label>
-              <label className="block text-sm">
-                Subscription
-                <select
-                  className={field}
-                  value={draft.config.subscriptionId}
-                  onChange={(e) => updateConfig({ subscriptionId: e.target.value })}
-                >
-                  <option value="">Disconnected draft</option>
-                  {subscriptions.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.id.slice(0, 12)}
-                    </option>
-                  ))}
-                </select>
-              </label>
+              <div className="block text-sm">
+                Execution connection
+                <p className="text-muted">Shared across creators and resolved when a run starts.</p>
+              </div>
               <label className="block text-sm">
                 Schedule
                 <select
@@ -2391,7 +2373,7 @@ export function IndependentWorkflows({
                   </section>
                 )}
                 {w.enabled && <p className="text-xs text-muted">Disable the schedule before editing.</p>}
-                {(!exclusive || !subscriptions.some((s) => s.id === w.definition.config.subscriptionId)) && (
+                {(!exclusive || subscriptions.length !== 1) && (
                   <p className="text-xs text-muted">
                     Running requires exclusive mode and a connected execution subscription.
                   </p>
@@ -2570,12 +2552,7 @@ export function IndependentWorkflows({
                         ['Production', label(w.definition.config.workflow)],
                         ['Trigger', label(w.definition.config.schedule.kind)],
                         ['Research source', label(w.definition.config.research)],
-                        [
-                          'Execution subscription',
-                          subscriptions.some((s) => s.id === w.definition.config.subscriptionId)
-                            ? 'Connected'
-                            : 'Disconnected',
-                        ],
+                        ['Execution subscription', subscriptions.length === 1 ? 'Connected' : 'Disconnected'],
                         [
                           'Speech provider',
                           w.definition.config.ttsAudio?.provider === 'VOICESTUDIO'

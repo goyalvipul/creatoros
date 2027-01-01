@@ -5,6 +5,8 @@ import {
   disconnectTelegram,
   telegramStatus,
   telegramAnalysisPage,
+  approveTelegramReferenceSubject,
+  telegramSubjectApprovalInput,
   referenceStorage,
   telegramTriggerInput,
   saveTelegramTrigger,
@@ -49,6 +51,19 @@ export function registerTelegramWorkflows(app: FastifyInstance, deps: AppDeps) {
       reply.header('cache-control', 'no-store');
       return telegramAnalysisPage(ctx, params.id, params.page);
     },
+  );
+  route(
+    {
+      method: 'POST',
+      url: base + '/analysis/:id/subject-approval',
+      tag: 'Integrations',
+      summary: 'Approve detected reference subject tracks for each occupied shot',
+      role: 'OWNER',
+      params: z.object({ id: z.uuid() }),
+      body: telegramSubjectApprovalInput,
+      rateLimit: { max: 8, timeWindow: '1 minute' },
+    },
+    async ({ ctx, params, body }) => approveTelegramReferenceSubject(ctx, params.id, body),
   );
   route(
     {

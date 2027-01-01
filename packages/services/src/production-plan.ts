@@ -505,6 +505,7 @@ async function advance(ctx: Ctx, p: Plan, lease: string) {
         lease,
         'REVIEW',
         'Render failed or was cancelled. Inspect the original GPU request; it was not replayed.',
+        { payload: { ...payload, reviewStage: 'WAIT_VIDEO' } },
       );
     if (job.status !== 'SUCCEEDED')
       return finish(ctx, p, lease, 'WAIT_VIDEO', 'Waiting for H3 attempt ' + p.attempt + '.');
@@ -676,13 +677,24 @@ export async function recoverProductionPlan(ctx: Ctx, id: string, action: 'resum
           throw conflict('An image job has not been safely reconciled; do not replay it.');
       }
       if (stage === 'WAIT_VIDEO') {
-        const [job] = rows<{ status: string }>(
+        const [job] = rows<{ status: string; segments: unknown }>(
           await tx.execute(
-            sql`select status from generation_jobs where id=${p.jobId} and org_id=${ctx.orgId}`,
+            sql`select status,settings->'segmentExecution' as segments from generation_jobs
+              where id=${p.jobId} and org_id=${ctx.orgId} for update`,
           ),
         );
-        if (!job || ['FAILED', 'CANCELLED'].includes(job.status))
-          throw conflict('Render outcome requires GPU review; cannot silently retry.');
+        if (!job || job.status === 'CANCELLED')
+          throw conflict('Cancelled or missing GPU render needs manual inspection.');
+        if (job.status === 'FAILED') {
+          // Explicit owner recovery: replay only the incomplete short shot.
+          // Never discard successful outputs or rerun the original long timeline.
+          if (!job.segments || typeof job.segments !== 'object')
+            throw conflict('This job has no saved short-shot checkpoint.');
+          await tx.execute(sql`update generation_jobs set status='QUEUED',
+            prompt_id=null,external_job_id=null,started_at=null,finished_at=null,error=null,
+            settings=settings||${JSON.stringify({ progress: { phase: 'waiting', detail: 'Owner resumed the incomplete short shot.' } })}::jsonb,
+            updated_at=now() where id=${p.jobId} and org_id=${ctx.orgId} and status='FAILED'`);
+        }
       }
       state = stage;
     }

@@ -1201,8 +1201,7 @@ function variantFormatFor(contentFormat: string | null | undefined) {
 async function attachLtxVariantToProject(db: Db, job: ClaimedJob) {
   if (!job.projectId) return;
   if (job.settings?.productionSuperseded) return;
-  const qualityReady =
-    !job.settings?.productionPlanId || job.settings.productionQualityPassed === true;
+  const qualityReady = !job.settings?.productionPlanId || job.settings.productionQualityPassed === true;
   const source =
     job.provider === 'comfyui-h3'
       ? 'comfyui-h3'

@@ -15,6 +15,7 @@ import {
   planScenes,
   resizeSceneSpan,
   songSpansForClips,
+  sceneAudioPlanSpans,
   spansCover,
   spansFromClipSeconds,
   type GenerationScene,
@@ -376,4 +377,41 @@ it('keeps every manual GPU assignment and splits context at a hardware boundary'
   expect(planGenerationGroups(scenes, 'all')).toEqual([['a'], ['b', 'c'], ['d']]);
   expect(planGenerationGroups(scenes, 'one', 'c')).toEqual([['b', 'c']]);
   expect(planGenerationGroups(scenes, 'one', 'd')).toEqual([['d']]);
+});
+
+describe('scene audio plan timing', () => {
+  it('creates one span per clip without a song', () => {
+    const plan = sceneAudioPlanSpans([
+      { durationSec: 4, songStartMs: null, songEndMs: null },
+      { durationSec: 6.5, songStartMs: null, songEndMs: null },
+    ]);
+    expect(plan).toEqual({
+      spans: [
+        { startMs: 0, endMs: 4000 },
+        { startMs: 4000, endMs: 10500 },
+      ],
+      songDifferenceMs: 0,
+      fromSongTime: false,
+    });
+  });
+  it('uses explicit contiguous ranges without comparing to a song', () => {
+    expect(
+      sceneAudioPlanSpans([
+        { durationSec: 8, songStartMs: 0, songEndMs: 3000 },
+        { durationSec: 8, songStartMs: 3000, songEndMs: 7000 },
+      ]),
+    ).toMatchObject({
+      spans: [
+        { startMs: 0, endMs: 3000 },
+        { startMs: 3000, endMs: 7000 },
+      ],
+      fromSongTime: true,
+    });
+    expect(
+      sceneAudioPlanSpans([
+        { durationSec: 4, songStartMs: 0, songEndMs: 4000 },
+        { durationSec: 4, songStartMs: 5000, songEndMs: 9000 },
+      ]),
+    ).toHaveProperty('error');
+  });
 });

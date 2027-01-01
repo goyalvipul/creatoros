@@ -15,7 +15,10 @@ import {
   TELEGRAM_MAX_BYTES,
 } from './telegram-reference';
 import { analysisManifestSchema } from './telegram-video-analysis';
+import { anonymizeTelegramH3Video } from './telegram-face-anonymization';
+import { extractTelegramSourceAudio } from './telegram-source-audio';
 import { runReferenceAnalysis, readRemoteReferencePage, referenceWorkerStatus } from './ugc-video-processing';
+import { validateSubjectSelection } from './reference-person-tracking';
 import { audit } from './audit';
 import { readAgentFileBytes } from './agent-file';
 import { AppError, badRequest, conflict, notFound, type Ctx, type ServiceEnv } from './types';
@@ -24,6 +27,13 @@ const rows = <T>(r: unknown) => (r as { rows: T[] }).rows;
 const hash = (s: string) => createHash('sha256').update(s).digest('hex');
 const execFileAsync = promisify(execFile);
 const MAX_SOCIAL_VIDEO_BYTES = 300 * 1024 * 1024;
+
+/** Only exact creator-replacement Telegram commands authorize a protected proxy. */
+export function protectedCreatorFromCommand(command: string): 'ANANYA' | 'MEHAK' | null {
+  if (command === 'create ananya video') return 'ANANYA';
+  if (command === 'create mehak video') return 'MEHAK';
+  return null;
+}
 
 const SOCIAL_VIDEO_HOSTS = new Set([
   'instagram.com',
@@ -57,8 +67,7 @@ export function parseSocialVideoLink(text: string) {
   try {
     const url = new URL(candidate);
     const host = url.hostname.toLowerCase();
-    if (url.protocol !== 'https:' || !SOCIAL_VIDEO_HOSTS.has(host))
-      return { url: null, commandText: text };
+    if (url.protocol !== 'https:' || !SOCIAL_VIDEO_HOSTS.has(host)) return { url: null, commandText: text };
     return { url: url.toString(), commandText: text.replace(matches[0]!, ' ') };
   } catch {
     return { url: null, commandText: text };
@@ -751,9 +760,29 @@ async function prepare(db: Db, env: ServiceEnv, token: string, fetcher: Fetcher)
       .catch(() => {});
   }, 60000);
   heartbeat.unref();
+  let stage = 'owner_context';
+  let stageStartedAt = Date.now();
+  const markStage = (next: string) => {
+    console.info(
+      JSON.stringify({
+        event: 'telegram.reference_preparation.stage',
+        requestId: input.id,
+        workflowId: input.workflow_id,
+        previousStage: stage,
+        elapsedMs: Date.now() - stageStartedAt,
+        stage: next,
+        at: new Date().toISOString(),
+      }),
+    );
+    stage = next;
+    stageStartedAt = Date.now();
+  };
   try {
+    markStage('owner_authorization');
     if (!(await activeOwner(db, input))) throw conflict('Owner access revoked.');
+    markStage('composed_workflow_lookup');
     const w = await composedExecutor(ctx, input.workflow_id!);
+    markStage('trigger_authorization');
     const allowed = rows(
       await db.execute(
         sql`select 1 from telegram_workflow_triggers where org_id=${ctx.orgId} and owner_id=${ctx.userId} and workflow_id=${w.id} and workflow_revision=${w.revision} and command=${input.command} and media_kind=${input.media_kind} and analysis_only=${input.analysis_only} and enabled and (media_kind='TEXT' or rights_confirmed)`,
@@ -763,6 +792,7 @@ async function prepare(db: Db, env: ServiceEnv, token: string, fetcher: Fetcher)
     if (w.revision !== input.workflow_revision)
       throw conflict('Workflow changed; re-enable the exact trigger revision.');
     if (input.media_kind === 'VIDEO') {
+      markStage('storage_configuration');
       const rootSetting = input.analysis_only
         ? 'KEMOKEM_REFERENCE_STORAGE_ROOT_ID'
         : 'AI_GATEWAY_CHATGPT_UPLOAD_ROOT_ID';
@@ -771,9 +801,11 @@ async function prepare(db: Db, env: ServiceEnv, token: string, fetcher: Fetcher)
         throw conflict('Configure ' + rootSetting + ' with an indexed storage root UUID.');
       const rootId = parsedRoot.data;
       if (input.analysis_only) {
+        markStage('scanner_storage_readiness');
         const storage = await referenceStorage(ctx);
         if (!storage.ready) throw conflict(storage.detail);
       }
+      markStage('video_download');
       const bytes = input.source_url
         ? await downloadSocialVideo(
             input.source_url,
@@ -784,7 +816,11 @@ async function prepare(db: Db, env: ServiceEnv, token: string, fetcher: Fetcher)
       const python = env.processEnv.KEMOKEM_TELEGRAM_POSE_PYTHON,
         model = env.processEnv.KEMOKEM_TELEGRAM_POSE_MODEL;
       if (input.analysis_only) {
-        const manifest = await runReferenceAnalysis(ctx, rootId, input.id, bytes);
+        markStage('reference_analysis');
+        const manifest = await runReferenceAnalysis(ctx, rootId, input.id, bytes, {
+          personDetection: env.processEnv.KEMOKEM_REFERENCE_PERSON_DETECTION === '1',
+        });
+        markStage('analysis_source_import');
         const imported = await importReferenceVideo(
           ctx,
           { rootId, brandId: input.brand_id!, fileName: 'telegram-reference.mp4', mime: 'video/mp4' },
@@ -792,27 +828,68 @@ async function prepare(db: Db, env: ServiceEnv, token: string, fetcher: Fetcher)
           bytes,
           true,
         );
+        markStage('analysis_receipt');
         await db.execute(
           sql`update telegram_workflow_inputs set state='READY',telegram_file_id=null,source_url=null,manifest=${JSON.stringify(manifest)}::jsonb,source_file_id=${imported.fileId},detail='Analysis complete. Review timestamped pages in Kemokem. No generation started.',updated_at=now() where id=${input.id}`,
         );
+        markStage('completed');
         return;
       }
+      markStage('frame_and_pose_analysis');
       const manifest = await prepareTelegramVideo(
         bytes,
         sheetFolder(env, input.id),
         python ? { python, model: model ?? '' } : undefined,
       );
       // Source material is never silently shortened to fit the current short-video workflow.
+      markStage('duration_validation');
       if (manifest.duration > 30.1)
         throw conflict(
           'Reference is longer than the current 30-second production workflow. Long-video composition is not enabled.',
         );
+      // Shared creator-replacement protection: explicitly enabled Ananya and
+      // Mehak video triggers only. Never apply to unrelated source-faithful flows.
+      // Analyze the original first; incomplete head masking fails closed.
+      const protectedCreator = protectedCreatorFromCommand(input.command);
+      const protectHead = !!protectedCreator && env.processEnv.KEMOKEM_H3_FACE_ANONYMIZATION !== '0';
+      markStage('head_anonymization');
+      const protectedMotion = protectHead ? await anonymizeTelegramH3Video(bytes) : null;
+      // Extract ORIGINAL soundtrack (not generated H3 sound) only for protected
+      // creator replacement. Input trigger already requires rights confirmation.
+      markStage('source_audio_extraction');
+      const sourceAudio = protectHead ? await extractTelegramSourceAudio(bytes, manifest.duration) : null;
+      markStage('source_video_import');
       const imported = await importReferenceVideo(
         ctx,
         { rootId, brandId: input.brand_id!, fileName: 'telegram-reference.mp4', mime: 'video/mp4' },
         input.id,
         bytes,
       );
+      markStage('protected_motion_import');
+      const protectedMedia = protectedMotion
+        ? await importReferenceVideo(
+            ctx,
+            {
+              rootId,
+              brandId: input.brand_id!,
+              fileName: 'telegram-motion-anonymized.mp4',
+              mime: 'video/mp4',
+            },
+            input.id,
+            protectedMotion.video,
+          )
+        : null;
+      markStage('source_audio_import');
+      const importedAudio = sourceAudio
+        ? await importBinaryMedia(
+            ctx,
+            { rootId, brandId: input.brand_id!, fileName: 'telegram-source-audio.mp3', mime: 'audio/mpeg' },
+            input.id,
+            'AUDIO',
+            sourceAudio,
+          )
+        : null;
+      markStage('style_image_import');
       const style = await importBinaryMedia(
         ctx,
         { rootId, brandId: input.brand_id!, fileName: 'telegram-style.jpg', mime: 'image/jpeg' },
@@ -820,12 +897,35 @@ async function prepare(db: Db, env: ServiceEnv, token: string, fetcher: Fetcher)
         'IMAGE',
         await readFile(join(sheetFolder(env, input.id), 'style.jpg')),
       );
+      markStage('manifest_assembly');
+      const protectedManifest = {
+        ...manifest,
+        ...(importedAudio ? { sourceAudioFileId: importedAudio.fileId } : {}),
+        ...(protectedMedia && protectedMotion
+          ? {
+              anonymizedMotion: {
+                motionFileId: protectedMedia.fileId,
+                creator: protectedCreator!,
+                mode: protectedMotion.report.mode,
+                coveragePercent: protectedMotion.report.coveragePercent,
+                expressionTimeline: protectedMotion.report.expressionTimeline,
+                sections: protectedMotion.report.sections,
+                trackingGaps: protectedMotion.report.trackingGaps,
+                motionOnlySpans: protectedMotion.report.motionOnlySpans,
+              },
+            }
+          : {}),
+      };
+      markStage('production_receipt');
       await db.execute(
-        sql`update telegram_workflow_inputs set state='READY',telegram_file_id=null,source_url=null,manifest=${JSON.stringify(manifest)}::jsonb,source_file_id=${imported.fileId},source_image_id=${style.fileId},detail='Reference indexed and frame analysis ready.',updated_at=now() where id=${input.id}`,
+        sql`update telegram_workflow_inputs set state='READY',telegram_file_id=null,source_url=null,manifest=${JSON.stringify(protectedManifest)}::jsonb,source_file_id=${imported.fileId},source_image_id=${style.fileId},detail=${protectedMedia ? 'Creator head/hair expression proxy indexed; original video kept only for analysis.' : 'Reference indexed and frame analysis ready.'},updated_at=now() where id=${input.id}`,
       );
     } else if (input.media_kind === 'IMAGE' || input.media_kind === 'AUDIO') {
+      markStage('attachment_storage_configuration');
       const rootId = z.uuid().parse(env.processEnv.AI_GATEWAY_CHATGPT_UPLOAD_ROOT_ID);
+      markStage('attachment_download');
       const bytes = await downloadTelegramVideo(token, input.telegram_file_id!, fetcher);
+      markStage('attachment_validation');
       const suffix: Record<string, string> = {
         'image/jpeg': 'jpg',
         'image/png': 'png',
@@ -835,6 +935,7 @@ async function prepare(db: Db, env: ServiceEnv, token: string, fetcher: Fetcher)
         'audio/flac': 'flac',
       };
       if (!input.media_mime || !suffix[input.media_mime]) throw badRequest('Unsupported attachment type.');
+      markStage('attachment_import');
       const imported = await importBinaryMedia(
         ctx,
         {
@@ -847,17 +948,33 @@ async function prepare(db: Db, env: ServiceEnv, token: string, fetcher: Fetcher)
         input.media_kind,
         bytes,
       );
+      markStage('attachment_receipt');
       await db.execute(
         sql`update telegram_workflow_inputs set state='READY',telegram_file_id=null,source_file_id=${imported.fileId},detail='Attachment indexed; no creative run started. Select it from the creator Library.',updated_at=now() where id=${input.id}`,
       );
-    } else
+    } else {
+      markStage('text_receipt');
       await db.execute(
         sql`update telegram_workflow_inputs set state='READY',detail='Text trigger ready.,updated_at=now() where id=${input.id}`,
       );
+    }
+    markStage('completed');
   } catch (e) {
+    console.error(
+      JSON.stringify({
+        level: 'error',
+        event: 'telegram.reference_preparation.failed',
+        requestId: input.id,
+        workflowId: input.workflow_id,
+        stage,
+        elapsedMs: Date.now() - stageStartedAt,
+        ...telegramAdmissionDiagnostics(e),
+        at: new Date().toISOString(),
+      }),
+    );
     // Scanner transfer may have succeeded without a receipt. Never issue another automatic upload.
     await db.execute(
-      sql`update telegram_workflow_inputs set state='BLOCKED',telegram_file_id=null,source_url=null,detail=${e instanceof AppError ? 'Reference preparation: ' + e.message.slice(0, 300) + ' No automatic retry.' : 'Reference preparation failed; check input, scanner, rights and storage configuration. No automatic retry.'},updated_at=now() where id=${input.id}`,
+      sql`update telegram_workflow_inputs set state='BLOCKED',telegram_file_id=null,source_url=null,detail=${e instanceof AppError ? 'Reference preparation: ' + e.message.slice(0, 300) + ' No automatic retry.' : 'Reference preparation failed at ' + stage + '. Check worker logs. No automatic retry.'},updated_at=now() where id=${input.id}`,
     );
     await rm(sheetFolder(env, input.id), { recursive: true, force: true }).catch(() => {});
   } finally {
@@ -870,6 +987,78 @@ export function telegramAdmissionFailure(error: unknown) {
     ? 'Workflow admission: ' + error.message.slice(0, 300)
     : 'Workflow admission failed unexpectedly. Inspect the API and worker logs before retrying.';
 }
+/** Operational diagnostics only: never serialize SQL parameters, credentials, URLs or raw errors. */
+export function telegramAdmissionDiagnostics(error: unknown) {
+  const issue = error && typeof error === 'object' ? (error as Record<string, unknown>) : {};
+  const cause =
+    issue.cause && typeof issue.cause === 'object' ? (issue.cause as Record<string, unknown>) : {};
+  const safeIdentifier = (value: unknown) =>
+    typeof value === 'string' && /^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(value) ? value : undefined;
+  const sqlState = (value: unknown) =>
+    typeof value === 'string' && /^[0-9A-Z]{5}$/.test(value) ? value : undefined;
+  const redact = (value: string) =>
+    value
+      .replace(/https?:\/\/\S+/gi, '[url]')
+      .replace(/(?:bearer\s+|token[=:\s]+|password[=:\s]+|secret[=:\s]+)[^\s,;]+/gi, '[credential]')
+      .replace(/(?:\d{5,20}:[A-Za-z0-9_-]{20,})/g, '[bot-token]')
+      .replace(/'(?:[^']|'')*'|"(?:[^"]|"")*"/g, '[value]')
+      .slice(0, 320);
+  // PostgreSQL diagnostic messages can embed SQL text or user-provided values.
+  // Record only SQLSTATE and classification; avoid SQL statements and bindings.
+  const dbCode = sqlState(issue.code) ?? sqlState(cause.code);
+  const kind =
+    error instanceof z.ZodError
+      ? 'validation'
+      : error instanceof AppError
+        ? 'application'
+        : dbCode
+          ? 'database'
+          : 'unexpected';
+  const validationIssues =
+    error instanceof z.ZodError
+      ? error.issues.slice(0, 20).map((issue) => ({
+          path: issue.path
+            .map((part) =>
+              typeof part === 'number'
+                ? '[index]'
+                : /^[A-Za-z_][A-Za-z0-9_]*$/.test(String(part))
+                  ? String(part)
+                  : '[field]',
+            )
+            .join('.'),
+          code: issue.code,
+          expected: 'expected' in issue && typeof issue.expected === 'string' ? issue.expected : undefined,
+        }))
+      : undefined;
+  return {
+    kind,
+    errorName: safeIdentifier(issue.name) ?? 'UnknownError',
+    appCode: error instanceof AppError ? safeIdentifier(error.code) : undefined,
+    sqlState: dbCode,
+    validationIssues,
+    message:
+      kind === 'database'
+        ? '[database error: inspect SQLSTATE]'
+        : kind === 'validation'
+          ? '[schema validation failed: inspect issue codes and paths]'
+          : error instanceof Error
+            ? redact(error.message)
+            : '[non-error thrown]',
+  };
+}
+function logTelegramAdmissionFailure(input: InputRow, stage: string, error: unknown) {
+  console.error(
+    JSON.stringify({
+      level: 'error',
+      event: 'telegram.workflow_admission.failed',
+      requestId: input.id,
+      workflowId: input.workflow_id,
+      stage,
+      ...telegramAdmissionDiagnostics(error),
+      at: new Date().toISOString(),
+    }),
+  );
+}
 async function start(db: Db, env: ServiceEnv, token: string) {
   const [input] = rows<InputRow>(
     await db.execute(
@@ -877,29 +1066,41 @@ async function start(db: Db, env: ServiceEnv, token: string) {
     ),
   );
   if (!input) return;
+  let stage = 'owner_context';
   try {
     const ctx = ownerCtx(db, env, input);
+    stage = 'owner_authorization';
     if (!(await activeOwner(db, input))) throw conflict('Owner access revoked.');
+    stage = 'composed_workflow_lookup';
     const w = await composedExecutor(ctx, input.workflow_id!);
     if (w.revision !== input.workflow_revision || w.definition.config.research !== 'NONE')
       throw conflict('Trigger workflow revised or requires paid research.');
+    stage = 'agent_run_admission';
     const run = await startAgentRun(ctx, w.executor_id, false, input.id);
     if (!run) throw conflict('Workflow not admitted.');
+    stage = 'admission_receipt';
     await db.execute(
       sql`update telegram_workflow_inputs set state='STARTED',run_id=${run.id},detail='Workflow accepted. Check Agent Studio for execution.',updated_at=now() where id=${input.id}`,
     );
   } catch (error) {
-    // Admission may have committed before the receipt update failed. Reconcile before reporting failure.
-    const [existing] = rows<{ id: string }>(
-      await db.execute(sql`select id from agent_runs where org_id=${input.org_id} and owner_id=${input.owner_id}
-        and snapshot->>'telegramInputId'=${input.id} limit 1`),
-    );
-    if (existing) {
-      await db.execute(sql`update telegram_workflow_inputs set state='STARTED',run_id=${existing.id},
-        detail='Workflow accepted. Check Agent Studio for execution.',updated_at=now() where id=${input.id}`);
-    } else {
-      await db.execute(sql`update telegram_workflow_inputs set state='BLOCKED',detail=${telegramAdmissionFailure(error)},
-        updated_at=now() where id=${input.id}`);
+    logTelegramAdmissionFailure(input, stage, error);
+    // An admission commit can succeed even when its receipt fails. Reconcile
+    // before blocking; never automatically replay a possibly accepted run.
+    try {
+      const [existing] = rows<{ id: string }>(
+        await db.execute(sql`select id from agent_runs where org_id=${input.org_id} and owner_id=${input.owner_id}
+          and snapshot->>'telegramInputId'=${input.id} limit 1`),
+      );
+      if (existing) {
+        await db.execute(sql`update telegram_workflow_inputs set state='STARTED',run_id=${existing.id},
+          detail='Workflow accepted. Check Agent Studio for execution.',updated_at=now() where id=${input.id}`);
+      } else {
+        await db.execute(sql`update telegram_workflow_inputs set state='BLOCKED',detail=${telegramAdmissionFailure(error)},
+          updated_at=now() where id=${input.id}`);
+      }
+    } catch (recoveryError) {
+      logTelegramAdmissionFailure(input, 'admission_reconciliation', recoveryError);
+      throw recoveryError;
     }
   }
 }
@@ -951,6 +1152,10 @@ async function notifyInputs(db: Db, env: ServiceEnv, token: string, fetcher: Fet
       : null;
     const description = (i.run_detail ?? i.detail ?? '').trim().slice(0, 700);
     const request = 'Request ' + i.id.slice(0, 8);
+    const approvalUrl =
+      i.analysis_only && state === 'READY'
+        ? env.appBaseUrl.replace(/\/$/, '') + '/settings?tab=system&activity=telegram&subject=' + i.id
+        : null;
     const text =
       state === 'COMPLETED'
         ? 'Kemokem: Workflow completed.' + (projectUrl ? '\nProject: ' + projectUrl : '')
@@ -963,7 +1168,11 @@ async function notifyInputs(db: Db, env: ServiceEnv, token: string, fetcher: Fet
             (projectUrl ? '\nProject: ' + projectUrl : '') +
             '\n' +
             request
-          : 'Kemokem: ' + i.detail + '\n' + request;
+          : 'Kemokem: ' +
+            i.detail +
+            '\n' +
+            request +
+            (approvalUrl ? '\nReview reference and select the performer: ' + approvalUrl : '');
     try {
       if (state === 'COMPLETED' && telegramVideoDeliveryMode(i.output_file_id, i.output_size) === 'VIDEO') {
         try {
@@ -1031,6 +1240,94 @@ export async function runTelegramIntegration(db: Db, env: ServiceEnv, fetcher: F
   return { received };
 }
 
+export const telegramSubjectApprovalInput = z
+  .object({
+    mode: z.enum(['MOTION_ONLY', 'SELECTED_PERSONS']),
+    selectedTrackIds: z.array(z.string().regex(/^s[1-9]\d*-p[1-9]\d*$/)).max(360),
+  })
+  .strict();
+
+/** P3 records a human choice against an immutable analysis source, not an H3 render approval. */
+export async function approveTelegramReferenceSubject(
+  ctx: Ctx,
+  id: string,
+  submission: z.infer<typeof telegramSubjectApprovalInput>,
+) {
+  const approved = await ctx.db.transaction(async (tx) => {
+    const [input] = rows<InputRow>(
+      await tx.execute(sql`
+      select * from telegram_workflow_inputs where id=${id} and org_id=${ctx.orgId}
+      and owner_id=${ctx.userId} and analysis_only and state='READY' for update`),
+    );
+    if (!input) throw notFound('Ready reference analysis');
+    const manifest = analysisManifestSchema.parse(input.manifest);
+    const person = manifest.personAnalysis;
+    if (
+      !person ||
+      person.sourceSha256 !== manifest.sha256 ||
+      !person.tracks ||
+      (person.trackingVersion !== 1 && person.trackingVersion !== 2)
+    )
+      throw conflict('Person tracking evidence is unavailable. Reanalyze using the person detector.');
+    if (manifest.subjectApproval)
+      throw conflict('Subject selection is already approved; reanalyze to make a new choice.');
+    let unique: string[];
+    try {
+      unique = validateSubjectSelection(person, submission);
+    } catch (error) {
+      throw badRequest(error instanceof Error ? error.message : 'Invalid subject selection.');
+    }
+    const approval = {
+      status: 'APPROVED' as const,
+      mode: submission.mode,
+      selectedTrackIds: unique,
+      sourceSha256: manifest.sha256,
+      approvedAt: new Date().toISOString(),
+    };
+    const updated = { ...manifest, subjectApproval: approval };
+    await tx.execute(sql`update telegram_workflow_inputs set manifest=${JSON.stringify(updated)}::jsonb,
+      detail='Subject approved; generating the selective SAM2 mask on the RTX 3060.',
+      acknowledged=false,last_notice=null,updated_at=now()
+      where id=${id} and org_id=${ctx.orgId} and owner_id=${ctx.userId}`);
+    return {
+      approval,
+      sourceFileId: input.source_file_id,
+      rootId: manifest.storageRootId,
+      bytesHash: manifest.sha256,
+    };
+  });
+
+  if (approved.approval.mode === 'SELECTED_PERSONS' && approved.sourceFileId && approved.rootId) {
+    const media = await readAgentFileBytes(
+      ctx.db,
+      ctx.env,
+      ctx.orgId,
+      approved.sourceFileId,
+      TELEGRAM_MAX_BYTES,
+    );
+    const enriched = await runReferenceAnalysis(ctx, approved.rootId, id, media.bytes, {
+      personDetection: true,
+      sam2MaskTrackIds: approved.approval.selectedTrackIds,
+    });
+    if (
+      enriched.sha256 !== approved.bytesHash ||
+      !enriched.sam2Mask ||
+      !enriched.artifacts?.['sam2-mask.mp4']
+    )
+      throw conflict('SAM2 mask generation completed without a verified mask artifact.');
+    const finalManifest = {
+      ...enriched,
+      subjectApproval: approved.approval,
+    };
+    await ctx.db
+      .execute(sql`update telegram_workflow_inputs set manifest=${JSON.stringify(finalManifest)}::jsonb,
+      detail='Subject approved. SAM2 selective mask is ready for P4 H3 replacement.',
+      acknowledged=false,last_notice=null,updated_at=now()
+      where id=${id} and org_id=${ctx.orgId} and owner_id=${ctx.userId}`);
+  }
+  return approved.approval;
+}
+
 /** Owner-scoped analysis pages, never exposed through the generation executor. */
 export async function telegramAnalysisPage(ctx: Ctx, id: string, page: number) {
   const [input] = rows<InputRow>(
@@ -1048,6 +1345,22 @@ export async function telegramAnalysisPage(ctx: Ctx, id: string, page: number) {
     pageCount: manifest.pages.length,
     candidateCuts: manifest.candidateCuts.filter((t) => t >= page * 5 && t < (page + 1) * 5),
     poseStatus: manifest.poseStatus,
+    personAnalysis: manifest.personAnalysis
+      ? {
+          sourceSha256: manifest.personAnalysis.sourceSha256,
+          status: manifest.personAnalysis.status,
+          trackingVersion: manifest.personAnalysis.trackingVersion ?? null,
+          sceneCuts: manifest.personAnalysis.sceneCuts ?? [],
+          tracks: manifest.personAnalysis.tracks ?? [],
+          sections: manifest.personAnalysis.sections.filter(
+            (section) => section.start < (page + 1) * 5 && section.end > page * 5,
+          ),
+          observations: manifest.personAnalysis.observations.filter(
+            (observation) => observation.second >= page * 5 && observation.second < (page + 1) * 5,
+          ),
+        }
+      : null,
+    subjectApproval: manifest.subjectApproval ?? null,
     motion: manifest.seconds.filter((t) => t.second >= page * 5 && t.second < (page + 1) * 5),
     page: await readRemoteReferencePage(ctx, z.uuid().parse(manifest.storageRootId), id, manifest, page),
   };

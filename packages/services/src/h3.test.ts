@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { buildH3Prompt, hardenH3Prompt, h3RenderSettings } from './h3';
 import { h3Form } from './h3-form';
+import { findH3ShotOutput } from './h3-shot-assembly';
 
 const graph = JSON.parse(
   readFileSync(
@@ -9,6 +10,22 @@ const graph = JSON.parse(
     'utf8',
   ),
 ) as Record<string, { class_type?: string; inputs?: Record<string, unknown> }>;
+
+describe('Serial H3 shot completion', () => {
+  it('recognizes a saved MP4, prioritizes node 25 and falls back to another video node', () => {
+    const preview = { node: '7', filename: 'preview.png', subfolder: '', type: 'output' };
+    const alternate = { node: '12', filename: 'alternate.MP4', subfolder: '', type: 'output' };
+    const finished = {
+      node: '25',
+      filename: 'cos1cf8db5b65bf_00001_.mp4',
+      subfolder: 'easy_media/projects/out',
+      type: 'output',
+    };
+    expect(findH3ShotOutput([preview, alternate, finished])).toEqual(finished);
+    expect(findH3ShotOutput([preview, alternate])).toEqual(alternate);
+    expect(findH3ShotOutput([preview])).toBeUndefined();
+  });
+});
 
 describe('MiniMax H3 graph', () => {
   it('writes a fresh shot and drops the unused song trim', () => {

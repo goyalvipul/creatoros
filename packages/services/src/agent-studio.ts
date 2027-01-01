@@ -1,13 +1,22 @@
 import {
+  nextSceneDecision,
+  sceneReviewBlockIndex,
+  sceneReviewStagePattern,
+  type SceneDecision,
+} from './agent-scene-decision';
+import {
   telegramScenePoseDirection,
   telegramH3ImageIds,
   telegramH3Prompt,
+  creatorAppearanceContract,
   telegramQAReferenceIds,
   telegramQAFrameSeconds,
 } from './h3-reference-policy';
 import { applySeoDrafts, seoEvidenceInstructions } from './project-seo-data';
 import { canRerunFromStart } from './workflow-rerun-policy';
 import { sourceManifestSchema } from './telegram-reference';
+import { h3ExpressionTiming, h3TelegramMotionId } from './telegram-face-anonymization';
+import { defaultSourceAudioFileId, sourceAudioDurationAdequate } from './telegram-source-audio';
 import { verifyReferenceImage } from './reference-image';
 import { effectiveCreatorProduction, resolveCreatorProduction } from './creator-identity';
 import type { CreatorProductionDefaults } from './creator-production-defaults';
@@ -18,6 +27,7 @@ import {
   agentConfigSchema,
   h3SegmentDurations,
   assertH3SegmentDurations,
+  referenceH3RunBudget,
   assertSourceReferenceTiming,
   scheduleDue,
   agentRunSlot,
@@ -35,6 +45,7 @@ import {
   agentTaskInput,
   agentTaskResult,
   imageReviewAccepted,
+  sourceSceneReviewAccepted,
   AGENT_EXECUTE,
   AGENT_SUBSCRIBE,
   type AgentTaskInput,
@@ -90,7 +101,8 @@ import {
   backlogDirection,
   type BacklogBrief,
 } from './content-backlog';
-import { productionPlanInputSchema, submitProductionPlan } from './production-plan';
+import { productionPlanInputSchema, submitProductionPlan, recoverProductionPlan } from './production-plan';
+import { inspectSavedH3ShotForRecovery } from './h3';
 import { generateLtx, ltxApiWorkflow, readWorkerQueue, listWorkerLoras } from './comfy';
 import { runEvent, runPrefs, controlProductionRun, setAutomatedProjectStage } from './production-run';
 import {
@@ -133,13 +145,15 @@ type Snapshot = {
   preparedReference?: { videoIndex: number; videoId: string; fileId: string };
   trigger?: { runId: string; state: string; detail: string | null };
   rerunOf?: string;
+  sceneDecisions?: Record<string, SceneDecision>;
+  h3RecoveredJobId?: string;
   ownerDisposition?: {
-    status: 'IMPERFECT';
+    status: 'IMPERFECT' | 'ACCEPTED_FOR_PUBLISHING';
     jobId: string;
     fileId: string;
     acceptedBy: string;
     acceptedAt: string;
-    seoSkipped: true;
+    seoSkipped: boolean;
     publicationCreated: false;
   };
   telegramInputId?: string;
@@ -147,8 +161,11 @@ type Snapshot = {
     duration: number;
     frameCount: number;
     candidateCuts: number[];
+    cutEvidence?: import('./telegram-reference').SourceManifest['cutEvidence'];
     sourceFileId: string;
     sourceImageId: string;
+    sourceAudioFileId?: string;
+    anonymizedMotion?: NonNullable<import('./telegram-reference').SourceManifest['anonymizedMotion']>;
   };
   dependencyWait?: { stage: string; reason: string; since: number };
 };
@@ -210,6 +227,31 @@ async function isolated(ctx: Ctx, subscriptionId: string) {
  `),
   );
   return !!s?.ok;
+}
+/** Resolve once per new run; never alter an existing run or task binding. */
+async function currentProductionSubscription(ctx: Ctx): Promise<string> {
+  const subscriptions = rows<{ id: string }>(
+    await ctx.db.execute(sql`
+    select s.id from mcp_agent_subscriptions s
+    join ai_gateway_connections g on g.org_id=s.org_id
+    join organization_memberships m on m.org_id=g.org_id and m.user_id=g.hosted_owner
+    join users u on u.id=m.user_id
+    where s.org_id=${ctx.orgId} and s.owner_id=${ctx.userId} and s.revoked_at is null
+      and s.expires_at>now() and s.callback_enc is not null and s.secret_enc is not null
+      and g.enabled and g.mode='hosted' and g.agent_exclusive
+      and g.hosted_hash=s.credential_hash and g.hosted_owner=s.owner_id
+      and ${AGENT_EXECUTE}=any(g.hosted_scopes) and ${AGENT_SUBSCRIBE}=any(g.hosted_scopes)
+      and m.role='OWNER' and m.status='ACTIVE' and u.status='ACTIVE'
+    order by s.id limit 2
+  `),
+  );
+  if (subscriptions.length === 0)
+    throw conflict('No active production subscription. Check the shared connection and native renewal.');
+  if (subscriptions.length !== 1)
+    throw conflict(
+      'Multiple active production subscriptions. Resolve the shared connection before starting.',
+    );
+  return subscriptions[0]!.id;
 }
 const podcastSceneDirection =
   'Mandatory podcast framing: one vertical seated medium close-up (mid torso to head), three-quarter angle facing an unseen conversation partner across a visible boom-mounted microphone. Keep mouth and face unobstructed. Use approved wardrobe, warm podcast studio location and microphone references only for their assigned style roles. Preserve canonical face, hair and tattoos. No tight face crop, straight-on passport portrait, collage, captions, logos or social UI. Generate a new coherent still suitable as the sole LTX starting frame.';
@@ -273,12 +315,12 @@ function sceneReferenceDirection(r: Run) {
     (r.snapshot.telegramSource
       ? ' The Telegram frame ' +
         r.snapshot.telegramSource.sourceImageId +
-        ' is a pose and composition reference only: use it for head angle, body pose, wardrobe, equipment, setting and observed facial expression (eyes, brows, mouth, gaze, effort), never for the person’s identity or hair. The canonical creator reference is the only identity authority. Do not render a blank neutral face when the source shows exertion or changing expression.'
+        ' is source scene evidence. Recreate the reference scene with the canonical creator replacing the source performer: match the observed clothing, setting, equipment, lighting, pose, camera angle, distance and framing. The canonical creator reference controls facial identity and underlying hair type; hairstyle arrangement may follow the source when compatible. Additional tattoos visible in the source are allowed and are not a reason to reject or edit an image. Preserve canonical identifying marks when visible. Do not copy the source performer’s face or incompatible hair. Do not render a blank neutral face when the source shows exertion or changing expression. For later shots use their planned source timing and scene descriptions; do not assume the provided source still depicts every shot.'
       : '')
   );
 }
 
-async function verifyConfig(ctx: Ctx, c: AgentConfig, allowUnconnected = false, deferRuntime = false) {
+async function verifyConfig(ctx: Ctx, c: AgentConfig, deferRuntime = false) {
   if (
     !rows(
       await ctx.db.execute(
@@ -287,15 +329,6 @@ async function verifyConfig(ctx: Ctx, c: AgentConfig, allowUnconnected = false, 
     ).length
   )
     throw notFound('Creator');
-  if (
-    !(allowUnconnected && !c.subscriptionId) &&
-    !rows(
-      await ctx.db.execute(
-        sql`select id from mcp_agent_subscriptions where id=${c.subscriptionId} and org_id=${ctx.orgId} and owner_id=${ctx.userId}`,
-      ),
-    ).length
-  )
-    throw notFound('Production subscription');
   if (
     c.projectId &&
     !rows(
@@ -334,6 +367,7 @@ async function verifyCreatorAudio(
   c: AgentConfig,
   a: { audioFileId: string; audioStartSec: number },
   projectId?: string,
+  allowSourceRounding = false,
 ) {
   const [audio] = rows<{ duration: number | null }>(
     await ctx.db.execute(sql`
@@ -344,13 +378,22 @@ async function verifyCreatorAudio(
   where f.id=${a.audioFileId} and f.org_id=${ctx.orgId} and b.brand_id=${c.brandId} and not b.is_archived and (${projectId ?? null}::uuid is null or b.project_id=${projectId ?? null}::uuid)
   and f.archived_at is null and f.availability='AVAILABLE' and f.file_type='AUDIO' and f.size>0 limit 1`),
   );
-  if (!audio?.duration || audio.duration / 1000 < a.audioStartSec + c.durationSec)
-    throw badRequest('Choose verified creator audio with sufficient measured duration.');
+  const seconds = (audio?.duration ?? 0) / 1000;
+  const required = a.audioStartSec + c.durationSec;
+  if (
+    !seconds ||
+    (allowSourceRounding ? !sourceAudioDurationAdequate(seconds, required) : seconds < required)
+  )
+    throw badRequest(
+      allowSourceRounding
+        ? 'Reference-video soundtrack is shorter than the requested H3 duration beyond safe rounding tolerance.'
+        : 'Choose verified creator audio with sufficient measured duration.',
+    );
 }
 /** Validate an imported draft without creating a definition, revision, reservation or run. */
 export async function previewAgentDefinition(ctx: Ctx, raw: unknown) {
   const c = agentConfigSchema.parse(raw);
-  await verifyConfig(ctx, c, true);
+  await verifyConfig(ctx, c);
   await resolveAgentContext(ctx, c);
   if (
     c.schedule.sourceAgentId &&
@@ -379,7 +422,7 @@ export async function saveAgentDefinition(ctx: Ctx, raw: AgentConfig, id?: strin
       ).length
     )
       throw conflict('Edit this execution profile through its independent workflow.');
-    await verifyConfig(scoped, c, true);
+    await verifyConfig(scoped, c);
     await resolveAgentContext(scoped, c);
     if (c.schedule.sourceAgentId) {
       if (c.schedule.sourceAgentId === id) throw badRequest('An agent cannot trigger itself.');
@@ -450,6 +493,7 @@ export async function enableAgentDefinition(ctx: Ctx, id: string, enabled: boole
     if (!a) throw notFound('Agent');
     if (enabled) {
       const c = agentConfigSchema.parse(a.config);
+      c.subscriptionId = await currentProductionSubscription(scoped);
       await verifyConfig(scoped, c);
       await resolveAgentContext(scoped, c);
       if (!(await isolated(scoped, c.subscriptionId)))
@@ -510,6 +554,13 @@ export async function preflightAgentRun(ctx: Ctx, id: string) {
     add('Creator profile', 'BLOCKED', e instanceof Error ? e.message : 'Creator defaults unavailable.');
     return { checks, canStart: false, revision: definition.revision };
   }
+  let connectionError: string | null = null;
+  try {
+    config.subscriptionId = await currentProductionSubscription(ctx);
+  } catch (e) {
+    config.subscriptionId = '';
+    connectionError = e instanceof Error ? e.message : 'Production connection unavailable.';
+  }
   const stages = workflowStages(config);
   async function inspect(
     stage: string,
@@ -535,8 +586,8 @@ export async function preflightAgentRun(ctx: Ctx, id: string) {
   await inspect(
     'Configuration',
     'BLOCKED',
-    async () => verifyConfig(ctx, config, false, true),
-    'Creator, subscription selection and configured resource IDs are valid.',
+    async () => verifyConfig(ctx, config, true),
+    'Creator and configured resource IDs are valid.',
   );
   await inspect(
     'Agent context',
@@ -544,7 +595,8 @@ export async function preflightAgentRun(ctx: Ctx, id: string) {
     async () => resolveAgentContext(ctx, config),
     'Pinned skills and creator memory resolved.',
   );
-  if (await isolated(ctx, config.subscriptionId))
+  if (connectionError) add('Execution provider', 'BLOCKED', connectionError);
+  else if (await isolated(ctx, config.subscriptionId))
     add('Execution provider', 'PASS', 'Authorized exclusive production subscription is active.');
   else add('Execution provider', 'BLOCKED', 'Reconnect authorized exclusive ChatGPT execution.');
   const prefs = await runPrefs(ctx);
@@ -791,8 +843,19 @@ export async function startAgentRun(
           duration: m.duration,
           frameCount: m.frameCount,
           candidateCuts: m.candidateCuts,
+          cutEvidence: m.cutEvidence
+            ?.map((cut) => {
+              const visibleChange = m.anonymizedMotion?.sections?.some(
+                (section) =>
+                  Math.abs(section.start - cut.second) <= 0.4 || Math.abs(section.end - cut.second) <= 0.4,
+              );
+              return visibleChange ? { ...cut, visibility: 1, score: Math.min(100, cut.score + 12) } : cut;
+            })
+            .sort((left, right) => right.score - left.score || left.second - right.second),
           sourceFileId: input.source_file_id,
           sourceImageId: input.source_image_id,
+          sourceAudioFileId: m.sourceAudioFileId,
+          anonymizedMotion: m.anonymizedMotion,
         };
       }
     }
@@ -825,13 +888,18 @@ export async function startAgentRun(
     }
     const profileConfig = await resolveCreatorProduction(scoped, rawConfig);
     const c = await resolveAgentContext(scoped, profileConfig.config);
+    c.subscriptionId = await currentProductionSubscription(scoped);
     // Snapshot the timing policy once. Later resource edits affect new runs, not in-flight prompts.
-    if (c.workflow === 'H3_SHORT')
+    if (c.workflow === 'H3_SHORT') {
       c.h3SegmentSeconds ??= (await workflowResourceSettings(scoped)).h3SegmentSeconds;
-    // Source-driven H3 needs a reviewed scene before video dispatch.
-    if (telegramSource && c.workflow === 'H3_SHORT' && !c.assetQuality) {
-      if (c.graph || c.dag) throw conflict('Enable scene quality review in the reference-video workflow.');
-      c.assetQuality = true;
+    }
+    // Telegram-specific capacity is a run snapshot, never a mutation of the
+    // saved definition. Recalculate reservations alongside the scene allowance;
+    // otherwise schema validation rejects historical 1-scene workflows.
+    if (telegramSource && c.workflow === 'H3_SHORT') {
+      if (!c.assetQuality && (c.graph || c.dag))
+        throw conflict('Enable scene quality review in the reference-video workflow.');
+      Object.assign(c, referenceH3RunBudget(c));
     }
     // For a source-driven H3 clip without a separately timed audio track, follow the observed duration.
     if (
@@ -841,12 +909,17 @@ export async function startAgentRun(
       !c.referenceAudio &&
       !c.ttsAudio &&
       !c.referenceFromResearch
-    )
-      c.durationSec = Math.max(3, Math.min(30, Math.round(telegramSource.duration)));
+    ) {
+      if (telegramSource.duration < 3 || telegramSource.duration > 30)
+        throw conflict(
+          'Reference video duration must be between 3 and 30 seconds; the source cannot be shortened or padded automatically.',
+        );
+      c.durationSec = telegramSource.duration;
+    }
 
     if (!(await isolated(scoped, c.subscriptionId)))
       throw conflict('Production subscription or exclusive execution mode is unavailable.');
-    await verifyConfig(scoped, c, false, true);
+    await verifyConfig(scoped, c, true);
     if (scheduled) {
       const missing = await missingAgentCapabilities(scoped, c);
       if (missing.length) throw conflict('Unverified or stale provider capabilities: ' + missing.join(', '));
@@ -1183,7 +1256,7 @@ async function imageStageAvailable(ctx: Ctx, r: Run, input: AgentTaskInput) {
   }
   return true;
 }
-async function queueStage(ctx: Ctx, r: Run, key: string, input: AgentTaskInput) {
+async function queueStage(ctx: Ctx, r: Run, key: string, input: AgentTaskInput, ownerRetry = false) {
   const c = r.snapshot.config;
   if (r.dagNode && r.dagOutcomes && (key === r.dagNode.stage || key === 'VIDEO_REVIEW:' + r.job_id)) {
     const mapped = resolveDagMappings(r.dagNode, r.dagOutcomes);
@@ -1212,7 +1285,9 @@ async function queueStage(ctx: Ctx, r: Run, key: string, input: AgentTaskInput) 
   }
   if (!(await imageStageAvailable(ctx, r, input))) return false;
   try {
+    if (ownerRetry) await reserveOwnerRetry(ctx, r.id, input.taskType === 'IMAGE_GENERATION');
     await createAgentTask(ctx, c.subscriptionId, randomUUID(), agentTaskInput.parse(input), {
+      ownerRetry,
       runId: r.id,
       stageKey: stageKey(r, key),
       dailyTasks: c.dailyTasks,
@@ -1252,8 +1327,22 @@ async function sceneAssets(ctx: Ctx, r: Run, prepare: boolean): Promise<Prepared
         throw conflict(
           'Canonical creator reference changed after run admission. Review the creator profile.',
         );
-      if (r.snapshot.telegramSource?.sourceImageId === ref)
-        throw conflict('Telegram style reference changed after run admission. Review the extracted frame.');
+      if (r.snapshot.telegramSource?.sourceImageId === ref) {
+        // The source frame is a pose/composition hint, NOT the H3 identity
+        // input. Once its independently approved scene image exists and the
+        // workflow advances to RENDER, scanner metadata changes must not
+        // invalidate that reviewed scene or orphan a paid GPU render.
+        const renderIndex = workflowStages(c).indexOf('RENDER');
+        if (
+          renderIndex >= 0 &&
+          (r.stage >= renderIndex ||
+            r.dagNode?.stage === 'RENDER' ||
+            r.dagNode?.stage === 'VIDEO_REVIEW' ||
+            r.dagNode?.stage === 'THUMBNAIL')
+        )
+          continue;
+        throw conflict('Telegram style reference changed before scene approval. Review the extracted frame.');
+      }
       throw conflict('Selected style reference changed after run admission. Review the workflow references.');
     }
     const fingerprint = expected ?? (await referenceFingerprint(ctx.db, ctx.orgId, ref));
@@ -1280,11 +1369,14 @@ async function sceneAssets(ctx: Ctx, r: Run, prepare: boolean): Promise<Prepared
     let correction = '';
     let approved: string | undefined;
     for (let attempt = 0; attempt <= c.imageCorrections; attempt++) {
-      const imageKey = 'SCENE_IMAGE:' + index + ':' + attempt;
-      const reviewKey = 'SCENE_REVIEW:' + index + ':' + attempt;
+      const decision = r.snapshot.sceneDecisions?.[String(index)];
+      const revision = decision?.revision ? ':revision:' + decision.revision : '';
+      const imageKey = 'SCENE_IMAGE:' + index + ':' + attempt + revision;
+      const reviewKey = 'SCENE_REVIEW:' + index + ':' + attempt + revision;
       const existingReview = await getTask(ctx, r, reviewKey);
       const imageTask = await getTask(ctx, r, imageKey);
       const canReuse =
+        !revision &&
         !(r.snapshot.telegramSource && asset.role === 'SCENE' && c.assetMode !== 'LIBRARY_ONLY') &&
         c.assetMode !== 'GENERATE_NEW' &&
         attempt === 0 &&
@@ -1304,6 +1396,7 @@ async function sceneAssets(ctx: Ctx, r: Run, prepare: boolean): Promise<Prepared
           taskInstructions(c, null, 'IMAGE_GENERATION'),
           c.workflow === 'LTX_SHORT' && ltxSceneBrief(c),
           sceneReferenceDirection(r),
+          creatorAppearanceContract(r.snapshot.telegramSource?.anonymizedMotion?.creator ?? null),
           'Asset role: ' + asset.role,
           'Required for scene(s): ' + asset.segmentIndexes.map((i) => i + 1).join(', '),
           plan.styleBrief && 'Observed style only: ' + plan.styleBrief,
@@ -1311,6 +1404,7 @@ async function sceneAssets(ctx: Ctx, r: Run, prepare: boolean): Promise<Prepared
           r.snapshot.telegramSource &&
             asset.role === 'SCENE' &&
             telegramScenePoseDirection(plan.segments, asset.segmentIndexes),
+          decision?.instructions && 'Owner correction instructions: ' + decision.instructions,
           correction && 'Repair only the observed defect: ' + correction,
         ]
           .filter(Boolean)
@@ -1321,14 +1415,20 @@ async function sceneAssets(ctx: Ctx, r: Run, prepare: boolean): Promise<Prepared
           );
         if (
           prepare &&
-          !(await queueStage(ctx, r, imageKey, {
-            brandId: r.brand_id,
-            projectId: r.project_id!,
-            taskType: 'IMAGE_GENERATION',
-            referenceFileIds: refs,
-            aspect: c.aspect,
-            instructions: prompt,
-          }))
+          !(await queueStage(
+            ctx,
+            r,
+            imageKey,
+            {
+              brandId: r.brand_id,
+              projectId: r.project_id!,
+              taskType: 'IMAGE_GENERATION',
+              referenceFileIds: refs,
+              aspect: c.aspect,
+              instructions: prompt,
+            },
+            !!revision,
+          ))
         )
           return null;
         const image = await resultFor(ctx, r, imageKey);
@@ -1341,51 +1441,66 @@ async function sceneAssets(ctx: Ctx, r: Run, prepare: boolean): Promise<Prepared
       }
       if (
         prepare &&
-        !(await queueStage(ctx, r, reviewKey, {
-          brandId: r.brand_id,
-          projectId: r.project_id!,
-          taskType: 'IMAGE_REVIEW',
-          fileId,
-          referenceFileIds: refs,
-          role: asset.role,
-          faceless: c.identityPolicy === 'FACELESS',
-          requirements:
-            c.ltx?.scenePreset === 'PODCAST'
-              ? (podcastSceneDirection + '\n' + asset.requirement).slice(0, 6000)
-              : asset.requirement,
-          requiredChecks,
-          instructions: [
-            c.research === 'BACKLOG' && backlogDirection,
-            taskInstructions(c, { role: asset.role, requirement: asset.requirement }),
-            sceneReferenceDirection(r),
-            c.ltx?.scenePreset === 'PODCAST' && podcastSceneDirection,
-            r.snapshot.telegramSource &&
-              asset.role === 'SCENE' &&
-              'Verify canonical creator identity and compare the scene with the planned opening pose, framing and background. Mark identity FAIL or UNCERTAIN if the creator cannot be verified. Provide actionable corrections. Never approve the source performer as the creator.',
-            c.imageReviewInstructions,
-          ]
-            .filter(Boolean)
-            .join('\n\n')
-            .slice(0, 20000),
-        }))
+        !(await queueStage(
+          ctx,
+          r,
+          reviewKey,
+          {
+            brandId: r.brand_id,
+            projectId: r.project_id!,
+            taskType: 'IMAGE_REVIEW',
+            fileId,
+            referenceFileIds: refs,
+            role: asset.role,
+            faceless: c.identityPolicy === 'FACELESS',
+            requirements:
+              c.ltx?.scenePreset === 'PODCAST'
+                ? (podcastSceneDirection + '\n' + asset.requirement).slice(0, 6000)
+                : asset.requirement,
+            requiredChecks,
+            instructions: [
+              c.research === 'BACKLOG' && backlogDirection,
+              taskInstructions(c, { role: asset.role, requirement: asset.requirement }),
+              sceneReferenceDirection(r),
+              c.ltx?.scenePreset === 'PODCAST' && podcastSceneDirection,
+              r.snapshot.telegramSource &&
+                asset.role === 'SCENE' &&
+                'Verify canonical creator identity where visible and compare the planned opening pose, framing and background. Mark identity FAIL only for an observed mismatch. Use UNCERTAIN when the source crop or angle obscures the face. Hair type and natural texture should match the creator, while hairstyle may follow the source. Match source clothing, setting and camera angle. Additional tattoos from the source are allowed; do not fail or request removal for them alone. Do not fail solely for an obscured face or a compatible hairstyle. Never approve an observed source-performer identity.',
+              c.imageReviewInstructions,
+            ]
+              .filter(Boolean)
+              .join('\n\n')
+              .slice(0, 20000),
+          },
+          !!revision,
+        ))
       )
         return null;
       const review = await resultFor(ctx, r, reviewKey);
       const record = await getTask(ctx, r, reviewKey);
+      const fingerprint = await imageFingerprint(ctx.db, ctx.orgId, fileId);
+      const legacyOwnerApproval =
+        !record?.reviewed_image_fingerprint &&
+        decision?.acceptedReviewId === record?.id &&
+        decision?.acceptedFingerprint === fingerprint;
       if (
         review.taskType !== 'IMAGE_REVIEW' ||
         review.fileId !== fileId ||
-        record?.reviewed_image_fingerprint !== (await imageFingerprint(ctx.db, ctx.orgId, fileId))
+        (record?.reviewed_image_fingerprint !== fingerprint && !legacyOwnerApproval)
       )
         throw conflict('Reviewed image changed. Do not render.');
+      const sourceScene = Boolean(r.snapshot.telegramSource && asset.role === 'SCENE');
       const failed = review.checks.some(
-        (ch) =>
-          ch.status === 'FAIL' ||
-          (r.snapshot.telegramSource && asset.role === 'SCENE' && ch.status === 'UNCERTAIN'),
+        (ch) => ch.status === 'FAIL' || (!sourceScene && ch.status === 'UNCERTAIN'),
       );
-      if (
-        imageReviewAccepted({ ...asset, requiredChecks, faceless: c.identityPolicy === 'FACELESS' }, review)
-      ) {
+      const accepted = sourceScene
+        ? sourceSceneReviewAccepted({ requiredChecks }, review)
+        : imageReviewAccepted(
+            { ...asset, requiredChecks, faceless: c.identityPolicy === 'FACELESS' },
+            review,
+          );
+      if (accepted || (decision?.acceptedReviewId && decision.acceptedReviewId === record?.id)) {
+        // Preserve the original review, including any uncertainty, for owner inspection.
         approved = fileId;
         break;
       }
@@ -1461,7 +1576,17 @@ function h3RunAudio(r: Run) {
   const prepared = r.snapshot.preparedAudio;
   if (prepared && prepared.videoIndex === (r.snapshot.videoIndex ?? 1))
     return { audioFileId: prepared.audioFileId, audioStartSec: 0, rightsConfirmed: true as const };
-  return undefined;
+  const sourceFileId = defaultSourceAudioFileId({
+    sourceAudioFileId: r.snapshot.telegramSource?.sourceAudioFileId,
+    h3Audio: r.snapshot.config.h3Audio,
+    referenceAudio: r.snapshot.config.referenceAudio,
+    referenceFromResearch: r.snapshot.config.referenceFromResearch,
+    ttsAudio: r.snapshot.config.ttsAudio,
+    preparedAudio: r.snapshot.preparedAudio,
+  });
+  return sourceFileId
+    ? { audioFileId: sourceFileId, audioStartSec: 0, rightsConfirmed: true as const }
+    : undefined;
 }
 async function dependencyOutput(ctx: Ctx, r: Run, stage: WorkflowStage) {
   if (r.snapshot.skippedStages?.includes(stageKey(r, stage))) return null;
@@ -1517,7 +1642,24 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
   const sourceInstructions = backlog ? backlogDirection + '\n\n' : '';
   const node = c.graph?.find((n) => n.stage === key);
   const dependencies: Partial<Record<WorkflowStage, unknown>> = {};
-  for (const dep of node?.dependsOn ?? []) dependencies[dep] = await dependencyOutput(ctx, r, dep);
+  const recoveredPlan =
+    key === 'RENDER' &&
+    r.snapshot.h3RecoveredJobId &&
+    r.plan_id &&
+    !node?.condition &&
+    !node?.mappings?.length
+      ? rows(
+          await ctx.db
+            .execute(sql`select id from production_plans where id=${r.plan_id} and org_id=${ctx.orgId}
+        and job_id=${r.snapshot.h3RecoveredJobId} and project_id=${r.project_id}`),
+        ).length > 0
+      : false;
+  for (const dep of node?.dependsOn ?? []) {
+    // The existing render already captured and verified these images. Recovery
+    // never reparses the old image reviews after scanner metadata changes.
+    if (key === 'RENDER' && dep === 'IMAGE_GENERATION' && recoveredPlan) continue;
+    dependencies[dep] = await dependencyOutput(ctx, r, dep);
+  }
   if (node?.condition && !evaluateWorkflowCondition(node.condition, dependencies[node.condition.stage])) {
     if (prequeue) return;
     if (node.condition.onFalse === 'BLOCK') throw conflict('Workflow condition blocked ' + key + '.');
@@ -1660,11 +1802,11 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
   if (key === 'PRODUCTION_PLANNING') {
     const timing =
       c.workflow === 'H3_SHORT' && c.h3SegmentSeconds !== undefined && r.snapshot.telegramSource
-        ? 'Reference-driven timing: choose exercise-aware, contiguous cuts. Total exactly ' +
+        ? 'Reference-driven timing: evaluate movement completion, camera cuts, audio beats and face-visibility changes in priority order. Use ranked cut evidence, not arbitrary equal-length slicing. Prefer 4-second shots where natural motion/audio boundaries permit. Never split in the middle of a repetition if a nearby safe boundary exists. Choose exercise-aware, contiguous cuts. Total exactly ' +
           c.durationSec +
-          ' seconds, each integer segment 1–' +
+          ' seconds, each frame-aligned segment 1–' +
           c.h3SegmentSeconds +
-          ' seconds, at most eight segments. Preserve one-to-one real-time cadence and avoid cutting mid repetition when possible.\n\n'
+          ' seconds, at most eight segments. Fractional beat-aligned source boundaries are allowed; durations must sum to the exact source duration. Preserve one-to-one real-time cadence and avoid cutting mid repetition when possible.\n\n'
         : c.workflow === 'H3_SHORT' && c.h3SegmentSeconds !== undefined
           ? 'Authoritative workflow timing: exactly ' +
             h3SegmentDurations(c.durationSec, c.h3SegmentSeconds).join(' + ') +
@@ -1689,7 +1831,7 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
               '\n\nRetrieve input.styleReferenceId using kemokem_agent_task_reference before returning the plan.\n\n'
             : '') +
           (r.snapshot.telegramSource
-            ? 'Inspect the assigned Telegram source contact sheets via kemokem_agent_task_frames before planning. Treat them solely as motion, wardrobe and setting evidence; never adopt source identity. Frame sampling cannot prove continuous motion. Provisional motion cuts are advisory; respect the current workflow timing. Source summary: ' +
+            ? 'Inspect the assigned Telegram source contact sheets via kemokem_agent_task_frames before planning. Identify spins, forward/backward movement, hair flicks, pose changes, camera framing changes and repeated dance beats; avoid cutting those continuous movements unless a complete phase ends. Preserve beat-driven scene changes when observed. Treat them solely as motion, wardrobe and setting evidence; never adopt source identity. Frame sampling cannot prove continuous motion. Provisional motion cuts are advisory; respect the current workflow timing. Source summary: ' +
               JSON.stringify(r.snapshot.telegramSource) +
               '\n\n'
             : '') +
@@ -1715,7 +1857,12 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
     ) {
       const plan = await resultFor(ctx, r, 'PRODUCTION_PLANNING');
       if (plan.taskType !== 'PRODUCTION_PLANNING') throw conflict('Invalid production plan.');
-      assertH3SegmentDurations(c, plan.segments, !!r.snapshot.telegramSource);
+      assertH3SegmentDurations(
+        c,
+        plan.segments,
+        !!r.snapshot.telegramSource,
+        r.snapshot.telegramSource?.duration,
+      );
       if (r.snapshot.telegramSource)
         assertSourceReferenceTiming(r.snapshot.telegramSource.duration, plan.segments);
       await next();
@@ -1737,7 +1884,7 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
         projectId: r.project_id!,
         taskType: 'ASSET_PLANNING',
         segmentCount: plan.segments.length,
-        maxAssets: c.maxSceneAssets,
+        maxAssets: c.workflow === 'H3_SHORT' ? Math.min(8, plan.segments.length) : c.maxSceneAssets,
         faceless: c.identityPolicy === 'FACELESS',
         sceneRequirements: plan.segments.map((segment, index) => sceneDetails(segment, index)),
         candidates,
@@ -1750,6 +1897,9 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
             : '') +
           (c.assetMode === 'LIBRARY_ONLY'
             ? 'Reuse a suitable approved scene candidate; do not request generation.\n\n'
+            : '') +
+          (c.workflow === 'H3_SHORT' && c.assetQuality
+            ? "Produce exactly one SCENE asset for every planned segment. Each SCENE asset must cover exactly one segmentIndex, with no gaps or shared all-segment reference. Match that shot's opening pose, expression and camera framing while preserving canonical identity and the appropriate wardrobe.\n\n"
             : '') +
           sceneReferenceDirection(r) +
           '\n\n' +
@@ -1999,6 +2149,43 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
     return;
   }
   if (key === 'RENDER') {
+    // An H3 submission is immutable: poll its existing production plan and job
+    // without re-reading source style fingerprints or regenerating scene assets.
+    // Scanner metadata can change after submission even while ComfyUI renders.
+    if (c.workflow === 'H3_SHORT' && r.plan_id) {
+      const [submitted] = rows<{ state: string; job_id: string | null }>(
+        await ctx.db.execute(sql`select state,job_id from production_plans
+          where id=${r.plan_id} and org_id=${r.org_id} and project_id=${r.project_id}`),
+      );
+      if (submitted?.job_id) {
+        const [activeJob] = rows<{ status: string; file_id: string | null }>(
+          await ctx.db.execute(sql`select j.status,
+            (select f.id from generation_outputs o join file_instances f
+              on f.id=o.file_instance_id and f.org_id=o.org_id
+              where o.job_id=j.id and o.org_id=j.org_id and o.output_role='final'
+              and f.availability='AVAILABLE' and f.archived_at is null and f.file_type='VIDEO'
+              order by o.created_at desc limit 1) as file_id
+            from generation_jobs j where j.id=${submitted.job_id} and j.org_id=${r.org_id}
+            and j.project_id=${r.project_id}`),
+        );
+        if (!activeJob || ['FAILED', 'CANCELLED'].includes(activeJob.status))
+          throw conflict('Render failed; inspect exact job before retrying.');
+        if (
+          activeJob.status !== 'SUCCEEDED' ||
+          !activeJob.file_id ||
+          !['QUALITY', 'REVIEW', 'PASSED'].includes(submitted.state)
+        ) {
+          await updateRun(ctx, r, 'Waiting for indexed H3 output.');
+          return;
+        }
+        await updateRun(ctx, r, 'Exact render indexed.', {
+          stage: r.stage + 1,
+          jobId: submitted.job_id,
+          fileId: activeJob.file_id,
+        });
+        return;
+      }
+    }
     const plan = await resultFor(ctx, r, 'PRODUCTION_PLANNING');
     if (plan.taskType !== 'PRODUCTION_PLANNING') throw conflict('Missing verified render inputs.');
     const images = await renderAssets(ctx, r);
@@ -2198,7 +2385,14 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
       const audio = h3RunAudio(r);
       if ((c.h3Audio || c.referenceAudio || c.referenceFromResearch || c.ttsAudio) && !audio)
         throw conflict('Audio preparation is incomplete.');
-      if (audio) await verifyCreatorAudio(ctx, c, audio, c.ttsAudio ? r.project_id! : undefined);
+      if (audio)
+        await verifyCreatorAudio(
+          ctx,
+          c,
+          audio,
+          c.ttsAudio ? r.project_id! : undefined,
+          r.snapshot.telegramSource?.sourceAudioFileId === audio.audioFileId,
+        );
       // Preserve project creation/audit and existing production plan idempotency. No billable fallback.
       await ctx.db.execute(
         sql`update creative_projects set title=${plan.title},brief=${plan.brief},updated_at=now() where id=${r.project_id} and org_id=${r.org_id} and stage='DRAFT'`,
@@ -2227,20 +2421,44 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
         segments: plan.segments.map((s, index) => ({
           ...s,
           prompt: r.snapshot.telegramSource
-            ? telegramH3Prompt(sceneDetails(s, index), new Set(refs).size)
+            ? telegramH3Prompt(
+                // Timed expression instructions precede the generic scene description
+                // so H3's prompt truncation cannot discard this critical evidence.
+                (r.snapshot.telegramSource.anonymizedMotion
+                  ? h3ExpressionTiming(
+                      r.snapshot.telegramSource.anonymizedMotion.expressionTimeline,
+                      s.sourceStartSec ?? 0,
+                      s.sourceEndSec ?? s.durationSec,
+                    ) + '\n\n'
+                  : '') + sceneDetails(s, index),
+                new Set(refs).size,
+                r.snapshot.telegramSource.anonymizedMotion?.creator ?? null,
+              )
             : sceneDetails(s, index),
+          // Keep the exact source span, including its fractional last second;
+          // the planning schema rounds only for GPU shot budgeting.
+          durationSec: r.snapshot.telegramSource ? s.sourceEndSec! - s.sourceStartSec! : s.durationSec,
           taskMode: 'ref',
+          continuity: index === 0 || (s.camera && /cut|switch|new shot/i.test(s.camera)) ? 'shot' : 'context',
           refImageSize: 'max',
           audioFileId: audio?.audioFileId ?? null,
           audioTrim: !!audio,
           audioStartSec: audio
             ? audio.audioStartSec +
-              plan.segments.slice(0, index).reduce((n, segment) => n + segment.durationSec, 0)
+              (r.snapshot.telegramSource
+                ? s.sourceStartSec!
+                : plan.segments.slice(0, index).reduce((n, segment) => n + segment.durationSec, 0))
             : null,
-          audioUseSec: audio ? s.durationSec : null,
+          audioUseSec: audio
+            ? r.snapshot.telegramSource
+              ? s.sourceEndSec! - s.sourceStartSec!
+              : s.durationSec
+            : null,
           audioUploadName: null,
           audioUploadWorkerId: null,
-          videoFileId: r.snapshot.telegramSource?.sourceFileId ?? null,
+          // Protected new Ananya runs must use the indexed anonymized motion file.
+          // Pre-existing snapshots retain their historical source path.
+          videoFileId: r.snapshot.telegramSource ? h3TelegramMotionId(r.snapshot.telegramSource) : null,
           videoUploadName: null,
           videoUploadWorkerId: null,
           videoTrim: !!r.snapshot.telegramSource,
@@ -2891,6 +3109,215 @@ export async function controlAgentRun(ctx: Ctx, id: string, action: 'pause' | 'r
   });
 }
 
+/** Owner recovery for a confirmed finished H3 shot that was not recognized as an MP4. */
+export async function recoverAgentSavedH3Shot(ctx: Ctx, runId: string, jobId: string) {
+  const [initial] = rows<Run>(
+    await ctx.db.execute(sql`select * from agent_runs
+    where id=${runId} and org_id=${ctx.orgId} and owner_id=${ctx.userId}`),
+  );
+  if (!initial || initial.state !== 'BLOCKED' || !initial.plan_id || !initial.production_run_id)
+    throw conflict('This run is not waiting for a recoverable H3 render.');
+  const cfg = agentConfigSchema.parse(initial.snapshot.config);
+  const node = cfg.graph?.find((entry) => entry.stage === 'RENDER');
+  if (
+    cfg.workflow !== 'H3_SHORT' ||
+    cfg.dag ||
+    workflowStages(cfg)[initial.stage] !== 'RENDER' ||
+    node?.condition ||
+    node?.mappings?.length
+  )
+    throw conflict('This workflow requires a separate recovery path.');
+  const [plan] = rows<{
+    job_id: string | null;
+    state: string;
+    review_stage: string | null;
+    lease: string | null;
+  }>(
+    await ctx.db.execute(sql`select job_id,state,payload->>'reviewStage' as review_stage,lease
+      from production_plans where id=${initial.plan_id} and org_id=${ctx.orgId} and run_id=${initial.production_run_id}`),
+  );
+  if (
+    !plan ||
+    plan.state !== 'REVIEW' ||
+    plan.review_stage !== 'WAIT_VIDEO' ||
+    plan.lease ||
+    plan.job_id !== jobId
+  )
+    throw conflict('This render is not awaiting recovery in the selected run.');
+  // Network reads are read-only and happen before any state changes. The saved
+  // worker image copies must still match their indexed originals byte-for-byte.
+  const proof = await inspectSavedH3ShotForRecovery(ctx, jobId);
+  return ctx.db.transaction(async (tx) => {
+    const scoped = { ...ctx, db: tx };
+    await lockOrg(scoped);
+    const [run] = rows<Run>(
+      await tx.execute(sql`select * from agent_runs where id=${runId}
+      and org_id=${ctx.orgId} and owner_id=${ctx.userId} and state='BLOCKED' for update`),
+    );
+    if (
+      !run ||
+      run.plan_id !== initial.plan_id ||
+      run.production_run_id !== initial.production_run_id ||
+      run.stage !== initial.stage
+    )
+      throw conflict('Run state changed during inspection; reload before retrying.');
+    const [lockedPlan] = rows<{ id: string }>(
+      await tx.execute(sql`select id from production_plans
+      where id=${run.plan_id} and org_id=${ctx.orgId} and run_id=${run.production_run_id}
+      and job_id=${jobId} and state='REVIEW' and payload->>'reviewStage'='WAIT_VIDEO' and lease is null for update`),
+    );
+    if (!lockedPlan) throw conflict('The production plan changed during inspection; no render was started.');
+    const [lockedJob] = rows<{ id: string }>(
+      await tx.execute(sql`select id from generation_jobs
+      where id=${jobId} and org_id=${ctx.orgId} and status='FAILED' and prompt_id=${proof.promptId}
+      and settings=${JSON.stringify(proof.settings)}::jsonb for update`),
+    );
+    if (!lockedJob) throw conflict('The render changed during inspection; reload before retrying.');
+    for (const image of proof.images) {
+      const [file] = rows<{ id: string }>(
+        await tx.execute(sql`select id from file_instances
+        where id=${image.fileId} and org_id=${ctx.orgId} and availability='AVAILABLE' and archived_at is null
+        and lower(hash_alg)='sha256' and lower(full_hash)=${image.sha256} for update`),
+      );
+      if (!file) throw conflict('An indexed image changed during inspection; no render was started.');
+    }
+    const snapshot = { ...run.snapshot, h3RecoveredJobId: jobId };
+    await tx.execute(
+      sql`update agent_runs set snapshot=${JSON.stringify(snapshot)}::jsonb where id=${runId}`,
+    );
+    // Reuse the owner-control and production-plan recovery gates, budget checks,
+    // and audit events. The old completed prompt is polled; it is not reposted.
+    await controlAgentRun(scoped, runId, 'resume');
+    const [resumed] = rows<{ id: string }>(
+      await tx.execute(sql`update generation_jobs
+      set status='RUNNING',started_at=now(),finished_at=null,error=null,updated_at=now(),
+          settings=settings||${JSON.stringify({ progress: { phase: 'waiting', detail: 'Reconciling the verified finished short shot.' } })}::jsonb
+      where id=${jobId} and org_id=${ctx.orgId} and status='FAILED' and prompt_id=${proof.promptId} returning id`),
+    );
+    if (!resumed) throw conflict('The render changed before recovery.');
+    await recoverProductionPlan(scoped, run.plan_id!, 'resume');
+    await audit(scoped, 'agent.h3.saved_shot_recovery', { type: 'agent_run', id: runId }, undefined, {
+      jobId,
+      promptId: proof.promptId,
+      shotIndex: proof.index,
+      output: proof.output,
+      imageHashes: proof.images,
+    });
+    return { runId, jobId, state: 'ACTIVE', recoveredShot: proof.index + 1 };
+  });
+}
+
+/** Resolve the selected run directly so older runs do not depend on the board's recent-task window. */
+async function resolveBlockedAgentScene(ctx: Ctx, r: Run) {
+  if (!['BLOCKED', 'PAUSED'].includes(r.state)) return null;
+  const c = r.snapshot.config;
+  let index = sceneReviewBlockIndex(r.detail);
+  if (index === null) {
+    const [event] = rows<{ detail: string }>(
+      await ctx.db.execute(sql`select detail from agent_run_events
+      where run_id=${r.id} and state='BLOCKED' order by created_at desc limit 1`),
+    );
+    index = sceneReviewBlockIndex(event?.detail);
+  }
+  if (index === null) return null;
+  // Historical runs can have a different stage ordering or snapshot shape.
+  // Resolve the actual recorded review for this run instead of inferring its stage.
+  const pattern = sceneReviewStagePattern(index, r.snapshot.videoIndex ?? 1);
+  let [latest] = rows<TaskRow>(
+    await ctx.db.execute(sql`
+    select t.id,t.state,t.result,t.error_code,t.reviewed_image_fingerprint
+    from agent_tasks t where t.agent_run_id=${r.id} and t.org_id=${ctx.orgId}
+      and t.owner_id=${ctx.userId} and t.stage_key ~ ${pattern}
+      and not exists(select 1 from agent_task_retries retry where retry.old_task_id=t.id)
+    order by t.created_at desc limit 1`),
+  );
+  if (!latest) {
+    // Older snapshots may not contain the video index used in their task keys.
+    const legacyPattern =
+      '^(video:[0-9]+:)?SCENE_REVIEW:' + index + ':[0-9]+(:revision:[0-9]+)?(:retry:.*)?$';
+    [latest] = rows<TaskRow>(
+      await ctx.db.execute(sql`
+      select t.id,t.state,t.result,t.error_code,t.reviewed_image_fingerprint from agent_tasks t
+      where t.agent_run_id=${r.id} and t.org_id=${ctx.orgId} and t.owner_id=${ctx.userId}
+        and t.stage_key ~ ${legacyPattern}
+        and not exists(select 1 from agent_task_retries retry where retry.old_task_id=t.id)
+      order by t.created_at desc limit 1`),
+    );
+  }
+  if (!latest || latest.state !== 'COMPLETED')
+    throw conflict('The blocked scene has no completed review. Inspect the scene task evidence.');
+  const review = agentTaskResult.parse(latest.result);
+  if (review.taskType !== 'IMAGE_REVIEW') throw conflict('The recorded scene review is invalid.');
+  const fingerprint = await imageFingerprint(ctx.db, ctx.orgId, review.fileId);
+  if (latest.reviewed_image_fingerprint && latest.reviewed_image_fingerprint !== fingerprint)
+    throw conflict('The reviewed image changed. Inspect a fresh candidate.');
+  if (
+    !(await isRunImage(ctx, r.id, r.project_id!, review.fileId)) &&
+    !(await isApprovedAgentAsset(ctx, r.brand_id, review.fileId))
+  )
+    throw conflict('The reviewed image is no longer available to this run.');
+  return {
+    index,
+    reviewId: latest.id,
+    fileId: review.fileId,
+    fingerprint,
+    canRegenerate: c.assetMode !== 'LIBRARY_ONLY',
+  };
+}
+
+export async function getBlockedAgentScene(ctx: Ctx, runId: string) {
+  const [run] = rows<Run>(
+    await ctx.db.execute(sql`select * from agent_runs where id=${runId}
+    and org_id=${ctx.orgId} and owner_id=${ctx.userId}`),
+  );
+  if (!run) throw notFound('Agent run');
+  return resolveBlockedAgentScene(ctx, run);
+}
+
+/** Decide on the current reviewed scene without changing its recorded QA result. */
+export async function decideAgentScene(
+  ctx: Ctx,
+  runId: string,
+  reviewTaskId: string,
+  action: 'accept' | 'regenerate',
+  instructions?: string,
+  fingerprint?: string,
+) {
+  return ctx.db.transaction(async (tx) => {
+    const scoped = { ...ctx, db: tx };
+    await lockOrg(scoped);
+    const [r] = rows<Run>(
+      await tx.execute(sql`select * from agent_runs where id=${runId}
+        and org_id=${ctx.orgId} and owner_id=${ctx.userId} for update`),
+    );
+    if (!r) throw notFound('Agent run');
+    const selected = await resolveBlockedAgentScene(scoped, r);
+    if (!selected || selected.reviewId !== reviewTaskId)
+      throw conflict('Choose the current completed scene review.');
+    if (action === 'regenerate' && !selected.canRegenerate)
+      throw conflict('Library-only mode does not allow generating a new scene.');
+    if (instructions && (action !== 'regenerate' || instructions.length > 3000))
+      throw badRequest('Invalid scene correction instructions.');
+    if (fingerprint !== selected.fingerprint)
+      throw conflict('The scene changed or was not inspected. Reload the review.');
+    const prior = r.snapshot.sceneDecisions?.[String(selected.index)];
+    const decision = {
+      ...nextSceneDecision(prior, action, selected.reviewId, instructions),
+      ...(action === 'accept' ? { acceptedFingerprint: selected.fingerprint } : {}),
+    };
+    const decisions = { ...r.snapshot.sceneDecisions, [String(selected.index)]: decision };
+    await tx.execute(sql`update agent_runs set snapshot=jsonb_set(snapshot,'{sceneDecisions}',
+      ${JSON.stringify(decisions)}::jsonb,true),updated_at=now() where id=${runId}`);
+    await controlAgentRun(scoped, runId, 'resume');
+    await audit(scoped, 'agent.scene.' + action, { type: 'agent_run', id: runId }, undefined, {
+      reviewTaskId,
+      sceneIndex: selected.index,
+      instructions: instructions?.trim() || null,
+    });
+    return { runId, action };
+  });
+}
+
 /** Explicit owner recovery of one terminal stage. Never resubmit an uncertain scanner write or paid research. */
 export async function retryAgentStage(ctx: Ctx, runId: string, taskId: string) {
   return ctx.db.transaction(async (tx) => {
@@ -3214,5 +3641,102 @@ export async function acceptImperfectAgentVideo(ctx: Ctx, runId: string, jobId: 
       disposition,
     );
     return { runId, ...disposition };
+  });
+}
+
+/** Explicit owner approval of an already indexed render. Do not falsify its
+ * failed semantic review; continue with SEO and publishing drafts for human
+ * review only. Never trigger a new H3 job or publish a post. */
+export async function acceptAgentVideoAndContinue(ctx: Ctx, runId: string, jobId: string, fileId: string) {
+  return ctx.db.transaction(async (tx) => {
+    const scoped = { ...ctx, db: tx };
+    await lockOrg(scoped);
+    const [run] = rows<Run>(
+      await tx.execute(sql`select * from agent_runs
+      where id=${runId} and org_id=${ctx.orgId} and owner_id=${ctx.userId} for update`),
+    );
+    if (!run) throw notFound('Agent run');
+    if (run.state !== 'BLOCKED') throw conflict('Only a blocked run can use the owner review override.');
+    if (!run.project_id || !run.plan_id || !run.production_run_id)
+      throw conflict('The run has no authoritative production plan.');
+    if (run.snapshot.ownerDisposition) throw conflict('An owner disposition already exists for this run.');
+    if (run.snapshot.config.workflow !== 'H3_SHORT')
+      throw conflict('Owner continuation is supported only for H3 video runs.');
+    const stages = workflowStages(agentConfigSchema.parse(run.snapshot.config));
+    const seoStage = stages.indexOf('SEO_GENERATION');
+    const reviewStage = stages.indexOf('VIDEO_REVIEW');
+    if (seoStage < 0 || reviewStage < 0 || seoStage <= reviewStage)
+      throw conflict('This workflow has no SEO continuation after video review.');
+    const [output] = rows<{ id: string }>(
+      await tx.execute(sql`
+      select j.id from production_plans p join generation_jobs j
+        on j.id=p.job_id and j.org_id=p.org_id and j.project_id=p.project_id
+      join generation_outputs o on o.job_id=j.id and o.org_id=j.org_id
+      join file_instances f on f.id=o.file_instance_id and f.org_id=o.org_id
+      where p.id=${run.plan_id} and p.org_id=${ctx.orgId} and p.project_id=${run.project_id}
+      and p.run_id=${run.production_run_id} and j.id=${jobId} and j.status='SUCCEEDED'
+      and o.output_role='final' and f.id=${fileId} and f.file_type='VIDEO'
+      and f.availability='AVAILABLE' and f.archived_at is null and f.size>0 limit 1`),
+    );
+    if (!output) throw conflict('Choose the successful indexed H3 final output for this exact run.');
+    const [job] = rows<{ quality: unknown }>(
+      await tx.execute(sql`select settings->'qualityReport' as quality
+      from generation_jobs where id=${jobId} and org_id=${ctx.orgId}`),
+    );
+    const technical = (job?.quality as { technical?: { defects?: string[] } } | null)?.technical;
+    if (technical?.defects?.length)
+      throw conflict('Technical video defects need correction; visual approval cannot bypass them.');
+    if (
+      rows(
+        await tx.execute(sql`select id from generation_jobs where org_id=${ctx.orgId}
+      and project_id=${run.project_id} and status in ('QUEUED','RUNNING')`),
+      ).length
+    )
+      throw conflict('Wait for all GPU rendering to finish before approving the result.');
+    if (
+      rows(
+        await tx.execute(sql`select id from agent_runs where org_id=${ctx.orgId}
+      and id<>${runId} and state in ('ACTIVE','PAUSED') and agent_id=${run.agent_id}`),
+      ).length
+    )
+      throw conflict('Another active execution owns this agent.');
+    await renewAgentReservation(scoped, runId);
+    await controlProductionRun(scoped, run.production_run_id, 'resume');
+    const disposition: NonNullable<Snapshot['ownerDisposition']> = {
+      status: 'ACCEPTED_FOR_PUBLISHING',
+      jobId,
+      fileId,
+      acceptedBy: ctx.userId!,
+      acceptedAt: new Date().toISOString(),
+      seoSkipped: false,
+      publicationCreated: false,
+    };
+    await tx.execute(sql`update generation_jobs set settings=
+      coalesce(settings,'{}'::jsonb)||${JSON.stringify({ ownerDisposition: disposition })}::jsonb,
+      updated_at=now() where id=${jobId} and org_id=${ctx.orgId}`);
+    await tx.execute(sql`update creative_projects set metadata=jsonb_set(
+      coalesce(metadata,'{}'::jsonb),'{ownerDisposition}',${JSON.stringify(disposition)}::jsonb,true),
+      updated_at=now() where id=${run.project_id} and org_id=${ctx.orgId}`);
+    if (run.snapshot.config.dag) {
+      await tx.execute(sql`update workflow_node_runs set state='COMPLETED',
+        output=${JSON.stringify({ jobId, fileId, ownerAccepted: true })}::jsonb,
+        detail='Owner accepted rendered video for SEO continuation.',finished_at=now(),updated_at=now()
+        where run_id=${runId} and video_index=${run.snapshot.videoIndex ?? 1}
+        and node_id in ('RENDER','VIDEO_REVIEW') and state in ('BLOCKED','WAITING','PENDING','COMPLETED')`);
+    }
+    await tx.execute(sql`update agent_runs set state='ACTIVE',stage=${seoStage},
+      job_id=${jobId},file_id=${fileId},snapshot=${JSON.stringify({ ...run.snapshot, ownerDisposition: disposition })}::jsonb,
+      detail='Owner approved rendered video; continue with SEO, thumbnail and publishing drafts.',
+      updated_at=now() where id=${runId} and org_id=${ctx.orgId} and state='BLOCKED'`);
+    await tx.execute(sql`insert into agent_run_events(run_id,state,stage,detail)
+      values(${runId},'ACTIVE',${seoStage},'Owner accepted imperfect video for SEO and publishing drafts; original review warnings retained.')`);
+    await audit(
+      scoped,
+      'agent.run.accept_for_publishing',
+      { type: 'agent_run', id: runId },
+      undefined,
+      disposition,
+    );
+    return { runId, ...disposition, state: 'ACTIVE', nextStage: 'SEO_GENERATION' };
   });
 }

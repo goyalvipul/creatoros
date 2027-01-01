@@ -674,7 +674,8 @@ export async function claimAgentTask(auth: AgentAuth, principal: string, request
     await db.execute(sql`
       update agent_tasks set state='CLAIMED',claim_hash=${hash(token)},claimed_at=now(),
         progress=case when input->>'projectSeo'='true' then 'ChatGPT claimed analysis request' else progress end,
-        lease_until=least(deadline_at,now()+interval '15 minutes') where id=${requestId}
+        lease_until=case when task_type='SEO_GENERATION' and input->>'projectSeo'='true'
+          then deadline_at else least(deadline_at,now()+interval '15 minutes') end where id=${requestId}
     `);
     return { requestId, claimed: true };
   });
@@ -711,7 +712,8 @@ export async function progressAgentTask(
     assertAgentClaim(task, token);
     await db.execute(sql`
       update agent_tasks set state='RUNNING',progress=coalesce(${detail ?? null},progress),
-        lease_until=least(deadline_at,now()+interval '15 minutes') where id=${requestId}
+        lease_until=case when task_type='SEO_GENERATION' and input->>'projectSeo'='true'
+          then deadline_at else least(deadline_at,now()+interval '15 minutes') end where id=${requestId}
     `);
     return { requestId, state: 'RUNNING' };
   });
@@ -774,7 +776,7 @@ export async function finishAgentTask(
         throw conflict('Inspect the assigned style reference before completing planning.');
       const [timing] = rows<{ workflow: string; duration: number; segment: number | null }>(
         await db.execute(sql`select a.snapshot->'config'->>'workflow' as workflow,
-          (a.snapshot->'config'->>'durationSec')::int as duration,
+          (a.snapshot->'config'->>'durationSec')::double precision as duration,
           (a.snapshot->'config'->>'h3SegmentSeconds')::int as segment
           from agent_runs a join agent_tasks t on t.agent_run_id=a.id and t.org_id=a.org_id
           where t.id=${requestId} and a.org_id=${auth.ctx.orgId}`),
@@ -787,7 +789,10 @@ export async function finishAgentTask(
             );
         } else {
           const expected = h3SegmentDurations(timing.duration, timing.segment);
-          if (JSON.stringify(result.segments.map((s) => s.durationSec)) !== JSON.stringify(expected))
+          if (
+            result.segments.length !== expected.length ||
+            result.segments.some((s, i) => Math.abs(s.durationSec - expected[i]!) > 1e-6)
+          )
             throw badRequest('Use the exact workflow segment timing: ' + expected.join(' + ') + ' seconds.');
         }
       }
@@ -984,6 +989,9 @@ export async function dispatchMcpAgentTasks(db: Db, key: Buffer, fallbackCapacit
   await db.execute(sql`
     update agent_tasks t set state=case when s.revoked_at is not null then 'BLOCKED' else 'TIMED_OUT' end,
       error_code=case when s.revoked_at is not null then 'subscription_revoked' else 'task_timeout' end,
+      progress=case when s.revoked_at is null and t.task_type='SEO_GENERATION' and t.input->>'projectSeo'='true'
+        then 'ChatGPT did not complete SEO analysis before its deadline. Retry SEO to reuse the verified video frames; existing unsent drafts are protected.'
+        else t.progress end,
       terminal_at=now(),lease_until=null
     from mcp_agent_subscriptions s where s.id=t.subscription_id
     and t.state in ('QUEUED','DISPATCHED','DELIVERED','CLAIMED','RUNNING')
@@ -1002,6 +1010,7 @@ export async function dispatchMcpAgentTasks(db: Db, key: Buffer, fallbackCapacit
       join organization_memberships m on m.org_id=g.org_id and m.user_id=g.hosted_owner
       join users u on u.id=m.user_id
       where t.state in ('QUEUED','DISPATCHED') and t.claim_hash is null
+      and (t.task_type = 'RESEARCH' or not g.agy_primary)
       and (t.agent_run_id is null or exists(select 1 from agent_runs r where r.id=t.agent_run_id and r.state='ACTIVE' and g.agent_exclusive))
       and not exists(select 1 from workflow_resource_settings q where q.org_id=t.org_id and q.paused)
       and (not exists(select 1 from workflow_playground_runs p where p.task_id=t.id) or g.agent_exclusive)

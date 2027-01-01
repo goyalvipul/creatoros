@@ -249,6 +249,11 @@ export async function listAssets(
                where v.asset_id = a.id and f.archived_at is null
                limit 1
              ) end as "folderPath",
+             (select f.id from asset_versions v
+              join asset_file_links l on l.asset_version_id = v.id
+              join file_instances f on f.id = l.file_instance_id
+              where v.asset_id = a.id and f.archived_at is null and f.file_type::text = a.kind::text
+              order by f.mtime desc nulls last, f.id desc limit 1) as "previewFileId",
              (select max(f.mtime) from asset_file_links l join asset_versions v on v.id = l.asset_version_id join file_instances f on f.id = l.file_instance_id where v.asset_id = a.id) as "lastModified",
              (select count(*)::int from asset_versions v where v.asset_id = a.id) as "versionCount",
              (select count(*)::int from asset_versions v join asset_file_links l on l.asset_version_id = v.id where v.asset_id = a.id) as "fileCount"

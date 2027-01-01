@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { z } from 'zod';
 import { badRequest, conflict } from './types';
+import { rankedShotCuts } from './h3-cut-scoring';
 
 const exec = promisify(execFile);
 export const TELEGRAM_MAX_BYTES = 20 * 1024 * 1024;
@@ -30,9 +31,80 @@ export const sourceManifestSchema = z
     // Low-resolution luminance difference is motion evidence, not semantic exercise recognition.
     motion: z.array(z.object({ second: z.number(), change: z.number() })).max(7200),
     candidateCuts: z.array(z.number()).max(16),
+    cutEvidence: z
+      .array(
+        z
+          .object({
+            second: z.number(),
+            score: z.number(),
+            movement: z.number(),
+            scene: z.number(),
+            audio: z.number(),
+            visibility: z.number(),
+          })
+          .strict(),
+      )
+      .max(32)
+      .optional(),
     frameSeconds: z.array(z.number()).min(1).max(4),
     faceAnchorSecond: z.number().min(0).nullable().optional(),
     faceAnchorStatus: z.enum(['SELECTED', 'FALLBACK', 'UNAVAILABLE']).optional(),
+    // Original soundtrack extracted and indexed separately for H3's locked audio
+    // track. Absent if source is silent; no artificial soundtrack is uploaded.
+    sourceAudioFileId: z.uuid().optional(),
+    // Video used by H3 in place of the original performer. The original file remains analysis-only.
+    anonymizedMotion: z
+      .object({
+        creator: z.enum(['ANANYA', 'MEHAK']).optional(),
+        motionFileId: z.uuid(),
+        mode: z.enum(['EXPRESSION_PROXY', 'MOTION_ONLY']),
+        coveragePercent: z.number().min(0).max(100),
+        expressionTimeline: z
+          .array(
+            z
+              .object({
+                second: z.number().nonnegative().max(31),
+                labels: z
+                  .array(
+                    z.enum([
+                      'BLINK',
+                      'SMILE',
+                      'MOUTH_OPEN',
+                      'BROW_RAISE',
+                      'BROW_FURROW',
+                      'EYES_WIDE',
+                      'PUCKER',
+                      'SQUINT',
+                    ]),
+                  )
+                  .max(8),
+              })
+              .strict(),
+          )
+          .max(360),
+        sections: z
+          .array(
+            z
+              .object({
+                start: z.number().nonnegative(),
+                end: z.number().positive(),
+                faceDetected: z.boolean(),
+              })
+              .strict(),
+          )
+          .max(32)
+          .optional(),
+        trackingGaps: z
+          .array(z.object({ start: z.number().nonnegative(), end: z.number().positive() }).strict())
+          .max(1000)
+          .optional(),
+        motionOnlySpans: z
+          .array(z.object({ start: z.number().nonnegative(), end: z.number().positive() }).strict())
+          .max(1000)
+          .optional(),
+      })
+      .strict()
+      .optional(),
     poseStatus: z.enum(['NOT_CONFIGURED', 'AVAILABLE', 'UNAVAILABLE']),
     pose: z.array(poseFrame).max(240).optional(),
   })
@@ -230,6 +302,11 @@ export async function prepareTelegramVideo(
         /* Explicitly unavailable; motion metrics still useful. */
       }
     }
+    const [sceneCuts, audioOnsets] = await Promise.all([
+      sourceSceneCuts(input).catch(() => [] as number[]),
+      sourceAudioOnsets(input).catch(() => [] as number[]),
+    ]);
+    const cutEvidence = rankedShotCuts({ duration, motion, pose, sceneCuts, audioOnsets });
     return sourceManifestSchema.parse({
       duration,
       width: video.width,
@@ -237,7 +314,11 @@ export async function prepareTelegramVideo(
       sha256: createHash('sha256').update(bytes).digest('hex'),
       frameCount: motion.length,
       motion,
-      candidateCuts: candidateCuts(duration, motion),
+      candidateCuts: cutEvidence
+        .slice(0, 16)
+        .map((cut) => cut.second)
+        .sort((a, b) => a - b),
+      cutEvidence,
       frameSeconds,
       faceAnchorSecond: anchor.second,
       faceAnchorStatus: anchor.status,
@@ -262,6 +343,71 @@ export function parseMotion(raw: string) {
     }
   }
   return result;
+}
+
+/** Optional CPU-only camera and beat evidence. Missing audio is not a failure. */
+async function sourceSceneCuts(input: string) {
+  const { stderr } = await exec(
+    'ffmpeg',
+    [
+      '-nostdin',
+      '-hide_banner',
+      '-v',
+      'info',
+      '-i',
+      input,
+      '-map',
+      '0:v:0',
+      '-vf',
+      'select=gt(scene\\,0.35),showinfo',
+      '-an',
+      '-f',
+      'null',
+      '-',
+    ],
+    { timeout: 45_000, maxBuffer: 1024 * 1024 },
+  );
+  return [...stderr.matchAll(/pts_time:([\d.]+)/g)].map((item) => Number(item[1])).filter(Number.isFinite);
+}
+async function sourceAudioOnsets(input: string) {
+  const metadata = input + '.rms.txt';
+  await exec(
+    'ffmpeg',
+    [
+      '-nostdin',
+      '-v',
+      'error',
+      '-i',
+      input,
+      '-map',
+      '0:a:0',
+      '-af',
+      'aresample=8000,asetnsamples=n=800:p=1,astats=metadata=1:reset=1,ametadata=print:key=lavfi.astats.Overall.RMS_level:file=' +
+        metadata,
+      '-f',
+      'null',
+      '-',
+    ],
+    { timeout: 45_000, maxBuffer: 1024 * 1024 },
+  );
+  const raw = await readFile(metadata, 'utf8');
+  const onsets: number[] = [];
+  let second = 0,
+    previous = -90,
+    last = -1;
+  for (const line of raw.split('\n')) {
+    const time = /pts_time:([\d.]+)/.exec(line);
+    if (time) second = Number(time[1]);
+    const rms = /^lavfi\.astats\.Overall\.RMS_level=([-\d.]+)/.exec(line);
+    if (!rms) continue;
+    const level = Number(rms[1]);
+    if (Number.isFinite(level) && level - previous > 7 && level > -38 && second - last > 0.25) {
+      onsets.push(Number(second.toFixed(3)));
+      last = second;
+    }
+    if (Number.isFinite(level)) previous = level;
+  }
+  return onsets;
 }
 
 /** Provisional boundaries around low-motion points; never claims exercise semantics. */

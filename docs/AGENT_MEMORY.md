@@ -1,4 +1,21 @@
 > Backup & DB retention: `pruneBackups` defaults to keeping 30 daily DB dumps (+ 4 weekly, 3 monthly) while retaining `-attachments.tar.gz` only for the newest 7 backups. `createBackup` exports a repeatable-read read-only snapshot (`pg_export_snapshot()`) shared by `pg_dump --snapshot` and manifest counts so live writes do not cause false restore-test mismatches. `jobMaintenance` calls `pruneRetentionRows` to batch-delete `scan_observations` >30 days and `provider_webhook_events` (`IGNORED` >7 days, `PROCESSED` >30 days), never deleting `PENDING`, `PROCESSING`, or `FAILED` webhooks. No migration; rebuild worker (and API for manual backup path).
+> The hosted execution gateway rejects a second callback while the workspace has an active production subscription for its current owner and credential. The same callback renews automatically through the execution host. If the active subscription expires, another verified callback can register. The API change requires a rebuild and no migration.
+
+> Agent Studio shared production connection: new runs resolve the single active owner-authorized organization subscription at admission, independently of legacy workflow subscription values. Zero or multiple eligible connections block admission; existing run and task bindings stay pinned. The native host manages callback renewal. Rebuild API, worker and web; no migration. Live callback and renewal acceptance remain pending.
+
+> Agent Studio Runs shows the current segmented H3 job position in Motion & GPU and Compute & GPU using the existing board refresh. Rebuild API and web; no migration.
+
+> Saved H3 shot recovery: blocked Runs can verify previously submitted scene images and the first completed MP4, then continue the existing segmented job without regenerating images. Rebuild API, worker and web; no migration. Live rendering remains unverified.
+
+> Blocked Runs now places review actions beside matching scene evidence without a duplicate image. Historical reviews resolve from recorded tasks and owner acceptance is bound to the inspected image fingerprint. Unresolved reviews show an explicit status and reload action. Rebuild API, worker and web. No migration. Live acceptance remains unverified.
+
+> Runs now shows blocked scene decisions beside the selected run header. The selected run resolves its current review directly, independent of the recent-task list limit. Rebuild API and web. No migration is needed for this fix.
+
+> Long Videos supports Not a music video mode. Import the clip plan without a shared song, then upload audio on individual scenes. Image references still follow the JSON. Scene audio is used from time zero for H3 and padded or trimmed to each scene for export. Apply migration 0096 and rebuild API, worker and web. Live rendering remains unverified.
+
+> Scene review owner actions: Execution Centre offers Accept and continue, Regenerate, and Edit instructions and regenerate on the current blocked scene review. Acceptance retains the exact fingerprinted image and original QA evidence. Regeneration reserves additional resources and reviews the new candidate. Rebuild API, worker and web. No migration. Live acceptance remains unverified.
+
+> Source-video scene review now permits an uncertain identity when the face is cropped or hidden and all other required checks pass. Explicit failures still block. Original review evidence remains visible. Rebuild API and worker; no migration. Live acceptance remains pending.
 
 > ComfyUI live H3 preview: owner-scoped, on-demand WebSocket relay displays standard sampler preview packets and step progress in MiniMax, Agent Studio Runs and production runs. H3 graph submissions allow default sampler previews alongside the node widget. Preview availability depends on ComfyUI sampler support and its launch preview settings. Stop targets the selected H3 job, requires a sole running prompt for interruption, and waits for confirmation. No media is uploaded or published. Rebuild API and web; worker rebuild is required for cancellation reconciliation. Live GPU acceptance remains pending.
 

@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import { useSearchParams } from 'next/navigation';
 import { AnalysisReview } from '@/components/telegram-workflows-card';
 import { McpDiagnosticHistory } from '@/components/mcp-events-card';
 import { Badge, Button } from '@/components/ui';
@@ -20,7 +21,11 @@ type Entry = {
 
 export function IntegrationActivity({ source }: { source: 'telegram' | 'chatgpt' }) {
   const [offset, setOffset] = useState(0);
-  const [analysis, setAnalysis] = useState<string | null>(null);
+  const search = useSearchParams();
+  const subject = search.get('subject');
+  const [analysis, setAnalysis] = useState<string | null>(
+    source === 'telegram' && subject && /^[0-9a-f-]{36}$/i.test(subject) ? subject : null,
+  );
   const { data, error, isLoading } = useApi<{ items: Entry[]; hasMore: boolean }>(
     '/system/integration-activity',
     { query: { source, offset }, keepPreviousData: false },

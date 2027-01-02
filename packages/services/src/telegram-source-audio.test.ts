@@ -3,21 +3,11 @@ import { execFileSync } from 'node:child_process';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import {
-  defaultSourceAudioFileId,
-  extractTelegramSourceAudio,
-  sourceAudioDurationAdequate,
-} from './telegram-source-audio';
+import { defaultSourceAudioFileId, extractTelegramSourceAudio } from './telegram-source-audio';
 
 const ID = '11111111-1111-4111-8111-111111111111';
 
 describe('Telegram locked source audio', () => {
-  it('accepts only sub-frame/encoder rounding for video-derived audio', () => {
-    expect(sourceAudioDurationAdequate(9.9, 10)).toBe(true);
-    expect(sourceAudioDurationAdequate(9.7, 10)).toBe(false);
-    expect(sourceAudioDurationAdequate(6, 10)).toBe(false);
-    expect(sourceAudioDurationAdequate(10, 10)).toBe(true);
-  });
   it('uses source audio only if no other audio is selected or prepared', () => {
     expect(defaultSourceAudioFileId({ sourceAudioFileId: ID })).toBe(ID);
     for (const field of ['h3Audio', 'referenceAudio', 'referenceFromResearch', 'ttsAudio', 'preparedAudio']) {

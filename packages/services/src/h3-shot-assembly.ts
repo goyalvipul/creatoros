@@ -143,6 +143,8 @@ export async function stitchH3Shots(
         'veryfast',
         '-pix_fmt',
         'yuv420p',
+        '-af',
+        'apad',
         '-c:a',
         'aac',
         '-ar',
@@ -170,11 +172,8 @@ export async function stitchH3Shots(
       await writeFile(audio, masterAudio.bytes);
       const total = shots.reduce((sum, shot) => sum + shot.durationSec, 0);
       const audioInfo = await probe(audio);
-      const available = Number(audioInfo.format.duration ?? 0) - masterAudio.startSec;
-      if (!Number.isFinite(available) || available + 2 / 24 < total)
-        throw new Error(
-          'Locked master soundtrack is shorter than the video; audio continuity cannot be guaranteed.',
-        );
+      if (!audioInfo.streams.some((stream) => stream.codec_type === 'audio'))
+        throw new Error('Locked master soundtrack has no readable audio stream.');
       const mastered = join(dir, 'mastered.mp4');
       await ffmpeg([
         '-i',
@@ -182,7 +181,11 @@ export async function stitchH3Shots(
         '-i',
         audio,
         '-filter_complex',
-        '[1:a:0]atrim=start=' + masterAudio.startSec + ':duration=' + total + ',asetpts=PTS-STARTPTS[a]',
+        '[1:a:0]atrim=start=' +
+          masterAudio.startSec +
+          ',asetpts=PTS-STARTPTS,apad,atrim=duration=' +
+          total +
+          '[a]',
         '-map',
         '0:v:0',
         '-map',

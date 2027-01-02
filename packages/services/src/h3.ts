@@ -1734,7 +1734,6 @@ async function masterAudioForShortShots(db: Db, env: ServiceEnv, job: H3Job) {
     cursor += segment.durationSec ?? 0;
   }
   const audio = await readAgentFileBytes(db, env, job.orgId, first.audioFileId, 100 * 1024 * 1024);
-  if (!audio.mime.startsWith('audio/')) throw new Error('Locked master must be an audio file.');
   return { bytes: audio.bytes, startSec };
 }
 

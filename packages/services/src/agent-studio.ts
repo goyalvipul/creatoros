@@ -84,6 +84,7 @@ import {
   approvedAgentAssets,
   imageFingerprint,
   reviewedSceneUploadUnchanged,
+  verifiedTelegramStyleFingerprint,
   referenceFingerprint,
   matchesReferenceFingerprint,
   isApprovedAgentAsset,
@@ -972,7 +973,11 @@ export async function startAgentRun(
         ...(telegramSource ? [telegramSource.sourceImageId] : []),
       ])) {
         try {
-          referenceFingerprints[ref] = await referenceFingerprint(tx, ctx.orgId, ref);
+          referenceFingerprints[ref] =
+            telegramSource?.sourceImageId === ref && sourceInputId
+              ? ((await verifiedTelegramStyleFingerprint(tx, ctx.orgId, sourceInputId, ref)) ??
+                (await referenceFingerprint(tx, ctx.orgId, ref)))
+              : await referenceFingerprint(tx, ctx.orgId, ref);
         } catch (e) {
           if (!(e instanceof AppError) || e.code !== 'NOT_FOUND') throw e;
           throw conflict(
@@ -1356,7 +1361,14 @@ async function sceneAssets(ctx: Ctx, r: Run, prepare: boolean): Promise<Prepared
     throw conflict('LTX requires one consolidated SCENE image for every segment of this render.');
   for (const ref of refs) {
     const expected = r.snapshot.referenceFingerprints?.[ref];
-    if (expected && !(await matchesReferenceFingerprint(ctx.db, ctx.orgId, ref, expected))) {
+    const currentMatches = expected
+      ? await matchesReferenceFingerprint(ctx.db, ctx.orgId, ref, expected)
+      : true;
+    const verifiedTelegramFrame =
+      !currentMatches && r.snapshot.telegramSource?.sourceImageId === ref && r.snapshot.telegramInputId
+        ? await verifiedTelegramStyleFingerprint(ctx.db, ctx.orgId, r.snapshot.telegramInputId, ref)
+        : null;
+    if (expected && !currentMatches && !verifiedTelegramFrame) {
       if (r.snapshot.referenceFileIds.includes(ref))
         throw conflict(
           'Canonical creator reference changed after run admission. Review the creator profile.',

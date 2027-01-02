@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { nextSceneDecision, sceneReviewBlockIndex, sceneReviewStagePattern } from './agent-scene-decision';
+import {
+  failedSceneCorrection,
+  nextSceneDecision,
+  sceneReviewBlockIndex,
+  sceneReviewStagePattern,
+} from './agent-scene-decision';
 
 describe('scene owner decisions', () => {
   it('only recognizes explicit scene review blocks', () => {
@@ -15,6 +20,19 @@ describe('scene owner decisions', () => {
       instructions: 'Change framing',
     });
   });
+});
+
+it('allows owner acceptance of a review behind a failed correction only', () => {
+  expect(failedSceneCorrection('SCENE_IMAGE:1:1 · CAPABILITY_UNAVAILABLE')).toEqual({
+    index: 1,
+    attempt: 1,
+  });
+  expect(failedSceneCorrection('video:2:SCENE_IMAGE:1:2 · task_timeout')).toEqual({
+    index: 1,
+    attempt: 2,
+  });
+  expect(failedSceneCorrection('SCENE_IMAGE:1:0 · CAPABILITY_UNAVAILABLE')).toBeNull();
+  expect(failedSceneCorrection('SCENE_IMAGE:1:1 · RUNNING')).toBeNull();
 });
 
 it('locates historical scene reviews without depending on workflow stage order', () => {

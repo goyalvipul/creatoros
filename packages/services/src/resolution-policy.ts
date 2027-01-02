@@ -18,10 +18,11 @@ export function resolveVideoCanvas(
     const nearest = supported.reduce((best, candidate) =>
       Math.abs(candidate.ratio - ratio) < Math.abs(best.ratio - ratio) ? candidate : best,
     );
-    if (Math.abs(nearest.ratio - ratio) / ratio > 0.02)
+    if (Math.abs(nearest.ratio - ratio) / ratio > 0.1)
       throw new Error('Reference video aspect ratio is unsupported by this video workflow.');
-    const aspect = nearest.aspect;
-    return { width, height, aspect };
+    // Source pixels are evidence, not a valid output size for every model.
+    // In particular a phone video can be 464x848 while H3 needs a 9:16 canvas.
+    fallback = nearest.aspect;
   }
   const [width, height] = ({ '9:16': [1080, 1920], '16:9': [1920, 1080], '1:1': [1080, 1080] } as const)[
     fallback
@@ -30,5 +31,5 @@ export function resolveVideoCanvas(
 }
 
 export function canvasDirection(canvas: Canvas): string {
-  return `Target delivery canvas: ${canvas.width} x ${canvas.height} pixels (${canvas.aspect}). Generate the scene in this orientation and framing from the first request. If the image model cannot output these exact pixels, use its compatible ${canvas.aspect} size; a local deterministic fit may prepare the final canvas. Preserve the full subject and scene without stretching. Do not request a separate AI crop or recreate the image solely to change dimensions.`;
+  return `Target delivery canvas: ${canvas.width} x ${canvas.height} pixels (${canvas.aspect}). Generate the scene in this orientation and framing from the first request. If the image model cannot output these exact pixels, use its compatible ${canvas.aspect} size. Preserve the full subject and scene without stretching. Do not request a separate AI crop or recreate the image solely to change dimensions.`;
 }

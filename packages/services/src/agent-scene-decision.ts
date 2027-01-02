@@ -11,6 +11,15 @@ export function sceneReviewBlockIndex(detail: string | null | undefined): number
   return match ? Number(match[1]) - 1 : null;
 }
 
+/** A failed correction can be superseded only by explicitly accepting its prior review. */
+export function failedSceneCorrection(detail: string | null | undefined) {
+  const match =
+    /^(?:video:\d+:)?SCENE_IMAGE:(\d+):([1-9]\d*) · (?:CAPABILITY_UNAVAILABLE|task_timeout)$/.exec(
+      detail ?? '',
+    );
+  return match ? { index: Number(match[1]), attempt: Number(match[2]) } : null;
+}
+
 export function nextSceneDecision(
   prior: SceneDecision | undefined,
   action: 'accept' | 'regenerate',

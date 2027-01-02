@@ -16,6 +16,12 @@ import { applySeoDrafts, seoEvidenceInstructions } from './project-seo-data';
 import { canRerunFromStart } from './workflow-rerun-policy';
 import { sourceManifestSchema } from './telegram-reference';
 import { canvasDirection, resolveVideoCanvas } from './resolution-policy';
+import {
+  assignCorrectionCandidate,
+  correctionDirection,
+  correctionPredecessor,
+  correctionReferences,
+} from './scene-image-correction';
 import { h3ExpressionTiming, h3TelegramMotionId } from './telegram-face-anonymization';
 import { defaultSourceAudioFileId, sourceAudioDurationAdequate } from './telegram-source-audio';
 import { verifyReferenceImage } from './reference-image';
@@ -1416,6 +1422,16 @@ async function sceneAssets(ctx: Ctx, r: Run, prepare: boolean): Promise<Prepared
           throw conflict('Library-only mode requires a suitable approved scene; generation is disabled.');
         // A previously reviewed reused file that changed must never be silently replaced.
         if (existingReview && !imageTask) throw conflict('Approved reused asset changed or is unavailable.');
+        let correctionFileId: string | null = null;
+        if (attempt > 0) {
+          const previous = await resultFor(ctx, r, 'SCENE_IMAGE:' + index + ':' + (attempt - 1) + revision);
+          if (
+            previous.taskType !== 'IMAGE_GENERATION' ||
+            !(await isRunImage(ctx, r.id, r.project_id!, previous.fileId))
+          )
+            throw conflict('Prior scene image is not a verified run asset.');
+          correctionFileId = previous.fileId;
+        }
         const prompt = [
           c.research === 'BACKLOG' && backlogDirection,
           taskInstructions(c, null, 'IMAGE_GENERATION'),
@@ -1430,6 +1446,7 @@ async function sceneAssets(ctx: Ctx, r: Run, prepare: boolean): Promise<Prepared
             asset.role === 'SCENE' &&
             telegramScenePoseDirection(plan.segments, asset.segmentIndexes),
           decision?.instructions && 'Owner correction instructions: ' + decision.instructions,
+          correctionFileId && correctionDirection,
           correction && 'Repair only the observed defect: ' + correction,
         ]
           .filter(Boolean)
@@ -1448,7 +1465,7 @@ async function sceneAssets(ctx: Ctx, r: Run, prepare: boolean): Promise<Prepared
               brandId: r.brand_id,
               projectId: r.project_id!,
               taskType: 'IMAGE_GENERATION',
-              referenceFileIds: refs,
+              referenceFileIds: correctionFileId ? correctionReferences(refs, correctionFileId) : refs,
               aspect: c.aspect,
               instructions: prompt,
             },
@@ -3402,7 +3419,17 @@ export async function retryAgentStage(ctx: Ctx, runId: string, taskId: string) {
       ).length
     )
       throw conflict('Resolve the other unresolved task before retrying.');
-    const input = agentTaskInput.parse(task.input);
+    let input = agentTaskInput.parse(task.input);
+    const priorKey = correctionPredecessor(task.stage_key);
+    if (input.taskType === 'IMAGE_GENERATION' && priorKey) {
+      const previous = await resultFor(scoped, r, priorKey);
+      if (
+        previous.taskType !== 'IMAGE_GENERATION' ||
+        !(await isRunImage(scoped, r.id, r.project_id!, previous.fileId))
+      )
+        throw conflict('Prior scene image is not a verified run asset.');
+      input = agentTaskInput.parse(assignCorrectionCandidate(input, previous.fileId));
+    }
     // Upgrade legacy failed thumbnail tasks on targeted retry without regenerating the video.
     if (
       input.taskType === 'IMAGE_GENERATION' &&

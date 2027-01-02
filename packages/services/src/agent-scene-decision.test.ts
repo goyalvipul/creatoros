@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   failedSceneCorrection,
+  displacedSceneCorrection,
   nextSceneDecision,
   sceneReviewBlockIndex,
   sceneReviewStagePattern,
@@ -20,6 +21,15 @@ describe('scene owner decisions', () => {
       instructions: 'Change framing',
     });
   });
+});
+
+it('restores a terminal correction only behind a verified Telegram metadata block', () => {
+  const styleBlock = 'Telegram style reference changed before scene approval. Review the extracted frame.';
+  const prior = 'SCENE_IMAGE:1:1 · task_timeout';
+  expect(displacedSceneCorrection(styleBlock, prior, true)).toEqual({ index: 1, attempt: 1 });
+  expect(displacedSceneCorrection(styleBlock, prior, false)).toBeNull();
+  expect(displacedSceneCorrection('Reference video changed.', prior, true)).toBeNull();
+  expect(displacedSceneCorrection(styleBlock, 'SCENE_IMAGE:1:1 · RUNNING', true)).toBeNull();
 });
 
 it('allows owner acceptance of a review behind a failed correction only', () => {

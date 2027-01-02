@@ -1,6 +1,7 @@
 import {
   nextSceneDecision,
   failedSceneCorrection,
+  displacedSceneCorrection,
   sceneReviewBlockIndex,
   sceneReviewStagePattern,
   type SceneDecision,
@@ -3275,7 +3276,29 @@ async function resolveBlockedAgentScene(ctx: Ctx, r: Run) {
   if (!['BLOCKED', 'PAUSED'].includes(r.state)) return null;
   const c = r.snapshot.config;
   let index = sceneReviewBlockIndex(r.detail);
-  const correction = failedSceneCorrection(r.detail);
+  let correction = failedSceneCorrection(r.detail);
+  if (
+    !correction &&
+    r.detail === 'Telegram style reference changed before scene approval. Review the extracted frame.' &&
+    r.snapshot.telegramInputId &&
+    r.snapshot.telegramSource?.sourceImageId &&
+    (await verifiedTelegramStyleFingerprint(
+      ctx.db,
+      ctx.orgId,
+      r.snapshot.telegramInputId,
+      r.snapshot.telegramSource.sourceImageId,
+    ))
+  ) {
+    // A metadata-only reference block can replace the earlier correction error
+    // in run.detail. Recover that exact terminal correction from event history.
+    const [prior] = rows<{ detail: string }>(
+      await ctx.db.execute(sql`select detail from agent_run_events
+        where run_id=${r.id} and state='BLOCKED'
+          and detail ~ '^(video:[0-9]+:)?SCENE_IMAGE:[0-9]+:[1-9][0-9]* · (CAPABILITY_UNAVAILABLE|task_timeout)$'
+        order by created_at desc limit 1`),
+    );
+    correction = displacedSceneCorrection(r.detail, prior?.detail, true);
+  }
   let supersededTaskId: string | null = null;
   if (correction) {
     const terminal = await getTask(ctx, r, 'SCENE_IMAGE:' + correction.index + ':' + correction.attempt);

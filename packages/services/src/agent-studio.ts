@@ -25,7 +25,7 @@ import {
   correctionReferences,
 } from './scene-image-correction';
 import { h3ExpressionTiming, h3TelegramMotionId } from './telegram-face-anonymization';
-import { defaultSourceAudioFileId, sourceAudioDurationAdequate } from './telegram-source-audio';
+import { defaultSourceAudioFileId } from './telegram-source-audio';
 import { verifyReferenceImage } from './reference-image';
 import { effectiveCreatorProduction, resolveCreatorProduction } from './creator-identity';
 import type { CreatorProductionDefaults } from './creator-production-defaults';
@@ -362,7 +362,7 @@ async function verifyConfig(ctx: Ctx, c: AgentConfig, deferRuntime = false) {
   if (isVideo(c) && c.projectId) throw badRequest('Video workflows create a fresh draft project per run.');
   if (deferRuntime) return;
   if (c.workflow === 'LTX_SHORT' && !c.ttsAudio) await verifyLtxAudio(ctx, c);
-  if (c.h3Audio) await verifyCreatorAudio(ctx, c, c.h3Audio);
+  if (c.h3Audio) await verifyCreatorAudio(ctx, c, c.h3Audio, undefined, c.workflow === 'H3_SHORT');
   if (c.ttsAudio?.provider === 'VOICESTUDIO') await verifyVoiceStudioSelection(ctx, c.ttsAudio);
   else if (c.ttsAudio) verifyQwenPreset(c.ttsAudio.voice);
   if (c.referenceFromResearch && !(await listReferenceSources(ctx, c.brandId)).length)
@@ -376,12 +376,12 @@ async function verifyLtxAudio(ctx: Ctx, c: AgentConfig) {
   await verifyCreatorAudio(ctx, c, audio);
   return audio;
 }
-async function verifyCreatorAudio(
+export async function verifyCreatorAudio(
   ctx: Ctx,
   c: AgentConfig,
   a: { audioFileId: string; audioStartSec: number },
   projectId?: string,
-  allowSourceRounding = false,
+  allowH3Silence = false,
 ) {
   const [audio] = rows<{ duration: number | null }>(
     await ctx.db.execute(sql`
@@ -394,15 +394,11 @@ async function verifyCreatorAudio(
   );
   const seconds = (audio?.duration ?? 0) / 1000;
   const required = a.audioStartSec + c.durationSec;
-  if (
-    !seconds ||
-    (allowSourceRounding ? !sourceAudioDurationAdequate(seconds, required) : seconds < required)
-  )
-    throw badRequest(
-      allowSourceRounding
-        ? 'Reference-video soundtrack is shorter than the requested H3 duration beyond safe rounding tolerance.'
-        : 'Choose verified creator audio with sufficient measured duration.',
-    );
+  if (!audio) throw badRequest('Choose an available, verified audio file.');
+  // H3 audio is padded when H3 clips and masters it. Missing scanner
+  // duration metadata or a short source must not prevent that padding.
+  if (!allowH3Silence && (!seconds || seconds < required))
+    throw badRequest('Choose verified creator audio with sufficient measured duration.');
 }
 /** Validate an imported draft without creating a definition, revision, reservation or run. */
 export async function previewAgentDefinition(ctx: Ctx, raw: unknown) {
@@ -2204,7 +2200,13 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
       audio = { audioFileId: fileId, audioStartSec: 0, rightsConfirmed: true };
     }
     if (!audio) throw conflict('Missing owner-approved audio selection.');
-    await verifyCreatorAudio(ctx, c, audio, c.ttsAudio ? r.project_id! : undefined);
+    await verifyCreatorAudio(
+      ctx,
+      c,
+      audio,
+      c.ttsAudio ? r.project_id! : undefined,
+      c.workflow === 'H3_SHORT',
+    );
     await updateRun(ctx, r, 'Authorized creator audio verified and indexed; ready for video preparation.', {
       stage: r.stage + 1,
     });
@@ -2447,14 +2449,7 @@ async function advance(ctx: Ctx, r: Run, prequeue?: WorkflowStage) {
       const audio = h3RunAudio(r);
       if ((c.h3Audio || c.referenceAudio || c.referenceFromResearch || c.ttsAudio) && !audio)
         throw conflict('Audio preparation is incomplete.');
-      if (audio)
-        await verifyCreatorAudio(
-          ctx,
-          c,
-          audio,
-          c.ttsAudio ? r.project_id! : undefined,
-          r.snapshot.telegramSource?.sourceAudioFileId === audio.audioFileId,
-        );
+      if (audio) await verifyCreatorAudio(ctx, c, audio, c.ttsAudio ? r.project_id! : undefined, true);
       // Preserve project creation/audit and existing production plan idempotency. No billable fallback.
       await ctx.db.execute(
         sql`update creative_projects set title=${plan.title},brief=${plan.brief},updated_at=now() where id=${r.project_id} and org_id=${r.org_id} and stage='DRAFT'`,

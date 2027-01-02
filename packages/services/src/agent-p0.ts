@@ -264,6 +264,45 @@ export async function imageFingerprint(db: Executor, orgId: string, fileId: stri
   return file.fingerprint;
 }
 
+/** A scanner may refresh mtime or media_object_id after a scene review. In that
+ * case only the original completed, scoped upload's SHA-256 can prove the
+ * current file still contains the exact bytes that were reviewed. */
+export async function reviewedSceneUploadUnchanged(
+  db: Executor,
+  orgId: string,
+  runId: string,
+  reviewTaskId: string,
+  fileId: string,
+) {
+  const [proof] = rows<{ id: string }>(
+    await db.execute(sql`
+      select f.id from agent_tasks review
+      join agent_tasks generated on generated.agent_run_id=review.agent_run_id
+        and generated.org_id=review.org_id and generated.owner_id=review.owner_id
+        and generated.project_id=review.project_id
+        and generated.state='COMPLETED' and generated.result->>'fileId'=review.result->>'fileId'
+        and generated.created_at<=review.created_at
+      join ai_gateway_requests q on q.id=generated.upload_request_id and q.org_id=generated.org_id
+        and q.mode='hosted' and q.status='COMPLETED' and q.operation='media.prepareImageUpload'
+        and q.result->>'uploadState'='COMPLETE' and q.policy_authorized
+        and q.input->>'projectId'=generated.project_id::text
+        and q.result->'output'->>'projectId'=generated.project_id::text
+        and q.result->'output'->>'fileId'=generated.result->>'fileId'
+        and q.result->'output'->>'sha256'=q.input->>'sha256'
+      join file_instances f on f.id=${fileId} and f.org_id=review.org_id
+        and f.id::text=review.result->>'fileId' and f.file_type='IMAGE'
+        and f.availability='AVAILABLE' and f.archived_at is null and f.size>0
+        and lower(f.hash_alg)='sha256' and f.full_hash=q.result->'output'->>'sha256'
+        and f.size::text=q.input->>'size'
+      where review.id=${reviewTaskId} and review.agent_run_id=${runId}
+        and review.org_id=${orgId} and review.state='COMPLETED'
+        and review.reviewed_image_fingerprint is not null
+      limit 1
+    `),
+  );
+  return Boolean(proof);
+}
+
 /** Content hashes survive scanner metadata refreshes. Older records retain the
  * legacy fingerprint until a verified content hash is available. */
 export async function referenceFingerprint(db: Executor, orgId: string, fileId: string) {

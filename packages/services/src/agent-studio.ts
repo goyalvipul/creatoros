@@ -83,6 +83,7 @@ import {
 import {
   approvedAgentAssets,
   imageFingerprint,
+  reviewedSceneUploadUnchanged,
   referenceFingerprint,
   matchesReferenceFingerprint,
   isApprovedAgentAsset,
@@ -1527,10 +1528,14 @@ async function sceneAssets(ctx: Ctx, r: Run, prepare: boolean): Promise<Prepared
         !record?.reviewed_image_fingerprint &&
         decision?.acceptedReviewId === record?.id &&
         decision?.acceptedFingerprint === fingerprint;
+      const sameReviewedUpload =
+        record?.reviewed_image_fingerprint !== fingerprint &&
+        record?.id &&
+        (await reviewedSceneUploadUnchanged(ctx.db, ctx.orgId, r.id, record.id, fileId));
       if (
         review.taskType !== 'IMAGE_REVIEW' ||
         review.fileId !== fileId ||
-        (record?.reviewed_image_fingerprint !== fingerprint && !legacyOwnerApproval)
+        (record?.reviewed_image_fingerprint !== fingerprint && !legacyOwnerApproval && !sameReviewedUpload)
       )
         throw conflict('Reviewed image changed. Do not render.');
       const sourceScene = Boolean(r.snapshot.telegramSource && asset.role === 'SCENE');
@@ -3303,7 +3308,11 @@ async function resolveBlockedAgentScene(ctx: Ctx, r: Run) {
   const review = agentTaskResult.parse(latest.result);
   if (review.taskType !== 'IMAGE_REVIEW') throw conflict('The recorded scene review is invalid.');
   const fingerprint = await imageFingerprint(ctx.db, ctx.orgId, review.fileId);
-  if (latest.reviewed_image_fingerprint && latest.reviewed_image_fingerprint !== fingerprint)
+  if (
+    latest.reviewed_image_fingerprint &&
+    latest.reviewed_image_fingerprint !== fingerprint &&
+    !(await reviewedSceneUploadUnchanged(ctx.db, ctx.orgId, r.id, latest.id, review.fileId))
+  )
     throw conflict('The reviewed image changed. Inspect a fresh candidate.');
   if (
     !(await isRunImage(ctx, r.id, r.project_id!, review.fileId)) &&

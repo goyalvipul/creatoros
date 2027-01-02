@@ -364,6 +364,8 @@ async function storeGatewayMedia(
         mime,
         size: bytes.length,
         mtime: ctx.now(),
+        fullHash: sha256,
+        hashAlg: 'sha256',
         availability: 'AVAILABLE',
         fileType: kind,
         probeState: 'PENDING',

@@ -303,6 +303,36 @@ export async function reviewedSceneUploadUnchanged(
   return Boolean(proof);
 }
 
+/** Telegram's extracted style frame was uploaded by this exact input. Its
+ * original upload audit hash is stable while scanner mtime and object IDs are
+ * not. A changed file or absent scanner SHA must fail closed. */
+export async function verifiedTelegramStyleFingerprint(
+  db: Executor,
+  orgId: string,
+  inputId: string,
+  fileId: string,
+): Promise<string | null> {
+  const [proof] = rows<{ hash: string }>(
+    await db.execute(sql`
+      select lower(f.full_hash) as hash from telegram_workflow_inputs i
+      join file_instances f on f.id=i.source_image_id and f.org_id=i.org_id
+      join audit_events a on a.org_id=i.org_id and a.action='ai_gateway.media.upload'
+        and a.object_type='file_instance' and a.object_id=f.id::text
+        and a.after->>'requestId'=i.id::text
+        and a.after->>'brandId'=i.brand_id::text
+        and a.after->>'sha256'=lower(f.full_hash)
+        and a.after->>'size'=f.size::text
+      where i.id=${inputId} and i.org_id=${orgId} and i.source_image_id=${fileId}
+        and i.media_kind='VIDEO'
+        and f.file_type='IMAGE' and f.availability='AVAILABLE' and f.archived_at is null
+        and f.size>0 and lower(f.hash_alg)='sha256'
+        and f.full_hash ~* '^[a-f0-9]{64}$'
+      limit 1
+    `),
+  );
+  return proof ? 'sha256:' + proof.hash : null;
+}
+
 /** Content hashes survive scanner metadata refreshes. Older records retain the
  * legacy fingerprint until a verified content hash is available. */
 export async function referenceFingerprint(db: Executor, orgId: string, fileId: string) {

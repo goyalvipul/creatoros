@@ -20,6 +20,19 @@ export function failedSceneCorrection(detail: string | null | undefined) {
   return match ? { index: Number(match[1]), attempt: Number(match[2]) } : null;
 }
 
+/** A verified Telegram frame can restore a correction error displaced by a
+ * later metadata-only block. Other block reasons never inherit that action. */
+export function displacedSceneCorrection(
+  currentDetail: string | null | undefined,
+  priorDetail: string | null | undefined,
+  verifiedTelegramFrame: boolean,
+) {
+  return verifiedTelegramFrame &&
+    currentDetail === 'Telegram style reference changed before scene approval. Review the extracted frame.'
+    ? failedSceneCorrection(priorDetail)
+    : null;
+}
+
 export function nextSceneDecision(
   prior: SceneDecision | undefined,
   action: 'accept' | 'regenerate',

@@ -422,7 +422,9 @@ function BlockedSceneControls({
 }) {
   const { data, error, isLoading, mutate } = useBlockedSceneReview(runId, state);
   if (!['BLOCKED', 'PAUSED'].includes(state)) return null;
-  const sceneBlocked = /^Scene asset \d+ did not pass review/.test(detail ?? '');
+  const sceneBlocked =
+    /^Scene asset \d+ did not pass review/.test(detail ?? '') ||
+    detail === 'Telegram style reference changed before scene approval. Review the extracted frame.';
   if (!data) {
     if (!sceneBlocked) return null;
     return (

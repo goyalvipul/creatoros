@@ -9,18 +9,6 @@ import { conflict } from './types';
 import { TELEGRAM_MAX_BYTES } from './telegram-reference';
 
 const exec = promisify(execFile);
-/** H3 outputs integer-frame durations; allow only rounding differences from a
- * verified source-video soundtrack, never a missing multi-second section. */
-export function sourceAudioDurationAdequate(actualSeconds: number, requiredSeconds: number) {
-  return (
-    Number.isFinite(actualSeconds) &&
-    actualSeconds > 0 &&
-    Number.isFinite(requiredSeconds) &&
-    requiredSeconds > 0 &&
-    actualSeconds + 0.25 >= requiredSeconds
-  );
-}
-
 export async function extractTelegramSourceAudio(
   source: Buffer,
   durationSec: number,

@@ -32,6 +32,7 @@ import {
   capabilityEvidence,
   imageFingerprint,
   matchesReferenceFingerprint,
+  verifiedTelegramStyleFingerprint,
   isApprovedAgentAsset,
   isRunImage,
   spendAgentReservation,
@@ -541,16 +542,20 @@ export async function createAgentTask(
         }
       }
       if (binding) {
-        const [source] = rows<{ id: string; fingerprint: string }>(
+        const [source] = rows<{ id: string; inputId: string; fingerprint: string }>(
           await tx.execute(
-            sql`select i.source_image_id as id,r.snapshot->'referenceFingerprints'->>i.source_image_id::text as fingerprint from agent_runs r join telegram_workflow_inputs i on i.id::text=r.snapshot->>'telegramInputId' and i.org_id=r.org_id and i.owner_id=r.owner_id and i.brand_id=r.brand_id where r.id=${binding.runId} and r.org_id=${ctx.orgId} and r.owner_id=${ctx.userId} and r.project_id is not distinct from ${input.projectId ?? null}::uuid and r.brand_id=${input.brandId} and i.state in ('STARTING','STARTED') and i.source_image_id is not null`,
+            sql`select i.source_image_id as id,i.id as "inputId",r.snapshot->'referenceFingerprints'->>i.source_image_id::text as fingerprint from agent_runs r join telegram_workflow_inputs i on i.id::text=r.snapshot->>'telegramInputId' and i.org_id=r.org_id and i.owner_id=r.owner_id and i.brand_id=r.brand_id where r.id=${binding.runId} and r.org_id=${ctx.orgId} and r.owner_id=${ctx.userId} and r.project_id is not distinct from ${input.projectId ?? null}::uuid and r.brand_id=${input.brandId} and i.state in ('STARTING','STARTED') and i.source_image_id is not null`,
           ),
         );
         if (source && input.referenceFileIds.includes(source.id)) {
+          const unchanged =
+            !!source.fingerprint &&
+            (await matchesReferenceFingerprint(tx, ctx.orgId, source.id, source.fingerprint));
           if (
             !binding?.allowChangedReferences &&
             (!source.fingerprint ||
-              !(await matchesReferenceFingerprint(tx, ctx.orgId, source.id, source.fingerprint)))
+              (!unchanged &&
+                !(await verifiedTelegramStyleFingerprint(tx, ctx.orgId, source.inputId, source.id))))
           )
             throw conflict('Telegram style reference changed; start a new run.');
           approvedStyleIds.add(source.id);

@@ -1,5 +1,6 @@
 import {
   nextSceneDecision,
+  failedSceneCorrection,
   sceneReviewBlockIndex,
   sceneReviewStagePattern,
   type SceneDecision,
@@ -153,6 +154,7 @@ type Snapshot = {
   trigger?: { runId: string; state: string; detail: string | null };
   rerunOf?: string;
   sceneDecisions?: Record<string, SceneDecision>;
+  supersededSceneTaskIds?: string[];
   h3RecoveredJobId?: string;
   ownerDisposition?: {
     status: 'IMPERFECT' | 'ACCEPTED_FOR_PUBLISHING';
@@ -3113,7 +3115,9 @@ export async function controlAgentRun(ctx: Ctx, id: string, action: 'pause' | 'r
         r.state === 'BLOCKED' &&
         rows(
           await tx.execute(
-            sql`select t.id from agent_tasks t where t.agent_run_id=${r.id} and t.state<>'COMPLETED' and not (t.state='QUEUED' and t.attempts=0) and not exists(select 1 from agent_task_retries x where x.old_task_id=t.id)`,
+            sql`select t.id from agent_tasks t where t.agent_run_id=${r.id} and t.state<>'COMPLETED' and not (t.state='QUEUED' and t.attempts=0)
+              and not (${JSON.stringify(r.snapshot.supersededSceneTaskIds ?? [])}::jsonb ? t.id::text)
+              and not exists(select 1 from agent_task_retries x where x.old_task_id=t.id)`,
           ),
         ).length
       )
@@ -3254,6 +3258,14 @@ async function resolveBlockedAgentScene(ctx: Ctx, r: Run) {
   if (!['BLOCKED', 'PAUSED'].includes(r.state)) return null;
   const c = r.snapshot.config;
   let index = sceneReviewBlockIndex(r.detail);
+  const correction = failedSceneCorrection(r.detail);
+  let supersededTaskId: string | null = null;
+  if (correction) {
+    const terminal = await getTask(ctx, r, 'SCENE_IMAGE:' + correction.index + ':' + correction.attempt);
+    if (!terminal || !['FAILED', 'TIMED_OUT', 'BLOCKED'].includes(terminal.state)) return null;
+    index = correction.index;
+    supersededTaskId = terminal.id;
+  }
   if (index === null) {
     const [event] = rows<{ detail: string }>(
       await ctx.db.execute(sql`select detail from agent_run_events
@@ -3303,7 +3315,8 @@ async function resolveBlockedAgentScene(ctx: Ctx, r: Run) {
     reviewId: latest.id,
     fileId: review.fileId,
     fingerprint,
-    canRegenerate: c.assetMode !== 'LIBRARY_ONLY',
+    canRegenerate: !supersededTaskId && c.assetMode !== 'LIBRARY_ONLY',
+    supersededTaskId,
   };
 }
 
@@ -3348,8 +3361,12 @@ export async function decideAgentScene(
       ...(action === 'accept' ? { acceptedFingerprint: selected.fingerprint } : {}),
     };
     const decisions = { ...r.snapshot.sceneDecisions, [String(selected.index)]: decision };
+    const supersededSceneTaskIds = selected.supersededTaskId
+      ? [...new Set([...(r.snapshot.supersededSceneTaskIds ?? []), selected.supersededTaskId])]
+      : (r.snapshot.supersededSceneTaskIds ?? []);
     await tx.execute(sql`update agent_runs set snapshot=jsonb_set(snapshot,'{sceneDecisions}',
-      ${JSON.stringify(decisions)}::jsonb,true),updated_at=now() where id=${runId}`);
+      ${JSON.stringify(decisions)}::jsonb,true)||${JSON.stringify({ supersededSceneTaskIds })}::jsonb,
+      updated_at=now() where id=${runId}`);
     await controlAgentRun(scoped, runId, 'resume');
     await audit(scoped, 'agent.scene.' + action, { type: 'agent_run', id: runId }, undefined, {
       reviewTaskId,

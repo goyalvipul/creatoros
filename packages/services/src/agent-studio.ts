@@ -15,6 +15,7 @@ import {
 import { applySeoDrafts, seoEvidenceInstructions } from './project-seo-data';
 import { canRerunFromStart } from './workflow-rerun-policy';
 import { sourceManifestSchema } from './telegram-reference';
+import { canvasDirection, resolveVideoCanvas } from './resolution-policy';
 import { h3ExpressionTiming, h3TelegramMotionId } from './telegram-face-anonymization';
 import { defaultSourceAudioFileId, sourceAudioDurationAdequate } from './telegram-source-audio';
 import { verifyReferenceImage } from './reference-image';
@@ -159,6 +160,8 @@ type Snapshot = {
   telegramInputId?: string;
   telegramSource?: {
     duration: number;
+    width?: number;
+    height?: number;
     frameCount: number;
     candidateCuts: number[];
     cutEvidence?: import('./telegram-reference').SourceManifest['cutEvidence'];
@@ -841,6 +844,8 @@ export async function startAgentRun(
         const m = sourceManifestSchema.parse(input.manifest);
         telegramSource = {
           duration: m.duration,
+          width: m.width,
+          height: m.height,
           frameCount: m.frameCount,
           candidateCuts: m.candidateCuts,
           cutEvidence: m.cutEvidence
@@ -899,6 +904,12 @@ export async function startAgentRun(
     if (telegramSource && c.workflow === 'H3_SHORT') {
       if (!c.assetQuality && (c.graph || c.dag))
         throw conflict('Enable scene quality review in the reference-video workflow.');
+      c.aspect = resolveVideoCanvas(
+        telegramSource.width && telegramSource.height
+          ? { width: telegramSource.width, height: telegramSource.height }
+          : null,
+        c.aspect,
+      ).aspect;
       Object.assign(c, referenceH3RunBudget(c));
     }
     // For a source-driven H3 clip without a separately timed audio track, follow the observed duration.
@@ -1258,6 +1269,20 @@ async function imageStageAvailable(ctx: Ctx, r: Run, input: AgentTaskInput) {
 }
 async function queueStage(ctx: Ctx, r: Run, key: string, input: AgentTaskInput, ownerRetry = false) {
   const c = r.snapshot.config;
+  if (input.taskType === 'IMAGE_GENERATION') {
+    const source = r.snapshot.telegramSource;
+    const canvas = resolveVideoCanvas(
+      source?.width && source.height ? { width: source.width, height: source.height } : null,
+      c.aspect,
+    );
+    const imageInstructions = `${canvasDirection(canvas)}\n\n${input.instructions}`;
+    if (imageInstructions.length > 20000) throw conflict('Image instructions exceed the task limit.');
+    input = agentTaskInput.parse({
+      ...input,
+      aspect: canvas.aspect,
+      instructions: imageInstructions,
+    });
+  }
   if (r.dagNode && r.dagOutcomes && (key === r.dagNode.stage || key === 'VIDEO_REVIEW:' + r.job_id)) {
     const mapped = resolveDagMappings(r.dagNode, r.dagOutcomes);
     if (mapped.query !== undefined) {

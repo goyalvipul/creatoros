@@ -78,7 +78,11 @@ export async function extractVideoFrame(
         ],
         { timeout: 30000, maxBuffer: 65536 },
       );
-    } catch {
+    } catch (error) {
+      // Some FFmpeg builds exit nonzero instead of writing an empty image when
+      // the seek lands beyond the final decoded packet. Try the nearby slot.
+      const stderr = (error as { stderr?: unknown }).stderr;
+      if (typeof stderr === 'string' && stderr.includes('Could not open encoder before EOF')) continue;
       throw conflict('Video frame decoding failed; verify the indexed video and FFmpeg availability.');
     }
     const bytes = await readFile(output).catch((error: NodeJS.ErrnoException) => {

@@ -3130,7 +3130,22 @@ export async function controlAgentRun(ctx: Ctx, id: string, action: 'pause' | 'r
           await tx.execute(
             sql`select t.id from agent_tasks t where t.agent_run_id=${r.id} and t.state<>'COMPLETED' and not (t.state='QUEUED' and t.attempts=0)
               and not (${JSON.stringify(r.snapshot.supersededSceneTaskIds ?? [])}::jsonb ? t.id::text)
-              and not exists(select 1 from agent_task_retries x where x.old_task_id=t.id)`,
+              and not exists(select 1 from agent_task_retries x where x.old_task_id=t.id)
+              and not (
+                t.state in ('FAILED','TIMED_OUT','BLOCKED')
+                and t.stage_key ~ '^(video:[0-9]+:)?SCENE_IMAGE:[0-9]+:[0-9]+(:retry:.*)?$'
+                and exists (
+                  select 1 from agent_tasks review
+                  where review.id::text=(
+                    ${JSON.stringify(r.snapshot.sceneDecisions ?? {})}::jsonb
+                    -> (substring(t.stage_key from 'SCENE_IMAGE:([0-9]+):')) ->> 'acceptedReviewId'
+                  )
+                  and review.agent_run_id=t.agent_run_id and review.org_id=t.org_id
+                  and review.owner_id=t.owner_id and review.state='COMPLETED'
+                  and review.stage_key ~ ('^(video:[0-9]+:)?SCENE_REVIEW:' || substring(t.stage_key from 'SCENE_IMAGE:([0-9]+):') || ':[0-9]+(:retry:.*)?$')
+                  and review.result->>'taskType'='IMAGE_REVIEW'
+                )
+              )`,
           ),
         ).length
       )
